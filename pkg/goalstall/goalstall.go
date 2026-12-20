@@ -16,6 +16,8 @@
 package goalstall
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -55,6 +57,17 @@ func Slug(value string) string {
 	return strings.Trim(slugSeparators.ReplaceAllString(strings.ToLower(value), "-"), "-")
 }
 
+// slugOrHash is Slug with a stable hash fallback for a value carrying no ASCII
+// alphanumerics — an empty slug would make distinct names share one state file
+// or dedup key.
+func slugOrHash(value string) string {
+	if slug := Slug(value); slug != "" {
+		return slug
+	}
+	sum := sha256.Sum256([]byte(value))
+	return "x" + hex.EncodeToString(sum[:6])
+}
+
 // expandUser resolves a leading `~` against the home directory.
 func expandUser(path string) string {
 	if path != "~" && !strings.HasPrefix(path, "~/") {
@@ -84,7 +97,7 @@ func StateDir(flag string, lookup func(string) (string, bool)) string {
 
 // StatePath is the state file path for one goal.
 func StatePath(dir, subject string) string {
-	return filepath.Join(dir, Slug(subject)+".json")
+	return filepath.Join(dir, slugOrHash(subject)+".json")
 }
 
 // StoreURL resolves the attention store URL: the explicit flag, then the

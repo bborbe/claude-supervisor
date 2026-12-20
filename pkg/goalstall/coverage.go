@@ -79,6 +79,13 @@ func BuildCriteria(ctx context.Context, goalPage, coverageRows string) ([]Criter
 	return criteria, nil
 }
 
+// sectionBox is one closure checkbox under a section heading.
+type sectionBox struct {
+	label    string
+	open     bool
+	position int
+}
+
 // openBoxes returns the open boxes (`[ ]` or `[/]`) of the two closure
 // sections, in page order, labelled SCn / DoDn.
 func openBoxes(page string) []openBox {
@@ -87,16 +94,24 @@ func openBoxes(page string) []openBox {
 		{"# Success Criteria", "SC"},
 		{"# Definition of Done", "DoD"},
 	} {
-		for i, label := range sectionBoxes(page, section.heading) {
-			boxes = append(boxes, openBox{id: boxID(label, section.prefix, i+1), label: label})
+		for _, candidate := range sectionBoxes(page, section.heading) {
+			if !candidate.open {
+				continue
+			}
+			boxes = append(boxes, openBox{
+				id:    boxID(candidate.label, section.prefix, candidate.position),
+				label: candidate.label,
+			})
 		}
 	}
 	return boxes
 }
 
-// sectionBoxes returns the labels of the open boxes under one top-level heading.
-func sectionBoxes(page, heading string) []string {
-	var labels []string
+// sectionBoxes returns every closure checkbox under one top-level heading with
+// its position among all boxes of that section — closed boxes included, so a
+// positional id matches the box's own place on the page.
+func sectionBoxes(page, heading string) []sectionBox {
+	var boxes []sectionBox
 	inSection := false
 	for _, line := range strings.Split(page, "\n") {
 		if strings.HasPrefix(line, "# ") {
@@ -107,12 +122,16 @@ func sectionBoxes(page, heading string) []string {
 			continue
 		}
 		match := boxLine.FindStringSubmatch(line)
-		if match == nil || (match[1] != " " && match[1] != "/") {
+		if match == nil {
 			continue
 		}
-		labels = append(labels, strings.TrimSpace(match[2]))
+		boxes = append(boxes, sectionBox{
+			label:    strings.TrimSpace(match[2]),
+			open:     match[1] == " " || match[1] == "/",
+			position: len(boxes) + 1,
+		})
 	}
-	return labels
+	return boxes
 }
 
 // boxID uses the box's own SCn / DoDn label when it carries one, else its

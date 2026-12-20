@@ -38,7 +38,7 @@ A `probe-invalid` criterion names **REFRAME** or **RELAX** — never KEEP.
 
 Take a fresh reading this tick — run the criterion's proof / probe read-only and quote its command and result in the round output. Then record one of the three results the rule defines:
 
-- **pass** — the operator-approved acceptance rule passes on the fresh reading you quote → **close the goal in this round.** First tick each open box the fresh reading satisfies with the inline citation on the box line — `- [x] <unchanged box text> — evidence: <the fresh reading's command and result> (recheck, YYYY-MM-DD)` — and never tick a box the reading does not satisfy. Then run the verb as `commands/steps/goal-closure.md` § Step 1 does: `claude-wrapper closure-name-safe '<goal>'` first (single-quoted; exit 1 holds the close), then
+- **pass** — the operator-approved acceptance rule passes on the fresh reading you quote → **close the goal in this round.** First tick each open box the fresh reading satisfies through `commands/steps/goal-closure.md` § Step 0 using its `recheck reading` evidence type — `- [x] <unchanged box text> — evidence: recheck reading: <command> → <quoted result> (recheck, YYYY-MM-DD)` — and never tick a box the reading does not satisfy. Then run the verb as `commands/steps/goal-closure.md` § Step 1 does: `claude-wrapper closure-name-safe '<goal>'` first (single-quoted; exit 1 holds the close), then
   ```bash
   vault-cli goal complete "<goal>" --vault "<vault>"
   ```

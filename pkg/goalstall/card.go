@@ -17,7 +17,7 @@ import (
 
 // DedupKey is the recheck card's store key — one per goal and criterion.
 func DedupKey(subject, criterion string) string {
-	return "goal-recheck-" + Slug(subject) + "-" + Slug(criterion)
+	return "goal-recheck-" + slugOrHash(subject) + "-" + slugOrHash(criterion)
 }
 
 // cardOptions is the parsed `goal-stall card` invocation.

@@ -39,6 +39,7 @@ allowed evidence type that you resolved this tick:
 | completed task (goal tier) | `[[Task Name]]` | `vault-cli task get "<task>" status --vault "<vault>"` reads `completed` |
 | completed goal (topic tier) | `[[Goal Name]]` | `vault-cli goal get "<goal>" status --vault "<vault>"` reads `completed` |
 | linked-task scan (goal tier, the linked-tasks box only) | `linked-task scan` + the `(loop): moved out` line's date, or `none open` | Step 0b step 1's scan, run this tick, finds no task still linked to the goal outside `completed`/`aborted` |
+| recheck reading (goal tier, the recheck step only) | `recheck reading: <command> → <quoted result>` | `commands/steps/goal-recheck.md` § 3's fresh reading, run this tick, meets the criterion's operator-approved acceptance rule — write the tick with the tag `(recheck, YYYY-MM-DD)` instead of `(loop, YYYY-MM-DD)` |
 
 Write the tick as `- [x] <unchanged box text> — evidence: <citation> (loop, YYYY-MM-DD)`, an
 inline citation on the same line. Never change the box's own text.
