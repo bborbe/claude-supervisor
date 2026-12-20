@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.566.0
+## Unreleased
 
 - chore: **`scripts/session-role.py` and `scripts/tests/test_session_role.py` are deleted — `pkg/sessionrole` is the Go home.** `pkg/sessionrole` (`sessionrole.NewReader`) landed in #1881 while the script stayed; the script has no CLI (`main`/`argparse`/`__main__` absent) and no caller, so `scripts/tests/test_store_tls_wiring.py` drops `session-role.py` from `CLIENTS`. Change set: `scripts/session-role.py` (deleted), `scripts/tests/test_session_role.py` (deleted), `scripts/tests/test_store_tls_wiring.py`, `CHANGELOG.md`. Task: d1533e9f-dd32-4205-b694-0879f020f674
+
+## v0.566.0
 
 - feat: **port the stop-path scripts `goal-standdown.py` and `stop-probe.py` to `claude-wrapper` Go.** `claude-wrapper goal-standdown --subject <name> [--vault <v>] [--clear|--check]` (`main_subcmd_goal_standdown.go`) clears `running: false` on the resolved goal page, removes the legacy `stopped`/`stop_date` fields and the stand-down marker on `--clear`, and reports one `<verdict>\t<name>` line (`stopped`/`cleared`/`would-stamp`/`would-clear`/`no-goal`/`ambiguous`/`cannot-tell`, exit 0/1/2); `claude-wrapper stop-probe [--session <sid>]` (`main_subcmd_stop_probe.go`) is the read-only state probe for `/supervisor:stop` and prints the session, subject, gate-loop, tick-file, ledger and open-items lines. `commands/stop.md` and `docs/fleet-surface.md` name the Go verbs. The Python files stay until `scripts/transport-read-check.py` stops loading them. Task: 5a66d373-0487-4be1-be21-a3cb56b1607e
 
