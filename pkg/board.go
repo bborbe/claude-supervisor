@@ -692,7 +692,14 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		// card: a silent drop is indistinguishable from an answer no carrier
 		// ever tried, which is the gap SC4's probe cannot see.
 		if d.Store != nil {
-			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", "expired", session.ID, "park gone — owner holds no park"); recordErr != nil {
+			outcome, reason := "expired", "park gone — owner holds no park"
+			if settledByWrapper(item) {
+				// The wrapper already settled this card's park through
+				// answer_permission — the answer reached the worker, so the
+				// gone park is not a delivery loss.
+				outcome, reason = "delivered", "park gone — gate already settled by answer_permission"
+			}
+			if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":park-gone", outcome, session.ID, reason); recordErr != nil {
 				log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 			}
 		}
@@ -899,8 +906,17 @@ func (d *BoardDelivery) refusesOtherPark(
 			"board delivery: item %s names gate %s but the current park is %s — refusing to settle (attempt %d of %d)",
 			item.ItemID, item.RequestID, question.RequestID, n, MaxParkRefusals,
 		)
-		d.recordParkRefusal(ctx, item, targetSession, "park-gone", "expired",
-			fmt.Sprintf("answer names gate %s but the current park is %s", item.RequestID, question.RequestID))
+		outcome, reason := "expired",
+			fmt.Sprintf("answer names gate %s but the current park is %s", item.RequestID, question.RequestID)
+		if settledByWrapper(item) {
+			// The wrapper already settled this card's park through
+			// answer_permission — the answer reached the worker, so the later
+			// park-gone re-read is not a delivery loss.
+			outcome, reason = "delivered",
+				fmt.Sprintf("answer names gate %s and the current park is %s, but the gate was already settled by answer_permission",
+					item.RequestID, question.RequestID)
+		}
+		d.recordParkRefusal(ctx, item, targetSession, "park-gone", outcome, reason)
 		return true
 	}
 	if mechanism != "permission" || question.Kind != AnswerKindPermission {
@@ -937,6 +953,22 @@ func (d *BoardDelivery) recordParkRefusal(
 	if recordErr := d.Store.RecordAttempt(ctx, item.ItemID, d.carrier()+":"+suffix, outcome, targetSession, attemptReason); recordErr != nil {
 		log.Printf("board delivery: attempt record for %s failed: %v", item.ItemID, recordErr)
 	}
+}
+
+// settledByWrapper reports whether the wrapper itself already settled this
+// card's park. `answer_permission`'s closeSettledCard and the board arm's own
+// settle both write `answered_by: supervisor` only after the wrapper's Answer
+// succeeded — so the answer reached the worker, and the gate was resolved.
+//
+// ⚠️ A card carrying it is NOT a delivery loss even when its park is gone. The
+// board arm re-reads a closed card it already had in its watch set, and its
+// park join then names a newer park (or no park); recording `park-gone` for
+// that card counted an answer that landed through answer_permission as a
+// live-asker loss. Measured 2026-12-12 (asker 712a1385): three cards answered
+// by supervisor / answer_permission read `failed` / `claude-wrapper:board:park-gone`
+// after the arm re-read them while the session was on a newer park.
+func settledByWrapper(item BoardItem) bool {
+	return item.AnsweredBy == "supervisor"
 }
 
 // answerFor builds the answer one answered item settles its park with.

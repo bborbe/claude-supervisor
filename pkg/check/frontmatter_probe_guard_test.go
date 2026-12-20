@@ -129,14 +129,6 @@ var frontmatterExemptions = []frontmatterExemption{
 	},
 	{
 		kind: fpgKindBaseline,
-		path: "pkg/goalcondition/goalcondition.go",
-		reason: "dated baseline entry (2026-12-20): goalcondition Reads Task Mode and " +
-			"Target Through vault-api",
-		owner:      "goalcondition Reads Task Mode and Target Through vault-api",
-		removeWhen: "remove when the goalcondition conversion merges",
-	},
-	{
-		kind: fpgKindBaseline,
 		path: "pkg/nextfocus/rank_pure.go",
 		reason: "dated baseline entry (2026-12-20): nextfocus Reads Task Frontmatter " +
 			"Through vault-api",
@@ -421,14 +413,14 @@ var _ = ginkgo.Describe("frontmatter probe guard", func() {
 		fpgTrackAll(root)
 		exemptions := []frontmatterExemption{{
 			kind:       fpgKindBaseline,
-			path:       "pkg/goalcondition/goalcondition.go",
+			path:       "pkg/converted/residual.go",
 			owner:      "some task",
 			removeWhen: "conversion merges",
 		}}
 		result, err := scanFrontmatterProbes(root, exemptions)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(result.stale).To(gomega.HaveLen(1))
-		gomega.Expect(result.stale[0].path).To(gomega.Equal("pkg/goalcondition/goalcondition.go"))
+		gomega.Expect(result.stale[0].path).To(gomega.Equal("pkg/converted/residual.go"))
 	})
 
 	ginkgo.It("dispositions a line-keyed hit when line and content match", func() {
@@ -490,7 +482,6 @@ var _ = ginkgo.Describe("frontmatter probe guard", func() {
 			"exemption|pkg/sessionids/sessionids.go|0|",
 			"exemption|pkg/managerpredispatch/vault.go|0|",
 			`disposition|pkg/rebaseagent/delta.go|25|strings.HasPrefix(line, "---")`,
-			"baseline|pkg/goalcondition/goalcondition.go|0|",
 			"baseline|pkg/nextfocus/rank_pure.go|0|",
 		}
 		gomega.Expect(frontmatterExemptionKeys(frontmatterExemptions)).To(
