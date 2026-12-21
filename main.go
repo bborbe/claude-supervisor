@@ -700,6 +700,10 @@ func newSupervisor(
 		// entry before exec, so a resume of a held id is refused even after the
 		// interactive process has exited — the window a process scan cannot see.
 		pkg.WithResumeHold(pkg.NewResumeHold(sessionholds.DefaultDeps())),
+		// The batched form of the same hold check: one snapshot of the hold store,
+		// role map, pane list and registry names answers every id of a resume-
+		// evidence request, instead of one whole-registry read per id.
+		pkg.WithResumeHoldBatch(pkg.NewResumeHoldBatch(sessionholds.DefaultDeps())),
 		// The liveness union cannot see a process that holds the id only in the
 		// process table — a hand-resumed tab (`claude --resume <uuid>`) — so the
 		// resume guard also reads the process table for a live holder.
