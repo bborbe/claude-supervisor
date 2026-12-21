@@ -54,7 +54,8 @@ type ReconcileRequestBody struct {
 	Vault string `json:"vault"`
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
-	Now   bool   `json:"now,omitempty"`
+	// Now is the one-shot force flag; see the type comment above.
+	Now bool `json:"now,omitempty"`
 }
 
 // ReconcileResult is the answer to one reconcile request.
