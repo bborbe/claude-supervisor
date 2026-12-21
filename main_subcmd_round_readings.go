@@ -177,7 +177,9 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	// projectsDir source rather than changing which tree the oracle reads.
 	transcriptAgeSource := oracleSources.Transcript
 	if projectsDir != pkg.DefaultProjectsDir() {
-		transcriptAgeSource = pkg.NewTranscriptSource(projectsDir, libtime.NewCurrentDateTime())
+		transcriptAgeSource = pkg.CachedTranscriptSource(
+			pkg.NewTranscriptSource(projectsDir, libtime.NewCurrentDateTime()),
+		)
 	}
 	transcriptAge := func(sessionID string) float64 {
 		idle := transcriptAgeSource.Snapshot(context.Background()).Idle(sessionID)

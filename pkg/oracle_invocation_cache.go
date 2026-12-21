@@ -35,12 +35,33 @@ func CachedOracleProbeSources(s OracleProbeSources) OracleProbeSources {
 		s.Registry = &cachedSessionIdentityReader{inner: s.Registry}
 	}
 	if s.Heartbeats != nil {
-		s.Heartbeats = &cachedHeartbeatReader{inner: s.Heartbeats}
+		base := &cachedHeartbeatReader{inner: s.Heartbeats}
+		// The per-id route is exposed ONLY when the inner reader serves it. A
+		// wrapper that always implemented HeartbeatRowReader would turn a store
+		// without the per-id route into `found=false, err=nil`, which the oracle
+		// reads as "row missing" and which licenses ABSENT.
+		if rowReader, ok := s.Heartbeats.(HeartbeatRowReader); ok {
+			s.Heartbeats = &cachedHeartbeatRowReader{
+				cachedHeartbeatReader: base,
+				innerRow:              rowReader,
+			}
+		} else {
+			s.Heartbeats = base
+		}
 	}
 	if s.Transcript != nil {
-		s.Transcript = &cachedTranscriptSource{inner: s.Transcript}
+		s.Transcript = CachedTranscriptSource(s.Transcript)
 	}
 	return s
+}
+
+// CachedTranscriptSource returns a transcript source whose snapshot is taken once
+// and served for the caller's lifetime.
+func CachedTranscriptSource(s OracleTranscriptSource) OracleTranscriptSource {
+	if s == nil {
+		return nil
+	}
+	return &cachedTranscriptSource{inner: s}
 }
 
 // cachedPsReader reads the process table once; a failed read is not cached.
@@ -90,21 +111,14 @@ func (r *cachedSessionIdentityReader) Read() (map[string]sessionidentity.Entry, 
 	return entries, true
 }
 
-// cachedHeartbeatReader fetches the heartbeat list once and memoises per-id
-// confirmations too. A failed read is not cached. It keeps implementing
-// HeartbeatRowReader so the oracle's list-miss confirmation still runs.
+// cachedHeartbeatReader fetches the heartbeat list once. A failed read is not
+// cached. It deliberately does NOT implement HeartbeatRowReader — see
+// cachedHeartbeatRowReader.
 type cachedHeartbeatReader struct {
 	mu     sync.Mutex
 	inner  HeartbeatReader
 	loaded bool
 	rows   []HeartbeatRow
-	byID   map[string]heartbeatRowResult
-}
-
-type heartbeatRowResult struct {
-	row   HeartbeatRow
-	found bool
-	err   error
 }
 
 func (r *cachedHeartbeatReader) Rows(ctx context.Context) ([]HeartbeatRow, error) {
@@ -122,23 +136,35 @@ func (r *cachedHeartbeatReader) Rows(ctx context.Context) ([]HeartbeatRow, error
 	return rows, nil
 }
 
-func (r *cachedHeartbeatReader) Row(
+// cachedHeartbeatRowReader is the cached heartbeat reader for an inner that also
+// serves the per-id route; it implements HeartbeatRowReader and memoises the
+// list-miss confirmations too.
+type cachedHeartbeatRowReader struct {
+	*cachedHeartbeatReader
+	innerRow HeartbeatRowReader
+	rowMu    sync.Mutex
+	byID     map[string]heartbeatRowResult
+}
+
+type heartbeatRowResult struct {
+	row   HeartbeatRow
+	found bool
+	err   error
+}
+
+func (r *cachedHeartbeatRowReader) Row(
 	ctx context.Context,
 	sessionID string,
 ) (HeartbeatRow, bool, error) {
-	inner, ok := r.inner.(HeartbeatRowReader)
-	if !ok {
-		return HeartbeatRow{}, false, nil
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
+	r.rowMu.Lock()
+	defer r.rowMu.Unlock()
 	if r.byID == nil {
 		r.byID = map[string]heartbeatRowResult{}
 	}
 	if cached, seen := r.byID[sessionID]; seen {
 		return cached.row, cached.found, cached.err
 	}
-	row, found, err := inner.Row(ctx, sessionID)
+	row, found, err := r.innerRow.Row(ctx, sessionID)
 	if err == nil {
 		r.byID[sessionID] = heartbeatRowResult{row: row, found: found, err: err}
 	}

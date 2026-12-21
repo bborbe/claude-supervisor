@@ -97,4 +97,25 @@ var _ = ginkgo.Describe("CachedOracleProbeSources", func() {
 
 		gomega.Expect(heartbeats.byID).To(gomega.Equal(1))
 	})
+
+	ginkgo.It("does not expose the per-id heartbeat route when the inner reader lacks it", func() {
+		// A list-only reader has no per-id route: a wrapper that implemented
+		// HeartbeatRowReader anyway would answer found=false, err=nil on a list miss,
+		// which the oracle reads as "row missing" and which licenses ABSENT.
+		sources := CachedOracleProbeSources(OracleProbeSources{
+			Heartbeats: &cachedTestListOnlyHeartbeats{},
+		})
+
+		_, implementsRowReader := sources.Heartbeats.(HeartbeatRowReader)
+		gomega.Expect(implementsRowReader).To(gomega.BeFalse())
+		_, err := sources.Heartbeats.Rows(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
 })
+
+// cachedTestListOnlyHeartbeats implements HeartbeatReader only — no per-id route.
+type cachedTestListOnlyHeartbeats struct{}
+
+func (f *cachedTestListOnlyHeartbeats) Rows(context.Context) ([]HeartbeatRow, error) {
+	return []HeartbeatRow{}, nil
+}
