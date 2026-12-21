@@ -17,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
+	"github.com/bborbe/claude-supervisor/pkg/transportreadcheck"
 )
 
 // `claude-wrapper stop-probe` — read-only state probe for `/supervisor:stop`, the Go home
@@ -27,6 +30,38 @@ func init() {
 	registerSubcommand("stop-probe", func(argv []string) int {
 		return runStopProbe(argv, os.Stdout, os.Stderr)
 	})
+	transportreadcheck.RegisterSite(transportreadcheck.Site{
+		Name:  "stop-probe.gateProcesses",
+		Probe: probeStopProbeGateProcesses,
+	})
+}
+
+// probeStopProbeGateProcesses drives stopProbeGateProcesses into the three states through
+// the stopProbeExec seam: a failed `ps` must stay (nil, false), never an empty list.
+func probeStopProbeGateProcesses(
+	ctx context.Context, state transportreadcheck.State,
+) (any, bool) {
+	original := stopProbeExec
+	defer func() { stopProbeExec = original }()
+	switch state {
+	case transportreadcheck.Broken:
+		stopProbeExec = func(context.Context, time.Duration, string, ...string) (string, int, bool) {
+			return "", 0, false
+		}
+	case transportreadcheck.HealthyEmpty:
+		stopProbeExec = func(context.Context, time.Duration, string, ...string) (string, int, bool) {
+			return "", 0, true
+		}
+	default:
+		stopProbeExec = func(context.Context, time.Duration, string, ...string) (string, int, bool) {
+			return "101 00:01 python3 sweep-gate.py\n", 0, true
+		}
+	}
+	rows, ok := stopProbeGateProcesses(ctx)
+	if !ok {
+		return nil, true
+	}
+	return rows, false
 }
 
 // Stop-probe constants, mirrored from the Python script.
@@ -84,14 +119,48 @@ func stopProbeSlug(topic string) string {
 	return strings.Trim(stopProbeSlugRe.ReplaceAllString(strings.ToLower(topic), "-"), "-")
 }
 
-// stopProbeGateFile is `…/sweep-gate-loop/<vault>/<subject>.<ext>`, or "" when either is
+// stopProbeGateLoopDir is the gate-loop tree: the attention-controller notify job owns it,
+// or MANAGER_GATE_LOOP_STATE_DIR when set.
+func stopProbeGateLoopDir() string {
+	if override := os.Getenv("MANAGER_GATE_LOOP_STATE_DIR"); override != "" {
+		return expandHome(override)
+	}
+	return expandHome("~/Library/Application Support/attention-controller/sweep-gate-loop")
+}
+
+// stopProbeGateFile is `<gate-loop>/<vault>/<subject>.<ext>`, or "" when either is
 // unresolved. The vault is lowercased; a partial join is never rendered.
-func stopProbeGateFile(state, vault, subject, ext string) string {
+func stopProbeGateFile(vault, subject, ext string) string {
 	if vault == "" || subject == "" {
 		return ""
 	}
-	return filepath.Join(state, "sweep-gate-loop", strings.ToLower(vault),
+	return filepath.Join(stopProbeGateLoopDir(), strings.ToLower(vault),
 		stopProbeSlug(subject)+"."+ext)
+}
+
+// stopProbeOpenItemsDir is the open-items ledger directory: SUPERVISOR_OPEN_ITEMS_DIR,
+// else this service's own state root. The legacy root is read only when the default
+// moved dir is in use and the moved ledger does not exist.
+func stopProbeOpenItemsDir() (string, bool) {
+	if override := os.Getenv("SUPERVISOR_OPEN_ITEMS_DIR"); override != "" {
+		return expandHome(override), false
+	}
+	return statehome.ServiceStateDir("open-items"), true
+}
+
+// stopProbeLedgerPath resolves one session's open-items ledger with the pre-move fallback.
+func stopProbeLedgerPath(sid string) string {
+	dir, isDefault := stopProbeOpenItemsDir()
+	ledger := filepath.Join(dir, sid+".json")
+	if isDefault {
+		if _, err := os.Stat(ledger); os.IsNotExist(err) {
+			legacy := expandHome("~/.claude/state/open-items/" + sid + ".json")
+			if _, lerr := os.Stat(legacy); lerr == nil {
+				return legacy
+			}
+		}
+	}
+	return ledger
 }
 
 // stopProbeReadJSON reads one JSON object; an unreadable or invalid file is an empty map.
@@ -298,7 +367,7 @@ func runStopProbe(argv []string, out, errOut io.Writer) int {
 		}
 	}
 
-	heartbeat := stopProbeGateFile(state, vault, subject, "heartbeat")
+	heartbeat := stopProbeGateFile(vault, subject, "heartbeat")
 	plist := expandHome("~/Library/LaunchAgents/" + stopProbeLaunchdLabel + ".plist")
 	present, detail := stopProbeLaunchdGate(
 		stopProbeLaunchdLoaded(ctx, stopProbeLaunchdLabel),
@@ -313,7 +382,7 @@ func runStopProbe(argv []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, "gate     NONE — no sweep-gate loop found; it may never have been armed")
 	}
 
-	tick := stopProbeGateFile(state, vault, subject, "tick.txt")
+	tick := stopProbeGateFile(vault, subject, "tick.txt")
 	if mtime := stopProbeFileMtime(tick); mtime != nil {
 		stamp := mtime.Local().Format("2006-01-02T15:04:05")
 		fmt.Fprintf(out, "tick     %s  %s  (%ds ago)\n", tick, stamp, int(now.Sub(*mtime).Seconds()))
@@ -321,7 +390,7 @@ func runStopProbe(argv []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, strings.TrimRight("tick     ABSENT "+tick, " "))
 	}
 
-	gateledger := stopProbeGateFile(state, vault, subject, "ledger.txt")
+	gateledger := stopProbeGateFile(vault, subject, "ledger.txt")
 	if gmtime := stopProbeFileMtime(gateledger); gmtime != nil {
 		fmt.Fprintf(out, "gateledger %s  %s  (%ds ago)\n",
 			gateledger, stopProbeLastLine(gateledger), int(now.Sub(*gmtime).Seconds()))
@@ -329,7 +398,7 @@ func runStopProbe(argv []string, out, errOut io.Writer) int {
 		fmt.Fprintln(out, strings.TrimRight("gateledger ABSENT "+gateledger, " "))
 	}
 
-	ledger := filepath.Join(state, "open-items", sid+".json")
+	ledger := stopProbeLedgerPath(sid)
 	items, _ := stopProbeReadJSON(ledger)["items"].([]any)
 	opened := 0
 	for _, item := range items {

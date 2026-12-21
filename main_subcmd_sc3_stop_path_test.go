@@ -13,6 +13,8 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/transportreadcheck"
 )
 
 var _ = ginkgo.Describe("SC3 stop-path Go ports", func() {
@@ -378,6 +380,8 @@ var _ = ginkgo.Describe("SC3 stop-path Go ports", func() {
 			state := ginkgo.GinkgoT().TempDir()
 			gomega.Expect(os.Setenv("STOP_PROBE_STATE_DIR", state)).To(gomega.Succeed())
 			defer func() { _ = os.Unsetenv("STOP_PROBE_STATE_DIR") }()
+			gomega.Expect(os.Setenv("MANAGER_GATE_LOOP_STATE_DIR", state)).To(gomega.Succeed())
+			defer func() { _ = os.Unsetenv("MANAGER_GATE_LOOP_STATE_DIR") }()
 			gomega.Expect(os.MkdirAll(filepath.Join(state, "worker-manager"), 0o700)).To(gomega.Succeed())
 			sid := "abcdefgh-1111-2222-3333-444455556666"
 			reg := `{"subject":"Some Subject","branch":"goal","vault":"v"}`
@@ -393,7 +397,7 @@ var _ = ginkgo.Describe("SC3 stop-path Go ports", func() {
 				}
 				return "", 0, true
 			}
-			tick := filepath.Join(state, "sweep-gate-loop", "v", "some-subject.tick.txt")
+			tick := filepath.Join(state, "v", "some-subject.tick.txt")
 			gomega.Expect(os.MkdirAll(filepath.Dir(tick), 0o700)).To(gomega.Succeed())
 			gomega.Expect(os.WriteFile(tick, []byte("tick"), 0o600)).To(gomega.Succeed())
 			gomega.Expect(os.Chtimes(tick, now.Add(-42*time.Second), now.Add(-42*time.Second))).To(gomega.Succeed())
@@ -437,6 +441,17 @@ var _ = ginkgo.Describe("SC3 stop-path Go ports", func() {
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out.String()).To(gomega.ContainSubstring("`ps` unreadable"))
 			gomega.Expect(out.String()).NotTo(gomega.ContainSubstring("gate     NONE"))
+		})
+
+		ginkgo.It("registers the gate_processes site with the transport-read check", func() {
+			var found bool
+			for _, site := range transportreadcheck.Sites() {
+				if site.Name == "stop-probe.gateProcesses" {
+					found = true
+				}
+			}
+			gomega.Expect(found).To(gomega.BeTrue(),
+				"the stop-probe gate_processes site is not registered with transportreadcheck")
 		})
 	})
 })
