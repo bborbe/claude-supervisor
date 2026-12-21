@@ -315,4 +315,36 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("1 unarmed goal"))
 	})
+
+	ginkgo.It("keeps a task row the index serves without a path, named by its title", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		tasksDir := filepath.Join(root, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o700)).To(gomega.Succeed())
+		var stdout, stderr bytes.Buffer
+		exit := unarmedgoals.Run(context.Background(),
+			[]string{"--vault", root, "--tasks-dir", tasksDir}, &stdout, &stderr,
+			unarmedgoals.Deps{
+				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
+					return []unarmedgoals.LiveRecord{{SessionID: "row-sid"}}, true
+				},
+				State: func(goal, _ string) (string, bool) {
+					if goal == "Goal One" {
+						return "UNARMED", true
+					}
+					return "", false
+				},
+				VaultAPI: &fixtureVaultAPI{
+					root: tasksDir, vault: "fixture-vault",
+					rows: []pkg.VaultAPIRow{{
+						ID: "task-a", Title: "Task A", Vault: "fixture-vault",
+						Status: "in_progress", SessionID: "row-sid",
+						Goals: []string{"[[Goal One]]"},
+					}},
+				},
+				Vaults: fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: root}},
+			},
+		)
+		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("1 unarmed goal"))
+	})
 })

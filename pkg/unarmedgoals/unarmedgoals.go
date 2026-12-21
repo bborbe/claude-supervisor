@@ -164,6 +164,12 @@ func rowsUnderDir(
 	dir := filepath.ToSlash(filepath.Clean(rel))
 	out := make([]pkg.VaultAPIRow, 0, len(rows))
 	for _, row := range rows {
+		// A row with no path cannot be placed in a directory; it is kept so
+		// taskNameFromRow's title fallback can name it.
+		if row.Path == "" {
+			out = append(out, row)
+			continue
+		}
 		path := strings.TrimPrefix(row.Path, "/")
 		if filepath.ToSlash(filepath.Dir(filepath.FromSlash(path))) == dir {
 			out = append(out, row)

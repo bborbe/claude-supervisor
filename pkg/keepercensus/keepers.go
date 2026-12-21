@@ -176,10 +176,9 @@ func FlaggedTickKeeps(ctx context.Context, page *Page, w *World) bool {
 // the row-keyed twin of `pkg.FlaggedEligible`: the flag is set, the status is
 // `in_progress`, and the defer date is neither deferred nor unreadable.
 //
-// It reads the RAW `defer_date_raw` scalar, never the parsed `defer_date`: the
-// parsed field is empty for a value vault-api could not parse (fail-open — an
-// unreadable defer would read as absent) and renders a date-only defer as an
-// instant, losing the date-only-is-local-midnight grammar.
+// The defer value is `defer_date_raw` when the index serves it (task rows) and
+// `defer_date` otherwise (goal and topic rows, which serve the page scalar only
+// there). A value that cannot be read is ineligible, never eligible.
 func flaggedRowIneligible(ctx context.Context, row pkg.VaultAPIRow, now time.Time) bool {
 	if !row.Flag {
 		return true
@@ -190,8 +189,26 @@ func flaggedRowIneligible(ctx context.Context, row pkg.VaultAPIRow, now time.Tim
 	if row.DeferDateInvalid {
 		return true
 	}
-	state, _, err := pkg.DeferState(ctx, row.DeferDateRaw, now)
-	return err != nil || state == pkg.DeferDeferred || state == pkg.DeferInvalid
+	deferValue := row.DeferDateRaw
+	if deferValue == "" {
+		deferValue = row.DeferDate
+	}
+	if deferValue == "" {
+		return false
+	}
+	state, _, err := pkg.DeferState(ctx, deferValue, now)
+	if err == nil && state != pkg.DeferInvalid {
+		return state == pkg.DeferDeferred
+	}
+	// Goal and topic rows serve the page scalar through GetString, which renders
+	// a YAML timestamp as Go's time.Time.String() ("2026-12-12 00:00:00 +0000 UTC").
+	// Parse that shape before calling the value unreadable.
+	if instant, parseErr := time.Parse(
+		"2006-01-02 15:04:05.999999999 -0700 MST", strings.TrimSpace(deferValue),
+	); parseErr == nil {
+		return instant.After(now)
+	}
+	return true
 }
 
 // KeepersOf returns (keepers, why, cannot) — who keeps this page's session

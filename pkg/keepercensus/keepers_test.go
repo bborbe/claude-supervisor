@@ -301,6 +301,7 @@ func keepersMustUnmarshal(t *testing.T, raw json.RawMessage, target any) {
 // TestFlaggedRowIneligibleDeferDate covers the defer-date branch of the
 // row-keyed eligibility gate: a future date is deferred, a past date is due, an
 // unreadable value is ineligible, and a row with no defer date is eligible.
+// Task rows serve defer_date_raw; goal rows serve only defer_date.
 func TestFlaggedRowIneligibleDeferDate(t *testing.T) {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
@@ -328,10 +329,37 @@ func TestFlaggedRowIneligibleDeferDate(t *testing.T) {
 		t.Fatal("a flagged in-progress row with no defer_date must be eligible")
 	}
 
-	parsedOnly := base
-	parsedOnly.DeferDate = "2026-12-22T00:00:00Z"
-	if flaggedRowIneligible(ctx, parsedOnly, now) {
-		t.Fatal("the parsed defer_date must never be read as a defer")
+	// Goal rows serve defer_date only (vault-api serves defer_date_raw on
+	// TaskItem), so the defer must still be read from defer_date.
+	goalDeferred := base
+	goalDeferred.DeferDate = "2026-12-22"
+	if !flaggedRowIneligible(ctx, goalDeferred, now) {
+		t.Fatal("a goal row deferred by defer_date must be ineligible")
+	}
+
+	goalDue := base
+	goalDue.DeferDate = "2026-12-20"
+	if flaggedRowIneligible(ctx, goalDue, now) {
+		t.Fatal("a goal row due by defer_date must be eligible")
+	}
+
+	goalGoTime := base
+	goalGoTime.DeferDate = "2026-12-22 00:00:00 +0000 UTC"
+	if !flaggedRowIneligible(ctx, goalGoTime, now) {
+		t.Fatal("a goal defer_date in Go time.String() form must be ineligible")
+	}
+
+	goalInvalid := base
+	goalInvalid.DeferDate = "not-a-date"
+	if !flaggedRowIneligible(ctx, goalInvalid, now) {
+		t.Fatal("an unreadable goal defer_date must be ineligible")
+	}
+
+	rawWins := base
+	rawWins.DeferDateRaw = "2026-12-20"
+	rawWins.DeferDate = "2026-12-22"
+	if flaggedRowIneligible(ctx, rawWins, now) {
+		t.Fatal("defer_date_raw must take precedence over defer_date")
 	}
 
 	invalidFlag := base
