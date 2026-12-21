@@ -33,6 +33,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Refused is the exit code for a refusal or an unreadable read.
@@ -83,9 +85,32 @@ func Key(vault, task string) string {
 	return name + "/" + strings.Join(strings.Fields(task), " ")
 }
 
+// legacyLedgerPath is the pre-move ledger (`~/.claude/state/task-claims.json`), read
+// as a fallback when the moved ledger does not exist yet. Empty on an explicit override.
+func legacyLedgerPath() string {
+	if os.Getenv(LedgerEnv) != "" {
+		return ""
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "task-claims.json")
+}
+
 // Read loads the ledger. An absent file is the empty ledger; a file that exists and
-// does not parse is a LedgerReadError — never an empty map.
+// does not parse is a LedgerReadError — never an empty map. When the moved ledger does
+// not exist yet the pre-move ledger is read instead, so pre-move claims stay visible.
 func Read(path string) (*Ledger, error) {
+	if path == serviceStateDir("task-claims.json") {
+		if legacy := legacyLedgerPath(); legacy != "" {
+			if _, statErr := os.Stat(path); os.IsNotExist(statErr) {
+				if _, lerr := os.Stat(legacy); lerr == nil {
+					path = legacy
+				}
+			}
+		}
+	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -165,18 +190,23 @@ func locked(path string, body func() error) error {
 	return body()
 }
 
+// serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
+// exactly as the Python script does.
+func serviceStateDir(name string) string {
+	return statehome.ServiceStateDir(name)
+}
+
 // Run is `task-claim claim|start|release|list …`.
 func Run(argv []string, out, errOut io.Writer, ledgerPath string, deps Deps) int {
 	if ledgerPath == "" {
 		ledgerPath = os.Getenv(LedgerEnv)
 	}
 	if ledgerPath == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			fmt.Fprintf(errOut, "refused: cannot resolve the ledger path: %v\n", err)
+		ledgerPath = serviceStateDir("task-claims.json")
+		if ledgerPath == "" {
+			fmt.Fprintf(errOut, "refused: cannot resolve the ledger path\n")
 			return Refused
 		}
-		ledgerPath = filepath.Join(home, ".claude", "state", "task-claims.json")
 	}
 	if len(argv) == 0 {
 		fmt.Fprintln(errOut, "the following arguments are required: command")
@@ -240,15 +270,15 @@ func claim(flags map[string]string, out, errOut io.Writer, ledgerPath string, de
 	}
 
 	written := map[string]any{
-		"vault":             flags["vault"],
-		"task":              flags["task"],
-		"key":               key,
-		"manager":           manager,
+		"vault":              flags["vault"],
+		"task":               flags["task"],
+		"key":                key,
+		"manager":            manager,
 		"manager_session_id": nullable(sessionID(flags["manager-session-id"])),
-		"claimed_at":        deps.Now(),
-		"goal":              flags["goal"],
-		"round":             flags["round"],
-		"worker_session_id": nil,
+		"claimed_at":         deps.Now(),
+		"goal":               flags["goal"],
+		"round":              flags["round"],
+		"worker_session_id":  nil,
 	}
 	tookOver := ""
 	writeErr := locked(ledgerPath, func() error {

@@ -44,6 +44,22 @@ func workerResumePath(vaultPath, task string) string {
 	return NewTopicKeepaliveStore(vaultPath, task, "worker").ResumePath()
 }
 
+// workerResumeReadPath resolves the worker resume ledger for reading, falling
+// back to the pre-move root when the moved file is absent.
+func workerResumeReadPath(vaultPath, task string) string {
+	store := NewTopicKeepaliveStore(vaultPath, task, "worker")
+	primary := store.ResumePath()
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	if legacy := store.legacyResumePath(); legacy != "" {
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return primary
+}
+
 // workerOpenBoxes counts unchecked `- [ ]` / `- [/]` boxes.
 func workerOpenBoxes(text string) int {
 	n := 0
@@ -189,7 +205,7 @@ func RecordWorkerResume(
 		)
 	}
 	path := workerResumePath(vaultPath, task)
-	state := loadWorkerState(path)
+	state := loadWorkerState(workerResumeReadPath(vaultPath, task))
 	stamp := float64(now.UnixNano()) / float64(time.Second)
 
 	var text, repo string

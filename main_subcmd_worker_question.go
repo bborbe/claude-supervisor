@@ -137,11 +137,7 @@ func workerQuestionStateDir() string {
 	if dir := strings.TrimSpace(os.Getenv("SUPERVISOR_WORKER_QUESTION_ROUTER_STATE_DIR")); dir != "" {
 		return dir
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "state", "worker-question-router")
+	return serviceStateDir("worker-question-router")
 }
 
 // recordWorkerQuestion appends one JSON line. Never raises, never changes the verdict.

@@ -16,6 +16,8 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // storeReadTimeout bounds one attention-store read.
@@ -91,7 +93,7 @@ func NewEnvCloseDeps(
 	storeBase := pkg.SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
 	return CloseDeps{
 		RegistryDir:    os.Getenv("SUPERVISOR_SESSIONS_DIR"),
-		HoldStore:      envPath("SUPERVISOR_SESSION_HOLDS", ".claude/state/session-holds.json"),
+		HoldStore:      strings.TrimSpace(os.Getenv("SUPERVISOR_SESSION_HOLDS")),
 		ProjectsDir:    envPath("PROJECTS_DIR", ".claude/projects"),
 		SelfSessionID:  os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Store:          NewHTTPStoreGetter(storeBase, nil),
@@ -106,6 +108,29 @@ func NewEnvCloseDeps(
 	}
 }
 
+// holdStorePath is the hold store's default, honouring `XDG_STATE_HOME` exactly as the
+// writer (`pkg/sessionholds`) does — a divergence here fails the closer's held-session
+// guard open, and this is the only closer left. It is resolved per call, preferring the
+// moved store when it exists and the pre-move store otherwise.
+func holdStorePath() string {
+	current := statehome.ServiceStateDir("session-holds.json")
+	if current == "" {
+		return filepath.Join("~", ".local", "state", "claude-supervisor", "session-holds.json")
+	}
+	if _, err := os.Stat(current); err == nil {
+		return current
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return current
+	}
+	legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return current
+}
+
 // envPath reads one path from the environment, falling back to the same default
 // `close-worker.py` uses — relative to the home directory.
 //
@@ -117,7 +142,7 @@ func envPath(name, homeRelative string) string {
 	if value := strings.TrimSpace(os.Getenv(name)); value != "" {
 		return value
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return ""
 	}

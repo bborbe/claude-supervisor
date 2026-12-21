@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // LedgerPath is where one layer's cadence ledger lives.
@@ -32,8 +34,18 @@ func LedgerPath(layer string) string {
 	if override := os.Getenv("SUPERVISOR_GATE_STATE"); override != "" {
 		return override
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "gate-notifications-"+layer+".json")
+	dir := serviceStateDir("gate-notifications-" + layer + ".json")
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir)
+}
+
+// serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
+// exactly as the Python scripts do, so the daemon and the scripts never read different
+// trees.
+func serviceStateDir(name string) string {
+	return statehome.ServiceStateDir(name)
 }
 
 // LoadLedger reads one layer's ledger. An unreadable ledger reads as empty, never fatal.

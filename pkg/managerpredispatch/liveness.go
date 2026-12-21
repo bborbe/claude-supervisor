@@ -21,6 +21,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )
@@ -48,14 +49,16 @@ type gateEnv struct {
 	now  time.Time
 	home string
 
-	feedDir      string
-	heartbeatDir string
-	registryDir  string
-	openItemsDir string
-	holdsPath    string
-	roleMapPath  string
-	stateDir     string
-	loopBaseDir  string
+	feedDir            string
+	heartbeatDir       string
+	registryDir        string
+	openItemsDir       string
+	legacyOpenItemsDir string
+	holdsPath          string
+	legacyHoldsPath    string
+	roleMapPath        string
+	stateDir           string
+	loopBaseDir        string
 
 	panesLoaded bool
 	panesList   []map[string]any
@@ -68,19 +71,65 @@ type gateEnv struct {
 func newGateEnv(ctx context.Context) *gateEnv {
 	home, _ := os.UserHomeDir()
 	env := &gateEnv{
-		ctx:          ctx,
-		now:          time.Now(),
-		home:         home,
-		registryDir:  expandUser("~/.claude/sessions"),
-		feedDir:      envOrEmpty("ATTENTION_STATE_DIR", expandUser("~/.claude/state/attention")),
-		heartbeatDir: heartbeatDir(),
-		openItemsDir: expandUser(envOr("SUPERVISOR_OPEN_ITEMS_DIR", "~/.claude/state/open-items")),
-		holdsPath:    expandUser(envOr("SUPERVISOR_SESSION_HOLDS", "~/.claude/state/session-holds.json")),
-		roleMapPath:  envOrEmpty("SUPERVISOR_ROLE_MAP", expandUser("~/.cache/wezterm-role-map.json")),
-		stateDir:     stateDir(),
-		loopBaseDir:  expandUser(envOr("SWEEP_GATE_BASE", "~/.claude/state/sweep-gate-loop")),
+		ctx:                ctx,
+		now:                time.Now(),
+		home:               home,
+		registryDir:        expandUser("~/.claude/sessions"),
+		feedDir:            envOrEmpty("ATTENTION_STATE_DIR", expandUser("~/.claude/state/attention")),
+		heartbeatDir:       heartbeatDir(),
+		openItemsDir:       defaultOpenItemsDir(),
+		legacyOpenItemsDir: legacyOpenItemsDir(),
+		holdsPath:          defaultHoldsPath(),
+		legacyHoldsPath:    legacyHoldsPath(),
+		roleMapPath:        envOrEmpty("SUPERVISOR_ROLE_MAP", expandUser("~/.cache/wezterm-role-map.json")),
+		stateDir:           stateDir(),
+		loopBaseDir:        expandUser(envOr("SWEEP_GATE_BASE", "~/Library/Application Support/attention-controller/sweep-gate-loop")),
 	}
 	return env
+}
+
+func defaultOpenItemsDir() string {
+	if value := os.Getenv("SUPERVISOR_OPEN_ITEMS_DIR"); value != "" {
+		return expandUser(value)
+	}
+	if dir := statehome.ServiceStateDir("open-items"); dir != "" {
+		return dir
+	}
+	return expandUser("~/.claude/state/open-items")
+}
+
+func legacyOpenItemsDir() string {
+	if os.Getenv("SUPERVISOR_OPEN_ITEMS_DIR") != "" {
+		return ""
+	}
+	return expandUser("~/.claude/state/open-items")
+}
+
+func defaultHoldsPath() string {
+	if value := os.Getenv("SUPERVISOR_SESSION_HOLDS"); value != "" {
+		return expandUser(value)
+	}
+	if dir := statehome.ServiceStateDir("session-holds.json"); dir != "" {
+		return dir
+	}
+	return expandUser("~/.claude/state/session-holds.json")
+}
+
+func legacyHoldsPath() string {
+	if os.Getenv("SUPERVISOR_SESSION_HOLDS") != "" {
+		return ""
+	}
+	return expandUser("~/.claude/state/session-holds.json")
+}
+
+// readFirstExisting reads primary, falling back to legacy only when primary is
+// missing and legacy is set.
+func readFirstExisting(primary, legacy string) ([]byte, error) {
+	raw, err := os.ReadFile(primary)
+	if err == nil || !os.IsNotExist(err) || legacy == "" || legacy == primary {
+		return raw, err
+	}
+	return os.ReadFile(legacy)
 }
 
 func envOr(name, fallback string) string {
@@ -458,7 +507,7 @@ func (e *gateEnv) applyStuck(
 
 // readHolds mirrors Python `read_holds`.
 func (e *gateEnv) readHolds() map[string]*jsonObject {
-	data, err := os.ReadFile(e.holdsPath)
+	data, err := readFirstExisting(e.holdsPath, e.legacyHoldsPath)
 	if err != nil {
 		return map[string]*jsonObject{}
 	}

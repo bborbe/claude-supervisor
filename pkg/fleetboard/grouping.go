@@ -6,9 +6,10 @@ package fleetboard
 
 import (
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 const (
@@ -69,16 +70,10 @@ type Registry map[string]RegistryEntry
 // `MANAGER_LIVENESS_STATE_DIR` override as manager-liveness, so the two readers of
 // one directory cannot disagree.
 func SweepGateDir() string {
-	dir := os.Getenv("MANAGER_LIVENESS_STATE_DIR")
-	if dir == "" {
-		dir = "~/.claude/state/sweep-gate"
+	if dir := os.Getenv("MANAGER_LIVENESS_STATE_DIR"); dir != "" {
+		return statehome.ExpandHome(dir)
 	}
-	if strings.HasPrefix(dir, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
-			dir = filepath.Join(home, dir[2:])
-		}
-	}
-	return dir
+	return statehome.ServiceStateDir("sweep-gate")
 }
 
 // LoopSlugs returns the subject slugs whose manager loop left a record. `cadence`

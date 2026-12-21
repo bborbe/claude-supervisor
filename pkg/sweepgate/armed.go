@@ -68,8 +68,33 @@ var retiredVaults = map[string]string{
 // gone is silent: that is the ordinary end of a manager, not a finding. The
 // configured list is unaffected either way.
 func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld []string) {
-	entries, err := os.ReadDir(cfg.StateDir)
-	if err != nil {
+	type markerEntry struct {
+		name  string
+		path  string
+		isDir bool
+	}
+	seen := map[string]bool{}
+	entries := []markerEntry{}
+	readable := false
+	for _, dir := range stateReadDirs(cfg) {
+		dirEntries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		readable = true
+		for _, entry := range dirEntries {
+			if seen[entry.Name()] {
+				continue
+			}
+			seen[entry.Name()] = true
+			entries = append(entries, markerEntry{
+				name:  entry.Name(),
+				path:  filepath.Join(dir, entry.Name()),
+				isDir: entry.IsDir(),
+			})
+		}
+	}
+	if !readable {
 		return nil, nil
 	}
 	if _, err := os.ReadDir(cfg.RegistryDir); err != nil {
@@ -85,12 +110,12 @@ func ArmedSubjects(ctx context.Context, cfg Config) (subjects []string, withheld
 			// A cancelled pass ticks nothing; a partial list would read as complete.
 			return nil, nil
 		}
-		key, isMarker := strings.CutSuffix(entry.Name(), ".session")
+		key, isMarker := strings.CutSuffix(entry.name, ".session")
 		branch, slug, hasBranch := strings.Cut(key, "--")
-		if entry.IsDir() || !isMarker || !hasBranch || !armedBranches[branch] {
+		if entry.isDir || !isMarker || !hasBranch || !armedBranches[branch] {
 			continue
 		}
-		sessionID, ok := readMarker(filepath.Join(cfg.StateDir, entry.Name()))
+		sessionID, ok := readMarker(entry.path)
 		if !ok || !registry[sessionID].Alive {
 			continue // never armed, or the arming session is gone
 		}

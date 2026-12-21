@@ -151,6 +151,7 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {
 	env := resolveEnvironment()
 	if parsed.stateDir != "" {
 		env.stateDir = parsed.stateDir
+		env.legacyStateDir = ""
 	}
 	client := pkg.VaultAPIClientFromEnv(proposemanagersVaultAPIURL())
 	r := &runner{
