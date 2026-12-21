@@ -1,0 +1,6 @@
+{
+  "rc": 0,
+  "removed": true,
+  "stderr": "",
+  "stdout": "Rotation state cleared \u2014 every blocked session is back in the queue.\n"
+}

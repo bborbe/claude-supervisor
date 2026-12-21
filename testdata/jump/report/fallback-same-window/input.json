@@ -1,0 +1,22 @@
+{
+  "current_window": 3,
+  "dry_run": false,
+  "panes": [
+    {
+      "is_active": false,
+      "pane_id": 1,
+      "tab_id": 10,
+      "title": "\u2733 Fleet Manager",
+      "window_id": 3
+    },
+    {
+      "is_active": false,
+      "pane_id": 2,
+      "tab_id": 11,
+      "title": "Worker",
+      "window_id": 4
+    }
+  ],
+  "raised": false,
+  "tab_id": 10
+}

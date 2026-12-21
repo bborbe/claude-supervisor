@@ -1,0 +1,23 @@
+{
+  "body": "",
+  "env": {
+    "WEZTERM_PANE": "5"
+  },
+  "panes": [
+    {
+      "is_active": false,
+      "pane_id": 5,
+      "tab_id": 1,
+      "title": "Five",
+      "window_id": 3
+    },
+    {
+      "is_active": false,
+      "pane_id": 6,
+      "tab_id": 1,
+      "title": "Six",
+      "window_id": 3
+    }
+  ],
+  "status": 500
+}

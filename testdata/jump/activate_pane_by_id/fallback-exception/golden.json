@@ -1,0 +1,7 @@
+{
+  "calls": [
+    "/api/1.0/panes/6/activate"
+  ],
+  "rc": 0,
+  "stdout": "\u21aa\ufe0f jumped to Six \u2014 tab 7, window 3\n"
+}

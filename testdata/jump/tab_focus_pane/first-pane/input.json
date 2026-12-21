@@ -1,0 +1,26 @@
+{
+  "panes": [
+    {
+      "is_active": false,
+      "pane_id": 1,
+      "tab_id": 10,
+      "title": "A",
+      "window_id": 0
+    },
+    {
+      "is_active": true,
+      "pane_id": 2,
+      "tab_id": 10,
+      "title": "B",
+      "window_id": 0
+    },
+    {
+      "is_active": false,
+      "pane_id": 3,
+      "tab_id": 11,
+      "title": "C",
+      "window_id": 0
+    }
+  ],
+  "tab_id": 11
+}

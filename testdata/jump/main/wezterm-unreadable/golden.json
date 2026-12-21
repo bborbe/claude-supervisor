@@ -1,0 +1,6 @@
+{
+  "posts": [],
+  "rc": 1,
+  "stderr": "\u274c `pane list` unreadable \u2014 the pane list failed, so no pane can be resolved. Is this session inside WezTerm, and is WEZTERM_UNIX_SOCKET set correctly?\n",
+  "stdout": ""
+}

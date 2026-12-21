@@ -1,0 +1,43 @@
+{
+  "ages": {},
+  "live_ids": null,
+  "me": null,
+  "owners": {},
+  "panes": [
+    {
+      "is_active": false,
+      "pane_id": 285,
+      "tab_id": 1,
+      "title": "t",
+      "window_id": 0
+    },
+    {
+      "is_active": false,
+      "pane_id": 900,
+      "tab_id": 1,
+      "title": "t",
+      "window_id": 0
+    }
+  ],
+  "records": [
+    {
+      "cwd": "/tmp",
+      "detail": "pick \u2014 1. do the thing (recommended) \u00b7 2. skip",
+      "kind": "question",
+      "pane": "285",
+      "session_id": "sess-285",
+      "state": "open",
+      "ts": 1285
+    },
+    {
+      "cwd": "/tmp",
+      "detail": "the approval in pane 285 \u2014 yours alone",
+      "kind": "question",
+      "pane": "900",
+      "session_id": "sess-900",
+      "state": "open",
+      "ts": 1900
+    }
+  ],
+  "task_status": {}
+}

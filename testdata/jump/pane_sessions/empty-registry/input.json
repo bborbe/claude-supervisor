@@ -1,0 +1,30 @@
+{
+  "panes": [
+    {
+      "is_active": false,
+      "pane_id": 238,
+      "tab_id": 1,
+      "title": "A",
+      "tty_name": "/dev/ttys042",
+      "window_id": 0
+    },
+    {
+      "is_active": false,
+      "pane_id": 239,
+      "tab_id": 1,
+      "title": "B",
+      "tty_name": "/dev/ttys043",
+      "window_id": 0
+    },
+    {
+      "is_active": false,
+      "pane_id": 301,
+      "tab_id": 1,
+      "title": "D",
+      "tty_name": "/dev/ttys036",
+      "window_id": 0
+    }
+  ],
+  "ps_stdout": "  100 1 ttys042 -zsh\n",
+  "registry": {}
+}

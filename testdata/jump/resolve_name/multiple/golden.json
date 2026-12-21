@@ -1,0 +1,4 @@
+{
+  "error": "\u274c 2 tabs match 'worker' \u2014 be more specific:\n   tab 11  window 0  Worker One\n   tab 12  window 0  Worker Two",
+  "tid": null
+}

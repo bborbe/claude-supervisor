@@ -1,0 +1,19 @@
+{
+  "records": [
+    {
+      "detail": "Bash: git status",
+      "kind": "permission",
+      "pane": "253",
+      "session_id": "sess-253",
+      "ts": 1253
+    },
+    {
+      "detail": "pick \u2014 1. do the thing (recommended) \u00b7 2. skip",
+      "kind": "question",
+      "pane": "208",
+      "session_id": "sess-208",
+      "ts": 1208
+    }
+  ],
+  "stderr": ""
+}

@@ -1,0 +1,4 @@
+{
+  "error": "\u274c 2 sessions match 'aaaa' \u2014 be more specific:\n   aaaa1111  pid 100  Fleet Manager\n   aaaa2222  pid 101  Worker One",
+  "tid": null
+}

@@ -1,0 +1,12 @@
+{
+  "records": [
+    {
+      "detail": "pick \u2014 1. do the thing (recommended) \u00b7 2. skip",
+      "kind": "question",
+      "pane": "285",
+      "session_id": "sess-285",
+      "ts": 1285
+    }
+  ],
+  "stderr": ""
+}

@@ -1,0 +1,12 @@
+{
+  "records": [
+    {
+      "detail": "approve: /vault-cli:session-close",
+      "kind": "question",
+      "pane": "230",
+      "session_id": "sess-230",
+      "ts": 1230
+    }
+  ],
+  "stderr": ""
+}

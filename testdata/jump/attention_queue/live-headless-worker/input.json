@@ -1,0 +1,29 @@
+{
+  "ages": {
+    "sess-846": 30
+  },
+  "live_ids": [],
+  "me": null,
+  "owners": {},
+  "panes": [
+    {
+      "is_active": false,
+      "pane_id": 846,
+      "tab_id": 1,
+      "title": "t",
+      "window_id": 0
+    }
+  ],
+  "records": [
+    {
+      "cwd": "/tmp",
+      "detail": "pick \u2014 1. do the thing (recommended) \u00b7 2. skip",
+      "kind": "question",
+      "pane": "846",
+      "session_id": "sess-846",
+      "state": "open",
+      "ts": 1846
+    }
+  ],
+  "task_status": {}
+}

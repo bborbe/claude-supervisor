@@ -53,6 +53,13 @@ type Record struct {
 	// `datetime.timestamp()`, and `_transcript_mtime` returns
 	// `os.path.getmtime` — an int64 field would fail to decode every real row.
 	TS float64 `json:"ts"`
+	// Cwd is the session's working directory as the event carried it, "" when
+	// absent. `name_of()` renders its basename when the pane is gone.
+	Cwd string `json:"cwd"`
+	// SessionName is the name the watcher's enrichment record carried, "" when
+	// absent. `name_of()` falls back to it when the registry cannot speak for the
+	// session.
+	SessionName string `json:"session_name"`
 }
 
 // UnmarshalJSON decodes a row the way the reference reads one.
