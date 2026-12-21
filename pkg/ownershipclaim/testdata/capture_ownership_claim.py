@@ -266,7 +266,7 @@ def main():
             handle.write(json.dumps(case, sort_keys=True) + "\n")
     held_out = [run_case(case) for case in HELD_OUT]
     with open(os.path.join(HERE, "held_out.json"), "w", encoding="utf-8") as handle:
-        json.dump(held_out, handle, indent=1, sort_keys=True)
+        json.dump(held_out, handle, sort_keys=True)
         handle.write("\n")
     print("golden: %d cases, held_out: %d cases" % (len(golden), len(held_out)))
 
