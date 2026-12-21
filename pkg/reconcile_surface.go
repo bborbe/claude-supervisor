@@ -170,18 +170,30 @@ type ReconcileSurface struct {
 	// vault-api's queued write and nudges this route immediately, so a cached
 	// row would show the pre-write value for up to the read-cache TTL.
 	VaultCLI CommandRunner
+	// Pages supplies the page's path for a tab open only; the fields the open
+	// decision reads come from VaultCLI, never from this (cached) list read.
+	// Nil leaves the path empty.
+	Pages VaultScopedTaskLister
 	// Now supplies the clock the defer check reads. Nil means wall clock.
 	Now  libtime.CurrentDateTimeGetter
 	Logf func(format string, args ...any)
 }
 
-// reconcilePage is the page state the reconcile decision reads.
+// reconcilePage is the page state the reconcile decision and the open decision
+// read, from vault-cli (the file itself, never the cached vault-api row).
 type reconcilePage struct {
 	Running    bool
 	RunningSet bool
 	Status     string
 	DeferDate  string
 	SessionID  string
+	Role       string
+	Mode       string
+	Flag       string
+	FlagSetBy  string
+	GoalLoop   string
+	Target     string
+	Shipping   string
 }
 
 // Serve decodes one reconcile request, decides and acts, and returns the result
@@ -294,7 +306,7 @@ func (s *ReconcileSurface) reconcile(
 	case ReconcileClose:
 		s.closeRow(ctx, request, sessionID, &result)
 	case ReconcileOpen:
-		s.openRow(ctx, request, &result)
+		s.openRow(ctx, request, page, &result)
 	default:
 		result.Detail = reconcileNoopDetail(facts, actual)
 	}
@@ -321,7 +333,7 @@ func (s *ReconcileSurface) closeRow(
 
 // openRow opens or resumes the row through the open decision and executor.
 func (s *ReconcileSurface) openRow(
-	ctx context.Context, request ReconcileRequestBody, result *ReconcileResult,
+	ctx context.Context, request ReconcileRequestBody, page reconcilePage, result *ReconcileResult,
 ) {
 	if s.Open == nil {
 		result.Result = "refused:spawn-refused"
@@ -330,6 +342,7 @@ func (s *ReconcileSurface) openRow(
 	}
 	verdicts := s.Open.OpenTick(ctx, []OpenRow{{
 		Kind: request.Kind, Vault: request.Vault, Name: request.Name,
+		Page: s.openPage(ctx, request, page),
 	}})
 	if len(verdicts) == 0 {
 		result.Result = "refused:spawn-refused"
@@ -381,25 +394,79 @@ func (s *ReconcileSurface) readPage(
 	if err != nil {
 		return reconcilePage{}, err
 	}
-	sessionID, err := get("claude_session_id")
-	if err != nil {
-		return reconcilePage{}, err
+	page := reconcilePage{Status: status}
+	values := []struct {
+		key  string
+		dest *string
+	}{
+		{"claude_session_id", &page.SessionID},
+		{"defer_date", &page.DeferDate},
+		{"role", &page.Role},
+		{"mode", &page.Mode},
+		{"flag", &page.Flag},
+		{"flag_set_by", &page.FlagSetBy},
+		{"goal_loop", &page.GoalLoop},
+		{"target", &page.Target},
+		{"shipping", &page.Shipping},
+	}
+	for _, value := range values {
+		got, getErr := get(value.key)
+		if getErr != nil {
+			return reconcilePage{}, getErr
+		}
+		*value.dest = got
 	}
 	running, err := get("running")
 	if err != nil {
 		return reconcilePage{}, err
 	}
-	deferDate, err := get("defer_date")
-	if err != nil {
-		return reconcilePage{}, err
+	page.Running = running == "true"
+	page.RunningSet = running == "true" || running == "false"
+	return page, nil
+}
+
+// openPage renders the fresh page as the OpenPage the open decision reads, so
+// OpenTick decides on the page as it is now — never on the cached vault-api row,
+// which can still show `running: false` for up to the read-cache TTL and would
+// park the row as stopped. Only the path (used by a tab open) comes from the
+// cached list read; it is stable.
+func (s *ReconcileSurface) openPage(
+	ctx context.Context, request ReconcileRequestBody, page reconcilePage,
+) *OpenPage {
+	fields := map[string]string{
+		"flag": page.Flag,
 	}
-	return reconcilePage{
-		Running:    running == "true",
-		RunningSet: running == "true" || running == "false",
-		Status:     status,
-		DeferDate:  deferDate,
-		SessionID:  sessionID,
-	}, nil
+	if fields["flag"] == "" {
+		fields["flag"] = "false"
+	}
+	setField := func(key, value string) {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			fields[key] = trimmed
+		}
+	}
+	setField("flag_set_by", page.FlagSetBy)
+	setField("claude_session_id", page.SessionID)
+	setField("role", page.Role)
+	setField("mode", page.Mode)
+	setField("defer_date", page.DeferDate)
+	setField("status", page.Status)
+	if page.RunningSet {
+		fields["running"] = strconv.FormatBool(page.Running)
+	}
+	if strings.EqualFold(page.GoalLoop, "true") {
+		fields["goal_loop"] = "true"
+	}
+	if strings.EqualFold(page.Shipping, "true") {
+		fields["shipping"] = "true"
+	}
+	setField("target", page.Target)
+	path := ""
+	if s.Pages != nil {
+		if cached, ok, _ := s.vaultByName(ctx, request.Vault); ok {
+			path = readOpenPage(ctx, s.Pages, cached, request.Kind, request.Name).Path
+		}
+	}
+	return &OpenPage{Found: true, Path: path, Fields: fields}
 }
 
 // holdOrDeferred reports whether the page is held or deferred beyond the
