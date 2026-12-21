@@ -17,6 +17,7 @@ var _ = ginkgo.Describe("stranded workers", func() {
 		{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1"},
 		{SessionID: "w2", Role: "agent", SpawnerSessionID: "m-live"},
 		{SessionID: "m-live", Role: "manager"},
+		{SessionID: "not-a-manager", Role: "agent"},
 		{SessionID: "w3", Role: "agent", SpawnerSessionID: "not-a-manager"},
 		{SessionID: "w4", Role: "agent", SpawnerSessionID: ""},
 	}

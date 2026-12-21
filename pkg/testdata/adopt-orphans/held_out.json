@@ -1,0 +1,107 @@
+[
+ {
+  "fn": "stranded_workers",
+  "got": {
+   "mg": [
+    "wk"
+   ]
+  },
+  "input": {
+   "ledger": [
+    {
+     "role": "manager",
+     "session_id": "mg"
+    },
+    {
+     "session_id": "wk",
+     "spawner_session_id": "mg"
+    }
+   ],
+   "live": [
+    "wk"
+   ]
+  },
+  "name": "held_out:stranded_workers:live-worker-under-exited-manager"
+ },
+ {
+  "fn": "stranded_workers",
+  "got": {
+   "gone": [
+    "wq"
+   ]
+  },
+  "input": {
+   "ledger": [
+    {
+     "session_id": "wq",
+     "spawner_session_id": "gone"
+    }
+   ],
+   "live": [
+    "wq"
+   ]
+  },
+  "name": "held_out:stranded_workers:spawner-absent-from-ledger"
+ },
+ {
+  "fn": "stranded_workers",
+  "got": {
+   "mg": [
+    "wk"
+   ]
+  },
+  "input": {
+   "ledger": [
+    {
+     "role": "manager",
+     "session_id": "mg"
+    },
+    {
+     "session_id": "wk",
+     "spawner_session_id": "mg"
+    },
+    {
+     "session_id": "wk",
+     "spawner_session_id": "mg"
+    }
+   ],
+   "live": [
+    "wk"
+   ]
+  },
+  "name": "held_out:stranded_workers:duplicate-session-id-last-record-wins"
+ },
+ {
+  "fn": "already_owned",
+  "got": true,
+  "input": {
+   "claims": {
+    "wq": "mq"
+   },
+   "live": [
+    "mq"
+   ],
+   "worker": "wq"
+  },
+  "name": "held_out:already_owned:holder-live"
+ },
+ {
+  "fn": "resolve_adopter",
+  "got": [
+   "mr",
+   "successor"
+  ],
+  "input": {
+   "exited": "mq",
+   "live": [
+    "mr"
+   ],
+   "self_id": "self",
+   "subjects": {
+    "mq": "Topic T",
+    "mr": " topic  t"
+   }
+  },
+  "name": "held_out:resolve_adopter:unique-successor"
+ }
+]
