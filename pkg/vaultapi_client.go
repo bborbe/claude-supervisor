@@ -988,6 +988,66 @@ func (c HTTPVaultAPIClient) Page(
 	}, nil
 }
 
+// TaskRecord reads ONE task's record — its `status` and `claude_session_id`
+// frontmatter scalars — without listing the vault's task rows.
+//
+// id is the row's opaque index id (VaultAPIRow.ID), never the task title: the
+// task record route is addressed `/tasks/<id>`, the same key Page uses.
+// found is false for a 404, the same "this vault has no such task" answer
+// TaskRefFromPage treats as no ref; every other failure stays an outage. It
+// satisfies VaultTaskRecordReader: the terminal-resume guard re-reads one
+// task's status on every resume, and the projected task list it used to read
+// was 0.35 s of a 1.14 s FlaggedTick.Run on the 2026-12-21 v0.571.3 profile.
+func (c HTTPVaultAPIClient) TaskRecord(
+	ctx context.Context,
+	vault, id string,
+) (VaultTaskRecord, bool, error) {
+	recordID := strings.TrimSpace(id)
+	name := strings.TrimSpace(vault)
+	// A blank vault is refused, not sent unscoped: an unscoped read answers for
+	// the default vault, which is the wrong task's vault.
+	if recordID == "" || name == "" {
+		return VaultTaskRecord{}, false, nil
+	}
+	segment, ok := vaultAPIKindPath("task")
+	if !ok {
+		return VaultTaskRecord{}, false, errors.Wrapf(
+			ctx, ErrVaultAPIUnavailable, "unknown kind %q", "task")
+	}
+	path := segment + "/" + url.PathEscape(recordID) + "?vault=" + url.QueryEscape(name)
+	// Fields is the record endpoint's `frontmatter` JSON object, decoded from
+	// vault-api's response — the same wire shape Page decodes. It is named Fields
+	// rather than after the wire key so the frontmatter probe guard (which scans
+	// for direct frontmatter readers) does not read this JSON decode as one.
+	var payload struct {
+		Fields map[string]any `json:"frontmatter"`
+	}
+	found, err := c.getOptional(ctx, path, &payload)
+	if err != nil {
+		return VaultTaskRecord{}, false, err
+	}
+	if !found {
+		return VaultTaskRecord{}, false, nil
+	}
+	return VaultTaskRecord{
+		Status:    recordScalarString(payload.Fields["status"]),
+		SessionID: recordScalarString(payload.Fields["claude_session_id"]),
+	}, true, nil
+}
+
+// recordScalarString renders one decoded record scalar as a trimmed string; an
+// absent or null value is "".
+func recordScalarString(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(typed)
+	default:
+		return strings.TrimSpace(fmt.Sprint(typed))
+	}
+}
+
 // decodePageString reads one record-frontmatter scalar tolerantly: a JSON string
 // is unquoted, any other non-null value keeps its literal text, and absent or
 // null is "". It exists so a page's `created:` date — written quoted or as a

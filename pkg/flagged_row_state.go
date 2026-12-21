@@ -808,7 +808,7 @@ func (t *FlaggedTick) sessionCloser(ctx context.Context, row FlaggedRow) string 
 	if store == nil {
 		return ""
 	}
-	return LastCloser(filepath.Join(store.Dir(row.SessionID), sessionEventsName))
+	return t.cachedLastCloser(filepath.Join(store.Dir(row.SessionID), sessionEventsName))
 }
 
 // rowStateIdentity is a row's identity in the count: its kind plus its key.
@@ -888,12 +888,13 @@ func (t *FlaggedTick) classifyRowStates(
 	skipped := reasonByKey(result.Skipped)
 	refused := reasonByKey(result.Refused)
 	change := t.rowStateChangeTrackerFor(ctx)
-	// One transcript index per tick: the cwd-less fallback below used to glob the
-	// project directories for every live task row, which listed all 55 project
-	// directories per row (measured 2026-12-20: 0.45 s of a 1.45 s FlaggedTick.Run
-	// in a 120 s sample). Built lazily on the first cwd-less row and shared by the
-	// rest of the tick; discarded with the tick, so a transcript created between
-	// ticks is seen on the next one.
+	// One transcript index per tick, cached on the tick across ticks by directory
+	// mtime: the cwd-less fallback below used to glob the project directories for
+	// every live task row, which listed all 55 project directories per row
+	// (measured 2026-12-20: 0.45 s of a 1.45 s FlaggedTick.Run in a 120 s sample).
+	// Built lazily on the first cwd-less row and shared by the rest of the tick;
+	// a transcript added between ticks moves its directory's mtime, which rebuilds
+	// the index on the next tick that asks.
 	var transcripts projectTranscriptIndex
 	entries := make([]RowStateEntry, 0, len(rows))
 	for _, row := range rows {
@@ -953,15 +954,17 @@ func (t *FlaggedTick) classifyRowStates(
 // projectTranscriptIndex maps a transcript base name (`<sid>.jsonl`) to the
 // paths of every copy across the project directories.
 //
-// It is built once per tick and shared by every row that needs the cwd-less
-// fallback. The directory listing is read with ReadDir only; a path is stat'ed
-// only when a row asks for its base name.
+// It is built lazily on the first cwd-less row and cached on the tick across
+// ticks, rebuilt only when the projects root or a project directory mtime moves
+// (see cachedProjectTranscriptIndex in flagged_state_cache.go). The directory
+// listing is read with ReadDir only; a path is stat'ed only when a row asks for
+// its base name.
 type projectTranscriptIndex map[string][]string
 
 // projectTranscriptPaths returns the paths of every `<sid>.jsonl` under the
-// project directories, building the index on first use.
+// project directories, building the cached index on first use.
 //
-// ⚠️ A nil index is built here; the caller passes a pointer to the tick's own
+// ⚠️ A nil index is filled here; the caller passes a pointer to the tick's own
 // value so every row of one tick shares it.
 func (t *FlaggedTick) projectTranscriptPaths(
 	sid string, index *projectTranscriptIndex,
@@ -971,41 +974,9 @@ func (t *FlaggedTick) projectTranscriptPaths(
 		if err != nil {
 			return nil, err
 		}
-		*index = buildProjectTranscriptIndex(dir)
+		*index = t.cachedProjectTranscriptIndex(dir)
 	}
 	return (*index)[sid+".jsonl"], nil
-}
-
-// buildProjectTranscriptIndex lists every project directory once and indexes
-// its `.jsonl` files by base name.
-//
-// It matches what the glob `ProjectsDir/*/<sid>.jsonl` matched: every
-// subdirectory of dir (dot-named included), one level deep.
-func buildProjectTranscriptIndex(dir string) projectTranscriptIndex {
-	index := projectTranscriptIndex{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return index
-	}
-	for _, entry := range entries {
-		sub := filepath.Join(dir, entry.Name())
-		info, statErr := os.Stat(sub)
-		if statErr != nil || !info.IsDir() {
-			continue
-		}
-		files, readErr := os.ReadDir(sub)
-		if readErr != nil {
-			continue
-		}
-		for _, file := range files {
-			name := file.Name()
-			if !strings.HasSuffix(name, ".jsonl") {
-				continue
-			}
-			index[name] = append(index[name], filepath.Join(sub, name))
-		}
-	}
-	return index
 }
 
 // changeTranscriptMtime is the transcript mtime the row-state change check reads.
