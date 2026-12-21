@@ -1,0 +1,278 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
+)
+
+// closerTailState is the incremental parse of one session event file's closer
+// tail. It answers the same question as lastCloserText — the last assistant
+// text after the last `result` event in the last reapcloser.WindowBytes, else a
+// trailing result — from the lines appended since the last read instead of
+// re-reading the whole window on every tick.
+//
+// Offsets are file positions; -1 means "none in the window". A line is in the
+// window when its start offset is at or after size-WindowBytes, exactly as
+// TailLines drops a line that starts before the window.
+type closerTailState struct {
+	// offset is the file position where the next unread line begins. Bytes after
+	// the last newline are a partial write and stay unread until completed.
+	offset int64
+	// atLineStart is false when offset sits mid-line (the window cut the file
+	// inside a line that has not ended yet); such a state cannot be advanced and
+	// is rebuilt from the window.
+	atLineStart bool
+	// lastResultOffset and resultText describe the newest `result` line in the
+	// window; resultNewest is true while no non-blank line follows it.
+	lastResultOffset int64
+	resultText       string
+	resultNewest     bool
+	// lastAssistantOffset and assistantText describe the newest assistant line
+	// carrying text in the window.
+	lastAssistantOffset int64
+	assistantText       string
+	// badOffsets are lines in the window that failed to decode. Any one of them
+	// makes the tail unreadable, exactly as lastCloserText's parse failure did.
+	badOffsets []int64
+	// fingerprint is the up-to-64 bytes ending at offset when the state was last
+	// updated. An advance compares it against the file: a file that was truncated
+	// and rewritten in place changes those bytes and forces a rebuild, where size
+	// and offset alone could not tell a rewrite from an append.
+	fingerprint []byte
+}
+
+// closerTailFingerprint is how many bytes before the cached offset the advance
+// check compares.
+const closerTailFingerprint = 64
+
+// readCloserFingerprint returns the bytes ending at offset, at most
+// closerTailFingerprint of them.
+func readCloserFingerprint(file *os.File, offset int64) ([]byte, bool) {
+	n := int64(closerTailFingerprint)
+	if offset < n {
+		n = offset
+	}
+	if n <= 0 {
+		return nil, true
+	}
+	buf := make([]byte, n)
+	read, err := file.ReadAt(buf, offset-n)
+	if err != nil && err != io.EOF {
+		return nil, false
+	}
+	if int64(read) != n {
+		return nil, false
+	}
+	return buf, true
+}
+
+// newCloserTailState returns an empty state.
+func newCloserTailState() *closerTailState {
+	return &closerTailState{
+		lastResultOffset:    -1,
+		lastAssistantOffset: -1,
+	}
+}
+
+// clone copies the state so a failed update cannot corrupt the cached entry.
+func (s *closerTailState) clone() *closerTailState {
+	copied := *s
+	copied.badOffsets = append([]int64(nil), s.badOffsets...)
+	return &copied
+}
+
+// closerTailWindowStart is the first byte of the window for a file of size.
+func closerTailWindowStart(size int64) int64 {
+	if size <= reapcloser.WindowBytes {
+		return 0
+	}
+	return size - reapcloser.WindowBytes
+}
+
+// closerTailReset rebuilds the state from the file's last window.
+//
+// It mirrors reapcloser.TailLines(path, WindowBytes): a fragment starting before
+// the window is dropped (the window cut a line in half), and a trailing line
+// without a newline is left unread.
+func closerTailReset(path string, size int64, state *closerTailState) (string, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = file.Close() }()
+	windowStart := closerTailWindowStart(size)
+	buf := make([]byte, size-windowStart)
+	if len(buf) > 0 {
+		n, readErr := file.ReadAt(buf, windowStart)
+		if readErr != nil && readErr != io.EOF {
+			return "", false
+		}
+		buf = buf[:n]
+	}
+	resetCloserTailState(state)
+	pos := 0
+	if windowStart > 0 {
+		idx := bytes.IndexByte(buf, '\n')
+		if idx < 0 {
+			state.offset = windowStart
+			state.atLineStart = false
+			return closerTailText(state, size)
+		}
+		pos = idx + 1
+	}
+	for {
+		idx := bytes.IndexByte(buf[pos:], '\n')
+		if idx < 0 {
+			break
+		}
+		consumeCloserLine(state, buf[pos:pos+idx], windowStart+int64(pos))
+		pos += idx + 1
+	}
+	state.offset = windowStart + int64(pos)
+	state.atLineStart = true
+	fingerprint, ok := readCloserFingerprint(file, state.offset)
+	if !ok {
+		return "", false
+	}
+	state.fingerprint = fingerprint
+	return closerTailText(state, size)
+}
+
+// resetCloserTailState empties state in place.
+func resetCloserTailState(state *closerTailState) {
+	*state = *newCloserTailState()
+}
+
+// closerTailAdvance updates state with the bytes appended since the last read.
+//
+// needReset is true when the cached state cannot be extended: the file shrank,
+// the window moved past the cached offset, or the offset sits mid-line. A false
+// ok means the file could not be read; the caller must not cache that.
+func closerTailAdvance(
+	path string,
+	size int64,
+	state *closerTailState,
+) (text string, ok bool, needReset bool) {
+	windowStart := closerTailWindowStart(size)
+	if !state.atLineStart || state.offset < windowStart || size < state.offset {
+		return "", false, true
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false, false
+	}
+	defer func() { _ = file.Close() }()
+	current, fpOK := readCloserFingerprint(file, state.offset)
+	if !fpOK || !bytes.Equal(current, state.fingerprint) {
+		// The bytes before the cached offset changed: the file was rewritten, not
+		// appended to. Rebuild from the window.
+		return "", false, true
+	}
+	if size == state.offset {
+		text, ok = closerTailText(state, size)
+		return text, ok, false
+	}
+	buf := make([]byte, size-state.offset)
+	n, readErr := file.ReadAt(buf, state.offset)
+	if readErr != nil && readErr != io.EOF {
+		return "", false, false
+	}
+	if int64(n) != size-state.offset {
+		// The file shrank or changed under the stat: rebuild from the window.
+		return "", false, true
+	}
+	start := 0
+	for {
+		idx := bytes.IndexByte(buf[start:], '\n')
+		if idx < 0 {
+			break
+		}
+		consumeCloserLine(state, buf[start:start+idx], state.offset+int64(start))
+		start += idx + 1
+	}
+	state.offset += int64(start)
+	fingerprint, fingerprintOK := readCloserFingerprint(file, state.offset)
+	if !fingerprintOK {
+		return "", false, false
+	}
+	state.fingerprint = fingerprint
+	text, ok = closerTailText(state, size)
+	return text, ok, false
+}
+
+// consumeCloserLine folds one complete line into the state. It applies the same
+// rules as lastCloserText: blank lines are dropped, an undecodable line makes
+// the tail unreadable, a `result` line moves the boundary, and an assistant
+// line carrying text becomes the newest closer candidate.
+func consumeCloserLine(state *closerTailState, line []byte, lineStart int64) {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return
+	}
+	var record transcriptRecord
+	if json.Unmarshal(trimmed, &record) != nil {
+		state.badOffsets = append(state.badOffsets, lineStart)
+		state.resultNewest = false
+		return
+	}
+	if record.Type == "result" {
+		state.lastResultOffset = lineStart
+		state.resultNewest = true
+		state.resultText = ""
+		if strings.TrimSpace(record.Result) != "" {
+			state.resultText = record.Result
+		}
+		return
+	}
+	state.resultNewest = false
+	if record.Type != "assistant" {
+		return
+	}
+	if text := assistantTextBytes(trimmed); strings.TrimSpace(text) != "" {
+		state.lastAssistantOffset = lineStart
+		state.assistantText = text
+	}
+}
+
+// closerTailText resolves the state to the closer text for a file of size.
+//
+// The precedence is lastCloserText's: the newest assistant text after the last
+// result wins; a result that is the newest non-blank line is the fallback when
+// the current turn carries no assistant text; anything else is "".
+func closerTailText(state *closerTailState, size int64) (string, bool) {
+	windowStart := closerTailWindowStart(size)
+	kept := state.badOffsets[:0]
+	for _, offset := range state.badOffsets {
+		if offset >= windowStart {
+			kept = append(kept, offset)
+		}
+	}
+	state.badOffsets = kept
+	if len(state.badOffsets) > 0 {
+		return "", false
+	}
+	resultInWindow := state.lastResultOffset >= windowStart
+	assistantInWindow := state.lastAssistantOffset >= windowStart
+	if resultInWindow {
+		if assistantInWindow && state.lastAssistantOffset > state.lastResultOffset {
+			return state.assistantText, true
+		}
+		if state.resultNewest && state.resultText != "" {
+			return state.resultText, true
+		}
+		return "", true
+	}
+	if assistantInWindow {
+		return state.assistantText, true
+	}
+	return "", true
+}

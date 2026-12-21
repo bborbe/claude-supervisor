@@ -95,6 +95,56 @@ var _ = ginkgo.Describe("the narrow tick ledger read", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
+	ginkgo.It("decodes escapes, unicode, nulls and nested unknown values", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`[
+				{"session_id":"s1","label":"A \"quoted\" \\ label","status":"done","spawned_at":"2026-12-21T10:00:00Z","ended_at":null,"result":{"nested":{"deep":["x",{"y":"z\"}"}]}},"unknown":[1,2,{"k":true}]},
+				{"session_id":"s2","label":"Ünïcödé \u00e9","status":"running","spawned_at":"2026-12-21T10:00:00Z","ended_at":"2026-12-21T10:05:00Z","extra":null},
+				null,
+				{"session_id":"s1","status":"error","spawned_at":"2026-12-21T10:00:00Z","label":"last-wins"}
+			]`))
+		}))
+		defer server.Close()
+		client := NewLedgerClient(server.URL, server.Client(), nil)
+
+		tickReader, ok := client.(LedgerTickReader)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		rows, err := tickReader.TickRows(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.HaveLen(4))
+		gomega.Expect(rows[0].Label).To(gomega.Equal(`A "quoted" \ label`))
+		gomega.Expect(rows[0].EndedAt).To(gomega.BeNil())
+		gomega.Expect(rows[1].Label).To(gomega.Equal("Ünïcödé é"))
+		gomega.Expect(rows[1].EndedAt).NotTo(gomega.BeNil())
+		gomega.Expect(rows[2]).To(gomega.Equal(LedgerRow{}))
+		gomega.Expect(rows[3].SessionID).To(gomega.Equal("s1"))
+		gomega.Expect(rows[3].Label).To(gomega.Equal("last-wins"))
+		gomega.Expect(rows[3].Status).To(gomega.Equal("error"))
+	})
+
+	ginkgo.It("reports a truncated or malformed body as an error", func() {
+		bodies := []string{
+			`[{"session_id":"s1"}`,
+			`[{"session_id":"s1"},`,
+			`[{"session_id":1}]`,
+			`[{"session_id":"s1" "label":"A"}]`,
+			`[{"session_id":"s1","result":{"open":"never closed"}]`,
+			`[{"session_id":"s1","result":[1,2}}]`,
+			`[1]`,
+		}
+		for _, body := range bodies {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = w.Write([]byte(body))
+			}))
+			client := NewLedgerClient(server.URL, server.Client(), nil)
+			tickReader, ok := client.(LedgerTickReader)
+			gomega.Expect(ok).To(gomega.BeTrue())
+			_, err := tickReader.TickRows(context.Background())
+			server.Close()
+			gomega.Expect(err).To(gomega.HaveOccurred(), "body: %s", body)
+		}
+	})
+
 	ginkgo.It("uses TickRows when the reader supports it and Rows otherwise", func() {
 		fake := &tickLedgerReader{rows: []LedgerRow{{SessionID: "s1"}}}
 		tick := &FlaggedTick{Ledger: fake}
