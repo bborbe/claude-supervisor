@@ -146,7 +146,17 @@ func WriteCardFile(ctx context.Context, path string, payload []byte) error {
 }
 
 // StripLinks drops OSC 8 hyperlink escapes, keeping the text they wrapped.
+//
+// A text without the OSC 8 introducer cannot match the pattern, so the regex is
+// skipped for it: the box renderer calls StripLinks several times per cell (once
+// in FormatCell, again inside each DisplayWidth) and almost every cell is plain
+// text. Measured 2026-12-21 on the 300 s profile of v0.576.1:
+// sweepgate.FormatCell 0.12 s → DisplayWidth → StripLinks → regexp.ReplaceAllString
+// 0.09 s.
 func StripLinks(text string) string {
+	if !strings.Contains(text, "\x1b]8;") {
+		return text
+	}
 	return osc8Re.ReplaceAllString(text, "")
 }
 
