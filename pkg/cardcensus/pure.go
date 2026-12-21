@@ -205,6 +205,41 @@ func AnswererSurface(item map[string]any) string {
 	return "other"
 }
 
+// RoutingReasons are the `routing_reason` values the attention store stamps — the
+// closed enum `bborbe/attention-controller` `pkg/attention-routing-reason.go`
+// declares. Mirrored here so the census reports a bounded split rather than
+// whatever text a store response carries.
+//
+// ⚠️ The census MAY read `routing_reason` where it may not read `answered_by`: a
+// stored reason is a CAUSE — the resolver branch that chose the card's target —
+// not an outcome, and it is written by the store itself, never by a producer.
+var RoutingReasons = []string{
+	"operator-only-request", "no-resolver-attached", "no-producer-named",
+	"approve-operator-word", "approve-script-file", "approve-no-command",
+	"approve-classifier-unavailable", "approve-classifier-operator",
+	"operator-tier-form", "permission-tier-not-manager",
+	"permission-question-operator-tier",
+	"ownership-ledger-error", "fleet-reserved-for-operator",
+	"ownership-no-scope", "ownership-resolved-operator",
+	"ownership-unreported", "resolved",
+}
+
+// RoutingReasonOf is the bounded routing-reason bucket for a card: one of
+// RoutingReasons, `<absent>` when the card carries none (every card minted
+// before the field existed), or `<other>` for a value outside the enum.
+func RoutingReasonOf(item map[string]any) string {
+	raw := strings.ToLower(strings.TrimSpace(rawText(item["routing_reason"])))
+	if raw == "" {
+		return "<absent>"
+	}
+	for _, reason := range RoutingReasons {
+		if raw == reason {
+			return reason
+		}
+	}
+	return "<other>"
+}
+
 // WaitSeconds is the answered wait in seconds, or nil when unanswered / unparseable.
 //
 // ⚠️ **Clamped at 0, never negative.** A clock skew between the writer and the reader can
@@ -392,14 +427,15 @@ func ResolveTier(item map[string]any, readRecord func(sid string) (map[string]an
 
 // ClassRow is one class's stats.
 type ClassRow struct {
-	Class      string         `json:"class"`
-	Count      int            `json:"count"`
-	Percent    float64        `json:"percent"`
-	Answered   int            `json:"answered"`
-	MedianWait *float64       `json:"median_wait_s"`
-	P90Wait    *float64       `json:"p90_wait_s"`
-	Answerers  map[string]int `json:"answerers"`
-	Tiers      map[string]int `json:"tiers"`
+	Class          string         `json:"class"`
+	Count          int            `json:"count"`
+	Percent        float64        `json:"percent"`
+	Answered       int            `json:"answered"`
+	MedianWait     *float64       `json:"median_wait_s"`
+	P90Wait        *float64       `json:"p90_wait_s"`
+	Answerers      map[string]int `json:"answerers"`
+	Tiers          map[string]int `json:"tiers"`
+	RoutingReasons map[string]int `json:"routing_reasons"`
 }
 
 // AggregateDeps are the reads a per-class aggregation needs.
@@ -436,22 +472,25 @@ func Aggregate(items []map[string]any, deps AggregateDeps) []ClassRow {
 		var waits []float64
 		answerers := map[string]int{}
 		tiers := map[string]int{}
+		reasons := map[string]int{}
 		for _, item := range group {
 			if wait := WaitSeconds(item); wait != nil {
 				waits = append(waits, *wait)
 			}
 			answerers[AnswererSurface(item)]++
 			tiers[ResolveTier(item, deps.ReadRecord)]++
+			reasons[RoutingReasonOf(item)]++
 		}
 		rows = append(rows, ClassRow{
-			Class:      class,
-			Count:      len(group),
-			Percent:    round1(100.0 * float64(len(group)) / float64(total)),
-			Answered:   len(waits),
-			MedianWait: Percentile(waits, 0.50),
-			P90Wait:    Percentile(waits, 0.90),
-			Answerers:  answerers,
-			Tiers:      tiers,
+			Class:          class,
+			Count:          len(group),
+			Percent:        round1(100.0 * float64(len(group)) / float64(total)),
+			Answered:       len(waits),
+			MedianWait:     Percentile(waits, 0.50),
+			P90Wait:        Percentile(waits, 0.90),
+			Answerers:      answerers,
+			Tiers:          tiers,
+			RoutingReasons: reasons,
 		})
 	}
 	return rows
@@ -478,8 +517,8 @@ func RenderMarkdown(rows []ClassRow, meta Meta) string {
 		"Total: " + itoa(meta.Total) + " cards · pages read: " + itoa(meta.Pages) +
 			" · window: " + meta.Since + " → " + meta.Until,
 		"",
-		"| class | count | % | answered | median wait | p90 wait | answerers | tiers |",
-		"|---|---|---|---|---|---|---|---|",
+		"| class | count | % | answered | median wait | p90 wait | answerers | tiers | routing reasons |",
+		"|---|---|---|---|---|---|---|---|---|",
 	}
 	for _, row := range rows {
 		median := "-"
@@ -492,7 +531,8 @@ func RenderMarkdown(rows []ClassRow, meta Meta) string {
 		}
 		lines = append(lines, "| "+row.Class+" | "+itoa(row.Count)+" | "+
 			formatPercent(row.Percent)+"% | "+itoa(row.Answered)+" | "+median+" | "+p90+
-			" | "+sortedPairs(row.Answerers)+" | "+sortedPairs(row.Tiers)+" |")
+			" | "+sortedPairs(row.Answerers)+" | "+sortedPairs(row.Tiers)+
+			" | "+sortedPairs(row.RoutingReasons)+" |")
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
