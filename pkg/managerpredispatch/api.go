@@ -44,16 +44,16 @@ type apiRequest struct {
 	Fms []string `json:"fms"`
 }
 
-// frontmatterTermsItem is one page's `frontmatter_terms` answer: the session-id
+// fmTermsItem is one page's `frontmatter_terms` answer: the session-id
 // set and the three scalars the fleet readings gate hashes.
-type frontmatterTermsItem struct {
+type fmTermsItem struct {
 	IDs     []string `json:"ids"`
 	Status  string   `json:"status"`
 	Session string   `json:"claude_session_id"`
 	Created string   `json:"created_date"`
 }
 
-// frontmatterTerms answers a whole directory's frontmatter in one request.
+// fmTerms answers a whole directory's frontmatter in one request.
 //
 // The fleet readings gate used to send split_frontmatter(text) + session_id_set +
 // three fm_scalar calls per page — 50,659 requests and 249 MB of page text over
@@ -61,10 +61,10 @@ type frontmatterTermsItem struct {
 // of the `manager-predispatch --api` child). The caller now splits the frontmatter
 // locally and sends every block once; this answers the id set and the scalars in
 // a single pass.
-func frontmatterTerms(fms []string) []frontmatterTermsItem {
-	items := make([]frontmatterTermsItem, len(fms))
+func fmTerms(fms []string) []fmTermsItem {
+	items := make([]fmTermsItem, len(fms))
 	for index, fm := range fms {
-		items[index] = frontmatterTermsItem{
+		items[index] = fmTermsItem{
 			IDs:     sessionIDSet(fm),
 			Status:  fmScalar(fm, "status"),
 			Session: fmScalar(fm, "claude_session_id"),
@@ -163,7 +163,7 @@ func handleAPIRequest(ctx context.Context, request apiRequest) map[string]any {
 		}
 		return map[string]any{"ids": ids}
 	case "frontmatter_terms":
-		return map[string]any{"items": frontmatterTerms(request.Fms)}
+		return map[string]any{"items": fmTerms(request.Fms)}
 	case "blocked_by_verdict":
 		index := request.Index
 		if index == nil {

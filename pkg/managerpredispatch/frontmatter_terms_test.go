@@ -88,7 +88,7 @@ func TestRunAPIAcceptsAFrontmatterTermsBatch(t *testing.T) {
 		t.Fatalf("Run exit = %d, stderr = %s", code, stderr.String())
 	}
 	var response struct {
-		Items []frontmatterTermsItem `json:"items"`
+		Items []fmTermsItem `json:"items"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &response); err != nil {
 		t.Fatalf("response %q: %v", stdout.String(), err)
