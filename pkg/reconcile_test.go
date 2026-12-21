@@ -105,6 +105,7 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		ctx = context.Background()
 		cli = &reconcileFakeVaultCLI{fields: map[string]string{
 			"status": "in_progress", "claude_session_id": "sid-1", "running": "true",
+			"role": "agent", "mode": "headless", "flag": "false",
 		}}
 		liveness = &reconcileFakeLiveness{actual: RowActualAbsent}
 		closer = &reconcileFakeCloser{token: "closed", detail: "closed"}
@@ -141,11 +142,35 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		gomega.Expect(opener.rows).To(gomega.HaveLen(1))
 		gomega.Expect(opener.rows[0]).To(gomega.HaveLen(1))
 		gomega.Expect(opener.rows[0][0].Name).To(gomega.Equal("T"))
+		gomega.Expect(opener.rows[0][0].Page).NotTo(gomega.BeNil(),
+			"the open decision must read the page the surface read fresh, not the cached row")
+		gomega.Expect(opener.rows[0][0].Page.Fields["running"]).To(gomega.Equal("true"))
+		gomega.Expect(opener.rows[0][0].Page.Fields["role"]).To(gomega.Equal("agent"))
+		gomega.Expect(opener.rows[0][0].Page.Fields["mode"]).To(gomega.Equal("headless"))
+		gomega.Expect(opener.rows[0][0].Page.Fields["claude_session_id"]).To(gomega.Equal("sid-1"))
 		gomega.Expect(closer.calls).To(gomega.BeEmpty())
 		gomega.Expect(lines).To(gomega.HaveLen(1))
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("job=reconcile"))
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring(`name="T"`))
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=opened"))
+	})
+
+	ginkgo.It("carries the fresh running=true page so a stale cached row cannot park the open", func() {
+		// A stale vault-api row still says running: false; the surface read the
+		// page through vault-cli and saw running: true. The open decision must
+		// see the fresh page, or it would refuse `refused:parked` on the stale
+		// `running: false`.
+		surface.Pages = stalePages{}
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Result).To(gomega.Equal(ReconcileResultOpened))
+		gomega.Expect(opener.rows).To(gomega.HaveLen(1))
+		page := opener.rows[0][0].Page
+		gomega.Expect(page).NotTo(gomega.BeNil())
+		gomega.Expect(page.Fields["running"]).To(gomega.Equal("true"))
+		gomega.Expect(page.Fields["status"]).To(gomega.Equal("in_progress"))
+		gomega.Expect(page.Fields["defer_date"]).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("closes a stopped row with a live session through the close guards", func() {
@@ -296,3 +321,19 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		gomega.Expect(errors.Is(err, ErrInvalidReconcileRequest)).To(gomega.BeTrue())
 	})
 })
+
+// stalePages serves a cached row that still carries running: false, the shape a
+// vault-api read cache shows right after the card's queued `running: true` write.
+type stalePages struct{}
+
+func (stalePages) ListVault(_ context.Context, _, _ string) ([]VaultAPIRow, error) {
+	return []VaultAPIRow{{
+		Title: "T", Vault: "private-personal", Status: "in_progress",
+		SessionID: "sid-1", Running: false, RunningSet: true,
+		Role: "agent", Mode: "headless", Path: "25 Tasks/T.md",
+	}}, nil
+}
+
+func (stalePages) Page(context.Context, string, string, string) (VaultAPIPage, error) {
+	return VaultAPIPage{}, nil
+}

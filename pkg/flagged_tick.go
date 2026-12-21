@@ -693,6 +693,9 @@ type FlaggedTick struct {
 	// lastCloser overrides lastCloserText in cachedLastCloser; nil means
 	// lastCloserText. A test counts reads through it.
 	lastCloser func(path string) (string, bool)
+	// parkedCloserOnce wires the park gate's session-tail reads through this
+	// tick's closer cache on the first park-gate call.
+	parkedCloserOnce sync.Once
 	// transcriptIndexMu guards the project transcript index shared across ticks
 	// (see flagged_state_cache.go).
 	transcriptIndexMu        sync.Mutex
