@@ -111,3 +111,48 @@ var _ = ginkgo.Describe("wake pane lookup", func() {
 		gomega.Expect(*sleeps).To(gomega.Equal(PaneAttempts - 1))
 	})
 })
+
+var _ = ginkgo.Describe("wake pane lookup — dtach chain", func() {
+	ctx := context.Background()
+
+	// dtachLookup resolves the claude pid 10350 (tty ttys037) against the pane
+	// on ttys036, the dtach attach client's tty — the direct join misses.
+	dtachLookup := func(snap DtachSnapshot) PaneLookupEffects {
+		return PaneLookupEffects{
+			PaneList: func(context.Context) []PaneInfo {
+				return []PaneInfo{{PaneID: "pane-1", TTYName: "/dev/ttys036"}}
+			},
+			RegistryRecords: func(context.Context, string) []int { return []int{10350} },
+			PIDTTY:          func(context.Context, int) (string, bool) { return "ttys037", true },
+			DtachSnapshot:   func(context.Context) (DtachSnapshot, bool) { return snap, true },
+			Sleep:           func(context.Context, time.Duration) {},
+		}
+	}
+
+	ginkgo.It("resolves a dtach-wrapped session through the attach client's tty", func() {
+		pane, reason := ResolvePane(ctx, "sid", dtachLookup(ParseDtachProcs(dtachPSFixture)))
+		gomega.Expect(pane).To(gomega.Equal("pane-1"))
+		gomega.Expect(reason).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("reports a detached dtach session with its own reason", func() {
+		detached := ParseDtachProcs(
+			"10349 10340 ?? dtach -A /tmp/cc-detach-501/cc-10340.sock -r winch\n" +
+				"10350 10349 ttys037 claude --resume x\n")
+		pane, reason := FindPane(ctx, "sid", dtachLookup(detached))
+		gomega.Expect(pane).To(gomega.BeEmpty())
+		gomega.Expect(reason).To(gomega.Equal(PaneMissDetached))
+	})
+
+	ginkgo.It("does not retry a detached miss as transient", func() {
+		detached := ParseDtachProcs(
+			"10349 10340 ?? dtach -A /tmp/cc-detach-501/cc-10340.sock -r winch\n" +
+				"10350 10349 ttys037 claude --resume x\n")
+		sleeps := 0
+		fx := dtachLookup(detached)
+		fx.Sleep = func(context.Context, time.Duration) { sleeps++ }
+		_, reason := ResolvePane(ctx, "sid", fx)
+		gomega.Expect(reason).To(gomega.Equal(PaneMissDetached))
+		gomega.Expect(sleeps).To(gomega.Equal(0))
+	})
+})

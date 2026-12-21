@@ -138,6 +138,42 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		}))
 	})
 
+	ginkgo.It("re-parks a detached dtach session's live watch with reason=detached", func() {
+		reparked := &[]string{}
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]DueParkTask, error) {
+				return []DueParkTask{{
+					Task: "detached-task",
+					Live: ParkLiveYes,
+					Watches: []DueParkWatchRef{
+						{Slug: "watch-a", Session: "sid-detached"},
+					},
+				}}, nil
+			},
+			Repark: func(_ context.Context, slug, _, _ string) error {
+				*reparked = append(*reparked, slug)
+				return nil
+			},
+			Detached: func(_ context.Context, sessionID string) bool {
+				return sessionID == "sid-detached"
+			},
+			Resume: func(context.Context, string) error {
+				return errors.New(ctx, "must not resume a detached watch")
+			},
+		}
+
+		effect, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(effect).To(gomega.Equal(KeepaliveEffect{
+			Result:    KeepaliveResultSkipped,
+			SessionID: "detached-task",
+			Reason:    "detached",
+			Reparked:  []string{"watch-a"},
+		}))
+		gomega.Expect(*reparked).To(gomega.Equal([]string{"watch-a"}))
+	})
+
 	ginkgo.It("skips an unknown-liveness watch with its own reason, never as live=no", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks: func(context.Context) ([]DueParkTask, error) {

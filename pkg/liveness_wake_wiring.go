@@ -63,6 +63,13 @@ func NewWakeFunc(w WakeWiring) func(
 						PaneList:        paneList,
 						RegistryRecords: registryRecords,
 						PIDTTY:          pidTTY,
+						DtachSnapshot: func(ctx context.Context) (DtachSnapshot, bool) {
+							snap, err := ReadDtachSnapshot(ctx)
+							if err != nil {
+								return nil, false
+							}
+							return snap, true
+						},
 					})
 				},
 				IsHeadless: func(ctx context.Context, sessionID string) bool {

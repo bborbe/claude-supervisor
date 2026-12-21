@@ -471,6 +471,10 @@ func newKeepaliveProcedures(
 				dueParkVaultName(rowCache, filtered),
 			),
 			Resume: newDueParkResume(rowCache, filtered, act),
+			// A detached dtach-held session is alive with no pane to resume
+			// into: the watch is re-parked once with reason=detached instead of
+			// skipping every tick with reason=live forever.
+			Detached: newDetachedSessionChecker(registry),
 		},
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
@@ -585,6 +589,40 @@ func newPaneResolver(registry pkg.SessionRegistry) func(sessionID string) (strin
 		}
 		pane, ok := panes[pid]
 		return pane, ok
+	}
+}
+
+// newDetachedSessionChecker reports whether a session is a live dtach-held
+// session with no attach client: the registry pid is dtach-wrapped (its socket
+// resolves through its parent dtach server) and no process attaches to that
+// socket.
+func newDetachedSessionChecker(
+	registry pkg.SessionRegistry,
+) func(ctx context.Context, sessionID string) bool {
+	return func(ctx context.Context, sessionID string) bool {
+		entries, err := registry.Live(ctx)
+		if err != nil {
+			return false
+		}
+		pid := 0
+		for _, entry := range entries {
+			if entry.SessionID == sessionID {
+				pid = entry.PID
+				break
+			}
+		}
+		if pid == 0 {
+			return false
+		}
+		snap, err := pkg.ReadDtachSnapshot(ctx)
+		if err != nil {
+			return false
+		}
+		socket := snap.SocketForPID(pid)
+		if socket == "" {
+			return false
+		}
+		return snap.ClientTTYForSocket(socket) == ""
 	}
 }
 

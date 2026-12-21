@@ -27,6 +27,9 @@ const (
 	PaneMissNoTTY = "no-tty"
 	// PaneMissTTYNotAPanePrefix prefixes a tty that matches no WezTerm pane.
 	PaneMissTTYNotAPanePrefix = "tty-not-a-pane:"
+	// PaneMissDetached is a live dtach-held session with no attach client on any
+	// pane tty — a socket with no pane to type into, not a lookup that missed.
+	PaneMissDetached = "detached"
 	// PaneAttempts is how many times a TRANSIENT miss is retried before the tick gives
 	// the wake up.
 	//
@@ -63,11 +66,20 @@ type PaneLookupEffects struct {
 	// PIDTTY returns the tty a pid holds. `known` false means the read failed; an empty
 	// tty with known true means the process holds no terminal.
 	PIDTTY func(ctx context.Context, pid int) (tty string, known bool)
+	// DtachSnapshot returns the process table the dtach join reads; ok=false when
+	// the read failed. Nil means no dtach join (the pre-dtach behaviour).
+	DtachSnapshot func(ctx context.Context) (snap DtachSnapshot, ok bool)
 	// Sleep pauses between transient attempts. Nil uses PaneRetryDelay.
 	Sleep func(ctx context.Context, d time.Duration)
 }
 
 // FindPane answers the pane whose tty the session's own pid holds.
+//
+// Two joins, as in PanesForPIDs: the direct pid → tty → pane join, then the
+// dtach join (pid → parent dtach server argv → socket; pane tty → dtach attach
+// client argv → socket) for a dtach-wrapped session whose claude runs on the
+// dtach server's pty rather than the pane's tty. A live dtach socket with no
+// attach client is reported as PaneMissDetached, never as a tty miss.
 func FindPane(ctx context.Context, sessionID string, fx PaneLookupEffects) (string, string) {
 	panes := fx.PaneList(ctx)
 	if panes == nil {
@@ -101,6 +113,41 @@ func FindPane(ctx context.Context, sessionID string, fx PaneLookupEffects) (stri
 			if tty == bare {
 				return pane.PaneID, ""
 			}
+		}
+	}
+	return findDtachPane(ctx, pids, panes, ttys, fx)
+}
+
+// findDtachPane resolves the pane through the shared dtach join, and reports a
+// detached dtach session with its own reason instead of a tty miss.
+func findDtachPane(
+	ctx context.Context,
+	pids []int,
+	panes []PaneInfo,
+	ttys []string,
+	fx PaneLookupEffects,
+) (string, string) {
+	if fx.DtachSnapshot == nil {
+		return "", PaneMissTTYNotAPanePrefix + ttys[0]
+	}
+	snap, ok := fx.DtachSnapshot(ctx)
+	if !ok {
+		return "", PaneMissTTYUnreadable
+	}
+	panesByID := make(map[string]string, len(panes))
+	for _, pane := range panes {
+		panesByID[pane.PaneID] = pane.TTYName
+	}
+	joined := JoinDtachPanes(panesByID, snap, pids)
+	for _, pid := range pids {
+		if paneID, found := joined[pid]; found {
+			return paneID, ""
+		}
+	}
+	for _, pid := range pids {
+		if socket := snap.SocketForPID(pid); socket != "" &&
+			snap.ClientTTYForSocket(socket) == "" {
+			return "", PaneMissDetached
 		}
 	}
 	return "", PaneMissTTYNotAPanePrefix + ttys[0]
