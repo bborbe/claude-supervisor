@@ -991,6 +991,8 @@ func (c HTTPVaultAPIClient) Page(
 // TaskRecord reads ONE task's record — its `status` and `claude_session_id`
 // frontmatter scalars — without listing the vault's task rows.
 //
+// id is the row's opaque index id (VaultAPIRow.ID), never the task title: the
+// task record route is addressed `/tasks/<id>`, the same key Page uses.
 // found is false for a 404, the same "this vault has no such task" answer
 // TaskRefFromPage treats as no ref; every other failure stays an outage. It
 // satisfies VaultTaskRecordReader: the terminal-resume guard re-reads one
@@ -998,13 +1000,13 @@ func (c HTTPVaultAPIClient) Page(
 // was 0.35 s of a 1.14 s FlaggedTick.Run on the 2026-12-21 v0.571.3 profile.
 func (c HTTPVaultAPIClient) TaskRecord(
 	ctx context.Context,
-	vault, title string,
+	vault, id string,
 ) (VaultTaskRecord, bool, error) {
-	id := strings.TrimSpace(title)
+	recordID := strings.TrimSpace(id)
 	name := strings.TrimSpace(vault)
 	// A blank vault is refused, not sent unscoped: an unscoped read answers for
 	// the default vault, which is the wrong task's vault.
-	if id == "" || name == "" {
+	if recordID == "" || name == "" {
 		return VaultTaskRecord{}, false, nil
 	}
 	segment, ok := vaultAPIKindPath("task")
@@ -1012,7 +1014,7 @@ func (c HTTPVaultAPIClient) TaskRecord(
 		return VaultTaskRecord{}, false, errors.Wrapf(
 			ctx, ErrVaultAPIUnavailable, "unknown kind %q", "task")
 	}
-	path := segment + "/" + url.PathEscape(id) + "?vault=" + url.QueryEscape(name)
+	path := segment + "/" + url.PathEscape(recordID) + "?vault=" + url.QueryEscape(name)
 	// Fields is the record endpoint's `frontmatter` JSON object, decoded from
 	// vault-api's response — the same wire shape Page decodes. It is named Fields
 	// rather than after the wire key so the frontmatter probe guard (which scans
@@ -1028,7 +1030,6 @@ func (c HTTPVaultAPIClient) TaskRecord(
 		return VaultTaskRecord{}, false, nil
 	}
 	return VaultTaskRecord{
-		Title:     id,
 		Status:    recordScalarString(payload.Fields["status"]),
 		SessionID: recordScalarString(payload.Fields["claude_session_id"]),
 	}, true, nil
