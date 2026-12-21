@@ -105,6 +105,15 @@ type Config struct {
 	// subject's card build shares it. Nil means "read now", which is what every
 	// one-shot caller gets.
 	cards *cardsMemo
+	// fleet is the pass's in-memory fleet snapshot, set by TickRunner so the
+	// fleet-wide store is loaded once and persisted once per pass instead of
+	// once per subject. Nil means "load and persist this tick", which is what
+	// every one-shot caller gets.
+	fleet *fleetSnapshotPass
+	// eventIdx is one pass's index of the event-log snapshot, set by TickRunner
+	// so OpenCards and ReadFeedRecords share the map and sorted slice they both
+	// build from the same records. Nil means "build it now".
+	eventIdx *eventIndexMemo
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.

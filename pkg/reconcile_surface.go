@@ -1,0 +1,482 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+)
+
+// The reconcile endpoint's result tokens. A refusal is `refused:<token>`.
+const (
+	// ReconcileResultOpened is a session opened or resumed on the row.
+	ReconcileResultOpened = "opened"
+	// ReconcileResultClosed is a live session closed through the close guards.
+	ReconcileResultClosed = "closed"
+	// ReconcileResultNoop is wanted and actual already agreeing, or nothing to do.
+	ReconcileResultNoop = "noop"
+	// ReconcileRefusedPageUnreadable is a row whose page could not be read.
+	ReconcileRefusedPageUnreadable = "refused:page-unreadable"
+	// ReconcileRefusedVaultMismatch is a row from another vault family.
+	ReconcileRefusedVaultMismatch = "refused:vault-mismatch"
+	// ReconcileRefusedLivenessUnreadable is a row whose actual state could not
+	// be measured; nothing is opened or closed on no evidence.
+	ReconcileRefusedLivenessUnreadable = "refused:liveness-unreadable"
+)
+
+// ReconcileJobName is the `job=` value of the one line every reconcile logs.
+const ReconcileJobName = "reconcile"
+
+// MaxReconcileFieldBytes caps the vault and the name of one reconcile request.
+const MaxReconcileFieldBytes = 512
+
+// maxReconcileLogDetail caps the detail a reconcile log line carries.
+const maxReconcileLogDetail = 200
+
+// ReconcileRequestBody is the body of POST /api/1.0/reconcile.
+type ReconcileRequestBody struct {
+	Vault string `json:"vault"`
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+}
+
+// ReconcileResult is the answer to one reconcile request.
+type ReconcileResult struct {
+	Vault      string `json:"vault"`
+	Kind       string `json:"kind"`
+	Name       string `json:"name"`
+	Running    bool   `json:"running"`
+	RunningSet bool   `json:"running_set"`
+	SessionID  string `json:"session_id"`
+	// Action is what the shared reconcile decision chose: open, close or none.
+	Action string `json:"action"`
+	// Result is `opened`, `closed`, `noop` or a `refused:` token.
+	Result string `json:"result"`
+	// Detail says more where the token alone does not.
+	Detail string `json:"detail"`
+}
+
+// ReconcileCloser closes one recorded session for a page that says it should
+// stop, through the Stop click's own guards. *managerfleet.Stopper satisfies it.
+type ReconcileCloser interface {
+	CloseStopGuarded(ctx context.Context, kind, sessionID string) (result, detail string)
+}
+
+// ReconcileLiveness answers one row's actual session state.
+type ReconcileLiveness interface {
+	Actual(ctx context.Context, kind, name, sessionID string) (RowActual, error)
+}
+
+// LiveVerdictLiveness answers a row's actual state from the same liveness
+// verdicts the flagged tick's source reads: the harness registry, the daemon's
+// child table and the heartbeat store, with the registry winning.
+type LiveVerdictLiveness struct {
+	Registry SessionRegistry
+	// Children lists the daemon's own child table. Nil skips it.
+	Children func(ctx context.Context) ([]Session, error)
+	// Heartbeats lists the heartbeat rows. Nil skips it.
+	Heartbeats func(ctx context.Context) ([]HeartbeatRow, error)
+}
+
+// Actual answers the row's actual state: live when a live verdict names the
+// recorded session (or, for a goal or topic with no recorded session, a live
+// manager by name), absent otherwise, unknown when the read failed.
+func (l LiveVerdictLiveness) Actual(
+	ctx context.Context, kind, name, sessionID string,
+) (RowActual, error) {
+	if l.Registry == nil {
+		return RowActualUnknown, errors.Errorf(ctx, "no session registry configured")
+	}
+	var children []Session
+	if l.Children != nil {
+		listed, err := l.Children(ctx)
+		if err != nil {
+			return RowActualUnknown, errors.Wrap(ctx, err, "list children")
+		}
+		children = listed
+	}
+	var heartbeats []HeartbeatRow
+	if l.Heartbeats != nil {
+		rows, err := l.Heartbeats(ctx)
+		if err != nil {
+			return RowActualUnknown, errors.Wrap(ctx, err, "read heartbeats")
+		}
+		heartbeats = rows
+	}
+	verdicts, err := LivenessVerdicts(ctx, l.Registry, children, heartbeats)
+	if err != nil {
+		return RowActualUnknown, errors.Wrap(ctx, err, "liveness verdicts")
+	}
+	if sessionID != "" {
+		for _, verdict := range verdicts {
+			if verdict.SessionID == sessionID && verdict.Liveness == LivenessLive {
+				return RowActualLive, nil
+			}
+		}
+		return RowActualAbsent, nil
+	}
+	if kind == OpenKindGoal || kind == OpenKindTopic {
+		if liveManagerNamed(verdicts, name, kind) {
+			return RowActualLive, nil
+		}
+	}
+	return RowActualAbsent, nil
+}
+
+// liveManagerNamed reports whether a live verdict carries a manager name for
+// this subject, in any of the name forms a manager may have registered under.
+func liveManagerNamed(verdicts []LivenessVerdict, name, kind string) bool {
+	for _, verdict := range verdicts {
+		if verdict.Liveness != LivenessLive || verdict.Name == "" {
+			continue
+		}
+		for _, candidate := range ManagerNameCandidates(name, kind) {
+			if strings.EqualFold(strings.TrimSpace(verdict.Name), candidate) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// ReconcileSurface serves POST /api/1.0/reconcile: one row's wanted state is
+// compared with its actual state by DecideReconcile, and the chosen action runs
+// through the existing close guards or the open decision.
+//
+// The page is the wanted state (`running`), the liveness verdicts are the
+// actual state, and the two halves reuse the fleet's own paths: a close goes
+// through ReconcileCloser (the Stop click's guarded closer, task gate dropped),
+// an open through Open.OpenTick (the open decision and executor). The vault-ui
+// card writes only `running` and calls this; it decides nothing.
+type ReconcileSurface struct {
+	Vaults   VaultLister
+	OwnVault DaemonVault
+	Liveness ReconcileLiveness
+	Open     OpenExecutor
+	Closer   ReconcileCloser
+	// VaultCLI reads the page's frontmatter directly (`vault-cli <kind> get`),
+	// never through vault-api's list cache: the card writes `running` through
+	// vault-api's queued write and nudges this route immediately, so a cached
+	// row would show the pre-write value for up to the read-cache TTL.
+	VaultCLI CommandRunner
+	// Now supplies the clock the defer check reads. Nil means wall clock.
+	Now  libtime.CurrentDateTimeGetter
+	Logf func(format string, args ...any)
+}
+
+// reconcilePage is the page state the reconcile decision reads.
+type reconcilePage struct {
+	Running    bool
+	RunningSet bool
+	Status     string
+	DeferDate  string
+	SessionID  string
+}
+
+// Serve decodes one reconcile request, decides and acts, and returns the result
+// as JSON. A malformed request wraps ErrInvalidReconcileRequest before anything
+// is read or written.
+func (s *ReconcileSurface) Serve(ctx context.Context, body []byte) ([]byte, error) {
+	var request ReconcileRequestBody
+	if err := json.Unmarshal(body, &request); err != nil {
+		return nil, errors.Wrapf(ctx, ErrInvalidReconcileRequest,
+			"body is not a JSON reconcile request: %v", err)
+	}
+	request.Vault = strings.TrimSpace(request.Vault)
+	request.Kind = strings.TrimSpace(request.Kind)
+	request.Name = strings.TrimSpace(request.Name)
+	if err := validateReconcileRequest(ctx, request); err != nil {
+		return nil, errors.Wrapf(ctx, err, "validate reconcile request")
+	}
+	result := s.reconcile(ctx, request)
+	s.logResult(result)
+	encoded, err := json.Marshal(result)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "marshal reconcile result")
+	}
+	return encoded, nil
+}
+
+// validateReconcileRequest refuses a request that names no page, an unknown
+// kind, a value that could be read as a flag or split a line, or a vault or
+// name longer than MaxReconcileFieldBytes.
+func validateReconcileRequest(ctx context.Context, request ReconcileRequestBody) error {
+	switch request.Kind {
+	case OpenKindTask, OpenKindGoal, OpenKindTopic:
+	default:
+		return errors.Wrapf(ctx, ErrInvalidReconcileRequest,
+			"kind %q is not task, goal or topic", request.Kind)
+	}
+	if request.Vault == "" || strings.HasPrefix(request.Vault, "-") ||
+		strings.ContainsAny(request.Vault, "\r\n\x00") {
+		return errors.Wrapf(ctx, ErrInvalidReconcileRequest, "vault %q is empty or unsafe",
+			request.Vault)
+	}
+	if request.Name == "" || strings.ContainsAny(request.Name, "\r\n\x00") {
+		return errors.Wrapf(ctx, ErrInvalidReconcileRequest, "name %q is empty or unsafe",
+			request.Name)
+	}
+	if len(request.Vault) > MaxReconcileFieldBytes {
+		return errors.Wrapf(ctx, ErrInvalidReconcileRequest, "vault is %d bytes, over %d",
+			len(request.Vault), MaxReconcileFieldBytes)
+	}
+	if len(request.Name) > MaxReconcileFieldBytes {
+		return errors.Wrapf(ctx, ErrInvalidReconcileRequest, "name is %d bytes, over %d",
+			len(request.Name), MaxReconcileFieldBytes)
+	}
+	return nil
+}
+
+// reconcile reads the row, decides with the shared function and runs the action.
+func (s *ReconcileSurface) reconcile(
+	ctx context.Context, request ReconcileRequestBody,
+) ReconcileResult {
+	result := ReconcileResult{
+		Vault: request.Vault, Kind: request.Kind, Name: request.Name,
+		Action: string(ReconcileNoop), Result: ReconcileResultNoop,
+	}
+	vault, found, err := s.vaultByName(ctx, request.Vault)
+	if err != nil {
+		result.Result = ReconcileRefusedPageUnreadable
+		result.Detail = err.Error()
+		return result
+	}
+	if !found {
+		result.Result = ReconcileRefusedPageUnreadable
+		result.Detail = "vault " + request.Vault + " is not configured"
+		return result
+	}
+	if err := RefuseForeignVault(ctx, s.OwnVault, request.Vault, vault.Path); err != nil {
+		result.Result = ReconcileRefusedVaultMismatch
+		result.Detail = err.Error()
+		return result
+	}
+	page, readErr := s.readPage(ctx, request.Vault, request.Kind, request.Name)
+	if readErr != nil {
+		result.Result = ReconcileRefusedPageUnreadable
+		result.Detail = readErr.Error()
+		return result
+	}
+	sessionID := page.SessionID
+	result.SessionID = sessionID
+	result.RunningSet = page.RunningSet
+	result.Running = page.Running
+	actual := RowActualAbsent
+	if s.Liveness != nil {
+		measured, measureErr := s.Liveness.Actual(ctx, request.Kind, request.Name, sessionID)
+		if measureErr != nil {
+			result.Result = ReconcileRefusedLivenessUnreadable
+			result.Detail = measureErr.Error()
+			return result
+		}
+		actual = measured
+	}
+	facts := ReconcileFacts{
+		Running:        result.Running,
+		RunningSet:     result.RunningSet,
+		Actual:         actual,
+		HoldOrDeferred: s.holdOrDeferred(page),
+	}
+	decision := DecideReconcile(facts)
+	result.Action = string(decision)
+	switch decision {
+	case ReconcileClose:
+		s.closeRow(ctx, request, sessionID, &result)
+	case ReconcileOpen:
+		s.openRow(ctx, request, &result)
+	default:
+		result.Detail = reconcileNoopDetail(facts, actual)
+	}
+	return result
+}
+
+// closeRow closes the row's live session through the Stop click's guards.
+func (s *ReconcileSurface) closeRow(
+	ctx context.Context, request ReconcileRequestBody, sessionID string, result *ReconcileResult,
+) {
+	if sessionID == "" {
+		result.Detail = "no claude_session_id recorded: nothing live to close"
+		return
+	}
+	if s.Closer == nil {
+		result.Result = "refused:close-worker-unrunnable"
+		result.Detail = "no closer is configured"
+		return
+	}
+	token, detail := s.Closer.CloseStopGuarded(ctx, request.Kind, sessionID)
+	result.Result = token
+	result.Detail = detail
+}
+
+// openRow opens or resumes the row through the open decision and executor.
+func (s *ReconcileSurface) openRow(
+	ctx context.Context, request ReconcileRequestBody, result *ReconcileResult,
+) {
+	if s.Open == nil {
+		result.Result = "refused:spawn-refused"
+		result.Detail = "no open executor is configured"
+		return
+	}
+	verdicts := s.Open.OpenTick(ctx, []OpenRow{{
+		Kind: request.Kind, Vault: request.Vault, Name: request.Name,
+	}})
+	if len(verdicts) == 0 {
+		result.Result = "refused:spawn-refused"
+		result.Detail = "open executor returned no verdict"
+		return
+	}
+	verdict := verdicts[0]
+	if verdict.SessionID != "" {
+		result.SessionID = verdict.SessionID
+	}
+	if verdict.StartFailed {
+		result.Result = "refused:" + verdict.Reason
+		result.Detail = verdict.Message
+		return
+	}
+	switch verdict.Branch {
+	case OpenBranchResume:
+		result.Result = ReconcileResultOpened
+		result.Detail = "resumed session " + verdict.SessionID
+	case OpenBranchCreate:
+		result.Result = ReconcileResultOpened
+		result.Detail = "created session " + verdict.SessionID
+	case OpenBranchRefused:
+		result.Result = "refused:" + verdict.Reason
+		result.Detail = verdict.Message
+	default:
+		result.Result = ReconcileResultNoop
+		result.Detail = "open decision answered branch " + verdict.Branch
+	}
+}
+
+// readPage reads the page's frontmatter fields through vault-cli, which reads
+// the file itself. `status` runs first and is the page-existence check: a page
+// that cannot be read refuses the whole request.
+func (s *ReconcileSurface) readPage(
+	ctx context.Context, vault, kind, name string,
+) (reconcilePage, error) {
+	get := func(key string) (string, error) {
+		if s.VaultCLI == nil {
+			return "", errors.Errorf(ctx, "vault-cli runner is not configured")
+		}
+		out, err := s.VaultCLI.Run(ctx, "vault-cli", "--vault", vault, kind, "get", "--", name, key)
+		if err != nil {
+			return "", errors.Wrapf(ctx, err, "read %s %q field %s", kind, name, key)
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	status, err := get("status")
+	if err != nil {
+		return reconcilePage{}, err
+	}
+	sessionID, err := get("claude_session_id")
+	if err != nil {
+		return reconcilePage{}, err
+	}
+	running, err := get("running")
+	if err != nil {
+		return reconcilePage{}, err
+	}
+	deferDate, err := get("defer_date")
+	if err != nil {
+		return reconcilePage{}, err
+	}
+	return reconcilePage{
+		Running:    running == "true",
+		RunningSet: running == "true" || running == "false",
+		Status:     status,
+		DeferDate:  deferDate,
+		SessionID:  sessionID,
+	}, nil
+}
+
+// holdOrDeferred reports whether the page is held or deferred beyond the
+// auto-close floor.
+func (s *ReconcileSurface) holdOrDeferred(page reconcilePage) bool {
+	if page.Status == "hold" {
+		return true
+	}
+	if page.DeferDate == "" {
+		return false
+	}
+	now := time.Now()
+	if s.Now != nil {
+		now = s.Now.Now().Time()
+	}
+	return sweepgate.DeferredBeyond(
+		now, sweepgate.Task{DeferDate: page.DeferDate}, DeferredAutoCloseFloor,
+	)
+}
+
+// vaultByName resolves the configured vault the request names.
+func (s *ReconcileSurface) vaultByName(
+	ctx context.Context, name string,
+) (Vault, bool, error) {
+	if s.Vaults == nil {
+		return Vault{}, false, errors.Errorf(ctx, "no vault lister is configured")
+	}
+	vaults, err := s.Vaults.List(ctx)
+	if err != nil {
+		return Vault{}, false, errors.Wrap(ctx, err, "list vaults")
+	}
+	vault, ok := openVaultByName(vaults, name)
+	if !ok {
+		return Vault{}, false, nil
+	}
+	return *vault, true, nil
+}
+
+// reconcileNoopDetail names why the decision chose nothing.
+func reconcileNoopDetail(facts ReconcileFacts, actual RowActual) string {
+	switch {
+	case actual == RowActualUnknown:
+		return "actual state unknown: left alone"
+	case facts.HoldOrDeferred:
+		return "row is held or deferred: nothing to open"
+	case !facts.RunningSet:
+		return "page carries no running key"
+	case facts.Running:
+		return "already live"
+	default:
+		return "no live session to close"
+	}
+}
+
+// logResult writes the one Go-quoted line every reconcile logs.
+func (s *ReconcileSurface) logResult(result ReconcileResult) {
+	session := result.SessionID
+	if session == "" {
+		session = "-"
+	}
+	running := "unset"
+	if result.RunningSet {
+		running = strconv.FormatBool(result.Running)
+	}
+	line := JobLine(ReconcileJobName, "reconcile",
+		"vault", result.Vault,
+		"kind", result.Kind,
+		"name", strconv.Quote(result.Name),
+		"session", session,
+		"running", running,
+		"decision", result.Action,
+		"result", result.Result,
+		"detail", strconv.Quote(truncateRunes(result.Detail, maxReconcileLogDetail)),
+	)
+	if s.Logf != nil {
+		s.Logf("%s", line)
+		return
+	}
+	log.Printf("%s", line)
+}
