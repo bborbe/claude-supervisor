@@ -5,6 +5,8 @@
 package sweepgate
 
 import (
+	"reflect"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -16,7 +18,7 @@ var _ = ginkgo.Describe("eventIndexMemo", func() {
 		{ItemID: "", Kind: "gate", SessionID: "s3"},
 	}
 
-	ginkgo.It("builds the item map and the sorted slice once per snapshot", func() {
+	ginkgo.It("builds the item map once per snapshot and sorts on first use", func() {
 		memo := &eventIndexMemo{}
 		first := memo.get(records)
 		second := memo.get(records)
@@ -27,9 +29,16 @@ var _ = ginkgo.Describe("eventIndexMemo", func() {
 		gomega.Expect(first.byItem).To(gomega.HaveKey("b"))
 		gomega.Expect(first.byItem).NotTo(gomega.HaveKey(""),
 			"a record with no item id is not indexed")
-		gomega.Expect(first.ordered).To(gomega.HaveLen(2))
-		gomega.Expect(first.ordered[0].ItemID).To(gomega.Equal("a"))
-		gomega.Expect(first.ordered[1].ItemID).To(gomega.Equal("b"))
+		gomega.Expect(first.ordered).To(gomega.BeNil(),
+			"the sorted slice is built lazily, not by get")
+
+		ordered := first.sorted()
+		gomega.Expect(ordered).To(gomega.HaveLen(2))
+		gomega.Expect(ordered[0].ItemID).To(gomega.Equal("a"))
+		gomega.Expect(ordered[1].ItemID).To(gomega.Equal("b"))
+		again := first.sorted()
+		gomega.Expect(reflect.ValueOf(again).Pointer()).To(gomega.Equal(reflect.ValueOf(ordered).Pointer()),
+			"a second call returns the same sorted slice")
 	})
 
 	ginkgo.It("rebuilds when the snapshot slice is replaced", func() {
@@ -48,7 +57,7 @@ var _ = ginkgo.Describe("eventIndexMemo", func() {
 		index := memo.get(nil)
 
 		gomega.Expect(index.byItem).To(gomega.BeEmpty())
-		gomega.Expect(index.ordered).To(gomega.BeEmpty())
+		gomega.Expect(index.sorted()).To(gomega.BeEmpty())
 		gomega.Expect(memo.get(nil)).To(gomega.BeIdenticalTo(index))
 	})
 })

@@ -63,17 +63,19 @@ type cardsMemo struct {
 
 // readOpenCards is OpenCards without the pass memo.
 func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
-	index := cfg.eventIndex()
-	events, ordered := index.byItem, index.ordered
+	index := cfg.eventIndexFor(cfg.eventLogItems())
+	events, ordered := index.byItem, index.sorted()
 	covered := map[string]bool{}
 
 	items, ok := storeItems(ctx, cfg.StoreURL)
+	kept := make([]FeedRecord, 0, len(items))
 	if ok {
 		for _, item := range items {
 			rec, keep := normalizeStoreItem(item, events)
 			if !keep {
 				continue
 			}
+			kept = append(kept, rec)
 			covered[rec.SessionID] = true
 		}
 	} else {
@@ -88,13 +90,7 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	legacy := legacyNeedCards(cfg.FeedDir, covered)
 	out := make([]FeedRecord, 0, len(ordered)+len(legacy))
 	if ok {
-		for _, item := range items {
-			rec, keep := normalizeStoreItem(item, events)
-			if !keep {
-				continue
-			}
-			out = append(out, rec)
-		}
+		out = append(out, kept...)
 		for _, rec := range ordered {
 			if rec.Kind == "idle" {
 				out = append(out, rec)

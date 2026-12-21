@@ -253,17 +253,19 @@ func ReadFeedRecords(
 	now time.Time,
 ) (map[string]FeedRecord, []FeedRecord, error) {
 	events := cfg.eventLogItems()
-	byItem := cfg.eventIndex().byItem
+	byItem := cfg.eventIndexFor(events).byItem
 	out := map[string]FeedRecord{}
 	covered := map[string]bool{}
 
 	items, ok := storeItems(ctx, cfg.StoreURL)
+	kept := make([]FeedRecord, 0, len(items))
 	if ok {
 		for _, item := range items {
 			rec, keep := normalizeStoreItem(item, byItem)
 			if !keep {
 				continue
 			}
+			kept = append(kept, rec)
 			keepRecord(ctx, out, rec)
 			covered[rec.SessionID] = true
 		}
@@ -286,13 +288,7 @@ func ReadFeedRecords(
 	legacy := mergeLegacyNeeds(ctx, cfg.FeedDir, out, covered)
 	all := make([]FeedRecord, 0, len(events)+len(legacy))
 	if ok {
-		for _, item := range items {
-			rec, keep := normalizeStoreItem(item, byItem)
-			if !keep {
-				continue
-			}
-			all = append(all, rec)
-		}
+		all = append(all, kept...)
 		for _, rec := range events {
 			if rec.Kind == "idle" {
 				all = append(all, rec)

@@ -131,7 +131,7 @@ func (r *TickRunner) tickOnce(ctx context.Context) {
 		}
 		r.tickSubject(ctx, cfg, shared)
 	}
-	fleet.persist(ctx, r.logfFor(r.Base))
+	fleet.persist(ctx, r.Base, newLogWriter(r.logfFor(r.Base), ""))
 }
 
 // newPass builds the snapshot one pass reads through.

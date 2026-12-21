@@ -26,16 +26,26 @@ import (
 // subject in memory and persisting once at the pass's end is the same document
 // with one read and one write.
 //
-// The merge stays SEQUENTIAL against the running snapshot rather than against
-// the loaded one: subject k's FleetSnapshot is computed against the snapshot
-// subject k-1 produced, exactly as it was when each subject reloaded the file
-// the previous subject had written.
+// ⚠️ The store is SHARED with every other vault family's gate (one TickRunner
+// per family, `main_jobs.go`), and a pass runs for minutes. Persisting the
+// pass-start snapshot would overwrite whatever another family wrote while this
+// pass was running, so persist RE-READS the store and merges this pass's
+// changes into it: an entry this pass did not change keeps the freshly loaded
+// value, an entry this pass changed takes this pass's value.
+//
+// The merge inside the pass stays SEQUENTIAL against the running snapshot
+// rather than against the loaded one: subject k's FleetSnapshot is computed
+// against the snapshot subject k-1 produced, exactly as it was when each
+// subject reloaded the file the previous subject had written.
 type fleetSnapshotPass struct {
 	path    string
 	loaded  bool
 	failed  bool
 	loadErr error
-	snap    fleetsnapshot.Snapshot
+	// prev is the snapshot loaded at the pass's first subject — the base the
+	// persist-time merge compares this pass's entries against.
+	prev fleetsnapshot.Snapshot
+	snap fleetsnapshot.Snapshot
 }
 
 // newFleetSnapshotPass returns an empty pass accumulator; the store is loaded on
@@ -69,6 +79,7 @@ func (p *fleetSnapshotPass) add(
 			prev, loadErr = quarantineFleetSnapshot(ctx, cfg, path, loadErr, stderr)
 		}
 		p.loadErr = loadErr
+		p.prev = prev
 		p.snap = prev
 	}
 	if p.failed {
@@ -77,18 +88,71 @@ func (p *fleetSnapshotPass) add(
 	p.snap = FleetSnapshot(prepared, cfg.Now.Now().Time().Format(time.RFC3339), p.snap)
 }
 
-// persist writes the pass's accumulated snapshot once.
+// persist writes the pass's snapshot once, merged over a fresh read of the store.
 //
-// A failed write is named on stderr and never fails the tick — the frame is the
-// primary artifact. A pass that loaded nothing (no subject ticked) writes
-// nothing.
-func (p *fleetSnapshotPass) persist(ctx context.Context, logf func(format string, args ...any)) {
+// The re-read is what keeps a concurrent writer's rows: another family's gate
+// may have persisted since this pass's first subject ticked. A failed load —
+// at pass start or at the re-read — is passed through to Persist, which refuses:
+// overwriting a baseline the round could not read would reset every counter on
+// the next round. A failed write is named on stderr and never fails the tick —
+// the frame is the primary artifact. A pass that loaded nothing (no subject
+// ticked) writes nothing.
+func (p *fleetSnapshotPass) persist(ctx context.Context, cfg Config, stderr io.Writer) {
 	if !p.loaded || p.failed {
 		return
 	}
-	if err := fleetsnapshot.Persist(ctx, p.path, p.snap, p.loadErr); err != nil {
-		if logf != nil {
-			logf("sweep-gate: could not persist fleet snapshot (%v)", err)
-		}
+	current, currentErr := fleetsnapshot.Load(ctx, p.path)
+	if stderrors.Is(currentErr, fleetsnapshot.ErrCorrupt) {
+		current, currentErr = quarantineFleetSnapshot(ctx, cfg, p.path, currentErr, stderr)
 	}
+	loadErr := p.loadErr
+	if loadErr == nil {
+		loadErr = currentErr
+	}
+	if loadErr != nil {
+		if err := fleetsnapshot.Persist(ctx, p.path, p.snap, loadErr); err != nil {
+			fmt.Fprintf(stderr, "sweep-gate: could not persist fleet snapshot (%v)\n", err)
+		}
+		return
+	}
+	merged := mergeFleetSnapshots(p.prev, p.snap, current)
+	if err := fleetsnapshot.Persist(ctx, p.path, merged, nil); err != nil {
+		fmt.Fprintf(stderr, "sweep-gate: could not persist fleet snapshot (%v)\n", err)
+	}
+}
+
+// mergeFleetSnapshots folds this pass's changes into a snapshot re-read at
+// persist time.
+//
+// base is the snapshot loaded at the pass's first subject, ours is what the
+// pass accumulated, theirs is the store as it reads now.
+//
+//   - An entry this pass did not change keeps theirs — another family's write
+//     must survive.
+//   - An entry this pass changed, and the store still holds what the pass
+//     loaded, takes ours.
+//   - An entry BOTH changed takes theirs: the other writer's update landed while
+//     this pass ran and is the later write.
+func mergeFleetSnapshots(
+	base, ours, theirs fleetsnapshot.Snapshot,
+) fleetsnapshot.Snapshot {
+	out := fleetsnapshot.Snapshot{
+		SweptAt:  ours.SweptAt,
+		Sessions: make(map[string]fleetsnapshot.Entry, len(theirs.Sessions)+len(ours.Sessions)),
+	}
+	for id, entry := range theirs.Sessions {
+		out.Sessions[id] = entry
+	}
+	for id, entry := range ours.Sessions {
+		baseEntry, inBase := base.Sessions[id]
+		if inBase && baseEntry == entry {
+			continue // unchanged by this pass — theirs stays
+		}
+		theirEntry, inTheirs := theirs.Sessions[id]
+		if inTheirs && inBase && theirEntry != baseEntry {
+			continue // both changed — the other writer's later value wins
+		}
+		out.Sessions[id] = entry
+	}
+	return out
 }
