@@ -209,8 +209,14 @@ func readCloserTail(path string) ([]string, bool) {
 // A record with no text block yields "", which is what makes a tool-only last
 // record produce no closer.
 func assistantText(line string) string {
+	return assistantTextBytes([]byte(line))
+}
+
+// assistantTextBytes is assistantText over a raw line, so a caller that already
+// holds the line as bytes does not copy it into a string first.
+func assistantTextBytes(line []byte) string {
 	var record transcriptRecord
-	if json.Unmarshal([]byte(line), &record) != nil {
+	if json.Unmarshal(line, &record) != nil {
 		return ""
 	}
 	var body messageBody
