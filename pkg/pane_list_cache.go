@@ -8,6 +8,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // PaneListCacheTTL is how long one `wezterm cli list` answer is reused by the
@@ -25,19 +27,23 @@ const PaneListCacheTTL = 500 * time.Millisecond
 
 // CachedPaneLister reuses one pane listing for ttl.
 //
-// The inner List runs under the lock, so a concurrent burst of listing
-// requests collapses to one `wezterm cli list` spawn: the first request runs
-// it and the rest read the result the first one stored. A failed listing is
-// never cached — the next call retries rather than serving a remembered empty
-// fleet.
+// A burst of listing requests collapses to one `wezterm cli list` spawn: the
+// first caller runs it while the rest wait on the in-flight signal and then
+// re-enter List — reading the fresh result if it succeeded, or taking over as
+// the new leader if it failed (a failed listing is never cached, so a failure
+// is retried by the next caller with its own context). A waiter honours its own
+// context while waiting, so a slow or hung listing does not stall a cancelled
+// request. The cached slice is copied on the way in and out, so a caller that
+// mutates the returned slice cannot corrupt the cache.
 type CachedPaneLister struct {
 	PaneDriver
 	ttl time.Duration
 	now func() time.Time
 
-	mu    sync.Mutex
-	at    time.Time
-	panes []PaneRecord
+	mu       sync.Mutex
+	at       time.Time
+	panes    []PaneRecord
+	inflight chan struct{}
 }
 
 // NewCachedPaneLister wraps inner so List reuses its answer for ttl. A nil now
@@ -60,14 +66,45 @@ func NewCachedPaneLister(
 // unchanged otherwise.
 func (c *CachedPaneLister) List(ctx context.Context) ([]PaneRecord, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.at.IsZero() && c.now().Sub(c.at) < c.ttl {
-		return c.panes, nil
+		panes := clonePaneRecords(c.panes)
+		c.mu.Unlock()
+		return panes, nil
 	}
+	if ch := c.inflight; ch != nil {
+		c.mu.Unlock()
+		select {
+		case <-ch:
+			return c.List(ctx)
+		case <-ctx.Done():
+			return nil, errors.Wrap(ctx, ctx.Err(), "waiting for the pane listing failed")
+		}
+	}
+	ch := make(chan struct{})
+	c.inflight = ch
+	c.mu.Unlock()
+
 	panes, err := c.PaneDriver.List(ctx)
+
+	c.mu.Lock()
+	if err == nil {
+		c.panes, c.at = clonePaneRecords(panes), c.now()
+	}
+	c.inflight = nil
+	close(ch)
+	c.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	c.panes, c.at = panes, c.now()
-	return panes, nil
+	return clonePaneRecords(panes), nil
+}
+
+// clonePaneRecords returns a copy of in, preserving nil.
+func clonePaneRecords(in []PaneRecord) []PaneRecord {
+	if in == nil {
+		return nil
+	}
+	out := make([]PaneRecord, len(in))
+	copy(out, in)
+	return out
 }
