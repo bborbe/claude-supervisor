@@ -30,7 +30,7 @@ var (
 
 // trackedNames reads the tracked set the round resolved, names only.
 func (r *Runner) trackedNames(subject string) []string {
-	body, err := os.ReadFile(r.trackedPath(subject))
+	body, err := os.ReadFile(r.trackedReadPath(subject))
 	if err != nil {
 		return []string{}
 	}
@@ -73,7 +73,7 @@ func (r *Runner) renderCached(
 	if err != nil {
 		return 1, err
 	}
-	path := r.payloadFile(topic, tier)
+	path := r.payloadReadFile(topic, tier)
 	stamp := time.Unix(int64(r.epoch()), 0).In(time.Local).Format("15:04")
 	var body []string
 	why := ""
@@ -104,7 +104,7 @@ func (r *Runner) snapshot(ctx context.Context, topic, branch, tier string) (int,
 	if err != nil {
 		return 1, err
 	}
-	path := r.payloadFile(topic, tier)
+	path := r.payloadReadFile(topic, tier)
 	body, readErr := os.ReadFile(path)
 	if readErr != nil {
 		fmt.Fprintf(r.Err, "no sweep payload to snapshot for %s: %s\n", s, pyOSError(readErr, path))
@@ -123,13 +123,13 @@ func (r *Runner) countMoved(ctx context.Context, topic, branch, tier string) (in
 	if err != nil {
 		return 1, err
 	}
-	prev := r.prevFile(topic, tier)
+	prev := r.prevReadFile(topic, tier)
 	if _, statErr := os.Stat(prev); statErr != nil {
 		fmt.Fprintln(r.Out, "n/a (baseline)")
 		return 0, nil
 	}
 	prevBody, prevErr := os.ReadFile(prev)
-	payloadPath := r.payloadFile(topic, tier)
+	payloadPath := r.payloadReadFile(topic, tier)
 	payloadBodyBytes, payloadErr := os.ReadFile(payloadPath)
 	if prevErr != nil {
 		fmt.Fprintf(r.Err, "cannot read the sweep payload for %s: %s\n", s, pyOSError(prevErr, prev))

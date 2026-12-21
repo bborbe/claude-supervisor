@@ -211,11 +211,11 @@ func (r *subjectStateReader) stateDirectory(ctx context.Context) (string, error)
 	if r.stateDir != "" {
 		return r.stateDir, nil
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "resolve home dir failed")
+	root := defaultStateRoot()
+	if root == "" {
+		return "", errors.Errorf(ctx, "resolve state root failed: home directory unavailable")
 	}
-	return filepath.Join(home, ".claude", "state", "sweep-gate"), nil
+	return filepath.Join(root, "sweep-gate"), nil
 }
 
 // pageRunning reads the subject's page and returns its stand-down state.
@@ -298,6 +298,20 @@ func (r *subjectStateReader) vaultList(ctx context.Context) ([]Vault, error) {
 	return vaults, nil
 }
 
+// legacySweepGateDir is the pre-move sweep-gate dir when stateDir is the moved
+// default, else "". A custom stateDir has no legacy twin.
+func legacySweepGateDir(stateDir string) string {
+	root := defaultStateRoot()
+	if root == "" || stateDir != filepath.Join(root, "sweep-gate") {
+		return ""
+	}
+	home, err := userHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "sweep-gate")
+}
+
 // readSleepMarker returns the instant a `<slug>.sleeping` marker names.
 //
 // An absent, empty, or unparseable marker is reported as absent, never as a
@@ -305,6 +319,11 @@ func (r *subjectStateReader) vaultList(ctx context.Context) ([]Vault, error) {
 // boolean is "a future instant was recorded", the instant is that instant.
 func readSleepMarker(ctx context.Context, stateDir, slug string) (time.Time, bool, error) {
 	raw, err := os.ReadFile(filepath.Join(stateDir, slug+".sleeping"))
+	if err != nil && os.IsNotExist(err) {
+		if legacy := legacySweepGateDir(stateDir); legacy != "" {
+			raw, err = os.ReadFile(filepath.Join(legacy, slug+".sleeping"))
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return time.Time{}, false, nil

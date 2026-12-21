@@ -20,12 +20,12 @@ When: a covered subject's manager is live
 
     **The probe stays, as a DIAGNOSTIC — a payload means the cron poster missed a subject, not that the fleet should card it.** It prints a card payload on stdout **exactly** when the subject is operator-blocked with zero cards of its own, and nothing otherwise — an empty stdout is the ordinary case, not a failure. A payload is therefore a *miss*: the subject is blocked on the operator, the board carries nothing for it, and the model-free poster has not reached it. **Report it ONCE PER ROUND in one line** — `open-card invariant: <subject> operator-blocked with no card — cron poster missed it` — and post nothing. ⚠️ **The EXIT CODE, not stdout, is what separates a quiet subject from a broken install.** `0` → read stdout as above; **any non-zero exit means the binary is missing or unrunnable: report it ONCE PER ROUND in one line, not once per subject, and post nothing.** A missing binary and a genuinely quiet subject both produce empty stdout, and only the exit code tells them apart; without this arm a broken install degrades to silence, which is the exact failure this bullet exists to remove. ⚠️ **The old `3` arm is retired, not merged into "unavailable".** `sweep-gate.py` returned `3` for "another layer already holds this ask"; the port never emits it (see the exit-contract note above), so there is no `3` to drop at this call site. Should a `3` ever arrive here it is a defect in the caller, not a verdict — report it once per round rather than reading it as a quiet subject or a broken install.
 
-    ⚠️ **A stale cron poster is its own line, read from its own record.** The poster writes `last-pass.json` at the end of every pass; its absence or age is the only thing that says the asker has stopped. Read it once per round — directory from `SWEEP_GATE_LOOP_STATE_DIR` when set, else `~/.claude/state/sweep-gate-loop`:
+    ⚠️ **A stale cron poster is its own line, read from its own record.** The poster writes `last-pass.json` at the end of every pass; its absence or age is the only thing that says the asker has stopped. Read it once per round — directory from `SWEEP_GATE_LOOP_STATE_DIR` when set, else `~/Library/Application Support/attention-controller/sweep-gate-loop`:
 
       ```bash
       python3 - "$SWEEP_GATE_LOOP_STATE_DIR" <<'PY'
       import json, os, sys, time
-      d = sys.argv[1] or os.path.expanduser("~/.claude/state/sweep-gate-loop")
+      d = sys.argv[1] or os.path.expanduser("~/Library/Application Support/attention-controller/sweep-gate-loop")
       p = os.path.join(d, "last-pass.json")
       try:
           with open(p, encoding="utf-8") as handle:
