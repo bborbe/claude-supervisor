@@ -154,6 +154,10 @@ var (
 	// JSON, an unknown kind, an empty or unsafe vault or name. Nothing has been
 	// written when it is returned.
 	ErrInvalidStopRequest = stderrors.New("invalid stop request")
+	// ErrInvalidReconcileRequest is returned when a reconcile request is
+	// malformed: not JSON, an unknown kind, an empty or unsafe vault or name.
+	// Nothing has been read or written when it is returned.
+	ErrInvalidReconcileRequest = stderrors.New("invalid reconcile request")
 	// ErrInvalidTerminateRequest is returned when a terminate request is
 	// malformed: not JSON, or naming neither a session id nor a name. Nothing has
 	// been signalled when it is returned.

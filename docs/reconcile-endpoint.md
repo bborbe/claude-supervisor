@@ -1,0 +1,116 @@
+# The reconcile endpoint
+
+`POST /api/1.0/reconcile` is the vault-ui card's session-toggle nudge. The card
+writes only the page's `running` field through vault-api and then calls this
+route; the route reads the page's wanted state (`running`), compares it with the
+row's actual session state and closes, opens or leaves the row alone.
+
+The decision is one shared function — `DecideReconcile` in `pkg/reconcile.go` —
+that the flagged tick also runs: its reopen decision (`decision` in
+`pkg/flagged_tick.go`) and its auto-close pass (`closableRow` in
+`pkg/flagged_rows_vaultapi.go`) call the same function, so the nudge and the
+2-minute tick cannot disagree about what a page's `running` field asks for. The
+nudge is only latency.
+
+## Request
+
+```json
+{"vault": "<vault name>", "kind": "task|goal|topic", "name": "<page title>"}
+```
+
+A body that is not JSON, a `kind` other than `task`, `goal` or `topic`, an empty
+name or vault, a vault beginning with `-`, a value with a line break, or a vault
+or name longer than 512 bytes is `400` (`{"error": {"code", "message"}}`) and
+nothing is read or written. A method other than `POST` is `405`, a non-loopback
+caller `403`, a non-JSON content type `415`. The route shares the fleet routes'
+gate (`prepareFleetRequest`) and clears the write deadline, because an open or a
+close can outlast the server's 60 s WriteTimeout.
+
+## The decision
+
+The page is read through `vault-cli <kind> get -- <name> <key>` (the file
+itself), never through vault-api's cached row list: the card writes `running`
+through vault-api's queued write and nudges this route immediately, so a cached
+row would show the pre-write value for up to the read-cache TTL. `status` runs
+first and is the page-existence check; a failed read is
+`refused:page-unreadable`.
+
+`DecideReconcile` takes four facts and returns `open`, `close` or `none`, first
+match wins:
+
+| Fact | Value |
+|---|---|
+| `Running` / `RunningSet` | the page's `running:` frontmatter value, and whether the page carries the key |
+| `Actual` | `live`, `absent` or `unknown` — the liveness verdicts for the row's recorded session (or, for a goal or topic with no recorded session, a live manager by name) |
+| `HoldOrDeferred` | `status: hold`, or a `defer_date` beyond `DeferredAutoCloseFloor` |
+
+1. `HoldOrDeferred` → `close` when a session is live, otherwise `none`. Hold and
+   a future defer keep a row down whatever `running` says.
+2. No `running` key → `none`. An absent key is not a stand-down.
+3. `running: true` → `open` when `Actual` is `absent`; `none` when live or
+   unknown.
+4. `running: false` → `close` when `Actual` is `live`; `none` otherwise.
+
+## What each action runs
+
+- **close** — `Stopper.CloseStopGuarded` (`pkg/managerfleet/stop.go`): the Stop
+  click's own closer and one-at-a-time slot, with the task gate dropped because
+  the page stays in progress and every other guard kept — a busy target is
+  refused `refused:busy-target`, not killed, and the next tick retries. It
+  writes nothing: the card already wrote `running: false`. A refused close is
+  retried by the tick's auto-close pass on the next tick.
+- **open** — `OpenExecutor.OpenTick` (`pkg/open_executor.go`): the same open
+  decision `POST /api/1.0/open` and the flagged tick run — resume the recorded
+  session, or create one — in the wanted mode. It does not consult the tick's
+  `recently-spawned` ledger guard, so an operator toggle is never held for 90
+  minutes; the open decision's own park guard still refuses a sleeping row
+  `refused:parked`.
+- **none** — nothing runs.
+
+The tick's side is the same function: the reopen decision admits a row when
+`DecideReconcile` says `open` (the tick's eligible set is the wanted state — a
+flagged row wants running, and the `running` union says `running: true`), and
+the auto-close pass closes a row when it says `close` — a held row, a deferred
+row, or a `running: false` row with a live session. A `running: false` row uses
+`CloseStopGuarded`; a held or deferred row keeps `CloseGuarded`.
+
+## Response
+
+Every well-formed request that gets its turn is `200`:
+
+```json
+{
+  "vault": "v", "kind": "task", "name": "T",
+  "running": true, "running_set": true, "session_id": "<sid or empty>",
+  "action": "open | close | none",
+  "result": "opened | closed | noop | refused:<token>",
+  "detail": "…"
+}
+```
+
+A refusal token passes through verbatim from the leg that refused: the close
+guards' tokens (`refused:busy-target`, `refused:gate-held`, …), the open
+decision's tokens (`refused:parked`, `refused:spawn-refused`, …), or one of this
+route's own:
+
+- `refused:page-unreadable` — the page or vault could not be read.
+- `refused:vault-mismatch` — the row belongs to another vault family.
+- `refused:liveness-unreadable` — the actual state could not be measured;
+  nothing is opened or closed on no evidence.
+
+## Log line
+
+Every reconcile writes one line to the daemon log:
+
+```
+job=reconcile action=reconcile vault=<v> kind=<k> name="<page>" session=<sid or -> running=<true|false|unset> decision=<open|close|none> result=<result> detail="<first 200 chars>"
+```
+
+Name and detail are Go-quoted, so the line stays one line. The open leg also
+writes its own `open: row=…` line; the close leg does not log a second line.
+
+## Idempotent
+
+A second call re-reads the page and the actual state and reaches the same
+decision: a row already opened reads `already live` and does nothing, a row
+already closed reads `no live session to close` and does nothing.
