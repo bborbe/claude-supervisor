@@ -2,8 +2,8 @@
 
 The single home for the fleet sweep leg's share of the round's time bound: why it exists,
 why it is a share rather than an absolute, and what its three branches mean.
-`agents/fleet-sweep-reader.md` step 0 states the rule and points here; the script is
-`scripts/fleet-sweep-budget.py`.
+`agents/fleet-sweep-reader.md` step 0 states the rule and points here; the helper is
+`claude-wrapper fleet-sweep-budget` (`pkg/fleetsweepbudget`).
 
 ## The defect
 
@@ -48,7 +48,7 @@ Read the sweep leg's own start **once** (`date -u +%Y-%m-%dT%H:%M:%SZ`) and, **b
 pass**, run:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/fleet-sweep-budget.py \
+claude-wrapper fleet-sweep-budget \
   --subject "Fleet Manager" --branch fleet \
   --started-at "<that stamp>" --completed <n> --total <m> --remaining "<section>"
 ```
@@ -72,7 +72,7 @@ bound the sweep at `passes x the constant`, which is no bound at all.
 ⚠️ **One `--remaining` per unread section, always.** The count (`total − completed`) and the
 names are two halves of one report, and a single name for a larger remainder reads as
 complete while hiding the rest. When `--total` is given and the names do not match the
-remainder, the script answers `REFUSED` rather than print a half-named line.
+remainder, the helper answers `REFUSED` rather than print a half-named line.
 
 ⚠️ **An unread section is reported, never acted on.** A section the bound left gets no
 verdict and no row — it is named on the `TERMINAL:` line so the next round picks it up.
@@ -87,16 +87,17 @@ still overran.
 
 ## Single homes
 
-- **The share's value** is the `DEFAULT_SWEEP_SHARE_PERCENT` constant in
-  `scripts/fleet-sweep-budget.py`, and nowhere else. A second copy in prose is one a `grep`
-  cannot tell from a real one.
-- **The round's limit** is `manager-receipt`'s `window()`, mirrored by the script with the
+- **The share's value** is the `DefaultSweepSharePercent` constant in
+  `pkg/fleetsweepbudget/fleetsweepbudget.go`, and nowhere else. A second copy in prose is
+  one a `grep` cannot tell from a real one.
+- **The round's limit** is `manager-receipt`'s `window()`, mirrored by the helper with the
   same receipt, liveness and cadence fallback — never a different arithmetic, so the brake
   and the share cannot disagree about how long a round may run.
 - **The rule** is `agents/fleet-sweep-reader.md` step 0.
 - **This page** is the rationale. `claude-wrapper check fleet-sweep-budget` keeps the clause
-  wired to the script — the callee exists, the script is named at least twice, the verdict
+  wired to the helper — the callee exists, the helper is named at least twice, the verdict
   read precedes the classification pass, all three branch tokens survive, and the value is
   stated nowhere in the prose.
-- **The tests** are `scripts/tests/test_fleet_sweep_budget.py`, which exercises all three
+- **The tests** are `pkg/fleetsweepbudget/fleetsweepbudget_test.go`, which replays the
+  Python-captured parity fixture (`testdata/fleetsweepbudget/fixtures.json`) — all three
   verdicts, the at-the-bound case, and the relative cap (a clamped-up cadence moves it).
