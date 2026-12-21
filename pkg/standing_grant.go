@@ -657,3 +657,17 @@ func (s *supervisor) releaseStandingGrant(
 	log.Printf("standing-grant allow %s for %s (card %s)", question.ToolName, id, card)
 	return true
 }
+
+// BashScopeMatches reports whether live is inside the Bash command scope stored approved.
+//
+// It is the exported half of bashScopeMatches, shared with the `standing-permission` CLI so
+// the CLI and the park site cannot disagree on which commands a grant releases.
+func BashScopeMatches(stored string, live string) bool {
+	return bashScopeMatches(stored, live)
+}
+
+// StandingPermissionKeyValid reports whether key is a key shape the store's writer produces:
+// one lowercase path segment, no traversal.
+func StandingPermissionKeyValid(key string) bool {
+	return standingGrantKeyPattern.MatchString(key)
+}
