@@ -47,6 +47,13 @@ type eventLogCache struct {
 	files map[string]*eventLogFile
 	// scanDir lists the feed directory. A test counts listings through it.
 	scanDir func(ctx context.Context, dir string) ([]bulkdir.Entry, error)
+	// now is the clock the listing TTL reads; nil means time.Now.
+	now func() time.Time
+	// scanAt is when scanEntries was taken; zero means no listing is held.
+	scanAt time.Time
+	// scanEntries is the feed directory listing reused for eventScanTTL, so a
+	// pass over many subjects lists the directory once instead of per subject.
+	scanEntries []bulkdir.Entry
 	// merged is every file's records concatenated in item-id order — the answer
 	// items returns. It is rebuilt only when some file's fold or the entry set
 	// changed, so the subjects of one pass materialise the fold once between them
@@ -58,6 +65,21 @@ type eventLogCache struct {
 	// disappearing; the rebuild clears it.
 	dirty bool
 }
+
+// eventScanTTL bounds how long one feed-directory listing is reused across
+// subjects.
+//
+// tickSubject calls eventSnapshotFor per subject so each subject's fold reads
+// the feed fresh; the listing itself (one getattrlistbulk scan of ~9,700
+// entries) does not need to be repeated per subject. The listing carries each
+// file's size and mtime, so a log appended or created inside the window is
+// folded on the first tick after the TTL expires — a feed at most
+// eventScanTTL old, never a pass-length-old one — while each subject's refresh
+// still re-reads every log whose size or mtime moved since the listing.
+//
+// Measured 2026-12-21 on v0.571.3: bulkdir.ScanDir 2.68 s of a 240 s profile
+// across 19 subjects in one pass.
+const eventScanTTL = 10 * time.Second
 
 // eventSnapshot is one read of the event logs, handed to every consumer of one
 // subject's tick so they fold the directory once between them.
@@ -107,7 +129,7 @@ func newEventLogCache() *eventLogCache {
 // The returned slice is the cache's own and a caller must not write to it. It is
 // safe to keep: a rebuild swaps in a new slice rather than overwriting this one.
 func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord {
-	entries, err := c.scanDir(ctx, feedDir)
+	entries, err := c.scan(ctx, feedDir)
 	if err != nil {
 		return []FeedRecord{}
 	}
@@ -133,6 +155,25 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 		c.rebuild(ctx)
 	}
 	return c.merged
+}
+
+// scan returns the feed directory listing, reusing one taken less than
+// eventScanTTL ago so a pass over many subjects lists the directory once.
+func (c *eventLogCache) scan(ctx context.Context, feedDir string) ([]bulkdir.Entry, error) {
+	now := time.Now
+	if c.now != nil {
+		now = c.now
+	}
+	if !c.scanAt.IsZero() && now().Sub(c.scanAt) < eventScanTTL {
+		return c.scanEntries, nil
+	}
+	entries, err := c.scanDir(ctx, feedDir)
+	if err != nil {
+		return nil, err
+	}
+	c.scanEntries = entries
+	c.scanAt = now()
+	return entries, nil
 }
 
 // snapshot is the last complete answer, for a read abandoned part-way.
