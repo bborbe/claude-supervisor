@@ -121,7 +121,6 @@ func containsName(names []string, name string) bool {
 	return false
 }
 
-
 // ResolveTracked resolves the members to the tracked task set.
 //
 // A member is a goal (admits tasks whose `goals:` name it) or a task name declared

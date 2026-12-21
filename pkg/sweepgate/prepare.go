@@ -87,7 +87,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	ApplyExternalWaits(tasks, feed)
 	ApplyDeclaredWaits(tasks)
 
-	statePath, err := StatePath(ctx, cfg, cfg.Subject)
+	statePath, err := statePathForLoad(ctx, cfg, cfg.Subject)
 	if err != nil {
 		return Prepared{}, errors.Wrapf(ctx, err, "resolve state path for %s", cfg.Subject)
 	}

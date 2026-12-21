@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // LedgerPath is the one ledger file, from SUPERVISOR_INCIDENTS_LEDGER or the default.
@@ -19,9 +21,22 @@ func LedgerPath() string {
 	if value := os.Getenv("SUPERVISOR_INCIDENTS_LEDGER"); value != "" {
 		return value
 	}
-	home := os.Getenv("HOME")
-	if home == "" {
-		home, _ = os.UserHomeDir()
+	dir := statehome.ServiceStateDir("incidents")
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "ledger.json")
+}
+
+// legacyLedgerPath is the pre-move ledger (`~/.claude/state/incidents/ledger.json`),
+// read as a fallback when the moved ledger does not exist yet. Empty on an explicit override.
+func legacyLedgerPath() string {
+	if os.Getenv("SUPERVISOR_INCIDENTS_LEDGER") != "" {
+		return ""
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
 	}
 	return filepath.Join(home, ".claude", "state", "incidents", "ledger.json")
 }
@@ -41,7 +56,18 @@ func (r *RefusalError) Error() string { return r.Reason }
 // ReadLedger reads the ledger, refusing an unreadable or malformed file.
 func ReadLedger() (map[string]any, *RefusalError) {
 	path := LedgerPath()
+	if path == "" {
+		return nil, &RefusalError{Reason: "cannot resolve the incident ledger path"}
+	}
 	raw, err := os.ReadFile(path)
+	if err != nil && errors.Is(err, os.ErrNotExist) {
+		if legacy := legacyLedgerPath(); legacy != "" {
+			if _, statErr := os.Stat(legacy); statErr == nil {
+				path = legacy
+				raw, err = os.ReadFile(path)
+			}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return map[string]any{"version": float64(1), "incidents": []any{}}, nil
@@ -81,6 +107,9 @@ func pythonErrText(err error) string {
 // WriteLedger writes the ledger via a pid-suffixed tmp and rename.
 func WriteLedger(data map[string]any) error {
 	path := LedgerPath()
+	if path == "" {
+		return errors.New("cannot resolve the incident ledger path")
+	}
 	if parent := filepath.Dir(path); parent != "" {
 		if err := os.MkdirAll(parent, 0o750); err != nil {
 			return err

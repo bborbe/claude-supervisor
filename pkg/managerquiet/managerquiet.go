@@ -53,21 +53,21 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // QuietTicksToStandDown is how many CONSECUTIVE quiet ticks mean the subject has
 // gone quiet. Mirrors `manager-quiet.py:130`.
 const QuietTicksToStandDown = 2
 
-// DefaultStateDirParts is where the counter lives by default, relative to the
-// user's home — beside the `<slug>.cadence` / `<slug>.arms` / `<slug>.stopped`
-// files manager-liveness already owns. Same namespace, same slug —
+// DefaultStateDirParts is where the counter lives by default when XDG_STATE_HOME is
+// unset, relative to the user's home — beside the `<slug>.cadence` / `<slug>.arms` /
+// `<slug>.stopped` files manager-liveness already owns. Same namespace, same slug —
 // deliberately, so the two readers cannot disagree about which subject a file
-// describes.
-//
-// Spelled as parts rather than a `~/…` literal so no home path sits in the
-// source, matching `sweepgate.Config.WithDefaults`'s `resolveDir` convention.
-var DefaultStateDirParts = []string{".claude", "state", "sweep-gate"}
+// describes. The sweep-gate folder moved off `~/.claude/state` into this service's
+// own state root, so the default is `~/.local/state/claude-supervisor/sweep-gate`.
+var DefaultStateDirParts = []string{".local", "state", "claude-supervisor", "sweep-gate"}
 
 // StateDirEnv overrides DefaultStateDirParts.
 const StateDirEnv = "MANAGER_LIVENESS_STATE_DIR"
@@ -247,24 +247,18 @@ func ResolveStateDir(override string) string {
 	return defaultStateDir()
 }
 
-// defaultStateDir is DefaultStateDirParts under the user's home.
+// defaultStateDir is this service's own state root for the sweep-gate folder:
+// `$XDG_STATE_HOME/claude-supervisor/sweep-gate`, else DefaultStateDirParts under the
+// user's home — the directory manager-liveness owns and `manager-quiet.py` reads.
 func defaultStateDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return filepath.Join(DefaultStateDirParts...)
+	if dir := statehome.ServiceStateDir("sweep-gate"); dir != "" {
+		return dir
 	}
-	return filepath.Join(append([]string{home}, DefaultStateDirParts...)...)
+	return filepath.Join(DefaultStateDirParts...)
 }
 
 func expandHome(path string) string {
-	if !strings.HasPrefix(path, "~/") {
-		return path
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return path
-	}
-	return filepath.Join(home, path[2:])
+	return statehome.ExpandHome(path)
 }
 
 // QuietPath is `<state_dir>/<slug>.quiet`.

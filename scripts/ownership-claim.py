@@ -49,9 +49,15 @@ import json
 import os
 import sys
 
-CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or os.path.expanduser(
-    "~/.claude/state/ownership-claims.json"
-)
+_DEFAULT_CLAIMS = os.path.expanduser(os.path.join(
+    os.environ.get("XDG_STATE_HOME") or "~/.local/state",
+    "claude-supervisor",
+    "ownership-claims.json",
+))
+CLAIMS = os.environ.get("SUPERVISOR_OWNERSHIP_CLAIMS") or _DEFAULT_CLAIMS
+#: Where the store lived before the move off `~/.claude/state`. Read as a fallback so
+#: pre-move claims stay visible; writes always land at CLAIMS.
+LEGACY_CLAIMS = os.path.expanduser("~/.claude/state/ownership-claims.json")
 LOCK = CLAIMS + ".lock"
 REGISTRY = os.path.expanduser("~/.claude/sessions")
 HELD = 3  # exit code: another live manager already holds this session
@@ -114,8 +120,15 @@ def live_sessions():
 
 
 def _read():
+    path = CLAIMS
+    if (
+        path == _DEFAULT_CLAIMS
+        and not os.path.exists(path)
+        and os.path.exists(LEGACY_CLAIMS)
+    ):
+        path = LEGACY_CLAIMS
     try:
-        with open(CLAIMS, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8") as handle:
             data = json.load(handle)
     except (OSError, ValueError):
         return {"version": 1, "claims": {}}

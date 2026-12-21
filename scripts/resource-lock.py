@@ -36,7 +36,8 @@ priority. A goal is identified by its wikilink basename.
 
 ## The holder store
 
-`~/.claude/state/resource-locks/<vault-slug>/<topic-slug>/<resource-slug>.json`, overridable with
+`$XDG_STATE_HOME/claude-supervisor/resource-locks/<vault-slug>/<topic-slug>/<resource-slug>.json`
+(default `~/.local/state/…`), overridable with
 `RESOURCE_LOCK_DIR`. It records `holder_goal`, `holder_session` and `acquired_at`.
 
 ## Verdicts
@@ -77,11 +78,30 @@ def state_dir() -> str:
     override = os.environ.get("RESOURCE_LOCK_DIR")
     if override:
         return os.path.expanduser(override)
-    return os.path.expanduser("~/.claude/state/resource-locks")
+    return os.path.join(
+        os.path.expanduser(os.environ.get("XDG_STATE_HOME") or "~/.local/state"),
+        "claude-supervisor",
+        "resource-locks",
+    )
 
 
 def lock_path(vault: str, topic: str, resource: str) -> str:
     return os.path.join(state_dir(), _slug(os.path.basename(os.path.realpath(vault))),
+                        _slug(topic), _slug(resource) + ".json")
+
+
+def _legacy_lock_path(vault: str, topic: str, resource: str) -> str:
+    """The pre-move lock path, read as a fallback when the moved lock does not exist yet.
+
+    Empty when RESOURCE_LOCK_DIR overrides the store (an explicit override gets no fallback)
+    or the default store already is the legacy location.
+    """
+    if os.environ.get("RESOURCE_LOCK_DIR"):
+        return ""
+    legacy_dir = os.path.expanduser("~/.claude/state/resource-locks")
+    if legacy_dir == state_dir():
+        return ""
+    return os.path.join(legacy_dir, _slug(os.path.basename(os.path.realpath(vault))),
                         _slug(topic), _slug(resource) + ".json")
 
 
@@ -230,6 +250,10 @@ def read_locks(vault: str, topic: str) -> tuple:
 
 def read_holder(vault: str, topic: str, resource: str) -> dict:
     path = lock_path(vault, topic, resource)
+    if not os.path.exists(path):
+        legacy = _legacy_lock_path(vault, topic, resource)
+        if legacy and os.path.exists(legacy):
+            path = legacy
     try:
         with open(path, encoding="utf-8") as fh:
             return json.load(fh)
@@ -247,10 +271,14 @@ def write_holder(vault: str, topic: str, resource: str, holder: dict) -> None:
 
 
 def clear_holder(vault: str, topic: str, resource: str) -> None:
-    try:
-        os.unlink(lock_path(vault, topic, resource))
-    except FileNotFoundError:
-        pass
+    for path in (lock_path(vault, topic, resource),
+                 _legacy_lock_path(vault, topic, resource)):
+        if not path:
+            continue
+        try:
+            os.unlink(path)
+        except FileNotFoundError:
+            pass
 
 
 def _held_verdict(holder: dict, liveness) -> str:
@@ -346,6 +374,12 @@ def _acquire(vault: str, topic: str, resource: str, goal: str, session: str,
             continue
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(payload)
+        legacy = _legacy_lock_path(vault, topic, resource)
+        if legacy:
+            try:
+                os.unlink(legacy)
+            except FileNotFoundError:
+                pass
         return "acquired", new
     return "held", read_holder(vault, topic, resource)
 

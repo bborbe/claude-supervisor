@@ -57,6 +57,10 @@ func Main(ctx context.Context, argv []string, deps MainDeps) int {
 	}
 
 	path := deps.LedgerPath(layer)
+	if path == "" {
+		_, _ = io.WriteString(deps.Stderr, "notify-gate: cannot resolve the ledger path\n")
+		return 1
+	}
 	lock, lockErr := deps.LockLedger(ctx, path)
 	if lockErr != nil {
 		_, _ = io.WriteString(deps.Stderr, "notify-gate: cannot lock the ledger: "+lockErr.Error()+"\n")

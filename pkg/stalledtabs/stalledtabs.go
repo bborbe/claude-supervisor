@@ -59,6 +59,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskbin"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // The six verdicts, spelled exactly as the Python's are.
@@ -142,6 +143,13 @@ type Deps struct {
 // time so a test can point the leg at a fake; the same shape ships as
 // `sessionholds.DefaultDeps`. This is not a k8s binary and binds no argument
 // struct.
+// serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
+// exactly as the Python script does, so the daemon and the scripts never read different
+// trees.
+func serviceStateDir(name string) string {
+	return statehome.ServiceStateDir(name)
+}
+
 func DefaultDeps() Deps {
 	wrapper := os.Getenv("CLAUDE_WRAPPER_BIN")
 	if wrapper == "" {
@@ -149,7 +157,7 @@ func DefaultDeps() Deps {
 	}
 	state := os.Getenv("SUPERVISOR_STALLED_TAB_STATE")
 	if state == "" {
-		state = filepath.Join(homeDir(), ".claude", "state", "stalled-tab")
+		state = serviceStateDir("stalled-tab")
 	}
 	snapshot := os.Getenv("FLEET_SNAPSHOT_PATH")
 	if snapshot == "" {
@@ -167,7 +175,7 @@ func DefaultDeps() Deps {
 
 // homeDir is the operator's home, or "." when it cannot be resolved.
 func homeDir() string {
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return "."
 	}
@@ -452,6 +460,18 @@ func absPath(path string) string {
 	return absolute
 }
 
+// legacyStatePath is the pre-move store (`~/.claude/state/stalled-tab/<key>/<slug>.json`),
+// read as a fallback when the moved store does not exist yet so existing restart-cap
+// and decline state is not lost. Empty when home cannot be resolved.
+func legacyStatePath(options Options) string {
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	key := sha1Hex(absPath(options.Vault))[:10]
+	return filepath.Join(home, ".claude", "state", "stalled-tab", key, slugFor(options.Task)+".json")
+}
+
 // readState returns the store and "", or a zero state and the reason it could not
 // be read.
 //
@@ -460,7 +480,21 @@ func absPath(path string) string {
 // direction: the cap exists to stop a restart loop, and a loop is exactly what a
 // silently-reset counter permits. Absence is genuinely fresh.
 func readState(deps Deps, options Options) (state, string) {
-	raw, err := os.ReadFile(statePath(deps, options))
+	path := statePath(deps, options)
+	raw, err := os.ReadFile(path)
+	if err != nil && os.IsNotExist(err) &&
+		os.Getenv("SUPERVISOR_STALLED_TAB_STATE") == "" &&
+		deps.StateDir == serviceStateDir("stalled-tab") {
+		if legacy := legacyStatePath(options); legacy != "" {
+			legacyRaw, legacyErr := os.ReadFile(legacy)
+			switch {
+			case legacyErr == nil:
+				raw, err = legacyRaw, nil
+			case !os.IsNotExist(legacyErr):
+				return state{}, fmt.Sprintf("state unreadable: %v", legacyErr)
+			}
+		}
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return freshState(), ""

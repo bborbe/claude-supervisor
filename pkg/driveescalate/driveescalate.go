@@ -26,6 +26,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Refused is the exit code for a store or reader this script will not touch.
@@ -600,8 +602,7 @@ func storePath(override string) string {
 	if env := os.Getenv("SUPERVISOR_WAIT_ESCALATE_STORE"); env != "" {
 		return env
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "fleet-drive", "waits.json")
+	return statehome.ServiceStateDir(filepath.Join("fleet-drive", "waits.json"))
 }
 
 func parseNow(value string, fallback func() float64) (float64, error) {
