@@ -164,7 +164,8 @@ func rowsUnderDir(
 	dir := filepath.ToSlash(filepath.Clean(rel))
 	out := make([]pkg.VaultAPIRow, 0, len(rows))
 	for _, row := range rows {
-		if filepath.ToSlash(filepath.Dir(filepath.FromSlash(row.Path))) == dir {
+		path := strings.TrimPrefix(row.Path, "/")
+		if filepath.ToSlash(filepath.Dir(filepath.FromSlash(path))) == dir {
 			out = append(out, row)
 		}
 	}

@@ -28,8 +28,10 @@ type fixtureVaultAPI struct {
 	// members read failure path.
 	pageErr error
 	// rows, when set, are returned by ListVault instead of the files on disk, so
-	// a test can serve a row that contradicts the page text.
-	rows []pkg.VaultAPIRow
+	// a test can serve a row that contradicts the page text. rowsKind, when set,
+	// scopes them to one kind.
+	rows     []pkg.VaultAPIRow
+	rowsKind string
 }
 
 // fixtureVaultLister answers the configured vault list with the fixture vault.
@@ -69,6 +71,9 @@ func (f *fixtureVaultAPI) ListVault(
 		return nil, f.err
 	}
 	if f.rows != nil {
+		if f.rowsKind != "" && f.rowsKind != kind {
+			return []pkg.VaultAPIRow{}, nil
+		}
 		return f.rows, nil
 	}
 	if vault != f.vault {

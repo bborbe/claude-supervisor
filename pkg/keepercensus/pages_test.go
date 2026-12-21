@@ -285,3 +285,32 @@ func TestScanReadsRowFieldsOverPageText(t *testing.T) {
 		t.Fatalf("sids = %v, want [row-sid]", page.Sids)
 	}
 }
+
+// TestScanKeepsRowWithEmptyPath covers the title fallback: a row the index
+// serves without a path is still named from its title and included.
+func TestScanKeepsRowWithEmptyPath(t *testing.T) {
+	vault := t.TempDir()
+	for _, dir := range []string{"23 Topics", "24 Goals", "25 Tasks"} {
+		if err := os.MkdirAll(filepath.Join(vault, dir), 0o700); err != nil {
+			t.Fatalf("mkdir: %v", err)
+		}
+	}
+	client := &fixtureVaultAPI{
+		root: vault, vault: "fixture-vault", rowsKind: "task",
+		rows: []pkg.VaultAPIRow{{
+			ID:        "task-b",
+			Title:     "Task B",
+			Vault:     "fixture-vault",
+			Status:    "in_progress",
+			SessionID: "row-sid",
+		}},
+	}
+	lister := fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}}
+	scan, err := Scan(context.Background(), vault, client, lister)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(scan.Pages) != 1 || scan.Pages[0].Name != "Task B" {
+		t.Fatalf("pages = %+v, want one page named Task B", scan.Pages)
+	}
+}

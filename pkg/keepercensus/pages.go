@@ -164,31 +164,29 @@ func Scan(
 		rowsByKind[kd.kind] = rows
 	}
 	for _, kd := range pageKinds {
-		for _, dirname := range kd.dirs {
-			for _, row := range rowsInDir(rowsByKind[kd.kind], dirname) {
-				page, ok := pageFromRow(kd.kind, row)
-				if !ok {
-					continue
+		for _, row := range rowsInDir(rowsByKind[kd.kind], kd.dirs) {
+			page, ok := pageFromRow(kd.kind, row)
+			if !ok {
+				continue
+			}
+			result.Pages = append(result.Pages, page)
+			key := PageKey{Kind: kd.kind, Name: page.Name}
+			if _, exists := result.ByName[key]; !exists {
+				result.ByName[key] = page
+			}
+			for _, sid := range page.Sids {
+				if _, seen := result.BySession[sid]; !seen {
+					result.BySessionOrder = append(result.BySessionOrder, sid)
 				}
-				result.Pages = append(result.Pages, page)
-				key := PageKey{Kind: kd.kind, Name: page.Name}
-				if _, exists := result.ByName[key]; !exists {
-					result.ByName[key] = page
+				result.BySession[sid] = append(result.BySession[sid], page)
+			}
+			if kd.kind == "topic" {
+				members, pageErr := client.Page(ctx, "topic", row.ID, vaultConfig.Name)
+				if pageErr != nil {
+					return result, errors.Wrapf(ctx, pageErr, "read topic %s", page.Name)
 				}
-				for _, sid := range page.Sids {
-					if _, seen := result.BySession[sid]; !seen {
-						result.BySessionOrder = append(result.BySessionOrder, sid)
-					}
-					result.BySession[sid] = append(result.BySession[sid], page)
-				}
-				if kd.kind == "topic" {
-					members, pageErr := client.Page(ctx, "topic", row.ID, vaultConfig.Name)
-					if pageErr != nil {
-						return result, errors.Wrapf(ctx, pageErr, "read topic %s", page.Name)
-					}
-					for _, goal := range members.Members {
-						result.GoalTopics[goal] = append(result.GoalTopics[goal], page.Name)
-					}
+				for _, goal := range members.Members {
+					result.GoalTopics[goal] = append(result.GoalTopics[goal], page.Name)
 				}
 			}
 		}
@@ -209,23 +207,42 @@ func Scan(
 	return result, nil
 }
 
-// rowsInDir returns the rows whose page sits directly in dirname, sorted by
-// page file name — the order a directory walk produced.
-func rowsInDir(rows []pkg.VaultAPIRow, dirname string) []pkg.VaultAPIRow {
+// rowsInDir returns the rows whose page sits directly in one of the kind's page
+// directories, ordered by directory then page file name — the order a directory
+// walk produced. A row with no path is placed in the kind's first directory so
+// pageNameFromRow's title fallback can name it.
+func rowsInDir(rows []pkg.VaultAPIRow, dirs []string) []pkg.VaultAPIRow {
+	order := make(map[string]int, len(dirs))
+	for i, dir := range dirs {
+		order[dir] = i
+	}
 	out := make([]pkg.VaultAPIRow, 0, len(rows))
 	for _, row := range rows {
-		path := strings.TrimPrefix(row.Path, "/")
-		dir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(path))))
-		if dir == dirname {
+		if _, ok := order[rowDir(row, dirs[0])]; ok {
 			out = append(out, row)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
+		leftDir := order[rowDir(out[i], dirs[0])]
+		rightDir := order[rowDir(out[j], dirs[0])]
+		if leftDir != rightDir {
+			return leftDir < rightDir
+		}
 		left := filepath.Base(filepath.FromSlash(out[i].Path))
 		right := filepath.Base(filepath.FromSlash(out[j].Path))
 		return left < right
 	})
 	return out
+}
+
+// rowDir is the vault-relative directory a row's page sits in; a row with no
+// path falls back to fallback. A leading slash is ignored.
+func rowDir(row pkg.VaultAPIRow, fallback string) string {
+	if row.Path == "" {
+		return fallback
+	}
+	path := strings.TrimPrefix(row.Path, "/")
+	return filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(path))))
 }
 
 // pageNameFromRow is the page's filename without `.md`, falling back to the
