@@ -3,8 +3,8 @@
 // license that can be found in the LICENSE file.
 
 // Package cabundle resolves the CA bundle path the Python attention-store clients pass
-// to `ssl.create_default_context(cafile=…)` — the Go home of the former
-// `scripts/store-tls.py` resolver.
+// to `ssl.create_default_context(cafile=…)` — the Go home of the former store-tls
+// resolver.
 //
 // A python.org Python ships no CA bundle, so `urllib` rejects every HTTPS certificate
 // before the request is sent (`CERTIFICATE_VERIFY_FAILED`). Go's own TLS uses the system

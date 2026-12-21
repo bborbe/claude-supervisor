@@ -12,9 +12,8 @@ import (
 )
 
 // `claude-wrapper ca-bundle` — the CA bundle path the Python attention-store clients pass
-// to `ssl.create_default_context(cafile=…)`, the Go home of the deleted
-// `scripts/store-tls.py` resolver. Registered through the shared dispatcher in
-// `main_subcommands.go`.
+// to `ssl.create_default_context(cafile=…)`, the Go home of the deleted store-tls
+// resolver. Registered through the shared dispatcher in `main_subcommands.go`.
 
 // init registers the helper with the subcommand dispatcher.
 func init() {
