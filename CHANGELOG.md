@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.577.3
 
 - fix: **Ctrl+C and SIGTERM end `claude-supervisor-hook` and `claude-wrapper spawn-route-guard` while they wait on stdin.** Both trapped the signals into a context that the blocking stdin read never checks, so a run by hand ignored them. The traps are removed; the default action exits non-zero, so `claude-supervisor-hook || exit 2` still refuses the call.
 
