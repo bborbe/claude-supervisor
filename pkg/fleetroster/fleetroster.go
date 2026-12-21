@@ -418,6 +418,14 @@ func liveProcesses(ctx context.Context, cfg Config) (*int, map[string]bool) {
 	return &count, resumed
 }
 
+// LiveProcesses is the exported form of the roster's `ps` read, for
+// pkg/transportreadcheck: the check drives it through Config.PS into broken /
+// healthy-empty / healthy-with-content and asserts it keeps the three states
+// distinct. A nil count is the failed read — never a zero.
+func LiveProcesses(ctx context.Context, cfg Config) (*int, map[string]bool) {
+	return liveProcesses(ctx, cfg)
+}
+
 // psOutput returns the `ps -axww -o args=` text, or the injected probe's answer.
 func psOutput(ctx context.Context, cfg Config) (string, error) {
 	if cfg.PS != nil {

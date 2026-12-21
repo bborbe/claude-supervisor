@@ -104,6 +104,12 @@ type SessionRecord struct {
 	// would invalidate the first. It is a credential, and it lives only in the
 	// session's own state directory, never in the vault, the log, or a request body.
 	RecordToken string `json:"record_token,omitempty"`
+	// SessionType is the record's session type ("tab" or "headless"), persisted
+	// by the tab arm when it binds a tab's token so a successor's exited post
+	// carries the session's own type instead of the headless default. Empty on a
+	// record written before the field existed; the exited post then falls back to
+	// the type its spawn mode implies.
+	SessionType string `json:"session_type,omitempty"`
 	// Dir is the store directory the record was read from. It is not part of the
 	// record on disk: List sets it, so a caller that must report a record whose
 	// own id is empty has the one name that still identifies it.

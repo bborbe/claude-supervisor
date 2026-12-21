@@ -46,7 +46,10 @@ SITE_LIST = {
     # `manager-wake.py` above. ⚠️ A dead entry is not harmless in this list — it
     # claims a mechanism exists that nothing can fail, which is the "enumerated but
     # never driven" gap the list exists to catch.
-    ("fleet-sessions.py", "live_processes"),
+    # removed 2026-12-21 — `fleet-sessions.py` is deleted: its `live_processes` read is
+    # the Go port (`pkg/fleetroster.LiveProcesses`, `claude-wrapper fleet-sessions`), and
+    # its three-state contract is driven in Go by `pkg/transportreadcheck`
+    # (`fleetroster.LiveProcesses`), so there is no Python read left to enumerate.
     ("jump.py", "activate_pane_by_id"), ("jump.py", "activate_tab"),
     ("jump.py", "current_window"), ("jump.py", "main"),
     ("jump.py", "pane_sessions"), ("jump.py", "wezterm_panes"),
@@ -67,12 +70,11 @@ SITE_LIST = {
     # (`pkg/managerpredispatch`), so it is not a Python transport site.
     ("notify-gate.py", "panes"),
     ("restart-worker.py", "panes"),
-    # added 2026-10-01 — the pid-identity probe's `ps -o lstart=` read. It was the first
-    # transport call `liveness-oracle.py` held: before the identity fix that file only globbed
-    # the registry and called `os.kill`, neither of which shells out. ⚠️ **It moved with the
-    # identity machinery** on 2026-10-08, when the registry read was extracted into
-    # `session-identity.py` — the walk derives the site from that file now.
-    ("session-identity.py", "_ps_starts"),
+    # removed 2026-12-21 — `session-identity.py` is deleted: the registry read and its
+    # `ps -o lstart=` probe are the Go port (`pkg/sessionidentity`,
+    # `claude-wrapper session-identity`), and the three-state contract is driven in Go by
+    # `pkg/transportreadcheck` (`sessionidentity.Registry.Read`), so there is no Python
+    # read left to enumerate.
     # added 2026-12-04 — `liveness-oracle.py`'s process-table read, the channel that licenses
     # LIVE for a session a live pid holds while its record is missing or dead. It carries the
     # three-state contract for the same reason as every other `ps` read here: `None` means the
@@ -80,7 +82,10 @@ SITE_LIST = {
     # shape that may reach ABSENT), and a list means a holder exists. Collapsing `None` into
     # `[]` would turn a wedged `ps` into permission to resume onto a live conversation.
     ("liveness-oracle.py", "_ps_table"),
-    ("stop-probe.py", "gate_processes"),
+    # removed 2026-12-21 — `stop-probe.py` is deleted: its `gate_processes` read is the
+    # Go port (`main_subcmd_stop_probe.go` `stopProbeGateProcesses`, `claude-wrapper
+    # stop-probe`), and its three-state contract is driven in Go by `pkg/transportreadcheck`
+    # (`stop-probe.gateProcesses`), so there is no Python read left to enumerate.
     # added 2026-11-08 — `reap-idle-headless.py`'s watcher probe: `pgrep -P` plus a
     # `ps -o args=` per child, asking whether a backgrounded command is still running.
     # It carries the three-state contract for a sharper reason than most: `None` means
@@ -247,8 +252,6 @@ POPULATED = {
     ("jmp", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("jmp", "pane_sessions"): ('{"tty_by_pid": {"101": "ttys001"}, "socket_for_pid": {}, '
                                '"socket_for_tty": {}, "client_tty_for_socket": {}}'),
-    ("fs", "live_processes"): "claude --settings {} --model m",
-    ("sp", "gate_processes"): "101 00:01 sweep-gate",
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("dm", "_pane_read"): "\u276f\u00a0",
@@ -348,8 +351,6 @@ def main():
         for n, f in (
             ("wnm", "who-needs-me.py"),
             ("jmp", "jump.py"),
-            ("fs", "fleet-sessions.py"),
-            ("sp", "stop-probe.py"),
                     ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
             ("rih", "reap-idle-headless.py"),
@@ -374,7 +375,6 @@ def main():
     accessors = [
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
-        ("fs", "live_processes", ()), ("sp", "gate_processes", ()),
         ("ng", "panes", ()),
         ("rw", "panes", ()),
         # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
