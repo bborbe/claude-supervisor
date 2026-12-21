@@ -382,8 +382,9 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 }
 
 // clearStanddown clears a stand-down marker WITHOUT arming anything: no cadence,
-// no arms, no session, no reset epoch. Every twin goes — the prefixed record and
-// its pre-split twin — and a subject with no marker is a success.
+// no arms, no session, no new reset epoch. Every twin goes — the prefixed record
+// and its pre-split twin, plus the `.reset` epoch `--stop` recorded as the
+// stand-down record — and a subject with no marker is a success.
 //
 // It also clears the page's stand-down fields. A marker-only clear leaves the page
 // saying stopped, which every running-preferring reader honours — the same defect
@@ -409,9 +410,9 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 			return 1, nil
 		}
 	}
-	candidates := []string{r.path(s, "stopped")}
+	candidates := []string{r.path(s, "stopped"), r.path(s, "reset")}
 	if base := legacyBase(s); base != "" {
-		candidates = append(candidates, r.path(base, "stopped"))
+		candidates = append(candidates, r.path(base, "stopped"), r.path(base, "reset"))
 	}
 	removed := false
 	for _, candidate := range candidates {

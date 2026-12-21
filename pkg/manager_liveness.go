@@ -331,7 +331,8 @@ func (j *ManagerLivenessJob) sessionID(slug string) string {
 	return managerLivenessSessionID(slug)
 }
 
-// managerLivenessSessionID reads `<slug>.session` from the liveness state dir. A
+// managerLivenessSessionID reads `<slug>.session` from the liveness state dir,
+// falling back to the pre-split `<base>.session` twin the checker still reads. A
 // slug carrying a path separator or a parent reference is refused, so a malformed
 // record cannot read outside the state dir.
 func managerLivenessSessionID(slug string) string {
@@ -339,11 +340,20 @@ func managerLivenessSessionID(slug string) string {
 		return ""
 	}
 	dir := managerliveness.ConfigFromEnv(os.LookupEnv).StateDir
-	raw, err := os.ReadFile(filepath.Join(dir, slug+".session"))
-	if err != nil {
-		return ""
+	names := []string{slug + ".session"}
+	if _, base, found := strings.Cut(slug, "--"); found && base != "" {
+		names = append(names, base+".session")
 	}
-	return strings.TrimSpace(string(raw))
+	for _, name := range names {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			continue
+		}
+		if sid := strings.TrimSpace(string(raw)); sid != "" {
+			return sid
+		}
+	}
+	return ""
 }
 
 // deliver reports the lapses and acks them only on a successful send.

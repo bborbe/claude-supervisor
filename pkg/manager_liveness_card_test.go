@@ -7,6 +7,8 @@ package pkg
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -164,7 +166,7 @@ var _ = ginkgo.Describe("ManagerLivenessJob lapse cards", func() {
 			{"WORKING", "WORKING goal--a age=260s limit=240s period=60s(reported) work=60s working", 0},
 			{"IDLE", "IDLE goal--a age=400s limit=240s period=60s(reported) work=none gate-driven", 0},
 			{"SLEEPING", "SLEEPING goal--a until 2026-12-20T23:00:00Z (300s remaining)", 0},
-			{"STOPPED", "", 0},
+			{"STOPPED", "STOPPED goal--stood-down age=700s threshold=600s crossing=2026-12-20T22:00:00Z", lapseOwedExitCode},
 			{"STALE", "STALE goal--stale age=400s limit=240s period=60s(reported) work=none", lapseOwedExitCode},
 		} {
 			board := &fakeLapseBoard{}
@@ -173,6 +175,15 @@ var _ = ginkgo.Describe("ManagerLivenessJob lapse cards", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred(), tc.name)
 			gomega.Expect(board.posts).To(gomega.BeEmpty(), tc.name)
 		}
+	})
+
+	ginkgo.It("reads the legacy unprefixed session marker as a fallback", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "lapsed-goal.session"),
+			[]byte("sess-legacy\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Setenv("MANAGER_LIVENESS_STATE_DIR", dir)).To(gomega.Succeed())
+		defer func() { _ = os.Unsetenv("MANAGER_LIVENESS_STATE_DIR") }()
+		gomega.Expect(managerLivenessSessionID("goal--lapsed-goal")).To(gomega.Equal("sess-legacy"))
 	})
 
 	ginkgo.It("words a LAPSED escalation as a lapse, never as a stand-down", func() {
