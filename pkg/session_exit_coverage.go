@@ -94,7 +94,7 @@ func ComputeSessionExitCoverage(
 	coverage := SessionExitCoverage{Window: window}
 	cutoff := now.Add(-window)
 	if dir == "" {
-		dir = DefaultSessionExitDir
+		dir = DefaultSessionExitDir()
 	}
 	store := expandedDir(dir)
 	for key, row := range ledger {

@@ -9,11 +9,20 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
-// ReceiptStateDir is where a subject's readings document lives.
-// `MANAGER_RECEIPT_STATE_DIR` overrides it, matching the Python's own seam.
-const ReceiptStateDir = "~/.claude/state/manager-receipts"
+// receiptStateSubdir is the folder's name under this service's own state root.
+const receiptStateSubdir = "manager-receipts"
+
+// stateRoot is this service's own state root — deliberately outside `~/.claude/state`,
+// which belongs to the claude-wrapper daemon. It honours `XDG_STATE_HOME` exactly as the
+// Python side does, so an operator who sets it does not get the daemon reading one
+// directory while `scripts/manager-receipt.py` writes another.
+func stateRoot() string {
+	return statehome.ServiceStateRoot()
+}
 
 // slugSeparators matches every run of characters a slug cannot carry. Anything
 // outside a-z0-9 — including an accented letter — collapses to one separator.
@@ -32,7 +41,11 @@ func ReceiptsDir() string {
 	if fromEnv := os.Getenv("MANAGER_RECEIPT_STATE_DIR"); fromEnv != "" {
 		return expandHome(fromEnv)
 	}
-	return expandHome(ReceiptStateDir)
+	root := stateRoot()
+	if root == "" {
+		return ""
+	}
+	return filepath.Join(root, receiptStateSubdir)
 }
 
 // expandHome resolves a leading `~/` against the home directory, as the Python's
@@ -43,7 +56,7 @@ func expandHome(path string) string {
 	if path != "~" && !strings.HasPrefix(path, "~/") {
 		return path
 	}
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return path
 	}
@@ -55,7 +68,11 @@ func expandHome(path string) string {
 
 // ReadingsPath is the readings document's path for one subject.
 func ReadingsPath(subject string) string {
-	return filepath.Join(ReceiptsDir(), Slug(subject)+".readings")
+	dir := ReceiptsDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, Slug(subject)+".readings")
 }
 
 // ReadTracked reads the tracked set, one name per line.

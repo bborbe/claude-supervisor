@@ -23,6 +23,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Exit codes.
@@ -56,6 +58,15 @@ type Config struct {
 	ProjectsRoot     string
 	PredispatchDir   string
 	WrapperBin       string
+
+	// LegacyStateDir, LegacyHandbackDir, LegacyLivenessStateDir and
+	// LegacyPredispatchDir are the pre-move `~/.claude/state/...` stores, read
+	// only when the moved store is missing and no explicit env override was set.
+	// Empty disables the fallback; writes always land at the moved store.
+	LegacyStateDir         string
+	LegacyHandbackDir      string
+	LegacyLivenessStateDir string
+	LegacyPredispatchDir   string
 }
 
 // ConfigFromEnv resolves the configuration from the environment the way the
@@ -76,15 +87,38 @@ func ConfigFromEnv(lookup func(string) (string, bool)) Config {
 	if value, ok := lookup("CLAUDE_WRAPPER_BIN"); ok && value != "" {
 		wrapper = value
 	}
+	stateDir, legacyStateDir := pickDir(lookup, "MANAGER_RECEIPT_STATE_DIR", "manager-receipts")
+	handbackDir, legacyHandbackDir := pickDir(lookup, "MANAGER_HANDBACK_STATE_DIR", "fleet-handback")
+	livenessDir, legacyLivenessDir := pickDir(lookup, "MANAGER_LIVENESS_STATE_DIR", "sweep-gate")
+	predispatchDir, legacyPredispatchDir := pickDir(lookup, "MANAGER_PREDISPATCH_STATE_DIR", "manager-predispatch")
 	return Config{
-		StateDir:         pick("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts"),
-		HandbackDir:      pick("MANAGER_HANDBACK_STATE_DIR", "~/.claude/state/fleet-handback"),
-		LivenessStateDir: pick("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"),
-		SessionsDir:      sessions,
-		ProjectsRoot:     pick("MANAGER_RECEIPT_PROJECTS_ROOT", "~/.claude/projects"),
-		PredispatchDir:   pick("MANAGER_PREDISPATCH_STATE_DIR", "~/.claude/state/manager-predispatch"),
-		WrapperBin:       wrapper,
+		StateDir:               stateDir,
+		HandbackDir:            handbackDir,
+		LivenessStateDir:       livenessDir,
+		SessionsDir:            sessions,
+		ProjectsRoot:           pick("MANAGER_RECEIPT_PROJECTS_ROOT", "~/.claude/projects"),
+		PredispatchDir:         predispatchDir,
+		WrapperBin:             wrapper,
+		LegacyStateDir:         legacyStateDir,
+		LegacyHandbackDir:      legacyHandbackDir,
+		LegacyLivenessStateDir: legacyLivenessDir,
+		LegacyPredispatchDir:   legacyPredispatchDir,
 	}
+}
+
+// pickDir resolves a moved state folder: an explicit env override wins and
+// disables the legacy fallback; otherwise the default is the service state dir
+// under XDG_STATE_HOME, with the pre-move `~/.claude/state/<name>` kept as a
+// read-only fallback.
+func pickDir(lookup func(string) (string, bool), envName, name string) (string, string) {
+	if value, ok := lookup(envName); ok {
+		return expandUser(value), ""
+	}
+	moved := statehome.ServiceStateDir(name)
+	if moved == "" {
+		moved = expandUser("~/.local/state/claude-supervisor/" + name)
+	}
+	return moved, expandUser("~/.claude/state/" + name)
 }
 
 // Runner is one manager-receipt invocation.

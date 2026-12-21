@@ -27,6 +27,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg/menuguard"
 	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // KillSwitchEnv disables the hook when set to `off`.
@@ -35,7 +36,8 @@ const KillSwitchEnv = "SUPERVISOR_CLOSER_GATE_LINT"
 // StateDirEnv overrides the record directory.
 const StateDirEnv = "SUPERVISOR_CLOSER_GATE_LINT_STATE_DIR"
 
-// StateSubdir is the default record subdirectory under `~/.claude/state`.
+// StateSubdir is the default record subdirectory under the service state root
+// (`$XDG_STATE_HOME/claude-supervisor`, else `~/.local/state/claude-supervisor`).
 const StateSubdir = "closer-gate-lint"
 
 // RecordCapBytes is the size past which a session record is trimmed.
@@ -419,8 +421,7 @@ func stateDir(getenv func(string) string) string {
 	if directory := getenv(StateDirEnv); directory != "" {
 		return directory
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", StateSubdir)
+	return statehome.ServiceStateDir(StateSubdir)
 }
 
 // sessionIDString is the record-path spelling of a payload's session id.

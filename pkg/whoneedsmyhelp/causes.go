@@ -24,8 +24,10 @@ func emptyCauses() CausesState {
 
 // readCauses reads the tally, or an empty one. A corrupt file is absent.
 func (e *engine) readCauses() CausesState {
-	path := filepath.Join(e.cfg.CauseStateDir, "causes.json")
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(filepath.Join(e.cfg.CauseStateDir, "causes.json"))
+	if err != nil && os.IsNotExist(err) && e.cfg.LegacyCauseStateDir != "" {
+		raw, err = os.ReadFile(filepath.Join(e.cfg.LegacyCauseStateDir, "causes.json"))
+	}
 	if err != nil {
 		return emptyCauses()
 	}

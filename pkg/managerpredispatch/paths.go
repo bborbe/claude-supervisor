@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 var slugRe = regexp.MustCompile(`[^a-z0-9]+`)
@@ -19,7 +21,10 @@ func stateDir() string {
 	if value, ok := os.LookupEnv("MANAGER_PREDISPATCH_STATE_DIR"); ok {
 		return expandUser(value)
 	}
-	return expandUser("~/.claude/state/manager-predispatch")
+	if dir := statehome.ServiceStateDir("manager-predispatch"); dir != "" {
+		return dir
+	}
+	return expandUser("~/.local/state/claude-supervisor/manager-predispatch")
 }
 
 // expandUser mirrors os.path.expanduser for the leading-tilde shapes used here.
@@ -64,7 +69,7 @@ func payloadPath(subject string) string {
 }
 
 func loopSnapshotPath(vault, subject string) string {
-	base := expandUser("~/.claude/state/sweep-gate-loop")
+	base := expandUser("~/Library/Application Support/attention-controller/sweep-gate-loop")
 	if value, ok := os.LookupEnv("SWEEP_GATE_BASE"); ok {
 		base = expandUser(value)
 	}
