@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`scripts/tests/testdata/closer-gate-lint-owner-named/capture.py` is deleted — its golden is read directly by the Go parity test.** The capture script loaded the deleted `scripts/closer-gate-lint.py` by path; `pkg/closergatelint/owner_named_test.go` reads the sibling `golden.jsonl` directly. Change set: `scripts/tests/testdata/closer-gate-lint-owner-named/capture.py`, `pkg/closergatelint/owner_named_test.go`, `CHANGELOG.md`. Task: 5a66d373-0487-4be1-be21-a3cb56b1607e
+
 ## v0.579.0
 
 - feat: **`dtach-sessions` is a `claude-wrapper` subcommand and `scripts/dtach_sessions.py` is deleted.** The dtach join maps (`tty_by_pid`, `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`) are precomputed in Go (`DtachSnapshot.SessionMaps` in `pkg/dtach.go`) and printed as one JSON object by `main_subcmd_dtach_sessions.go`; `scripts/jump.py` and `scripts/who-needs-me.py` call `claude-wrapper dtach-sessions` and do plain map lookups instead of loading the Python module; their tests stub the maps. Deleted `scripts/dtach_sessions.py`; added `pkg/dtach_maps_test.go`. Task: 1d694ed6-d333-4ed8-a21b-32b864c0b091
