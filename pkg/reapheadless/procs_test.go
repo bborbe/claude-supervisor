@@ -76,4 +76,27 @@ var _ = ginkgo.Describe("process seams", func() {
 		run := fakeRun(map[string]string{"ps -o lstart= -p 100": "   \n"}, nil)
 		gomega.Expect(ProcessStart(ctx, run, 100)).To(gomega.BeEmpty())
 	})
+
+	ginkgo.It("ExecRunner returns stdout on a non-zero exit status", func() {
+		out, err := ExecRunner(ctx, "sh", "-c", "echo hi; exit 1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(out).To(gomega.Equal("hi\n"))
+	})
+
+	ginkgo.It("ExecRunner returns an error for a missing binary", func() {
+		_, err := ExecRunner(ctx, "definitely-not-a-real-binary-xyz")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("Watchers reads pgrep exit-1 (no children) as empty, not unreadable", func() {
+		run := func(_ context.Context, name string, args ...string) (string, error) {
+			if name == "pgrep" {
+				return "", nil // ExecRunner returns empty stdout, nil error for exit 1
+			}
+			return "", errors.New("unexpected")
+		}
+		children, ok := Watchers(ctx, run, 100)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(children).To(gomega.BeEmpty())
+	})
 })

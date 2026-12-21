@@ -5,7 +5,9 @@
 package reapheadless
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -16,18 +18,33 @@ import (
 const CommandTimeout = 5 * time.Second
 
 // CommandRunner runs a command and returns its stdout. A non-nil error means
-// the command could not be run or exited non-zero.
+// the command could not be run (or timed out); a non-zero exit status is not an
+// error, matching Python's subprocess.run.
 type CommandRunner func(ctx context.Context, name string, args ...string) (string, error)
 
 // ExecRunner runs a command bounded by CommandTimeout and returns its stdout.
+//
+// A non-zero exit status is NOT an error — Python's subprocess.run does not
+// raise on it: pgrep exits 1 when there are no children and ps exits 1 for a
+// pid that vanished, and both read as empty output, not as an unreadable read.
+// Only a genuine failure to run (binary missing, timeout) returns an error.
 func ExecRunner(ctx context.Context, name string, args ...string) (string, error) {
 	runCtx, cancel := context.WithTimeout(ctx, CommandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, name, args...).Output()
-	if err != nil {
+	cmd := exec.CommandContext(runCtx, name, args...)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		if runCtx.Err() != nil {
+			return "", err
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return stdout.String(), nil
+		}
 		return "", err
 	}
-	return string(out), nil
+	return stdout.String(), nil
 }
 
 // Watchers returns the child pids of pid that are not MCP/stdio/LSP helpers —

@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- feat: **`pkg/reapheadless` gains the process seams of `scripts/reap-idle-headless.py` — slice 2b part 2a.** `Watchers` (non-helper child pids of a pid via `pgrep -P` + `ps -o args=`, three-state: unreadable / empty / children), `ProcessStart` (`ps -o lstart=`, whitespace-normalised; empty when unreadable), `ExecRunner` (bounded by `CommandTimeout` 5 s) and the `CommandRunner` seam. Tests: `pkg/reapheadless/procs_test.go` (7 specs with a fake runner). Still to come: the task gate, the pre-signal re-read, the SIGTERM + deadline loop, `claude-wrapper reap-idle-headless` and the full-CLI parity fixture. Change set: `pkg/reapheadless/procs.go`, `pkg/reapheadless/procs_test.go`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
+- feat: **`pkg/reapheadless` gains the process seams of `scripts/reap-idle-headless.py` — slice 2b part 2a.** `Watchers` (non-helper child pids of a pid via `pgrep -P` + `ps -o args=`, three-state: unreadable / empty / children), `ProcessStart` (`ps -o lstart=`, whitespace-normalised; empty when unreadable), `ExecRunner` (bounded by `CommandTimeout` 5 s; a non-zero exit status reads as empty output, not an error, matching `subprocess.run`) and the `CommandRunner` seam. Tests: `pkg/reapheadless/procs_test.go` (10 specs, incl. `ExecRunner` exit-status parity). Still to come: the task gate, the pre-signal re-read, the SIGTERM + deadline loop, `claude-wrapper reap-idle-headless` and the full-CLI parity fixture. Change set: `pkg/reapheadless/procs.go`, `pkg/reapheadless/procs_test.go`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.578.0
 
