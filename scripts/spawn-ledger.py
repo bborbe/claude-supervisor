@@ -45,6 +45,8 @@ import importlib.util
 import json
 import os
 import socket
+import ssl
+import subprocess
 import sys
 import time
 import urllib.error
@@ -61,7 +63,30 @@ def _load(name, filename):
     return mod
 
 
-store_tls = _load("store_tls", "store-tls.py")
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+
+def _ssl_context():
+    """A verified TLS context from the CA bundle `claude-wrapper ca-bundle` names.
+
+    The resolver lives in Go (`pkg/cabundle`): it prints the first of `$SSL_CERT_FILE`
+    and the platform bundle paths that parses to at least one certificate, or nothing
+    when none does — then the interpreter's default context is kept.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "ca-bundle"], capture_output=True, text=True, timeout=5)
+        cafile = (proc.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        cafile = ""
+    if not cafile:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile)
+    except (OSError, ssl.SSLError):
+        return None
 
 #: The endpoint's path for the ledger. Named once so the reader and `liveness-oracle.py`
 #: cannot drift on a path that, resolved differently, reports an empty fleet — and the
@@ -165,7 +190,7 @@ def _get_json(url, timeout=_HTTP_TIMEOUT):
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     try:
         with urllib.request.urlopen(
-            req, timeout=timeout, context=store_tls._ssl_context()
+            req, timeout=timeout, context=_ssl_context()
         ) as resp:
             raw = resp.read().decode("utf-8")
             return resp.status, (json.loads(raw) if raw.strip() else None)
