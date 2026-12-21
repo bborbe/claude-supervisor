@@ -82,7 +82,7 @@ class Phantom(unittest.TestCase):
         """The two phantom classes must be distinguishable, or a three-case test is a two-case one.
 
         On the unchanged checker both fall through to the same `skip | not a store item`
-        (`gate-answer-check.py:555`), so this assertion is what keeps the branches apart.
+        (as `pkg/gateanswercheck` does), so this assertion is what keeps the branches apart.
         """
         zero = ga.admit(IDLE_SESSION, [item()], {IDLE_SESSION})
         unknown = ga.admit(UNKNOWN, [item()], {IDLE_SESSION})

@@ -2,12 +2,14 @@
 """Every symbol an importer reads off `session-ownership.py` must exist there.
 
 ⚠️ **This file exists because a repoint shipped that `make precommit` could not
-catch.** `gate-answer-check.py` was repointed from `gate-owner-filter.py` to
+catch.** The answerer was repointed from `gate-owner-filter.py` to
 `session-ownership.py`; the suite passed because it mocks `load_inputs`
 wholesale, so nothing executed the `filt.live_ids()` call at `:747` and every
 real invocation raised `AttributeError`. The review found it, not the tests.
+With that script deleted, the guard now reads `adopt-orphans.py`, the remaining
+Python importer (`so.<name>`).
 
-The guard is static on purpose: it reads each importer's `filt.<name>` uses and
+The guard is static on purpose: it reads the importer's `so.<name>` uses and
 asserts the module defines them, so a symbol that exists only on the filter
 cannot be reached through a loader pointed at the new module.
 
@@ -37,10 +39,10 @@ def _read(filename):
 
 
 class TestSessionOwnershipSymbols(unittest.TestCase):
-    def test_gate_answer_check_reads_only_symbols_session_ownership_defines(self):
+    def test_adopt_orphans_reads_only_symbols_session_ownership_defines(self):
         ownership = _load("session_ownership", "session-ownership.py")
-        used = sorted(set(re.findall(r"\bfilt\.([A-Za-z_][A-Za-z0-9_]*)", _read("gate-answer-check.py"))))
-        self.assertTrue(used, "the probe found no filt.<name> use — it is blind, not clean")
+        used = sorted(set(re.findall(r"\bso\.([A-Za-z_][A-Za-z0-9_]*)", _read("adopt-orphans.py"))))
+        self.assertTrue(used, "the probe found no so.<name> use — it is blind, not clean")
         missing = [name for name in used if not hasattr(ownership, name)]
         self.assertEqual([], missing, f"session-ownership.py is missing {missing}; used: {used}")
 
