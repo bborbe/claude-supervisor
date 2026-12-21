@@ -35,10 +35,14 @@ const flaggedCacheFileName = "flagged-rows-cache.json"
 // `running_set`: a v3 file carries `RunningSet=false` for every goal and topic —
 // the only value those kinds could have before the field existed — so serving it
 // would hold nothing and the first tick after this upgrade would reopen every
-// stopped goal. loadFlaggedCache refuses a mismatched version, so the first tick
-// after an upgrade opens nothing (the pre-cache dead tick) instead of opening
-// deferred, stood-down or unmarked rows.
-const flaggedCacheVersion = 4
+// stopped goal. Version 5 added `Status`, `GoalLoop`, `Shipping`, `Target`,
+// `Path`, `RawRole` and `PageCarried`, which the open path renders into the
+// row's OpenPage: a v4 file carries them zeroed, so serving it would hand the
+// executor a Found page with an empty Path and Status and bypass the open
+// refusals that read them. loadFlaggedCache refuses a mismatched version, so the
+// first tick after an upgrade opens nothing (the pre-cache dead tick) instead of
+// opening deferred, stood-down or unmarked rows.
+const flaggedCacheVersion = 5
 
 // FlaggedRowCacheVersion exposes flaggedCacheVersion to callers outside this
 // package. It is NOT FlaggedCacheVersion, which is the page cache's
@@ -108,6 +112,18 @@ type flaggedCacheRow struct {
 	Running           bool   `json:"running"`
 	RunningSet        bool   `json:"running_set"`
 	Stopped           bool   `json:"stopped"`
+	// Status, GoalLoop, Shipping, Target and Path mirror FlaggedRow's fields of
+	// the same name, in the same position: the conversion above is a plain struct
+	// cast, so the two must stay field-for-field identical.
+	Status   string `json:"status"`
+	GoalLoop bool   `json:"goal_loop"`
+	Shipping bool   `json:"shipping"`
+	Target   string `json:"target"`
+	Path     string `json:"path"`
+	RawRole  string `json:"raw_role"`
+	// PageCarried mirrors FlaggedRow.PageCarried, in the same position so the
+	// plain struct cast still holds.
+	PageCarried bool `json:"page_carried"`
 }
 
 // toCacheRows maps a row set to its on-disk form, preserving nil as nil so an
