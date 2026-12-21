@@ -28,13 +28,13 @@ type gateDirNames struct {
 // served from the GateIndex before they are stat'ed again.
 //
 // The heartbeat mtime is the gate age. A cached mtime is never newer than the
-// file's real mtime, so staleness can only make a heartbeat read OLDER: it
-// cannot make a stopped gate loop look alive, and it can only delay reporting
-// a stopped loop as dead — loopAlive flips false at GateAlive 1800 s plus at
-// most this TTL of real age. The sweep-gate-notify launchd job beats every
-// 900 s (docs/fleet-surface.md), so the designed beat plus this TTL is 1260 s,
-// under GateAlive; a pass that slips past its StartInterval moves that
-// boundary out by at most the TTL. GateSubjectFresh is 7200 s.
+// file's real mtime, so staleness can only make a heartbeat read OLDER: a
+// stopped gate loop can never look alive because of the cache, and the risk is
+// a false dead — a live loop whose beat slips can read as stopped up to this
+// TTL early, once its real heartbeat age passes GateAlive minus this TTL
+// (1800 - 360 = 1440 s). The sweep-gate-notify launchd job beats every 900 s
+// (docs/fleet-surface.md), leaving 540 s of slack before that window;
+// GateSubjectFresh (7200 s) shifts to 6840 s the same way.
 //
 // It is longer than the 60 s liveness tick on purpose — a TTL below the tick
 // period never hits, and the scan runs once per tick. Measured 2026-12-21 on
