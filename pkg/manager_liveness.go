@@ -111,9 +111,16 @@ type ManagerLivenessJob struct {
 	// marker from the liveness state dir.
 	SessionID func(slug string) string
 
-	// carded remembers slug -> item id this process posted. Written only from the
+	// carded remembers slug -> the card this process posted. Written only from the
 	// tick goroutine (RunTick is serial), so it needs no lock.
-	carded map[string]string
+	carded map[string]lapseCard
+}
+
+// lapseCard is one lapse card this process posted: its item id and the instant
+// it was posted, which the re-arm comparison reads.
+type lapseCard struct {
+	itemID   string
+	postedAt time.Time
 }
 
 // Run ticks until ctx is done.
@@ -189,11 +196,17 @@ func lapsedSubjects(output string) []lapsedSubject {
 	return lapsed
 }
 
-// reconcileLapseCards keeps exactly one attention card per LAPSED subject: it
-// posts a card naming the subject, its session and its age on the first tick the
-// subject reads LAPSED, posts nothing on the ticks after while the card stays
-// open, and withdraws the card when the manager next arms (the subject no longer
-// reads LAPSED).
+// reconcileLapseCards keeps exactly one attention card per lapsed subject: it
+// posts a card naming the subject, its session and its age on the tick the
+// checker reports the subject LAPSED, posts nothing while the card stays open,
+// and withdraws the card once the manager next arms.
+//
+// ⚠️ **An absent LAPSED line is NOT a re-arm.** The checker emits `LAPSED` only
+// while its pending entry is unacked: `Tick` acks it with `--delivered` on the
+// posting tick, and the next `--check` sees the lapse already notified, emits
+// nothing and exits 0 while the manager is STILL lapsed. A card cleared on the
+// absent line would live one tick. The card is therefore cleared only when the
+// subject's cadence record (`--arm`'s write) is newer than the card itself.
 //
 // A failure never changes the tick's verdict: the card is a report, and an
 // unreachable store must not stop the liveness poll.
@@ -205,18 +218,21 @@ func (j *ManagerLivenessJob) reconcileLapseCards(ctx context.Context, output str
 	// call with ctx already done, and a card posted on it fails every time.
 	cardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lapseCardTimeout)
 	defer cancel()
-	lapsed := lapsedSubjects(output)
-	current := make(map[string]bool, len(lapsed))
-	for _, l := range lapsed {
-		current[l.slug] = true
-		if j.hasOpenLapseCard(cardCtx, l.slug) {
+	openCards, openKnown := j.openLapseCards(cardCtx)
+	for _, l := range lapsedSubjects(output) {
+		key := ManagerLivenessCardPrefix + l.slug
+		if openKnown {
+			if _, ok := openCards[key]; ok {
+				continue
+			}
+		} else if j.hasOpenLapseCard(cardCtx, l.slug) {
 			continue
 		}
 		itemID, err := j.Poster.Post(cardCtx, AttentionPostRequest{
 			ProducerID:      ManagerLivenessProducerID,
 			ProducerKind:    "cron",
 			LivenessRef:     "owner:" + ManagerLivenessProducerID,
-			DedupKey:        ManagerLivenessCardPrefix + l.slug,
+			DedupKey:        key,
 			InterruptClass:  "routine",
 			Payload:         managerLapsePayload(l.slug, l.detail, j.sessionID(l.slug)),
 			AnswerMechanism: "ack",
@@ -227,18 +243,41 @@ func (j *ManagerLivenessJob) reconcileLapseCards(ctx context.Context, output str
 			continue
 		}
 		if j.carded == nil {
-			j.carded = map[string]string{}
+			j.carded = map[string]lapseCard{}
 		}
-		j.carded[l.slug] = itemID
+		j.carded[l.slug] = lapseCard{itemID: itemID, postedAt: j.now()}
 		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
 			"slug", l.slug, "outcome", "posted", "card", itemID))
 	}
-	j.closeClearedLapseCards(cardCtx, current)
+	j.closeArmedLapseCards(cardCtx, openCards, openKnown)
 }
 
-// hasOpenLapseCard reports whether the subject already has an open lapse card.
-// A lookup error answers true: posting on a lookup error would stack one card per
-// tick during a store outage.
+// openLapseCards reads the producer's open lapse cards once per tick, keyed by
+// dedup key. `known` is false when no listing reader is configured, so the
+// caller falls back to a per-slug lookup.
+func (j *ManagerLivenessJob) openLapseCards(ctx context.Context) (map[string]BoardItem, bool) {
+	if j.OpenCards == nil {
+		return nil, false
+	}
+	items, err := j.OpenCards.Open(ctx)
+	if err != nil {
+		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+			"outcome", "list-failed", "error", err.Error()))
+		return nil, false
+	}
+	cards := make(map[string]BoardItem)
+	for _, item := range items {
+		if item.ProducerID == ManagerLivenessProducerID &&
+			strings.HasPrefix(item.DedupKey, ManagerLivenessCardPrefix) {
+			cards[item.DedupKey] = item
+		}
+	}
+	return cards, true
+}
+
+// hasOpenLapseCard is the per-slug fallback when no open-card listing reader is
+// configured. A lookup error answers true: posting on a lookup error would stack
+// one card per tick during a store outage.
 func (j *ManagerLivenessJob) hasOpenLapseCard(ctx context.Context, slug string) bool {
 	if j.Cards != nil {
 		existing, err := j.Cards.ExistingCard(ctx,
@@ -250,57 +289,112 @@ func (j *ManagerLivenessJob) hasOpenLapseCard(ctx context.Context, slug string) 
 		}
 		return existing != ""
 	}
-	return j.carded[slug] != ""
+	_, ok := j.carded[slug]
+	return ok
 }
 
-// closeClearedLapseCards withdraws every open lapse card whose subject is no
-// longer LAPSED — the manager re-armed, so the card is cleared. The in-process
-// record is closed first; the store listing catches a card posted before a daemon
-// restart.
-func (j *ManagerLivenessJob) closeClearedLapseCards(ctx context.Context, lapsed map[string]bool) {
+// closeArmedLapseCards withdraws every open lapse card whose manager has armed
+// since the card was posted. The in-process record carries the post time; the
+// store listing catches a card posted before a daemon restart through its
+// `created_at`.
+func (j *ManagerLivenessJob) closeArmedLapseCards(
+	ctx context.Context,
+	openCards map[string]BoardItem,
+	openKnown bool,
+) {
 	if j.CardCloser == nil {
 		return
 	}
-	for slug, itemID := range j.carded {
-		if lapsed[slug] {
+	type candidate struct {
+		itemID   string
+		postedAt time.Time
+		hasTime  bool
+	}
+	candidates := make(map[string]candidate, len(j.carded))
+	for slug, card := range j.carded {
+		candidates[slug] = candidate{
+			itemID: card.itemID, postedAt: card.postedAt, hasTime: !card.postedAt.IsZero(),
+		}
+	}
+	if openKnown {
+		for key, item := range openCards {
+			slug := strings.TrimPrefix(key, ManagerLivenessCardPrefix)
+			if _, seen := candidates[slug]; seen {
+				continue
+			}
+			postedAt, err := time.Parse(time.RFC3339, item.CreatedAt)
+			candidates[slug] = candidate{
+				itemID: item.ItemID, postedAt: postedAt, hasTime: err == nil,
+			}
+		}
+	}
+	for slug, card := range candidates {
+		if openKnown {
+			if _, stillOpen := openCards[ManagerLivenessCardPrefix+slug]; !stillOpen {
+				// The card is no longer open (the operator acked it); nothing to
+				// withdraw, only the stale in-process record to forget.
+				delete(j.carded, slug)
+				continue
+			}
+		}
+		if !j.managerArmedSince(slug, card.postedAt, card.hasTime) {
 			continue
 		}
-		if err := j.CardCloser.Close(ctx, itemID); err != nil {
+		if err := j.CardCloser.Close(ctx, card.itemID); err != nil {
 			j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
-				"slug", slug, "outcome", "close-failed", "card", itemID, "error", err.Error()))
+				"slug", slug, "outcome", "close-failed", "card", card.itemID, "error", err.Error()))
 			continue
 		}
 		delete(j.carded, slug)
 		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
-			"slug", slug, "outcome", "cleared", "card", itemID))
+			"slug", slug, "outcome", "cleared", "card", card.itemID))
 	}
-	if j.OpenCards == nil {
-		return
+}
+
+// managerArmedSince reports whether the subject's cadence record was written
+// after the card was posted — the manager next armed — or the record is gone (the
+// subject is not armed, so no lapse card belongs on the board). An unreadable
+// state dir or an unknown post time keeps the card: the failure direction is a
+// stale card, never a missing one.
+func (j *ManagerLivenessJob) managerArmedSince(
+	slug string, postedAt time.Time, hasTime bool,
+) bool {
+	modified, exists, ok := managerLivenessCadenceMtime(slug)
+	if !ok {
+		return false
 	}
-	items, err := j.OpenCards.Open(ctx)
-	if err != nil {
-		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
-			"outcome", "list-failed", "error", err.Error()))
-		return
+	if !exists {
+		return true
 	}
-	for _, item := range items {
-		if item.ProducerID != ManagerLivenessProducerID ||
-			!strings.HasPrefix(item.DedupKey, ManagerLivenessCardPrefix) {
-			continue
+	if !hasTime {
+		return false
+	}
+	return modified > float64(postedAt.UnixNano())/1e9
+}
+
+// managerLivenessCadenceMtime stats the subject's cadence record under either
+// name. It returns (mtime, exists, ok): ok false is a state dir that could not be
+// read, which is never evidence that the record is gone.
+func managerLivenessCadenceMtime(slug string) (float64, bool, bool) {
+	if slug == "" || strings.ContainsAny(slug, `/\`) || strings.Contains(slug, "..") {
+		return 0, false, false
+	}
+	dir := managerliveness.ConfigFromEnv(os.LookupEnv).StateDir
+	names := []string{slug + ".cadence"}
+	if _, base, found := strings.Cut(slug, "--"); found && base != "" {
+		names = append(names, base+".cadence")
+	}
+	for _, name := range names {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return 0, false, false
 		}
-		slug := strings.TrimPrefix(item.DedupKey, ManagerLivenessCardPrefix)
-		if lapsed[slug] {
-			continue
-		}
-		if err := j.CardCloser.Close(ctx, item.ItemID); err != nil {
-			j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
-				"slug", slug, "outcome", "close-failed", "card", item.ItemID, "error", err.Error()))
-			continue
-		}
-		delete(j.carded, slug)
-		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
-			"slug", slug, "outcome", "cleared", "card", item.ItemID))
+		return float64(info.ModTime().UnixNano()) / 1e9, true, true
 	}
+	return 0, false, true
 }
 
 // lapseAgePattern pulls the age the checker printed (`age=<n>s`) out of a

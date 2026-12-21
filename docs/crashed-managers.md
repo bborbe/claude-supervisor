@@ -56,7 +56,9 @@ so live-but-lapsed cannot be established.
 the wrapper daemon's `manager-liveness-notify` tick counts it in its `lapses=` line and raises
 **one attention card per lapsed subject** (`producer_id` `claude-wrapper-manager-liveness`, dedup
 key `manager-lapse|<slug>`). The payload names the subject, the session id and the age. The card
-is withdrawn on the tick after the manager next arms (the subject no longer reads `LAPSED`).
+is withdrawn on the tick after the manager next arms (its cadence record is newer than the card) —
+never on the silent tick after the checker's ack, which emits no line while the manager is still
+lapsed.
 A `STALE` reading keeps its existing escalation and raises no card; `WORKING`, `IDLE`, `OK`,
 `SLEEPING`, a stood-down manager (`.reset` record or legacy `.stopped` marker) and a terminal
 subject raise nothing.

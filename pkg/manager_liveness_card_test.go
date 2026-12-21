@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -34,6 +35,7 @@ func (b *fakeLapseBoard) Post(_ context.Context, request AttentionPostRequest) (
 		DedupKey:   request.DedupKey,
 		Payload:    request.Payload,
 		State:      "open",
+		CreatedAt:  time.Now().Format(time.RFC3339),
 	})
 	return id, nil
 }
@@ -80,6 +82,22 @@ func (b *fakeLapseBoard) openLapseCards() []BoardItem {
 var _ = ginkgo.Describe("ManagerLivenessJob lapse cards", func() {
 	ctx := context.Background()
 
+	ginkgo.BeforeEach(func() {
+		gomega.Expect(os.Setenv("MANAGER_LIVENESS_STATE_DIR", ginkgo.GinkgoT().TempDir())).
+			To(gomega.Succeed())
+	})
+	ginkgo.AfterEach(func() {
+		_ = os.Unsetenv("MANAGER_LIVENESS_STATE_DIR")
+	})
+
+	// touchCadence writes a subject's cadence record with an explicit mtime —
+	// `--arm`'s write, the signal the card's re-arm comparison reads.
+	touchCadence := func(slug string, at time.Time) {
+		path := filepath.Join(os.Getenv("MANAGER_LIVENESS_STATE_DIR"), slug+".cadence")
+		gomega.Expect(os.WriteFile(path, []byte("60\n"), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(path, at, at)).To(gomega.Succeed())
+	}
+
 	newJob := func(dir, output string, code int, board *fakeLapseBoard) (*ManagerLivenessJob, *[]string) {
 		lines := &[]string{}
 		return &ManagerLivenessJob{
@@ -102,6 +120,7 @@ var _ = ginkgo.Describe("ManagerLivenessJob lapse cards", func() {
 
 	ginkgo.It("posts one card naming subject, session and age, and logs lapses=1", func() {
 		dir := ginkgo.GinkgoT().TempDir()
+		touchCadence("goal--lapsed-goal", time.Now().Add(-time.Hour))
 		board := &fakeLapseBoard{}
 		job, lines := newJob(dir, lapsedLine, lapseOwedExitCode, board)
 
@@ -122,30 +141,41 @@ var _ = ginkgo.Describe("ManagerLivenessJob lapse cards", func() {
 		gomega.Expect(board.openLapseCards()).To(gomega.HaveLen(1))
 	})
 
-	ginkgo.It("clears the card when the manager next arms", func() {
+	ginkgo.It("keeps the card while the checker stays silent after the ack, and clears it when the manager arms", func() {
 		dir := ginkgo.GinkgoT().TempDir()
+		touchCadence("goal--lapsed-goal", time.Now().Add(-time.Hour))
 		board := &fakeLapseBoard{}
 		job, _ := newJob(dir, lapsedLine, lapseOwedExitCode, board)
 		_, _, err := job.Tick(ctx)
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(board.openLapseCards()).To(gomega.HaveLen(1))
 
-		// The manager re-armed: the checker reports nothing owed.
+		// The ack landed: the checker now reports nothing owed while the manager
+		// is still lapsed. The card must stay.
 		job.Check = func(context.Context) (string, int, error) { return "", 0, nil }
+		_, _, err = job.Tick(ctx)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(board.openLapseCards()).To(gomega.HaveLen(1))
+		gomega.Expect(board.closed).To(gomega.BeEmpty())
+
+		// The manager re-armed: its cadence record is newer than the card.
+		touchCadence("goal--lapsed-goal", time.Now().Add(time.Second))
 		_, _, err = job.Tick(ctx)
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(board.openLapseCards()).To(gomega.BeEmpty())
 		gomega.Expect(board.closed).To(gomega.Equal([]string{"card-1"}))
 	})
 
-	ginkgo.It("clears a card left open before a daemon restart", func() {
+	ginkgo.It("clears a card left open before a daemon restart once the manager armed", func() {
 		dir := ginkgo.GinkgoT().TempDir()
+		touchCadence("goal--lapsed-goal", time.Now())
 		board := &fakeLapseBoard{
 			items: []BoardItem{{
 				ItemID:     "card-old",
 				ProducerID: ManagerLivenessProducerID,
 				DedupKey:   ManagerLivenessCardPrefix + "goal--lapsed-goal",
 				State:      "open",
+				CreatedAt:  time.Now().Add(-time.Hour).Format(time.RFC3339),
 			}},
 		}
 		job, _ := newJob(dir, "", 0, board)
@@ -153,6 +183,25 @@ var _ = ginkgo.Describe("ManagerLivenessJob lapse cards", func() {
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())
 		gomega.Expect(board.openLapseCards()).To(gomega.BeEmpty())
 		gomega.Expect(board.closed).To(gomega.Equal([]string{"card-old"}))
+	})
+
+	ginkgo.It("keeps a pre-restart card whose manager has not armed since", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		touchCadence("goal--lapsed-goal", time.Now().Add(-time.Hour))
+		board := &fakeLapseBoard{
+			items: []BoardItem{{
+				ItemID:     "card-old",
+				ProducerID: ManagerLivenessProducerID,
+				DedupKey:   ManagerLivenessCardPrefix + "goal--lapsed-goal",
+				State:      "open",
+				CreatedAt:  time.Now().Format(time.RFC3339),
+			}},
+		}
+		job, _ := newJob(dir, "", 0, board)
+		_, _, err := job.Tick(ctx)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(board.openLapseCards()).To(gomega.HaveLen(1))
+		gomega.Expect(board.closed).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("posts no card for the healthy, sleeping, stood-down or STALE states", func() {
