@@ -136,6 +136,11 @@ var ogExemptions = []ogExemption{
 // removal trigger.
 var ogBaselineEntries = []ogBaseline{
 	{
+		path:       "pkg/collisioncandidates/collisioncandidates.go",
+		owner:      "The Fleet Round's Collision Signal Fires on a Filename Shared Across Repositories",
+		removeWhen: "remove when the collision-candidates frontmatter parse is routed through vault-api",
+	},
+	{
 		path:       "pkg/goalclosureread/goalclosureread.go",
 		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
 		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
