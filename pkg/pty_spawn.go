@@ -101,8 +101,17 @@ func ptyEnv(inherited []string, options SpawnOptions) []string {
 // ptyInnerCommand renders the shell command tmux runs in the pane: the launcher
 // (or the bare claude binary) with the session id pinned so the transcript and
 // the wrapper record share one key.
+//
+// A resume is prefixed with the same CC_SUPERVISOR_RESUME export BuildTabInner
+// writes, so the launcher's cc_hold_hand_resume skips the operator hand-resume
+// hold on a session the wrapper owns. It is written into the command rather than
+// left to ptyEnv: the export is visible in the command itself, matching the tab
+// path, and does not depend on the tmux server passing its env into the pane.
 func ptyInnerCommand(bin string, id string, options SpawnOptions) string {
 	var builder strings.Builder
+	if options.Resume != "" {
+		builder.WriteString("export CC_SUPERVISOR_RESUME=1; ")
+	}
 	builder.WriteString(shellQuote(bin))
 	if options.Resume != "" {
 		builder.WriteString(" --resume ")

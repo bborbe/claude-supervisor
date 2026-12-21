@@ -142,8 +142,13 @@ func (s *tabSpawner) Spawn(
 	if err := refuseAgentTabUnlessOverridden(ctx, request); err != nil {
 		return nil, err
 	}
+	// A fresh spawn needs an opening turn: a tab with no prompt is a worker that
+	// drives nothing. A RESUME replays the session's own conversation, so an empty
+	// prompt is legitimate — the spawner refused one with `prompt is required` AFTER
+	// restart_session had already killed the target (a role: human row composes no
+	// prompt), leaving the session dead.
 	prompt := strings.TrimSpace(request.Prompt)
-	if prompt == "" {
+	if prompt == "" && strings.TrimSpace(request.Resume) == "" {
 		return nil, errors.Wrapf(ctx, ErrInvalidSpawnOptions, "prompt is required")
 	}
 	vaults, err := s.vaults.List(ctx)

@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -48,7 +47,6 @@ const (
 	RestartRefusalBusyTarget       = "busy-target"
 	RestartRefusalHeldSession      = "held-session"
 	RestartRefusalRoleUndetermined = "role-undetermined"
-	RestartRefusalStaleLoadPath    = "stale-load-path"
 	RestartRefusalKillNotConfirmed = "kill-not-confirmed"
 	// RestartRefusalOverrideNotPermitted refuses a mode override from a caller
 	// that is neither the operator's own route nor a manager/human session.
@@ -261,23 +259,12 @@ func (s *RosterToolServer) planRestart(
 				"nor a manager/human session",
 		)
 	}
-	// Skip stale-load-path only on a real mode change, measured against the session's
-	// running entrypoint — the rule and its rationale live on restartLoadPathStale.
-	actualMode := ""
-	switch strings.ToLower(strings.TrimSpace(entry.Entrypoint)) {
-	case "cli":
-		actualMode = SpawnModeInteractive
-	case "sdk-cli":
-		actualMode = SpawnModeHeadless
-	}
-	modeChanged := actualMode != "" && mode != actualMode
-	if !modeChanged && s.restartLoadPathStale(ctx, row, cwd) {
-		return restartPlan{}, restartRefusal(
-			ctx, RestartRefusalStaleLoadPath, sessionID,
-			"nothing would load differently: no load-path copy, MCP config or launcher script is newer "+
-				"than the session's own start, so restarting it buys nothing",
-		)
-	}
+	// No stale-load-path refusal here. It refused a freshly-started session — the
+	// session's start is newer than every load-path candidate, so "nothing would load
+	// differently" — which blocked the operator or manager from restarting a session
+	// that had just started without first touching the launcher (2026-12-20). A
+	// restart is also a recovery and a reload of runtime state, not only a way to pick
+	// up newer code, so the load-path comparison no longer refuses a restart.
 	plan := restartPlan{
 		entry: entry, row: row, role: role, label: label, cwd: cwd,
 		mode: mode, modeSource: modeSource,
@@ -495,6 +482,10 @@ func (s *RosterToolServer) restartPreflight(
 		}
 		reservation, err := s.enforceCaps(ctx, spawnAgentArgs{
 			OperatorNamed: body.OperatorNamed,
+			// The target is still live at preflight and about to be killed and
+			// replaced by the resumed session: it must not occupy the last slot
+			// against itself (cap 10/10 with the target counted refused the restart).
+			ExcludeFromCensus: sessionID,
 		}, SpawnModeInteractive)
 		if err != nil {
 			return "", err
@@ -517,6 +508,7 @@ func (s *RosterToolServer) restartPreflight(
 		Prompt:             plan.prompt,
 		OperatorNamed:      body.OperatorNamed,
 		AllowRule2Override: true,
+		ExcludeFromCensus:  sessionID,
 	}, callerSessionID, false)
 	if err != nil {
 		return "", err
@@ -695,120 +687,6 @@ func resolveRestartMode(
 	}
 }
 
-// restartLoadPathStale reports whether nothing the session would load has
-// changed since it started.
-//
-// It is the `stale-load-path` guard: a restart that would reload identical code
-// buys nothing, so it is refused rather than performed. An unparseable start
-// time returns false — the guard fails open only when it cannot prove the
-// session is current, never on a guess.
-//
-// ⚠️ It is consulted for every restart that does NOT change the session's running
-// mode. `planRestart` skips it only when the resolved mode differs from the mode the
-// session's registry `entrypoint` shows it is actually running in (`cli` → interactive,
-// `sdk-cli` → headless) — the "nothing would load differently" premise is false there.
-// An override that matches the running mode is a no-op and is still refused, as is a
-// carried restart; an unknown entrypoint cannot prove a change and is refused too.
-func (s *RosterToolServer) restartLoadPathStale(
-	ctx context.Context,
-	row *LedgerRow,
-	cwd string,
-) bool {
-	if row == nil {
-		return false
-	}
-	started, err := time.Parse(time.RFC3339, strings.TrimSpace(row.SpawnedAt))
-	if err != nil {
-		return false
-	}
-	candidates := restartLoadPathCandidates(ctx, s, cwd)
-	if len(candidates) == 0 {
-		return false
-	}
-	for _, candidate := range candidates {
-		info, err := os.Stat(candidate)
-		if err != nil {
-			continue
-		}
-		if info.ModTime().After(started) {
-			return false
-		}
-	}
-	return true
-}
-
-// restartLoadPathCandidates lists the files a resumed session would load.
-//
-// The plugin cache is the load path every supervisor session serves from, and
-// the launcher script carries the model and MCP config the session started with.
-// A candidate that cannot be resolved is skipped, which the caller treats as
-// "cannot prove nothing changed" only when every candidate is missing.
-func restartLoadPathCandidates(
-	ctx context.Context,
-	s *RosterToolServer,
-	cwd string,
-) []string {
-	if s.LoadPathCandidates != nil {
-		return s.LoadPathCandidates(ctx, cwd)
-	}
-	candidates := make([]string, 0, 2)
-	if newest := restartPluginCacheCandidate(); newest != "" {
-		candidates = append(candidates, newest)
-	}
-	if launcher := restartLauncherCandidate(ctx, s, cwd); launcher != "" {
-		candidates = append(candidates, launcher)
-	}
-	return candidates
-}
-
-// restartPluginCacheCandidate returns the newest supervisor plugin version dir.
-func restartPluginCacheCandidate() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	cacheRoot := filepath.Join(home, ".claude", "plugins", "cache", "claude-supervisor", "supervisor")
-	return newestDir(cacheRoot)
-}
-
-// restartLauncherCandidate resolves the launcher script the session would load.
-func restartLauncherCandidate(ctx context.Context, s *RosterToolServer, cwd string) string {
-	if s.Vaults == nil {
-		return ""
-	}
-	vaults, err := s.Vaults.List(ctx)
-	if err != nil {
-		return ""
-	}
-	serverCwd, _ := os.Getwd()
-	target, err := ResolveWorkerTarget(ctx, vaults, cwd, "", serverCwd)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(target.Launcher)
-}
-
-// newestDir returns the newest entry of dir, or "" when it cannot be read.
-func newestDir(dir string) string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return ""
-	}
-	newest := ""
-	var newestTime time.Time
-	for _, entry := range entries {
-		info, err := entry.Info()
-		if err != nil {
-			continue
-		}
-		if newest == "" || info.ModTime().After(newestTime) {
-			newest = filepath.Join(dir, entry.Name())
-			newestTime = info.ModTime()
-		}
-	}
-	return newest
-}
-
 // killRestartTarget SIGTERMs the pid and waits for it to disappear.
 //
 // SIGTERM, not SIGKILL: the Python script's choice, and the reason its refusal
@@ -982,7 +860,7 @@ func restartSessionToolDefinition() any {
 			"the reverse) and the ledger records `mode_source: override`. A headless resume "+
 			"requires `prompt` — the opening turn the resumed session works. Refusals carry a "+
 			"stable token as their first word: unknown-session-id, ambiguous-pid, busy-target, "+
-			"held-session, role-undetermined, stale-load-path. The resume writes a ledger row "+
+			"held-session, role-undetermined. The resume writes a ledger row "+
 			"with `resumed_from`, so the session is counted.",
 		map[string]any{
 			"session_id": stringProp("the session id to restart"),

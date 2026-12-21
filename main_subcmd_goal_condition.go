@@ -15,6 +15,6 @@ import (
 // init registers the helper with the subcommand dispatcher.
 func init() {
 	registerSubcommand("goal-condition", func(argv []string) int {
-		return goalcondition.NewEmitter().Run(argv)
+		return goalcondition.NewEmitter(subcommandContext()).Run(argv)
 	})
 }

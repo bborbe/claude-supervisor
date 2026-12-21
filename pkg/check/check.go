@@ -40,6 +40,7 @@ var registry = map[string]Func{
 	"fleet-sweep-budget":       runFleetSweepBudget,
 	"freeable-tabs-acted":      runFreeableTabsActed,
 	"gate-class-order":         runGateClassOrder,
+	"goal-closure-no-abort":    runGoalClosureNoAbort,
 	"goal-row-clause":          runGoalRowClause,
 	"handback-keys":            runHandbackKeys,
 	"handback-size":            runHandbackSize,
