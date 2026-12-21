@@ -21,6 +21,9 @@ import (
 type fixtureVaultAPI struct {
 	root  string
 	vault string
+	// pathPrefix is the vault-relative directory the rows' paths name; empty
+	// uses "25 Tasks/".
+	pathPrefix string
 	// err, when set, is returned by ListVault so a test can drive the
 	// vault-api failure path.
 	err error
@@ -62,6 +65,10 @@ func (f *fixtureVaultAPI) ListVault(
 		}
 	}
 	sort.Strings(names)
+	prefix := f.pathPrefix
+	if prefix == "" {
+		prefix = "25 Tasks/"
+	}
 	rows := []pkg.VaultAPIRow{}
 	for _, name := range names {
 		raw, readErr := os.ReadFile(filepath.Join(f.root, name))
@@ -73,7 +80,7 @@ func (f *fixtureVaultAPI) ListVault(
 		rows = append(rows, pkg.VaultAPIRow{
 			ID:              stem,
 			Title:           stem,
-			Path:            "25 Tasks/" + name,
+			Path:            prefix + name,
 			Vault:           vault,
 			Status:          fixtureScalar(block, "status"),
 			SessionID:       fixtureScalar(block, "claude_session_id"),

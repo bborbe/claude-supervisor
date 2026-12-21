@@ -36,6 +36,8 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
@@ -133,6 +135,41 @@ func sessionIDsFromRow(row pkg.VaultAPIRow) map[string]bool {
 	return ids
 }
 
+// taskNameFromRow is the page's filename without `.md`, falling back to the
+// row's title when the index serves no path — the same rule the other
+// row-keyed readers use.
+func taskNameFromRow(row pkg.VaultAPIRow) string {
+	if row.Path != "" {
+		return strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+	}
+	return row.Title
+}
+
+// rowsUnderDir returns the rows whose page sits inside tasksDir, scoped relative
+// to the vault root. The vault-api list serves the whole vault, while
+// --tasks-dir names the one directory the report reads.
+func rowsUnderDir(
+	ctx context.Context,
+	rows []pkg.VaultAPIRow,
+	vaultPath, tasksDir string,
+) ([]pkg.VaultAPIRow, error) {
+	rel, err := filepath.Rel(vaultPath, tasksDir)
+	if err != nil || rel == "." || rel == ".." ||
+		strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
+		return nil, errors.Errorf(
+			ctx, "--tasks-dir %s is not inside --vault %s", tasksDir, vaultPath,
+		)
+	}
+	prefix := filepath.ToSlash(filepath.Clean(rel)) + "/"
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if strings.HasPrefix(row.Path, prefix) {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
 // liveIDs is the set of session ids that are actually alive. `alive` defaults to true when
 // the record omits it, which is the Python's `r.get("alive", True)`.
 func liveIDs(live []LiveRecord) map[string]bool {
@@ -177,7 +214,10 @@ func Collect(
 			continue // no live session on this task
 		}
 		sort.Strings(owning)
-		taskName := strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+		taskName := taskNameFromRow(row)
+		if taskName == "" {
+			continue
+		}
 		named := Links(row.Goals)
 		topics := Links(row.Topics)
 		if len(named) > 0 {
@@ -347,8 +387,14 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer, deps Deps) i
 	}
 	// The rows are read-only: the index may hand out a shared cached slice, and
 	// Collect sorts every output it builds, so nothing here mutates the slice.
+	scoped, scopeErr := rowsUnderDir(ctx, rows, parsed.vault, parsed.tasksDir)
+	if scopeErr != nil {
+		fmt.Fprintln(out, "unarmed goals: unknown")
+		fmt.Fprintf(errOut, "⚠️ %v\n", scopeErr)
+		return 2
+	}
 
-	unarmed, noSubject := Collect(rows, live, deps.State, parsed.vault)
+	unarmed, noSubject := Collect(scoped, live, deps.State, parsed.vault)
 
 	if parsed.json {
 		payload := Report{

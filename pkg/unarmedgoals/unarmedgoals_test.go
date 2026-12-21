@@ -71,13 +71,15 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 	})
 
 	ginkgo.It("emits the JSON shape on --json", func() {
-		tasksDir := ginkgo.GinkgoT().TempDir()
+		root := ginkgo.GinkgoT().TempDir()
+		tasksDir := filepath.Join(root, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o700)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(filepath.Join(tasksDir, "a.md"),
 			[]byte("---\nstatus: in_progress\nclaude_session_id: abc\ngoals:\n  - \"[[G]]\"\n---\n"),
 			0o600)).To(gomega.Succeed())
 		var stdout, stderr bytes.Buffer
 		exit := unarmedgoals.Run(context.Background(),
-			[]string{"--vault", "/tmp", "--tasks-dir", tasksDir, "--json"}, &stdout, &stderr,
+			[]string{"--vault", root, "--tasks-dir", tasksDir, "--json"}, &stdout, &stderr,
 			unarmedgoals.Deps{
 				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
 					return []unarmedgoals.LiveRecord{{SessionID: "abc"}}, true
@@ -89,12 +91,58 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 					return "", false
 				},
 				VaultAPI: &fixtureVaultAPI{root: tasksDir, vault: "fixture-vault"},
-				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: "/tmp"}},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: root}},
 			},
 		)
 		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"unarmed_goals"`))
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring(`"count": 1`))
+	})
+
+	ginkgo.It("ignores task rows outside --tasks-dir", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		tasksDir := filepath.Join(root, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(tasksDir, "a.md"),
+			[]byte("---\nstatus: in_progress\nclaude_session_id: abc\ngoals:\n  - \"[[G]]\"\n---\n"),
+			0o600)).To(gomega.Succeed())
+		var stdout, stderr bytes.Buffer
+		exit := unarmedgoals.Run(context.Background(),
+			[]string{"--vault", root, "--tasks-dir", tasksDir}, &stdout, &stderr,
+			unarmedgoals.Deps{
+				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
+					return []unarmedgoals.LiveRecord{{SessionID: "abc"}}, true
+				},
+				State: func(goal, _ string) (string, bool) {
+					return "UNARMED", true
+				},
+				VaultAPI: &fixtureVaultAPI{
+					root: tasksDir, vault: "fixture-vault", pathPrefix: "24 Tasks/",
+				},
+				Vaults: fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: root}},
+			},
+		)
+		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())
+		gomega.Expect(stdout.String()).To(gomega.Equal("unarmed goals: 0\n"))
+	})
+
+	ginkgo.It("reports a --tasks-dir outside the vault as unknown", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		otherDir := ginkgo.GinkgoT().TempDir()
+		var stdout, stderr bytes.Buffer
+		exit := unarmedgoals.Run(context.Background(),
+			[]string{"--vault", root, "--tasks-dir", otherDir}, &stdout, &stderr,
+			unarmedgoals.Deps{
+				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
+					return []unarmedgoals.LiveRecord{}, true
+				},
+				VaultAPI: &fixtureVaultAPI{root: otherDir, vault: "fixture-vault"},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: root}},
+			},
+		)
+		gomega.Expect(exit).To(gomega.Equal(2))
+		gomega.Expect(stdout.String()).To(gomega.Equal("unarmed goals: unknown\n"))
+		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("not inside"))
 	})
 
 	ginkgo.It("reports an unresolvable vault as unknown, never as zero", func() {
