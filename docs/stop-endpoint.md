@@ -179,13 +179,14 @@ started from inside a session would hand that session's id to the script.
 Every step can run twice: a second call re-clears `running` and retries the
 close. That is how vault-ui's Close button retries a refused close.
 
-## Auto-close on a held or deferred row
+## Auto-close on a held, deferred or stopped row
 
 The close step alone is shared with the flagged tick. A task, goal or topic page
-that is at `status: hold`, or deferred more than 15 minutes out
-(`pkg.DeferredAutoCloseFloor`), is a page whose session should not be running.
-The tick runs `Stopper.CloseGuarded` on each such page's recorded session once
-per tick, so a live session that outlived the stop stops holding a fleet slot.
+that is at `status: hold`, deferred more than 15 minutes out
+(`pkg.DeferredAutoCloseFloor`), or at `in_progress` with `running: false`, is a
+page whose session should not be running. The tick runs the guarded close on
+each such page's recorded session once per tick, so a live session that outlived
+the stop stops holding a fleet slot.
 
 `CloseGuarded` is `Stop` without the `running` clear. It takes the same
 one-at-a-time slot as `Stop` (so it never closes a session a drive is typing
@@ -198,13 +199,19 @@ refusal tokens apply:
 - `refused:live-workers` / `refused:liveness-unknown` — a manager whose workers
   are live or cannot be counted.
 
-The page is left otherwise untouched, so `running` stays set and the row reopens
-when the defer passes or the hold is lifted. A refused close is retried on the
-next tick: the pass re-reads the candidate set and calls the same guards again.
-One log line is written per attempt:
+A `running: false` row closes through `Stopper.CloseStopGuarded` instead — the
+Stop click's closer, the task gate dropped because the page stays in progress,
+every other guard kept. It is the same closer `POST /api/1.0/reconcile` calls;
+see [`reconcile-endpoint.md`](reconcile-endpoint.md).
+
+The page is left otherwise untouched, so a held or deferred row keeps `running`
+set and reopens when the defer passes or the hold is lifted, and a
+`running: false` row stays stopped. A refused close is retried on the next tick:
+the pass re-reads the candidate set and calls the same guards again. One log
+line is written per attempt:
 
 ```
-flagged-tick auto-close vault=<v> kind=<k> name="<page>" session=<sid> reason=<hold|deferred> result=<closed|refused:<token>> detail="…"
+flagged-tick auto-close vault=<v> kind=<k> name="<page>" session=<sid> reason=<hold|deferred|stopped> result=<closed|refused:<token>> detail="…"
 ```
 
 A session that sets its own defer during its current turn needs no extra grace:
