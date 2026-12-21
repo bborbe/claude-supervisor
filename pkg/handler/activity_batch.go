@@ -80,6 +80,7 @@ type sessionActivity struct {
 // A registry or transcript read failure is a 500, never a short list: a partial
 // answer would read as "those sessions have no activity".
 func ActivityBatch(extras SessionExtras) http.Handler {
+	evidenceCache := newResumeEvidenceCache()
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		if extras.Registry == nil || extras.Transcripts == nil {
@@ -114,7 +115,20 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 
 		var evidence map[string]resumeEvidence
 		if includeResumeEvidence {
-			evidence = gatherResumeEvidence(ctx, extras, ids)
+			evidence = gatherResumeEvidence(ctx, extras, ids, evidenceCache)
+		}
+
+		// One registry listing answers every id when the registry offers the
+		// batched resolve; Resolve per id re-lists whenever the registry directory
+		// mtime moved, which under a live fleet is almost every call.
+		var resolutions map[string]pkg.RegistryResolution
+		if resolver, ok := extras.Registry.(pkg.RegistryBatchResolver); ok {
+			resolved, resolveErr := resolver.ResolveMany(ctx, ids)
+			if resolveErr != nil {
+				writeError(resp, http.StatusInternalServerError, resolveErr)
+				return
+			}
+			resolutions = resolved
 		}
 
 		activities := make([]sessionActivity, 0, len(ids))
@@ -128,7 +142,7 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 						len(activities), len(ids)))
 				return
 			}
-			lastActivity, err := sessionLastActivity(ctx, extras, id)
+			lastActivity, err := sessionLastActivity(ctx, extras, id, resolutions)
 			if err != nil {
 				writeError(resp, http.StatusInternalServerError, err)
 				return
@@ -222,10 +236,22 @@ func sessionLastActivity(
 	ctx context.Context,
 	extras SessionExtras,
 	id string,
+	resolutions map[string]pkg.RegistryResolution,
 ) (*time.Time, error) {
-	cwd, location, err := resolveRegistry(ctx, extras.Registry, id)
-	if err != nil {
-		return nil, err
+	var cwd *string
+	var location string
+	var err error
+	if resolutions != nil {
+		// A batch resolution is present for every listed id; an absent id is
+		// unlisted, matching Resolve's nil-cwd, empty-location answer.
+		if resolution, ok := resolutions[id]; ok {
+			cwd, location = resolution.Cwd, resolution.Location
+		}
+	} else {
+		cwd, location, err = resolveRegistry(ctx, extras.Registry, id)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cwd == nil && extras.Supervisor != nil {
 		// A headless child this daemon spawned may not be in the harness
