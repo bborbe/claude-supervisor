@@ -134,6 +134,17 @@ def session_id_set(fm):
     return _call("session_id_set", fm=fm or "").get("ids", [])
 
 
+def frontmatter_terms(fms):
+    """Batch form of `session_id_set` + the three scalars the readings gate hashes.
+
+    One request answers every page's session-id set and its `status`,
+    `claude_session_id` and `created_date` scalars. The gate used to send
+    split_frontmatter(text) + session_id_set + three fm_scalar calls per page —
+    50,659 requests and 249 MB of page text for one 16,786-file pass.
+    """
+    return _call("frontmatter_terms", fms=list(fms)).get("items", [])
+
+
 def task_index(tasks_dir):
     return _call("task_index", tasks_dir=tasks_dir).get("index", {})
 
