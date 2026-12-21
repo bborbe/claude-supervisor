@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -319,6 +320,9 @@ func Scan(
 			skipped = append(skipped, vault.Name+" ("+err.Error()+")")
 			continue
 		}
+		// Sort a copy: the vault-api read cache hands out shared row slices, and
+		// sorting one in place would reorder another caller's rows under it.
+		vaultRows = slices.Clone(vaultRows)
 		sort.SliceStable(vaultRows, func(a, b int) bool {
 			return vaultRows[a].Path < vaultRows[b].Path
 		})
