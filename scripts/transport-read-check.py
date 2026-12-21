@@ -240,8 +240,9 @@ def _fixture_registry() -> str:
 
 
 # What a healthy transport holding content answers, per reader. Each accessor
-# parses a different shape — a JSON array for the wezterm reads, a whitespace
-# column layout for each `ps` read — so no single canned payload serves them all.
+# parses a different shape — a JSON array for the wezterm reads, a JSON object for
+# `pane_sessions`'s `claude-wrapper dtach-sessions` maps, a whitespace column layout
+# for each `ps` read — so no single canned payload serves them all.
 # Without this state the check cannot see a fix that returns `None` or an empty
 # container unconditionally: both would satisfy the broken and healthy-empty
 # assertions while breaking every working read.
@@ -249,10 +250,20 @@ POPULATED = {
     ("wnm", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("wnm", "live_pane_ids"): '[{"pane_id": "204", "title": "t"}]',
     ("jmp", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
-    ("jmp", "pane_sessions"): "101 ttys001",
+    ("jmp", "pane_sessions"): ('{"tty_by_pid": {"101": "ttys001"}, "socket_for_pid": {}, '
+                               '"socket_for_tty": {}, "client_tty_for_socket": {}}'),
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("dm", "_pane_read"): "\u276f\u00a0",
+}
+
+# What a healthy transport holding nothing answers, per reader, when the generic
+# empty payload (`[]`) is not the shape that reader parses. `jmp.pane_sessions` reads
+# the `claude-wrapper dtach-sessions` JSON object, so an empty object with the four
+# empty maps is its "answered, nothing there" — `[]` would read as a broken read.
+EMPTY = {
+    ("jmp", "pane_sessions"): ('{"tty_by_pid": {}, "socket_for_pid": {}, '
+                               '"socket_for_tty": {}, "client_tty_for_socket": {}}'),
 }
 
 
@@ -413,7 +424,8 @@ def main():
 
     # --- healthy-empty must stay a real answer, not become a failure ------------
     for key, fn, fn_args in accessors:
-        ok, value = probe(mods[key], fn, broken=False, args=fn_args)
+        ok, value = probe(mods[key], fn, broken=False, args=fn_args,
+                          stdout=EMPTY.get((key, fn)))
         if not ok:
             continue
         expect(

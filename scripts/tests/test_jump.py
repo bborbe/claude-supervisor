@@ -295,12 +295,30 @@ class PaneSessionsDtachTest(unittest.TestCase):
     """
 
     SID = "b7ac26f3-1111-2222-3333-444455556666"
-    DTACH_PS = "\n".join([
-        "8889 2373 ttys036 -zsh",
-        "190 8889 ttys036 dtach -A /tmp/cc-detach-501/cc-190.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "100 190 ?? dtach -A /tmp/cc-detach-501/cc-190.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "101 100 ttys037 claude --resume b7ac26f3",
-    ])
+    SOCKET = "/tmp/cc-detach-501/cc-190.sock"
+    #: What `claude-wrapper dtach-sessions` prints for DTACH_PS:
+    #: 8889 2373 ttys036 -zsh
+    #: 190 8889 ttys036 dtach -A <SOCKET> ...
+    #: 100 190 ?? dtach -A <SOCKET> ...
+    #: 101 100 ttys037 claude --resume b7ac26f3
+    DTACH_MAPS = {
+        "tty_by_pid": {"8889": "ttys036", "190": "ttys036", "101": "ttys037"},
+        "socket_for_pid": {"100": SOCKET, "101": SOCKET},
+        "socket_for_tty": {"ttys036": SOCKET},
+        "client_tty_for_socket": {SOCKET: "/dev/ttys036"},
+    }
+    PLAIN_MAPS = {
+        "tty_by_pid": {"101": "ttys005"},
+        "socket_for_pid": {},
+        "socket_for_tty": {},
+        "client_tty_for_socket": {},
+    }
+    DETACHED_MAPS = {
+        "tty_by_pid": {"101": "ttys037"},
+        "socket_for_pid": {"101": SOCKET},
+        "socket_for_tty": {},
+        "client_tty_for_socket": {},
+    }
 
     def registry(self, d, pid=101):
         with open(os.path.join(d, "%d.json" % pid), "w", encoding="utf-8") as fh:
@@ -312,33 +330,27 @@ class PaneSessionsDtachTest(unittest.TestCase):
             self.registry(d)
             pmap = {"301": {"pane_id": 301, "tty_name": "/dev/ttys036"}}
             with mock.patch.object(jmp, "SESSIONS_DIR", d), \
-                 mock.patch.object(jmp.dtach_sessions, "snapshot",
-                                   lambda run=None: jmp.dtach_sessions.parse_snapshot(self.DTACH_PS)):
+                 mock.patch.object(jmp, "_dtach_maps", lambda: self.DTACH_MAPS):
                 out = jmp.pane_sessions(pmap)
             self.assertEqual(out, {"301": self.SID})
 
     def test_plain_tty_join_still_works(self):
         import tempfile
-        plain = "101 1 ttys005 claude --resume x\n"
         with tempfile.TemporaryDirectory() as d:
             self.registry(d)
             pmap = {"302": {"pane_id": 302, "tty_name": "/dev/ttys005"}}
             with mock.patch.object(jmp, "SESSIONS_DIR", d), \
-                 mock.patch.object(jmp.dtach_sessions, "snapshot",
-                                   lambda run=None: jmp.dtach_sessions.parse_snapshot(plain)):
+                 mock.patch.object(jmp, "_dtach_maps", lambda: self.PLAIN_MAPS):
                 out = jmp.pane_sessions(pmap)
             self.assertEqual(out, {"302": self.SID})
 
     def test_detached_session_has_no_pane(self):
         import tempfile
-        detached = "\n".join(line for line in self.DTACH_PS.splitlines()
-                             if "ttys036" not in line)
         with tempfile.TemporaryDirectory() as d:
             self.registry(d)
             pmap = {"301": {"pane_id": 301, "tty_name": "/dev/ttys036"}}
             with mock.patch.object(jmp, "SESSIONS_DIR", d), \
-                 mock.patch.object(jmp.dtach_sessions, "snapshot",
-                                   lambda run=None: jmp.dtach_sessions.parse_snapshot(detached)):
+                 mock.patch.object(jmp, "_dtach_maps", lambda: self.DETACHED_MAPS):
                 out = jmp.pane_sessions(pmap)
             self.assertEqual(out, {})
 
@@ -347,7 +359,7 @@ class PaneSessionsDtachTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.registry(d)
             with mock.patch.object(jmp, "SESSIONS_DIR", d), \
-                 mock.patch.object(jmp.dtach_sessions, "snapshot", lambda run=None: None):
+                 mock.patch.object(jmp, "_dtach_maps", lambda: None):
                 self.assertIsNone(jmp.pane_sessions({"301": {"pane_id": 301, "tty_name": "/dev/ttys036"}}))
 
 
