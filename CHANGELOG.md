@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.571.3
 
 - fix: **a manager reading `LAPSED` now creates the pending escalation and one attention card, not only a `STALE` reading.** `pkg/managerliveness/commands.go` `check()` treats `LAPSED` like `STALE`/`INVALID` (pending entry + `LAPSED <slug> …` line, exit 10) and honours the stand-down record (`.reset` epoch or legacy `.stopped` marker) so a stood-down manager no longer reads `STALE`/`LAPSED` there, while `--clear-standdown` now marks the `.reset` record cleared (the file stays so the next `--arm` still rebuilds the cadence ring) so a released stand-down reads `STALE`/`LAPSED` again; `pkg/manager_liveness.go` counts `LAPSED` in `isLapseKind` and `ManagerLivenessJob.Tick` keeps one attention card per lapsed subject (producer `claude-wrapper-manager-liveness`, dedup key `manager-lapse|<slug>`, payload naming subject, session id and age, reading the legacy unprefixed `.session` marker as a fallback), retries a failed card post until the card exists or the manager arms, replaces a stale pre-restart card for a new lapse, and clears a card once the manager's cadence record is newer than the card — never on the silent tick after the checker's ack; wired in `main.go` `lifecycleJobs` when an attention URL is configured. Tests: `pkg/managerliveness/check_test.go`, `pkg/manager_liveness_card_test.go`. Task: ba818777-a190-4c59-966b-63bfa96b4c64
 
