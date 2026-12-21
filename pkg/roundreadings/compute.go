@@ -101,7 +101,10 @@ type ComputeInput struct {
 	AttentionDir string
 	ProjectsDir  string
 	// VaultRoot scopes the unrecorded-session scan; "" disables it.
-	VaultRoot      string
+	VaultRoot string
+	// PaneCachePath memoises the events-log pane join across invocations; "" folds
+	// every log on each call (the parity path).
+	PaneCachePath  string
 	Interval       float64
 	Now            float64
 	RoundStartedAt float64
@@ -141,8 +144,8 @@ func Compute(ctx context.Context, in ComputeInput) Document {
 	}
 	unresolved := unresolvedMembers(in.Members, matched)
 
-	gated, joinState, joinError := GatedSessionsFromPanes(
-		ctx, in.Feed, attentionDir, in.Endpoint)
+	gated, joinState, joinError := GatedSessionsFromPanesWithCache(
+		ctx, in.Feed, attentionDir, in.Endpoint, in.PaneCachePath)
 	feedState := WorstState(orDefault(in.Feed.State, FeedStateUnread), joinState)
 
 	probes := make([]Probe, 0, 2)
