@@ -726,7 +726,7 @@ def main(argv=None):
     elif not session_ids:
         parser.error("pass at least one session id, or --all")
 
-    today = close_worker.leaf_port.as_now()
+    today = close_worker.leaf_verbs.as_now()
     exit_code = 0
 
     for session_id in session_ids:

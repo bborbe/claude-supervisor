@@ -110,7 +110,7 @@ class TestTabGate(unittest.TestCase):
 
 class TestTaskGate(unittest.TestCase):
     def setUp(self):
-        self.today = close_idle_tab.close_worker.leaf_port.as_now()
+        self.today = close_idle_tab.close_worker.leaf_verbs.as_now()
 
     def gate(self, fm, handed_off=False):
         return close_idle_tab.task_gate(("25 Tasks/x.md", fm, handed_off), self.today)
