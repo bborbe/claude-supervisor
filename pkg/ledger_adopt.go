@@ -23,6 +23,9 @@ type LedgerAdoptRow struct {
 	SessionID        string `json:"session_id"`
 	Role             string `json:"role"`
 	SpawnerSessionID string `json:"spawner_session_id"`
+	// ParentSessionID is the file ledger's legacy spelling of the spawn edge.
+	// The Python helper reads `spawner_session_id` and falls back to this key.
+	ParentSessionID string `json:"parent_session"`
 }
 
 // LedgerAdoptReader reads the ledger's adopt fields without decoding the whole
@@ -81,6 +84,7 @@ func adoptRowsFromLedgerRows(rows []LedgerRow) []LedgerAdoptRow {
 			SessionID:        rows[index].SessionID,
 			Role:             rows[index].Role,
 			SpawnerSessionID: rows[index].SpawnerSessionID,
+			ParentSessionID:  rows[index].ParentSessionID,
 		}
 	}
 	return out
