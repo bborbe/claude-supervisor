@@ -266,6 +266,18 @@ var _ = ginkgo.Describe("headless launcher exec", func() {
 			gomega.Expect(options.PermissionMode).To(gomega.Equal("acceptEdits"))
 		})
 
+		ginkgo.It("defaults an omitted role to agent so the record carries the ledger's role", func() {
+			server = serverWith(writeLauncher("cc-test", 0o700))
+			options := server.headlessSpawnOptions(ctx, spawnAgentArgs{Vault: "test-vault"}, dir, "auto", "test-vault")
+			gomega.Expect(options.Role).To(gomega.Equal(RoleAgent))
+		})
+
+		ginkgo.It("keeps an explicit role", func() {
+			server = serverWith(writeLauncher("cc-test", 0o700))
+			options := server.headlessSpawnOptions(ctx, spawnAgentArgs{Vault: "test-vault", Role: RoleManager}, dir, "auto", "test-vault")
+			gomega.Expect(options.Role).To(gomega.Equal(RoleManager))
+		})
+
 		ginkgo.It("keeps the caller's explicit model as the override", func() {
 			server = serverWith(writeLauncher("cc-test", 0o700))
 			options := server.headlessSpawnOptions(ctx, spawnAgentArgs{

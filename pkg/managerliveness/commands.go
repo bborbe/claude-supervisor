@@ -107,8 +107,8 @@ func (r *Runner) failed(ctx context.Context, s, errText, pid, rowTS string) erro
 // lastArm is when the subject last armed, from its cadence file's mtime; 0 when
 // unreadable.
 func (r *Runner) lastArm(s string) float64 {
-	target, _ := r.resolve(s, "cadence")
-	modified, _ := mtime(target)
+	target, _ := r.stateResolve(s, "cadence")
+	modified, _ := r.stateScan().mtime(target)
 	return modified
 }
 
@@ -551,17 +551,28 @@ const clearedResetContent = "cleared\n"
 func (r *Runner) standDownAt(s string) (float64, bool) {
 	var newest float64
 	found := false
-	marker, _ := r.resolve(s, "stopped")
-	if modified, ok := mtime(marker); ok {
+	marker, _ := r.stateResolve(s, "stopped")
+	if modified, ok := r.stateScan().mtime(marker); ok {
 		newest, found = modified, true
 	}
-	reset, _ := r.resolve(s, "reset")
-	if modified, ok := mtime(reset); ok && r.resetIsStandDown(reset) {
+	reset, _ := r.stateResolve(s, "reset")
+	if modified, ok := r.stateScan().mtime(reset); ok && r.stateResetIsStandDown(reset) {
 		if !found || modified > newest {
 			newest, found = modified, true
 		}
 	}
 	return newest, found
+}
+
+// stateResetIsStandDown is resetIsStandDown against the invocation's state
+// listing: the same check, with the file's contents served from the cache.
+func (r *Runner) stateResetIsStandDown(path string) bool {
+	raw, err := r.stateScan().read(path)
+	if err != nil {
+		return false
+	}
+	_, err = strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+	return err == nil
 }
 
 // resetIsStandDown reports whether the `.reset` record still records a stop: its
@@ -593,14 +604,7 @@ func (r *Runner) stoodDown(s string) bool {
 // died. The set of owed reports lives in liveness-pending.json; the delivered set
 // lives in liveness-notified.json and is written ONLY by the ack.
 func (r *Runner) check(ctx context.Context, now float64) (int, error) {
-	var names []string
-	if entries, err := os.ReadDir(r.Config.StateDir); err == nil {
-		for _, entry := range entries {
-			if strings.HasSuffix(entry.Name(), ".cadence") {
-				names = append(names, strings.TrimSuffix(entry.Name(), ".cadence"))
-			}
-		}
-	}
+	names := r.cadenceNames()
 	sort.Strings(names)
 	// A pre-split record is superseded the moment its prefixed twin exists.
 	prefixed := map[string]bool{}
@@ -698,6 +702,25 @@ func (r *Runner) check(ctx context.Context, now float64) (int, error) {
 		return ExitStale, nil
 	}
 	return 0, nil
+}
+
+// cadenceNames lists the state slugs that carry a cadence file: from the
+// invocation's state listing, or from a direct directory read when the listing
+// could not be trusted.
+func (r *Runner) cadenceNames() []string {
+	scan := r.stateScan()
+	if !scan.failed {
+		return scan.names(".cadence")
+	}
+	var names []string
+	if entries, err := os.ReadDir(r.Config.StateDir); err == nil {
+		for _, entry := range entries {
+			if strings.HasSuffix(entry.Name(), ".cadence") {
+				names = append(names, strings.TrimSuffix(entry.Name(), ".cadence"))
+			}
+		}
+	}
+	return names
 }
 
 // checkStoppedSubject handles the STOPPED branch of check. It reports whether the

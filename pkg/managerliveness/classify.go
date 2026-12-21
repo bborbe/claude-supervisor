@@ -50,8 +50,8 @@ func (r *Runner) gateWatched(s string, now float64) (subjectAge int, loopAlive b
 
 // readSessionMarker is the session id this subject's arm record names, or "".
 func (r *Runner) readSessionMarker(s string) (string, bool) {
-	marker, _ := r.resolve(s, "session")
-	raw, err := os.ReadFile(marker)
+	marker, _ := r.stateResolve(s, "session")
+	raw, err := r.stateScan().read(marker)
 	if err != nil {
 		return "", false
 	}
@@ -109,8 +109,8 @@ func (r *Runner) readCadence(s string) (string, bool, []byte, error) {
 	if memo, seen := r.cadenceFiles[s]; seen {
 		return memo.path, memo.legacy, memo.raw, memo.err
 	}
-	path, legacy := r.resolve(s, "cadence")
-	raw, err := os.ReadFile(path)
+	path, legacy := r.stateResolve(s, "cadence")
+	raw, err := r.stateScan().read(path)
 	r.cadenceFiles[s] = cadenceMemo{path: path, legacy: legacy, raw: raw, err: err}
 	return path, legacy, raw, err
 }
@@ -141,11 +141,11 @@ func (r *Runner) workAge(s string, now float64) (int, bool) {
 // ⚠️ An unreadable or empty marker reads as ABSENT, never as a future instant:
 // an unreadable sleep must not suppress a real STALE report.
 func (r *Runner) readSleepState(s string) (float64, string, bool, bool) {
-	target, _ := r.resolve(s, "sleeping")
-	if !exists(target) {
+	target, _ := r.stateResolve(s, "sleeping")
+	if !r.stateScan().exists(target) {
 		return 0, "", false, false
 	}
-	raw, err := os.ReadFile(target)
+	raw, err := r.stateScan().read(target)
 	if err != nil {
 		return 0, "", false, true
 	}
@@ -216,7 +216,7 @@ func (r *Runner) classify(
 			"unreadable cadence file (invalid literal for int() with base 10: %s)",
 			pyRepr(strings.TrimSpace(string(raw))))
 	}
-	modified, readable := mtime(cadencePath)
+	modified, readable := r.stateScan().mtime(cadencePath)
 	if !readable {
 		return "UNARMED", "no cadence file under either name"
 	}

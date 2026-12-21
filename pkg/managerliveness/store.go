@@ -143,7 +143,7 @@ func parseArmLines(text string) []armLine {
 }
 
 func (r *Runner) readTailEpochs(s string) map[string]bool {
-	raw, err := os.ReadFile(r.path(s, "tail"))
+	raw, err := r.stateScan().read(r.path(s, "tail"))
 	if err != nil {
 		return map[string]bool{}
 	}
@@ -178,8 +178,8 @@ func (r *Runner) writeTailEpochs(ctx context.Context, s string, epochs map[strin
 // readArmPairs is the ring with each beat's tail marker taken from its own
 // store, with a legacy third column still honoured.
 func (r *Runner) readArmPairs(s string) []armLine {
-	target, _ := r.resolve(s, "arms")
-	raw, err := os.ReadFile(target)
+	target, _ := r.stateResolve(s, "arms")
+	raw, err := r.stateScan().read(target)
 	if err != nil {
 		return nil
 	}
@@ -220,7 +220,7 @@ func pyInt(text string) (int, bool) {
 // readHighWater is the persisted mark, or 0 when unusable. There is deliberately
 // NO expiry timer: decay is the `2 x median` cap applied on every read.
 func (r *Runner) readHighWater(s string) float64 {
-	raw, err := os.ReadFile(r.path(s, "hwm"))
+	raw, err := r.stateScan().read(r.path(s, "hwm"))
 	if err != nil {
 		return 0
 	}
