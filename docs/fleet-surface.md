@@ -973,9 +973,8 @@ commands join it to `ListAgents` on the session id and re-render. The roster is 
 project, with no scope to pass.
 
 ⚠️ **The Go subcommand is the caller's entry point; `scripts/fleet-sessions.py` stays in the
-tree until its last library loader moves.** Four Python scripts import it as a module
-(`escalation-manager.py`, `fleet-board.py`, `gate-answer-check.py`,
-`who-needs-me.py`), so the file cannot be deleted while they remain —
+tree until its last library loader moves.** One Python script imports it as a module
+(`who-needs-me.py`), so the file cannot be deleted while it remains —
 but no caller should invoke it. The port is parity-asserted against
 `testdata/cmdhelpers/fleet_sessions.json`, captured from the Python before any deletion.
 
@@ -1263,7 +1262,7 @@ the split below. A surface that needs either half points here instead of restati
 
 | Surface | File | Reads `flag`? | Reads `flag_set_by`? |
 |---|---|---|---|
-| **Open** — `/supervisor:open --flagged` | `commands/open.md` § Step B, `scripts/flagged-rows.py` | yes — selects | **yes, at every tier** — only `OPENING_ACTORS` (`operator`, `legacy`) open; an agent-set or absent setter is `REFUSED` with `agent-set-flag`. The decision is `scripts/flag_provenance.py` `flag_admits()`, and every open path routes through it |
+| **Open** — `/supervisor:open --flagged` | `commands/open.md` § Step B, `claude-wrapper flagged-rows` | yes — selects | **yes, at every tier** — only `OPENING_ACTORS` (`operator`, `legacy`) open; an agent-set or absent setter is `REFUSED` with `agent-set-flag`. The decision is `claude-wrapper flag-provenance` `flag_admits()`, and every open path routes through it |
 | **Operator-named marker** — the cap exemption | `bborbe/claude-wrapper` `docs/open-endpoint.md` | yes | **yes** — `operator_named` needs the pair, `flag` true **and** an opening actor |
 | **Spawn** — a manager's `To open` rows | `commands/steps/goal-spawn.md` | yes — not a parked marker | **yes** — the selection routes through the shared predicate |
 | **Topic opens** | `pkg/open_tab.go` `runTopicCeiling` (in-process since 2026-12-10); the wrapper's keep-alive tick (topic branch) | yes | **yes** — the ceiling checks `page_type: topic`, the keeper's `flagged()` delegates to the shared predicate. The goal branch is retired (a goal manager is kept alive by its own round), so there is no `--goal` keep-alive path — and no keeper opens a goal manager |
@@ -1276,8 +1275,7 @@ the operator (or a `legacy` row from the 2026-09-30 disposition) set it. Ruled 2
 (*"an agent-set `flag: true` is never an approval and opens nothing"*) and generalised to every
 tier on 2026-11-10, attention card `f8cd8b41`. The 2026-10-30 ruling governs *which* flagged
 row may be opened; it never made provenance irrelevant, and that literal reading is superseded.
-`scripts/flag_provenance.py` owns the decision and `scripts/tests/test_flag_opens_callers.py`
-pins all six open paths to it.
+`claude-wrapper flag-provenance` owns the decision and every open path routes through it.
 
 ⚠️ **Resume is the one gate that reads no provenance, deliberately.** Spawn and resume write
 no approval record, and a resumed row was already approved and already running; excluding it on

@@ -170,6 +170,7 @@ commands/topic-spawn.md                  one TOPIC — keep the topic's declared
 commands/topic-verify.md                 topic manager — verify one topic, suggest fixes
 commands/{goal-loop,goal-status}.md      one GOAL — the loop's arm and its read-only task snapshot
 commands/goal-drive.md                   one GOAL — the loop's round, and runnable by hand
+claude-wrapper goal-stall                the goal round's stall detector (pkg/goalstall): records each round's outcome-measurement digest into ~/.claude/state/goal-stall/<slug>.json and exits 10 on a trigger (unchanged N rounds or probe-invalid); `goal-stall card` posts one dedup-keyed recheck card (commands/steps/goal-recheck.md, router row 4e)
 commands/goal-spawn.md                   one GOAL — spawn ONE worker (holds the spawn tool)
 commands/fleet-verify.md                         fleet manager — verify the fleet layer's contract, suggest fixes
 commands/goal-verify.md                          goal scope — verify one goal, suggest fixes
@@ -208,7 +209,7 @@ claude-wrapper manager-predispatch                   the pre-dispatch gate both 
 claude-wrapper plugin-version-census             the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
 claude-wrapper approved-not-started             the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
 scripts/adopt-orphans.py                         adopts an exited manager's live workers into the ownership-claim store — successor-by-subject, else the tick session
-scripts/session-scope.py                         that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store)
+claude-wrapper session-scope                     that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store) (`pkg/sessionscope`)
 commands/read-guides.md                          load every guide in docs/
 scripts/{jump,who-needs-me}.py                   their helpers
 claude-wrapper service-guard                     the fleet round's standing resource guard (fifth reading, router row 15) — `phys_footprint` + CPU per launchd service against `~/.claude/state/service-guard.json`; `--apply` reopens the owning row on a breach, never restarts

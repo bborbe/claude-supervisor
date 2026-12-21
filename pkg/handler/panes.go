@@ -26,6 +26,10 @@ import (
 // different facts, and a consumer that read a failed probe as an empty fleet would
 // mark every recorded pane unroutable on a question it never got answered.
 func Panes(driver pkg.PaneDriver) http.Handler {
+	// The listing is polled in a burst (one request per session), so a short
+	// reuse window collapses the burst to one `wezterm cli list` spawn. Only this
+	// read route is cached; Pane's activate/kill/text use the raw driver.
+	driver = pkg.NewCachedPaneLister(driver, pkg.PaneListCacheTTL, nil)
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		// A slow mux may take up to the driver's 120 s list budget; the server's

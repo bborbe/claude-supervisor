@@ -397,7 +397,7 @@ Short path (§0b): no `OPEN` table — `Next open box: <box>` instead.
 
 **No answered-card watcher is armed: answers are pushed into this pane.** A `👤 You:` line is a real question: the `Stop` hook mints a board card for it — waiting verbs (`pick —`, `you run:`, `review:`) mint without `📣 Board:`, rule home `~/.claude/hooks/attention-log.py` — `producer_id` *this* session. When the operator answers, `attention-controller`'s delivery arm writes it into this pane on the store's write: one write, no poller, nothing to re-arm. That is why the answered-card `Monitor` is gone — a watcher would be a second reader of the same answer.
 
-Do **not** arm a watcher when `👤 You:` reads `nothing` or `later (on …)`: the hook records those as `idle`, so there is no card. A manager's feed watcher is **not a second doorbell** — a raise vs an answer. Reading an answer's verdict — `ANSWERED:` releases; `NOT_OPERATOR_ANSWERED:`, `DECLINED:` and `HIDDEN` do not — still has one home, `scripts/answered-attribution.py`, for every path that quotes one.
+Do **not** arm a watcher when `👤 You:` reads `nothing` or `later (on …)`: the hook records those as `idle`, so there is no card. A manager's feed watcher is **not a second doorbell** — a raise vs an answer. Reading an answer's verdict — `ANSWERED:` releases; `NOT_OPERATOR_ANSWERED:`, `DECLINED:` and `HIDDEN` do not — still has one home, `pkg/answeredattribution`, for every path that quotes one.
 
 Then write the updated drive state. When a board answer is what the turn waits on, `⏰ Next:` names the card id — the push is the mechanism, the card is the observable.
 
