@@ -175,6 +175,11 @@ func FlaggedTickKeeps(ctx context.Context, page *Page, w *World) bool {
 // flaggedRowIneligible reports whether the row's flag does not make it eligible —
 // the row-keyed twin of `pkg.FlaggedEligible`: the flag is set, the status is
 // `in_progress`, and the defer date is neither deferred nor unreadable.
+//
+// It reads the RAW `defer_date_raw` scalar, never the parsed `defer_date`: the
+// parsed field is empty for a value vault-api could not parse (fail-open — an
+// unreadable defer would read as absent) and renders a date-only defer as an
+// instant, losing the date-only-is-local-midnight grammar.
 func flaggedRowIneligible(ctx context.Context, row pkg.VaultAPIRow, now time.Time) bool {
 	if !row.Flag {
 		return true
@@ -185,11 +190,7 @@ func flaggedRowIneligible(ctx context.Context, row pkg.VaultAPIRow, now time.Tim
 	if row.DeferDateInvalid {
 		return true
 	}
-	deferValue := row.DeferDateRaw
-	if deferValue == "" {
-		deferValue = row.DeferDate
-	}
-	state, _, err := pkg.DeferState(ctx, deferValue, now)
+	state, _, err := pkg.DeferState(ctx, row.DeferDateRaw, now)
 	return err != nil || state == pkg.DeferDeferred || state == pkg.DeferInvalid
 }
 

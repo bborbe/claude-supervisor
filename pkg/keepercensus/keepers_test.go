@@ -327,4 +327,16 @@ func TestFlaggedRowIneligibleDeferDate(t *testing.T) {
 	if flaggedRowIneligible(ctx, base, now) {
 		t.Fatal("a flagged in-progress row with no defer_date must be eligible")
 	}
+
+	parsedOnly := base
+	parsedOnly.DeferDate = "2026-12-22T00:00:00Z"
+	if flaggedRowIneligible(ctx, parsedOnly, now) {
+		t.Fatal("the parsed defer_date must never be read as a defer")
+	}
+
+	invalidFlag := base
+	invalidFlag.DeferDateInvalid = true
+	if !flaggedRowIneligible(ctx, invalidFlag, now) {
+		t.Fatal("a row flagged defer_date_invalid must be ineligible")
+	}
 }

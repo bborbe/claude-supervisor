@@ -214,7 +214,8 @@ func Scan(
 func rowsInDir(rows []pkg.VaultAPIRow, dirname string) []pkg.VaultAPIRow {
 	out := make([]pkg.VaultAPIRow, 0, len(rows))
 	for _, row := range rows {
-		dir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(row.Path))))
+		path := strings.TrimPrefix(row.Path, "/")
+		dir := filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(path))))
 		if dir == dirname {
 			out = append(out, row)
 		}
@@ -227,6 +228,16 @@ func rowsInDir(rows []pkg.VaultAPIRow, dirname string) []pkg.VaultAPIRow {
 	return out
 }
 
+// pageNameFromRow is the page's filename without `.md`, falling back to the
+// row's title when the index serves no path — the same rule the other
+// row-keyed readers use.
+func pageNameFromRow(row pkg.VaultAPIRow) string {
+	if row.Path == "" {
+		return row.Title
+	}
+	return strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+}
+
 // pageFromRow turns one vault-api row into the census's Page, or ok=false when
 // the page is terminal (skipped by the census).
 func pageFromRow(kind string, row pkg.VaultAPIRow) (*Page, bool) {
@@ -236,7 +247,7 @@ func pageFromRow(kind string, row pkg.VaultAPIRow) (*Page, bool) {
 	}
 	page := &Page{
 		Kind:   kind,
-		Name:   strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md"),
+		Name:   pageNameFromRow(row),
 		Sids:   sessionIDsFromRow(row),
 		Status: status,
 		Phase:  strings.TrimSpace(row.Phase),
