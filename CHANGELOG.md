@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.570.6
 
 - fix: **`pkg/adopt_tick.go`'s `strandedWorkers` matches `scripts/adopt-orphans.py` again, with a Python-captured parity fixture.** The Go helper diverged from the Python in five ways: it treated a spawner with no ledger row as a non-manager (the Python's `is_manager` treats an absent record as a manager — the common case for a tab-opened manager), it skipped a manager row spawned by a manager, it read only `spawner_session_id` (no `parent_session` fallback), it did not sort a manager's workers, and duplicate session ids were walked as separate rows where the Python walks a dict (first position, last record wins). `strandedWorkers` now mirrors the Python helper; `LedgerAdoptRow`/`LedgerRow` gain `ParentSessionID` (`parent_session`, `omitempty` on `LedgerRow` so `ledgerClient.Post` never puts the legacy key on the wire). Parity fixture `pkg/testdata/adopt-orphans/golden.jsonl` (23 rows) + `held_out.json` (5 rows) captured from the Python by `pkg/testdata/adopt-orphans/capture_adopt_orphans.py` at `ef34e63b4`, replayed by `pkg/adopt_orphans_parity_test.go`; the golden fails 5 rows against the old Go helper. Change set: `pkg/adopt_tick.go`, `pkg/adopt_tick_test.go`, `pkg/ledger.go`, `pkg/ledger_adopt.go`, `pkg/ledger_adopt_test.go`, `pkg/adopt_orphans_parity_test.go`, `pkg/testdata/adopt-orphans/capture_adopt_orphans.py`, `pkg/testdata/adopt-orphans/golden.jsonl`, `pkg/testdata/adopt-orphans/held_out.json`, `pkg/testdata/adopt-orphans/README.md`, `CHANGELOG.md`. Task: ef572b84-5961-44d2-b179-95f403851d30
 
