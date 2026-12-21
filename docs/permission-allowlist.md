@@ -1,6 +1,6 @@
 # The manager permission tiers — what a manager answers, and what only the operator does
 
-Every parked call has a **tier**, computed by one classifier (`scripts/permission-tier.py`) and
+Every parked call has a **tier**, computed by one classifier (`claude-wrapper permission-tier`) and
 carried on the park record as `permission_tier`:
 
 | Tier | Who answers | What it is |
@@ -450,7 +450,7 @@ there is no rubric here, because the command tier is the classifier's answer, no
 |---|---|---|
 | the key | `dedup_key` starts `command-approval:` (the class alone is self-report) | `escalate` |
 | the target | the stored `target` is `goal:<a goal this manager serves>`, from `--self` | `escalate`, naming `target` |
-| the command tier | the fenced command re-classifies `manager`/`allowlist` via `permission-tier.py` `tier_for("Bash", …)` and runs no script file | `escalate` — `operator tier`, `script file`, or `unresolved` on error/timeout |
+| the command tier | the fenced command re-classifies `manager`/`allowlist` via `claude-wrapper permission-tier` `tier_for("Bash", …)` and runs no script file | `escalate` — `operator tier`, `script file`, or `unresolved` on error/timeout |
 | the option | exactly one `recommended` option | `escalate`, naming the option |
 
 ⚠️ The answer is the **bare** label (`run it`), not `Manager answer, via supervisor: run it`:
@@ -460,7 +460,7 @@ starts with `run it`. `--answerer manager` carries the manager voice, not the te
 ## Standing grants — asking once for a permission you will keep hitting
 
 A session that hits the same gate repeatedly pays one operator answer per hit. A
-**standing grant** collapses that to one answer: `scripts/standing-permission.py request`
+**standing grant** collapses that to one answer: `claude-wrapper standing-permission request`
 posts a single card for a permission key, and after `ANSWERED: yes, standing` stores the
 grant at `$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json`. `check` is the consuming half;
 a grant written at the legacy `~/.claude/state/standing-permissions/<key>.json` before the move is still read, so an
@@ -473,7 +473,7 @@ revoke  --key <key>
 show    [--key <key>]
 ```
 
-- **The guard is `scripts/permission-tier.py`, never a second classifier.** `request`
+- **The guard is `claude-wrapper permission-tier`, never a second classifier.** `request`
   refuses any action that classifies `operator` and writes nothing; `check` re-runs the
   classifier on the LIVE call, so a hand-written or stale store file cannot release an
   operator-only action. An unreadable entry, a filename/key disagreement or a missing

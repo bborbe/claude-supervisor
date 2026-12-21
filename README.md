@@ -189,7 +189,7 @@ A manager that raises an ACTION gate can only speak to an operator in the room. 
 
 **Empty is the default, and it denies everything.** An item whose tool is not on the list is answered `allow: false` with *not on the claude-wrapper gate allowlist*, so an unlisted tool's gate fails closed instead of waiting out its 900 s bound. That is the safe default, not an oversight.
 
-**The list matches by tool NAME, and the tier guard runs first.** Before the list is consulted, `permission-tier.py` classifies the call; anything it returns as `operator` is left pending for a human. So an entry admits a tool's *benign* forms and never its dangerous ones — listing a tool does not grant its secret, settings or prod forms.
+**The list matches by tool NAME, and the tier guard runs first.** Before the list is consulted, `claude-wrapper permission-tier` classifies the call; anything it returns as `operator` is left pending for a human. So an entry admits a tool's *benign* forms and never its dangerous ones — listing a tool does not grant its secret, settings or prod forms.
 
 The installed list is `["NotebookEdit", "MultiEdit"]`, chosen 2026-12-12:
 
