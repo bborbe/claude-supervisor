@@ -15,3 +15,26 @@ Captured from `scripts/reap-idle-headless.py` (blob `f27f03dd8`, at `origin/mast
 `LeakedPendingTurn`, `Guard`). `guard` runs in the capture with its system reads
 injected (`precheck.pid_is_alive` and `watchers` monkeypatched), so every guard
 branch is captured without a live worker.
+
+## Registry and transcript fixture
+
+Captured the same way by `capture_reapheadless_registry.py` (script blob
+`f27f03dd8` at `origin/master` `494fb814c`):
+
+    python3 pkg/reapheadless/testdata/capture_reapheadless_registry.py
+
+- `registry_golden.jsonl` — 20 rows: `candidate_session_ids` (10),
+  `registry_entries` (4), `resolve_transcript` (6, incl. glob-metacharacter ids)
+- `registry_held_out.json` — 5 rows captured the same way
+
+`pkg/reapheadless/registry_test.go` replays every row against
+`CandidateSessionIDs`, `RegistryEntries` and `ResolveTranscript`. Timestamps in
+the cases are far past or far future so the Python's `time.time()` clock cannot
+make a row flaky.
+
+The capture freezes `time.time()` for `candidate_session_ids`, and each case
+carries its `now` so the Go replay pins the same clock.
+
+Known divergence: a registry file holding a non-dict JSON value makes the Python
+`registry_entries` raise `AttributeError` (the run aborts); the Go reader skips
+the file and continues — covered by a Go-only spec, not a fixture row.
