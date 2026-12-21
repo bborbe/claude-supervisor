@@ -508,11 +508,19 @@ var _ = ginkgo.Describe("goal-stall matching and evidence", func() {
 })
 
 var _ = ginkgo.Describe("goal-stall page parsing", func() {
-	ginkgo.It("refuses a page with no Definition of Done section", func() {
+	ginkgo.It("measures a page with no Definition of Done section", func() {
 		page := "# Success Criteria\n\n- [ ] SC1 — a criterion.\n"
-		_, err := goalstall.BuildCriteria(context.Background(), page, "SC1 — a criterion. | task | asserted | —\n")
+		criteria, err := goalstall.BuildCriteria(context.Background(), page, "SC1 — a criterion. | task | asserted | —\n")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(criteria).To(gomega.HaveLen(1))
+		gomega.Expect(criteria[0].ID).To(gomega.Equal("SC1"))
+	})
+
+	ginkgo.It("refuses a page with neither closure section", func() {
+		page := "# Impact\n\nNothing to measure.\n"
+		_, err := goalstall.BuildCriteria(context.Background(), page, "")
 		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no # Definition of Done section"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no # Success Criteria or # Definition of Done section"))
 	})
 
 	ginkgo.It("ignores boxes inside fenced code and reads plus bullets and odd markers as open", func() {
