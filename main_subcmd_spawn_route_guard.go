@@ -7,9 +7,7 @@ package main
 import (
 	"context"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -25,9 +23,8 @@ import (
 // init registers the helper with the subcommand dispatcher.
 func init() {
 	registerSubcommand("spawn-route-guard", func(_ []string) int {
-		ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		defer cancel()
-		return pkg.RunSpawnRouteGuard(ctx, spawnRouteGuardConfig(), os.Stdin, os.Stderr)
+		// No signal handler: a trap would make the blocking stdin read ignore Ctrl+C.
+		return pkg.RunSpawnRouteGuard(context.Background(), spawnRouteGuardConfig(), os.Stdin, os.Stderr)
 	})
 }
 
