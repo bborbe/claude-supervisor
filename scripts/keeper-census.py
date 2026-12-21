@@ -206,8 +206,28 @@ class _GoFlaggedEligible:
         return None if reason == "" else reason
 
 
+class _GoFlagProvenance:
+    """`claude-wrapper flag-provenance --batch` — the Go home of the deleted leaf-port module.
+
+    The one call this script makes is `flag_admits(block, "goal")`: the page's
+    frontmatter block judged as a goal row, answering whether a SET flag admits it.
+    """
+
+    def flag_admits(self, block, kind="task"):
+        request = json.dumps({"block": block or "", "kind": kind}) + "\n"
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "flag-provenance", "--batch"],
+            input=request, capture_output=True, text=True, timeout=20)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            raise RuntimeError("flag-provenance --batch: %s" % (
+                detail[-1] if detail else "exit %d" % proc.returncode))
+        lines = [line for line in (proc.stdout or "").splitlines() if line.strip()]
+        return bool(json.loads(lines[0]).get("admits", False))
+
+
 FLAGGED = _GoFlaggedEligible()
-FLAG = _load("leaf_port", "leaf-port.py")
+FLAG = _GoFlagProvenance()
 
 PROBE_TIMEOUT = 30  # seconds; a hung probe must not wedge the round
 

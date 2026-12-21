@@ -1078,14 +1078,10 @@ class SessionLiveness(unittest.TestCase):
         """
         alone = os.path.join(self.tmp.name, "no-ledger-module")
         os.makedirs(alone)
-        # `store-tls.py` is the second sibling every store read now needs; copy it too so
-        # the failure under test is specifically the ledger sibling. The registry and
-        # heartbeat-store reads are Go subcommands (`claude-wrapper session-identity` /
-        # `live-workers`), so no sibling copy of them is needed.
-        with open(os.path.join(os.path.dirname(_HERE), "store-tls.py"), encoding="utf-8") as src:
-            text = src.read()
-        with open(os.path.join(alone, "store-tls.py"), "w", encoding="utf-8") as out:
-            out.write(text)
+        # The registry and heartbeat-store reads are Go subcommands (`claude-wrapper
+        # session-identity` / `live-workers`) and the TLS resolver is `claude-wrapper
+        # ca-bundle`, so the only sibling needed here is the missing `spawn-ledger.py` —
+        # the failure under test.
         mod = load_from(alone)
         self.plant("aaaa1111-1111-2222-3333-444455556666")
         with self.fixture([row("aaaa1111-1111-2222-3333-444455556666")]) as fx:
