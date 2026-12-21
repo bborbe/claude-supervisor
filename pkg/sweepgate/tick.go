@@ -53,12 +53,12 @@ func Tick(
 	// prints nothing is uncitable.
 	fmt.Fprintf(stderr, "park: %s\n", prepared.ParkBasis)
 
-	statePath, err := StatePath(ctx, cfg, cfg.Subject)
+	readStatePath, err := statePathForLoad(ctx, cfg, cfg.Subject)
 	if err != nil {
 		fmt.Fprintf(stderr, "fail-open: subject unreadable/unparseable: %v\n", err)
 		return ExitFailed
 	}
-	stored, failReason, _ := LoadStored(ctx, statePath)
+	stored, failReason, _ := LoadStored(ctx, readStatePath)
 	changed := failReason != "" || stored != prepared.Digest
 
 	if card != nil {
@@ -114,7 +114,12 @@ func Tick(
 		BusySince:  prepared.Busy,
 		RecordedAt: cfg.Now.Now().Time().Format("2006-01-02T15:04:05-07:00"),
 	}
-	if err := SaveStored(ctx, statePath, state); err != nil {
+	writeStatePath, err := StatePath(ctx, cfg, cfg.Subject)
+	if err != nil {
+		fmt.Fprintf(stderr, "fail-open: could not record state (%v)\n", err)
+		return ExitFailed
+	}
+	if err := SaveStored(ctx, writeStatePath, state); err != nil {
 		// Never ExitChange here: that would send the host down a change-wake
 		// path for a tick that rendered nothing.
 		fmt.Fprintf(stderr, "fail-open: could not record state (%v)\n", err)

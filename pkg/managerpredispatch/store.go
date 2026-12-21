@@ -397,7 +397,10 @@ func (e *gateEnv) openAskedOfYou() []*jsonObject {
 	if sid == "" {
 		return []*jsonObject{}
 	}
-	data, err := os.ReadFile(filepath.Join(e.openItemsDir, sid+".json"))
+	data, err := readFirstExisting(
+		filepath.Join(e.openItemsDir, sid+".json"),
+		legacyJoin(e.legacyOpenItemsDir, sid+".json"),
+	)
 	if err != nil {
 		return []*jsonObject{}
 	}
@@ -459,4 +462,11 @@ func parseISOInstant(text string) (time.Time, bool) {
 		}
 	}
 	return time.Time{}, false
+}
+
+func legacyJoin(dir, name string) string {
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, name)
 }

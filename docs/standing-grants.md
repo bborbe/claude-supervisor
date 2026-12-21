@@ -16,7 +16,7 @@ write. This repo owns only the read.
 ## Where a grant lives
 
 ```
-$XDG_STATE_HOME/claude-supervisor/standing-permissions/<key>.json
+${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/standing-permissions/<key>.json
 ```
 
 `<key>` is the permission key the asking half was given (`execute-goal`,

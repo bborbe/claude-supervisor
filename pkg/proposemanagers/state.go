@@ -72,8 +72,20 @@ func typeName(value any) string {
 
 // loadState reads the recorded snapshot. A corrupt file is a refusal with a reason,
 // never a traceback.
-func loadState(dir, key string) (*snapshot, string) {
+func loadState(dir, legacyDir, key string) (*snapshot, string) {
 	path := statePath(dir, key)
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) && legacyDir != "" {
+			legacy := statePath(legacyDir, key)
+			if _, legacyErr := os.Stat(legacy); legacyErr == nil {
+				path = legacy
+			} else if !os.IsNotExist(legacyErr) {
+				return nil, fmt.Sprintf(
+					"the recorded state at %s is unreadable (%v); run `--clear --goal` to start over",
+					legacy, legacyErr)
+			}
+		}
+	}
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
 			return nil, ""
@@ -223,10 +235,15 @@ func encodeState(payload stateFile) ([]byte, error) {
 func (r *runner) clearState(goal string) bool {
 	removed := false
 	for _, key := range []string{dedupKey(goal), approveDedupKey(goal)} {
-		path := statePath(r.env.stateDir, key)
-		if _, err := os.Stat(path); err == nil {
-			if os.Remove(path) == nil {
-				removed = true
+		for _, dir := range []string{r.env.stateDir, r.env.legacyStateDir} {
+			if dir == "" {
+				continue
+			}
+			path := statePath(dir, key)
+			if _, err := os.Stat(path); err == nil {
+				if os.Remove(path) == nil {
+					removed = true
+				}
 			}
 		}
 	}
@@ -379,7 +396,7 @@ type compareResult struct {
 
 // compare answers one candidate's verdict.
 func (r *runner) compare(item candidate) compareResult {
-	snap, errMessage := loadState(r.env.stateDir, cardKey(item))
+	snap, errMessage := loadState(r.env.stateDir, r.env.legacyStateDir, cardKey(item))
 	if errMessage != "" {
 		return compareResult{token: "refused", reason: errMessage, itemID: nil}
 	}

@@ -8,8 +8,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strconv"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Hold is one operator session hold.
@@ -25,6 +28,27 @@ type HoldStore struct {
 
 // heldAtFormat is the writer's stamp format.
 const heldAtFormat = "2006-01-02T15:04:05Z"
+
+// effectiveHoldsPath resolves the pre-move hold store at read time, so a long-lived
+// daemon picks up the moved store once it appears instead of pinning the legacy path
+// at startup. An explicit SWEEP_GATE_HOLDS override never falls back.
+func effectiveHoldsPath(path string) string {
+	if os.Getenv("SWEEP_GATE_HOLDS") != "" || path != serviceStateDir("session-holds.json") {
+		return path
+	}
+	if _, err := os.Stat(path); err == nil {
+		return path
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return path
+	}
+	legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
+	if _, lerr := os.Stat(legacy); lerr == nil {
+		return legacy
+	}
+	return path
+}
 
 // ReadHolds reads the hold store, keyed by session id.
 //

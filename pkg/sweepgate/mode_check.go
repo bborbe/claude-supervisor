@@ -60,7 +60,7 @@ func loadStoredDigest(
 	cfg Config,
 	stderr io.Writer,
 ) (digest, failReason string, ok bool) {
-	statePath, err := StatePath(ctx, cfg, cfg.Subject)
+	statePath, err := statePathForLoad(ctx, cfg, cfg.Subject)
 	if err != nil {
 		fmt.Fprintf(stderr, "fail-open: subject unreadable/unparseable: %v\n", err)
 		return "", "", false

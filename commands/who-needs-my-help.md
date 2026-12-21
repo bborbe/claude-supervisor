@@ -24,7 +24,7 @@ Print its output verbatim. Do not add analysis, do not answer a gate, do not dri
 
 - `Sweep` — every live session and why it is parked. Each row carries the runbook's gate class (**A–E**, *who may clear*) **and** the cause class (`awaiting-operator`, `waiting-on-task`, `waiting-on-clock`, `cap-blocked`, `unknown`, *why it is parked*), plus any board flag. A session parked on a watcher or a clock is listed with the watcher and its ETA; it is not a gate, so it carries no gate class.
 - `Handover` — the operator-bound rows only — gate classes **C, D and E** — ordered prod first, then closest-to-SC, each with a jump link and a recommended answer. Classes A and B are the manager's and never appear here.
-- `Root cause` — cause classes seen on **two or more distinct calendar days**, each with the mechanism that explains it. Read from `~/.claude/state/who-needs-me/causes.json`; a class seen twice in one run, or twice on one date, is one occurrence.
+- `Root cause` — cause classes seen on **two or more distinct calendar days**, each with the mechanism that explains it. Read from `~/.local/state/claude-supervisor/who-needs-me/causes.json`; a class seen twice in one run, or twice on one date, is one occurrence.
 - `Managers to query` — the live manager sessions and the question to put to each.
 
 ⚠️ **What this command does not do.** It answers no gate, drives no modal, relays no approval, and types into no pane. Its single outward action is the `SendMessage` step above.

@@ -29,10 +29,16 @@ func cutRunes(value string, n int) string {
 	return string(runes[:n])
 }
 
-// ResolveFleetDir is the env override, else the `~/`-relative default under home.
+// ResolveFleetDir is the env override, else the default — `~/`-relative under home,
+// or returned as-is when the default is already absolute. An absolute default is
+// what the XDG-aware callers pass (`DefaultSessionMarkerDir`), and joining one onto
+// home would produce `<home>/<home>/...`, a directory nothing writes.
 func ResolveFleetDir(getenv func(string) string, env, fallback, home string) string {
 	if dir := getenv(env); dir != "" {
 		return dir
+	}
+	if filepath.IsAbs(fallback) {
+		return fallback
 	}
 	return filepath.Join(home, strings.TrimPrefix(fallback, "~/"))
 }
