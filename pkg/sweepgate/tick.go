@@ -141,6 +141,10 @@ func Tick(
 // quarantineFleetSnapshot. A failed WRITE is named on stderr and
 // never fails the tick — the frame is the primary artifact.
 func persistFleetSnapshot(ctx context.Context, cfg Config, prepared Prepared, stderr io.Writer) {
+	if cfg.fleet != nil {
+		cfg.fleet.add(ctx, cfg, prepared, stderr)
+		return
+	}
 	snapPath, err := FleetSnapshotPath()
 	if err != nil {
 		fmt.Fprintf(stderr, "sweep-gate: fleet snapshot skipped (%v)\n", err)
