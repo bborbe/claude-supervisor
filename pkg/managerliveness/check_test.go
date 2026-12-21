@@ -123,7 +123,8 @@ var _ = ginkgo.Describe("--check", func() {
 		// Stood down: a stale cadence plus the .reset record --stop writes.
 		write("state/goal--stood-down-goal.cadence", "60\n", 400)
 		write("state/goal--stood-down-goal.reset", "1760000000\n", 60)
-		// Terminal: a subject with no cadence record at all reads UNARMED.
+		// Terminal: a closed subject that never armed has no cadence record and
+		// reads UNARMED — the default branch, not a lapse.
 		write("state/goal--terminal-goal.reset", "1760000000\n", 60)
 
 		code := runner.Run(ctx, []string{"--check"})
@@ -143,7 +144,7 @@ var _ = ginkgo.Describe("--check", func() {
 		gomega.Expect(readPending()).To(gomega.HaveKey("goal--stale-goal"))
 	})
 
-	ginkgo.It("reads STALE again after --clear-standdown clears the reset record", func() {
+	ginkgo.It("reads STALE again after --clear-standdown marks the reset record cleared", func() {
 		write("state/goal--cleared-goal.cadence", "60\n", 400)
 		write("state/goal--cleared-goal.reset", "1760000000\n", 60)
 		gomega.Expect(runner.Run(ctx, []string{"--check"})).To(gomega.Equal(0))
@@ -152,7 +153,9 @@ var _ = ginkgo.Describe("--check", func() {
 			"--clear-standdown", "--subject", "Cleared Goal", "--branch", "goal", "--vault", filepath.Join(root, "vault"),
 		})
 		gomega.Expect(clearCode).To(gomega.Equal(0))
-		gomega.Expect(filepath.Join(state, "goal--cleared-goal.reset")).ToNot(gomega.BeAnExistingFile())
+		// The reset file stays — the next --arm consumes its presence to rebuild
+		// the cadence ring — but it no longer reads as a stand-down.
+		gomega.Expect(filepath.Join(state, "goal--cleared-goal.reset")).To(gomega.BeAnExistingFile())
 
 		stdout.Reset()
 		code := runner.Run(ctx, []string{"--check"})

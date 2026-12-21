@@ -383,8 +383,9 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 
 // clearStanddown clears a stand-down marker WITHOUT arming anything: no cadence,
 // no arms, no session, no new reset epoch. Every twin goes — the prefixed record
-// and its pre-split twin, plus the `.reset` epoch `--stop` recorded as the
-// stand-down record — and a subject with no marker is a success.
+// and its pre-split twin — and a `.reset` stand-down record is marked cleared
+// (kept so the next arm still rebuilds the cadence ring); a subject with no
+// marker is a success.
 //
 // It also clears the page's stand-down fields. A marker-only clear leaves the page
 // saying stopped, which every running-preferring reader honours — the same defect
@@ -410,9 +411,11 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 			return 1, nil
 		}
 	}
-	candidates := []string{r.path(s, "stopped"), r.path(s, "reset")}
+	candidates := []string{r.path(s, "stopped")}
+	resets := []string{r.path(s, "reset")}
 	if base := legacyBase(s); base != "" {
-		candidates = append(candidates, r.path(base, "stopped"), r.path(base, "reset"))
+		candidates = append(candidates, r.path(base, "stopped"))
+		resets = append(resets, r.path(base, "reset"))
 	}
 	removed := false
 	for _, candidate := range candidates {
@@ -424,6 +427,18 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 		default:
 			return 0, errors.Wrapf(ctx, err, "remove %s failed", candidate)
 		}
+	}
+	// ⚠️ A `.reset` record is MARKED cleared, never removed: the next `--arm`
+	// consumes its presence to drop the pre-stand-down arms ring, and deleting it
+	// would let the old arms history inflate the observed period after a restart.
+	for _, reset := range resets {
+		if !exists(reset) || !r.resetIsStandDown(reset) {
+			continue
+		}
+		if err := os.WriteFile(reset, []byte(clearedResetContent), 0o644); err != nil {
+			return 0, errors.Wrapf(ctx, err, "mark %s cleared failed", reset)
+		}
+		removed = true
 	}
 	if removed {
 		fmt.Fprintf(r.Out, "cleared %s\n", s)
@@ -525,19 +540,40 @@ func (r *Runner) standDownAge(s string, now float64) (int, bool) {
 	return int(now - newest), true
 }
 
+// clearedResetContent is what `--clear-standdown` writes into a `.reset` record
+// it releases: the file stays so the next `--arm` still rebuilds the cadence
+// ring from it, but it no longer reads as a stand-down.
+const clearedResetContent = "cleared\n"
+
 // standDownAt is the mtime of the subject's newest stand-down record, or false
-// when it carries none.
+// when it carries none. A legacy `.stopped` marker is one; a `.reset` epoch is
+// one until `--clear-standdown` marks it cleared.
 func (r *Runner) standDownAt(s string) (float64, bool) {
 	var newest float64
 	found := false
-	for _, ext := range []string{"stopped", "reset"} {
-		target, _ := r.resolve(s, ext)
-		modified, ok := mtime(target)
-		if ok && (!found || modified > newest) {
+	marker, _ := r.resolve(s, "stopped")
+	if modified, ok := mtime(marker); ok {
+		newest, found = modified, true
+	}
+	reset, _ := r.resolve(s, "reset")
+	if modified, ok := mtime(reset); ok && r.resetIsStandDown(reset) {
+		if !found || modified > newest {
 			newest, found = modified, true
 		}
 	}
 	return newest, found
+}
+
+// resetIsStandDown reports whether the `.reset` record still records a stop: its
+// content is the epoch `--stop` wrote. A file `--clear-standdown` rewrote holds
+// the cleared marker and is not a stand-down.
+func (r *Runner) resetIsStandDown(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	_, err = strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+	return err == nil
 }
 
 // stoodDown reports whether the subject carries a stand-down record in the state

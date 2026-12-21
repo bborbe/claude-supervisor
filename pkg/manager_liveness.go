@@ -114,6 +114,10 @@ type ManagerLivenessJob struct {
 	// carded remembers slug -> the card this process posted. Written only from the
 	// tick goroutine (RunTick is serial), so it needs no lock.
 	carded map[string]lapseCard
+	// owedCards remembers slug -> the lapse whose card is still owed: the checker
+	// reports a LAPSED subject once (the tick acks it), so a failed card post is
+	// retried from here until the card exists or the manager arms.
+	owedCards map[string]owedLapseCard
 }
 
 // lapseCard is one lapse card this process posted: its item id and the instant
@@ -121,6 +125,13 @@ type ManagerLivenessJob struct {
 type lapseCard struct {
 	itemID   string
 	postedAt time.Time
+}
+
+// owedLapseCard is one lapse whose card is still owed: the checker's detail and
+// the instant the lapse was detected.
+type owedLapseCard struct {
+	detail     string
+	detectedAt time.Time
 }
 
 // Run ticks until ctx is done.
@@ -219,37 +230,86 @@ func (j *ManagerLivenessJob) reconcileLapseCards(ctx context.Context, output str
 	cardCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lapseCardTimeout)
 	defer cancel()
 	openCards, openKnown := j.openLapseCards(cardCtx)
-	for _, l := range lapsedSubjects(output) {
-		key := ManagerLivenessCardPrefix + l.slug
-		if openKnown {
-			if _, ok := openCards[key]; ok {
-				continue
-			}
-		} else if j.hasOpenLapseCard(cardCtx, l.slug) {
-			continue
+	lapsed := lapsedSubjects(output)
+	for _, l := range lapsed {
+		if j.owedCards == nil {
+			j.owedCards = map[string]owedLapseCard{}
 		}
-		itemID, err := j.Poster.Post(cardCtx, AttentionPostRequest{
-			ProducerID:      ManagerLivenessProducerID,
-			ProducerKind:    "cron",
-			LivenessRef:     "owner:" + ManagerLivenessProducerID,
-			DedupKey:        key,
-			InterruptClass:  "routine",
-			Payload:         managerLapsePayload(l.slug, l.detail, j.sessionID(l.slug)),
-			AnswerMechanism: "ack",
-		})
-		if err != nil {
-			j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
-				"slug", l.slug, "outcome", "post-failed", "error", err.Error()))
-			continue
-		}
-		if j.carded == nil {
-			j.carded = map[string]lapseCard{}
-		}
-		j.carded[l.slug] = lapseCard{itemID: itemID, postedAt: j.now()}
-		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
-			"slug", l.slug, "outcome", "posted", "card", itemID))
+		j.owedCards[l.slug] = owedLapseCard{detail: l.detail, detectedAt: j.now()}
 	}
+	// Withdraw the armed cards first, so a stale pre-restart card is cleared
+	// before the posting pass and never suppresses the card for a new lapse.
 	j.closeArmedLapseCards(cardCtx, openCards, openKnown)
+	seen := make(map[string]bool, len(lapsed))
+	for _, l := range lapsed {
+		seen[l.slug] = true
+		j.postOwedLapseCard(cardCtx, l.slug, openCards, openKnown)
+	}
+	// Retry the subjects the checker no longer reports (the ack silenced it) —
+	// one attempt per slug per tick.
+	for slug := range j.owedCards {
+		if seen[slug] {
+			continue
+		}
+		j.postOwedLapseCard(cardCtx, slug, openCards, openKnown)
+	}
+}
+
+// postOwedLapseCard posts one owed subject's card unless it already has an open
+// card or its manager has armed since the lapse was detected. A failed post keeps
+// the subject owed for the next tick — the checker reports the lapse only once.
+func (j *ManagerLivenessJob) postOwedLapseCard(
+	ctx context.Context,
+	slug string,
+	openCards map[string]BoardItem,
+	openKnown bool,
+) {
+	owed, ok := j.owedCards[slug]
+	if !ok {
+		return
+	}
+	key := ManagerLivenessCardPrefix + slug
+	if j.managerArmedSince(slug, owed.detectedAt, !owed.detectedAt.IsZero()) {
+		delete(j.owedCards, slug)
+		return
+	}
+	if openKnown {
+		if _, open := openCards[key]; open {
+			delete(j.owedCards, slug)
+			return
+		}
+	} else if j.hasOpenLapseCard(ctx, slug) {
+		delete(j.owedCards, slug)
+		return
+	}
+	itemID, err := j.Poster.Post(ctx, AttentionPostRequest{
+		ProducerID:      ManagerLivenessProducerID,
+		ProducerKind:    "cron",
+		LivenessRef:     "owner:" + ManagerLivenessProducerID,
+		DedupKey:        key,
+		InterruptClass:  "routine",
+		Payload:         managerLapsePayload(slug, owed.detail, j.sessionID(slug)),
+		AnswerMechanism: "ack",
+	})
+	if err != nil {
+		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+			"slug", slug, "outcome", "post-failed", "error", err.Error()))
+		return
+	}
+	postedAt := j.now()
+	if j.carded == nil {
+		j.carded = map[string]lapseCard{}
+	}
+	j.carded[slug] = lapseCard{itemID: itemID, postedAt: postedAt}
+	if openKnown {
+		openCards[key] = BoardItem{
+			ItemID: itemID, ProducerID: ManagerLivenessProducerID, DedupKey: key,
+			State: "open", CreatedAt: postedAt.Format(time.RFC3339),
+		}
+	}
+	delete(j.owedCards, slug)
+	j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
+		"slug", slug, "outcome", "posted", "card", itemID))
 }
 
 // openLapseCards reads the producer's open lapse cards once per tick, keyed by
@@ -346,6 +406,7 @@ func (j *ManagerLivenessJob) closeArmedLapseCards(
 			continue
 		}
 		delete(j.carded, slug)
+		delete(openCards, ManagerLivenessCardPrefix+slug)
 		j.logf(JobLine(ManagerLivenessJobName, "lapse-card",
 			"slug", slug, "outcome", "cleared", "card", card.itemID))
 	}

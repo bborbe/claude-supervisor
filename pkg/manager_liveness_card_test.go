@@ -19,13 +19,18 @@ import (
 // fakeLapseBoard is the attention store for one test: it posts, looks up, lists
 // and closes cards, so a Tick's whole card lifecycle is observable.
 type fakeLapseBoard struct {
-	items  []BoardItem
-	posts  []AttentionPostRequest
-	closed []string
-	seq    int
+	items     []BoardItem
+	posts     []AttentionPostRequest
+	closed    []string
+	seq       int
+	failPosts int
 }
 
 func (b *fakeLapseBoard) Post(_ context.Context, request AttentionPostRequest) (string, error) {
+	if b.failPosts > 0 {
+		b.failPosts--
+		return "", fmt.Errorf("store down")
+	}
 	b.seq++
 	id := fmt.Sprintf("card-%d", b.seq)
 	b.posts = append(b.posts, request)
@@ -224,6 +229,44 @@ var _ = ginkgo.Describe("ManagerLivenessJob lapse cards", func() {
 			gomega.Expect(err).ToNot(gomega.HaveOccurred(), tc.name)
 			gomega.Expect(board.posts).To(gomega.BeEmpty(), tc.name)
 		}
+	})
+
+	ginkgo.It("retries a failed card post on the next tick after the escalation was acked", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		touchCadence("goal--lapsed-goal", time.Now().Add(-time.Hour))
+		board := &fakeLapseBoard{failPosts: 1}
+		job, _ := newJob(dir, lapsedLine, lapseOwedExitCode, board)
+		_, _, err := job.Tick(ctx)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(board.openLapseCards()).To(gomega.BeEmpty())
+
+		// The escalation was acked, so the checker emits nothing — the card is
+		// still owed and the next tick retries it.
+		job.Check = func(context.Context) (string, int, error) { return "", 0, nil }
+		_, _, err = job.Tick(ctx)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(board.openLapseCards()).To(gomega.HaveLen(1))
+		gomega.Expect(board.posts).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("replaces a stale pre-restart card with a fresh one for a new lapse", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		touchCadence("goal--lapsed-goal", time.Now().Add(-time.Minute))
+		board := &fakeLapseBoard{
+			items: []BoardItem{{
+				ItemID:     "card-old",
+				ProducerID: ManagerLivenessProducerID,
+				DedupKey:   ManagerLivenessCardPrefix + "goal--lapsed-goal",
+				State:      "open",
+				CreatedAt:  time.Now().Add(-time.Hour).Format(time.RFC3339),
+			}},
+		}
+		job, _ := newJob(dir, lapsedLine, lapseOwedExitCode, board)
+		_, _, err := job.Tick(ctx)
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(board.closed).To(gomega.Equal([]string{"card-old"}))
+		gomega.Expect(board.openLapseCards()).To(gomega.HaveLen(1))
+		gomega.Expect(board.openLapseCards()[0].ItemID).To(gomega.Equal("card-1"))
 	})
 
 	ginkgo.It("reads the legacy unprefixed session marker as a fallback", func() {

@@ -55,8 +55,10 @@ so live-but-lapsed cannot be established.
 `manager-liveness --check` reports a `LAPSED` subject as owed (same as `STALE` / `INVALID`), so
 the wrapper daemon's `manager-liveness-notify` tick counts it in its `lapses=` line and raises
 **one attention card per lapsed subject** (`producer_id` `claude-wrapper-manager-liveness`, dedup
-key `manager-lapse|<slug>`). The payload names the subject, the session id and the age. The card
-is withdrawn on the tick after the manager next arms (its cadence record is newer than the card) —
+key `manager-lapse|<slug>`). The payload names the subject, the session id and the age. A failed
+card post is retried on later ticks until the card exists or the manager arms, and a stale card
+left open from an earlier lapse is replaced rather than suppressing the new one. The card is
+withdrawn on the tick after the manager next arms (its cadence record is newer than the card) —
 never on the silent tick after the checker's ack, which emits no line while the manager is still
 lapsed.
 A `STALE` reading keeps its existing escalation and raises no card; `WORKING`, `IDLE`, `OK`,
