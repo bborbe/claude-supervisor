@@ -37,6 +37,17 @@ var _ = ginkgo.Describe("BuildTabObservedRecord", func() {
 		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityIdle))
 	})
 
+	ginkgo.DescribeTable("translates the ledger role onto the record role",
+		func(ledgerRole, recordRole string) {
+			record := BuildTabObservedRecord("sid-1", TabRecordInputs{Role: ledgerRole})
+			gomega.Expect(record.Role).To(gomega.Equal(recordRole))
+		},
+		ginkgo.Entry("human is worker", "human", "worker"),
+		ginkgo.Entry("agent is worker", "agent", "worker"),
+		ginkgo.Entry("manager is manager", "manager", "manager"),
+		ginkgo.Entry("no ledger role stays empty", "", ""),
+	)
+
 	ginkgo.It("forces busy and carries a permission question with its tool-use id", func() {
 		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
 			Heartbeat: &TabHeartbeat{State: "waiting-on-operator"},
