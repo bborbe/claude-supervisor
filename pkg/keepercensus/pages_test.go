@@ -6,6 +6,7 @@ package keepercensus
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // pagesRow is one captured row from scripts/keeper-census.py's page reads.
@@ -237,4 +240,48 @@ func sameStrings(got, want []string) bool {
 		return true
 	}
 	return reflect.DeepEqual(got, want)
+}
+
+// TestScanReadsRowFieldsOverPageText serves a row that contradicts the page
+// text on disk: the page says completed with one session id, the row says
+// in_progress with another. The scan must report the row's values — a local
+// parse of the page text would skip the terminal page.
+func TestScanReadsRowFieldsOverPageText(t *testing.T) {
+	vault := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(vault, "25 Tasks"), 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	text := "---\npage_type: task\nstatus: completed\nclaude_session_id: disk-sid\n---\n"
+	if err := os.WriteFile(
+		filepath.Join(vault, "25 Tasks", "Task A.md"), []byte(text), 0o600,
+	); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	client := &fixtureVaultAPI{
+		root: vault, vault: "fixture-vault",
+		rows: []pkg.VaultAPIRow{{
+			ID:        "Task A",
+			Title:     "Task A",
+			Path:      "25 Tasks/Task A.md",
+			Vault:     "fixture-vault",
+			Status:    "in_progress",
+			Phase:     "execution",
+			SessionID: "row-sid",
+		}},
+	}
+	lister := fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}}
+	scan, err := Scan(context.Background(), vault, client, lister)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	if len(scan.Pages) != 1 {
+		t.Fatalf("pages = %d, want 1", len(scan.Pages))
+	}
+	page := scan.Pages[0]
+	if page.Status != "in_progress" || page.Phase != "execution" {
+		t.Fatalf("status/phase = %q/%q, want row values", page.Status, page.Phase)
+	}
+	if len(page.Sids) != 1 || page.Sids[0] != "row-sid" {
+		t.Fatalf("sids = %v, want [row-sid]", page.Sids)
+	}
 }

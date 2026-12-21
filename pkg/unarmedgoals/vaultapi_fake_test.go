@@ -27,6 +27,9 @@ type fixtureVaultAPI struct {
 	// err, when set, is returned by ListVault so a test can drive the
 	// vault-api failure path.
 	err error
+	// rows, when set, are returned by ListVault instead of the files on disk, so
+	// a test can serve a row that contradicts the page text.
+	rows []pkg.VaultAPIRow
 }
 
 // fixtureVaultLister answers the configured vault list with the fixture vault.
@@ -50,6 +53,9 @@ func (f *fixtureVaultAPI) ListVault(
 ) ([]pkg.VaultAPIRow, error) {
 	if f.err != nil {
 		return nil, f.err
+	}
+	if f.rows != nil {
+		return f.rows, nil
 	}
 	if vault != f.vault || kind != "task" {
 		return []pkg.VaultAPIRow{}, nil

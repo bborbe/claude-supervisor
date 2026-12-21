@@ -145,9 +145,10 @@ func taskNameFromRow(row pkg.VaultAPIRow) string {
 	return row.Title
 }
 
-// rowsUnderDir returns the rows whose page sits inside tasksDir, scoped relative
-// to the vault root. The vault-api list serves the whole vault, while
-// --tasks-dir names the one directory the report reads.
+// rowsUnderDir returns the rows whose page sits directly in tasksDir, scoped
+// relative to the vault root. The vault-api list serves the whole vault, while
+// --tasks-dir names the one directory the report reads — the same non-recursive
+// set the old os.ReadDir scan returned.
 func rowsUnderDir(
 	ctx context.Context,
 	rows []pkg.VaultAPIRow,
@@ -160,10 +161,10 @@ func rowsUnderDir(
 			ctx, "--tasks-dir %s is not inside --vault %s", tasksDir, vaultPath,
 		)
 	}
-	prefix := filepath.ToSlash(filepath.Clean(rel)) + "/"
+	dir := filepath.ToSlash(filepath.Clean(rel))
 	out := make([]pkg.VaultAPIRow, 0, len(rows))
 	for _, row := range rows {
-		if strings.HasPrefix(row.Path, prefix) {
+		if filepath.ToSlash(filepath.Dir(filepath.FromSlash(row.Path))) == dir {
 			out = append(out, row)
 		}
 	}
@@ -362,13 +363,17 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer, deps Deps) i
 		return 2
 	}
 
+	var httpClient pkg.HTTPVaultAPIClient
+	if deps.VaultAPI == nil || deps.Vaults == nil {
+		httpClient = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
+	}
 	client := deps.VaultAPI
 	if client == nil {
-		client = pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
+		client = httpClient
 	}
 	lister := deps.Vaults
 	if lister == nil {
-		lister = pkg.NewVaultAPILister(pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()))
+		lister = pkg.NewVaultAPILister(httpClient)
 	}
 	vaultConfig, vaultErr := pkg.VaultForPath(ctx, lister, parsed.vault)
 	if vaultErr != nil {
