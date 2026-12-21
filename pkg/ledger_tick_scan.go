@@ -14,14 +14,50 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// ledgerTickBodyPool reuses the response buffer across ticks.
+// ledgerTickBodies reuses the response buffer across ticks.
 //
 // The ledger body is ~8.6 MB (measured 2026-12-21: 1 993 rows, 7.8 MB of it
 // `result` payloads the tick never reads). A fresh buffer per tick would be
-// allocated, zeroed and handed to the GC every minute; one pooled buffer grows
-// to the body size once and is reused.
-var ledgerTickBodyPool = sync.Pool{
-	New: func() any { return &bytes.Buffer{} },
+// allocated, zeroed and handed to the GC every minute. A sync.Pool was tried
+// first and dropped its buffer after a couple of GCs — the tick runs once a
+// minute, far longer than that — so every tick regrew and zeroed the body
+// again (measured 2026-12-21 on the 300 s profile of v0.577.1:
+// bytes.Buffer.ReadFrom → grow 0.03 s of the 0.06 s ledgerRows). A one-slot
+// free list keeps the buffer alive between ticks.
+var ledgerTickBodies struct {
+	sync.Mutex
+	free []*bytes.Buffer
+}
+
+// ledgerTickBodiesKeep bounds the retained buffer's capacity; a larger body is
+// read into a fresh buffer and that buffer is not kept.
+const ledgerTickBodiesKeep = 16 << 20
+
+// takeLedgerTickBody returns the retained buffer, or a fresh one when the slot
+// is empty or another read holds it.
+func takeLedgerTickBody() *bytes.Buffer {
+	ledgerTickBodies.Lock()
+	defer ledgerTickBodies.Unlock()
+	if n := len(ledgerTickBodies.free); n > 0 {
+		buf := ledgerTickBodies.free[n-1]
+		ledgerTickBodies.free = ledgerTickBodies.free[:n-1]
+		buf.Reset()
+		return buf
+	}
+	return &bytes.Buffer{}
+}
+
+// putLedgerTickBody returns a buffer to the one-slot free list when it fits.
+func putLedgerTickBody(buf *bytes.Buffer) {
+	buf.Reset()
+	if buf.Cap() > ledgerTickBodiesKeep {
+		return
+	}
+	ledgerTickBodies.Lock()
+	defer ledgerTickBodies.Unlock()
+	if len(ledgerTickBodies.free) == 0 {
+		ledgerTickBodies.free = append(ledgerTickBodies.free, buf)
+	}
 }
 
 // scanLedgerTickRows decodes the ledger array into the narrow tick rows.
