@@ -80,7 +80,13 @@ func (t *FlaggedTick) readLedgerRows(ctx context.Context, reader LedgerReader) [
 	if reader == nil {
 		return nil
 	}
-	rows, err := reader.Rows(ctx)
+	var rows []LedgerRow
+	var err error
+	if tickReader, ok := reader.(LedgerTickReader); ok {
+		rows, err = tickReader.TickRows(ctx)
+	} else {
+		rows, err = reader.Rows(ctx)
+	}
 	if err != nil {
 		// ⚠️ Both consumers go dark on this failure, not just the guard: a tick
 		// that opened rows while the store was down logs no `resume_delay=` at

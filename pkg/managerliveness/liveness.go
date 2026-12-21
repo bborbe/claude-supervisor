@@ -145,6 +145,10 @@ type Runner struct {
 	// invocations: a tick reuses its listing while the project directories are
 	// unchanged. Nil means a fresh listing per invocation.
 	TranscriptIndex *TranscriptIndex
+	// GateIndex, when set, is the gate vault directories' shared heartbeat-name
+	// index: a directory is listed only when its mtime moved. Nil lists every
+	// directory on each invocation.
+	GateIndex *GateIndex
 	// StateCache, when set, is the state directory's shared file cache: each
 	// invocation bulk-lists the state dir once and serves unchanged files'
 	// contents from the cache across invocations. Nil builds a per-invocation
@@ -205,6 +209,18 @@ func WithTranscriptIndex(index *TranscriptIndex) RunnerOption {
 	return func(r *Runner) {
 		if index != nil {
 			r.TranscriptIndex = index
+		}
+	}
+}
+
+// WithGateIndex shares one gate heartbeat-name index across Runners.
+//
+// A nil index is ignored rather than installed: the caller's intent is never
+// "remove the cache", and a nil would read as "no shared index".
+func WithGateIndex(index *GateIndex) RunnerOption {
+	return func(r *Runner) {
+		if index != nil {
+			r.GateIndex = index
 		}
 	}
 }

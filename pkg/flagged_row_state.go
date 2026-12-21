@@ -677,7 +677,7 @@ func progressReading(row FlaggedRow) string {
 func (t *FlaggedTick) attachRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) {
-	t.attachRowStatesWith(ctx, rows, FlaggedRowSnapshot{}, result, now, true)
+	t.attachRowStatesWith(ctx, rows, FlaggedRowSnapshot{}, result, now, true, nil)
 }
 
 // attachRowStatesWith is attachRowStates with the publish decision made explicit.
@@ -692,8 +692,9 @@ func (t *FlaggedTick) attachRowStates(
 func (t *FlaggedTick) attachRowStatesWith(
 	ctx context.Context, rows []FlaggedRow, snap FlaggedRowSnapshot,
 	result *FlaggedTickResult, now time.Time, publishStates bool,
+	inFlight map[string]bool,
 ) {
-	entries := t.classifyRowStates(ctx, rows, result, now)
+	entries := t.classifyRowStatesWithInFlight(ctx, rows, result, now, inFlight)
 	// The deferred pass dedupes against EVERY considered key, excluded ones
 	// included, so it runs before the excluded rows are dropped.
 	entries = t.appendDeferredStatesWith(ctx, entries, snap)
@@ -881,6 +882,18 @@ func (t *FlaggedTick) rowStateChangeTrackerFor(ctx context.Context) *rowStateCha
 func (t *FlaggedTick) classifyRowStates(
 	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
 ) []RowStateEntry {
+	return t.classifyRowStatesWithInFlight(ctx, rows, result, now, nil)
+}
+
+// classifyRowStatesWithInFlight is classifyRowStates with the async in-flight
+// rows named: they are classified running/opened for this tick so the tick does
+// not publish them as broken (and card them) while their spawn is in flight;
+// the async outcome logs its own verdict line and the next tick reclassifies
+// from the real result.
+func (t *FlaggedTick) classifyRowStatesWithInFlight(
+	ctx context.Context, rows []FlaggedRow, result *FlaggedTickResult, now time.Time,
+	inFlight map[string]bool,
+) []RowStateEntry {
 	opened := stringSet(result.Opened)
 	nudged := stringSet(result.Nudged)
 	// `key: reason` entries are the only place a skipped or refused row's cause
@@ -901,7 +914,7 @@ func (t *FlaggedTick) classifyRowStates(
 		key := row.Key()
 		in := RowStateInput{
 			Reason:       firstNonEmpty(skipped[key], refused[key]),
-			Opened:       opened[key],
+			Opened:       opened[key] || inFlight[key],
 			Nudged:       nudged[key],
 			Deferred:     row.Deferred,
 			ForeignVault: inReason(skipped, refused, key, reasonForeignVault),

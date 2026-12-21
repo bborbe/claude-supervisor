@@ -52,6 +52,16 @@ type AutoCloser interface {
 	CloseGuarded(ctx context.Context, kind, sessionID string) (result, detail string)
 }
 
+// StopAutoCloser is the closer the tick uses for a row the page says should
+// stop (`running: false`): the Stop click's own closer, which drops the task
+// gate because the page is still in progress, and keeps every other guard.
+//
+// It is a separate optional interface so an AutoCloser fake that only
+// implements CloseGuarded keeps compiling; the daemon's Stopper implements both.
+type StopAutoCloser interface {
+	CloseStopGuarded(ctx context.Context, kind, sessionID string) (result, detail string)
+}
+
 // closeHeldAndDeferred closes the live session of every held or beyond-floor
 // deferred row, through the Stop endpoint's own guards.
 //
@@ -95,13 +105,25 @@ func (t *FlaggedTick) closeHeldAndDeferredWith(ctx context.Context, snap Flagged
 		if RefuseForeignVault(ctx, t.OwnVault, row.Vault, "") != nil {
 			continue
 		}
-		result, detail := t.AutoClose.CloseGuarded(ctx, row.Kind, row.SessionID)
+		result, detail := t.closeClosableRow(ctx, row)
 		t.logf(
 			"flagged-tick auto-close vault=%s kind=%s name=%s session=%s reason=%s result=%s detail=%q",
 			row.Vault, row.Kind, strconvQuote(row.Name), row.SessionID, row.Reason,
 			result, truncateRunes(detail, maxAutoCloseLogDetail),
 		)
 	}
+}
+
+// closeClosableRow closes one closable row's session through the guards its
+// reason calls for: a `running: false` row uses the Stop click's closer (the
+// page is still in progress), a held or deferred row uses the plain one.
+func (t *FlaggedTick) closeClosableRow(ctx context.Context, row ClosableRow) (string, string) {
+	if row.Reason == "stopped" {
+		if stopCloser, ok := t.AutoClose.(StopAutoCloser); ok {
+			return stopCloser.CloseStopGuarded(ctx, row.Kind, row.SessionID)
+		}
+	}
+	return t.AutoClose.CloseGuarded(ctx, row.Kind, row.SessionID)
 }
 
 // closableRows answers the close pass's candidate set from the tick's snapshot

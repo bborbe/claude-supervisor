@@ -108,13 +108,36 @@ func (r *TickRunner) tickOnce(ctx context.Context) {
 	// wants the same list, and rebuilding it per subject was the daemon's largest
 	// allocation term (OpenCards 595 MB cum of a 122 MB/s rate, 2026-12-11).
 	cards := &cardsMemo{}
+	// One index of the event-log snapshot for the whole pass: OpenCards and
+	// ReadFeedRecords both build the same map and sorted slice from it.
+	eventIdx := &eventIndexMemo{}
+	// One fleet snapshot load and one write for the whole pass: the store is
+	// fleet-wide, so persisting it per subject re-read and re-encoded the 1.2 MB
+	// document once per subject (212 MB of a 150 s profile, 2026-12-21).
+	fleet := newFleetSnapshotPass()
+	// One memo of the goal/topic page reads for the whole pass: a subject's own
+	// page is read by ResolveSubject and again by its row, and a topic's member
+	// goals are read by the topic's render as well.
+	pages := newPageMemo(r.Base.SubjectPages)
 	for _, cfg := range r.passConfigs(ctx) {
 		if ctx.Err() != nil {
-			return
+			break
 		}
 		cfg.cards = cards
+		cfg.eventIdx = eventIdx
+		cfg.fleet = fleet
+		if pages != nil {
+			cfg.SubjectPages = pages
+		}
 		r.tickSubject(ctx, cfg, shared)
 	}
+	// The quarantine path inside persist reads cfg.Now; a hand-built runner's
+	// Base carries no clock, so default it here rather than panic.
+	base := r.Base
+	if base.Now == nil {
+		base.Now = libtime.NewCurrentDateTime()
+	}
+	fleet.persist(ctx, base, newLogWriter(r.logfFor(r.Base), ""))
 }
 
 // newPass builds the snapshot one pass reads through.
