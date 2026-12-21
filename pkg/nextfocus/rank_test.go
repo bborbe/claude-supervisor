@@ -14,6 +14,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/nextfocus"
 )
 
@@ -174,6 +175,7 @@ func (f *rankFixture) runRaw(args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
 	rc := nextfocus.RankMain(args, nextfocus.MainDeps{
 		Stdout: &stdout, Stderr: &stderr, IsDir: isDirectory,
+		VaultAPI: &fixtureVaultAPI{vault: f.vault},
 	})
 	return rc, stdout.String(), stderr.String()
 }
@@ -658,24 +660,22 @@ var _ = Describe("the next-focus ranking port", func() {
 
 	Describe("the operator flag is approval", func() {
 		It("treats an operator-flagged todo row as actionable", func() {
-			fm, approved := nextfocus.ParseFrontmatter(
-				"---\nstatus: in_progress\nphase: todo\nflag: true\nflag_set_by: operator\n---\nbody\n")
-			row := nextfocus.Candidate("T", "task", fm, approved, nextfocus.RankSource{}, "why")
+			row := nextfocus.Candidate("T", "task", pkg.VaultAPIRow{
+				Status: "in_progress", Phase: "todo", FlagYAML: true, FlagSetBy: "operator",
+			}, nextfocus.RankSource{}, "why")
 			Expect(row.NeedsApproval).To(BeFalse())
 			Expect(row.Action).NotTo(BeEmpty())
 		})
 
 		It("keeps agent-set and quoted flags needing approval", func() {
-			for _, extra := range []string{
-				"flag: true\nflag_set_by: claude-1\n",
-				"flag: \"true\"\nflag_set_by: operator\n",
-				"",
+			for _, row := range []pkg.VaultAPIRow{
+				{Status: "in_progress", Phase: "todo", FlagYAML: true, FlagSetBy: "claude-1"},
+				{Status: "in_progress", Phase: "todo", Flag: true, FlagSetBy: "operator"},
+				{Status: "in_progress", Phase: "todo"},
 			} {
-				fm, approved := nextfocus.ParseFrontmatter(
-					"---\nstatus: in_progress\nphase: todo\n" + extra + "---\nbody\n")
-				row := nextfocus.Candidate("T", "task", fm, approved, nextfocus.RankSource{}, "why")
-				Expect(row.NeedsApproval).To(BeTrue(), "extra %q", extra)
-				Expect(row.Action).To(BeEmpty())
+				candidate := nextfocus.Candidate("T", "task", row, nextfocus.RankSource{}, "why")
+				Expect(candidate.NeedsApproval).To(BeTrue(), "row %+v", row)
+				Expect(candidate.Action).To(BeEmpty())
 			}
 		})
 	})

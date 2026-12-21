@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,8 +23,6 @@ import (
 // ranking arithmetic and the render. The IO half lives in rank_io.go.
 
 var (
-	fmLinePattern        = regexp.MustCompile(`^([a-z_]+):\s*(.*)$`)
-	fmItemPattern        = regexp.MustCompile(`^\s+-\s+(.*)$`)
 	sharePattern         = regexp.MustCompile(`^\s*([0-9]+(?:\.[0-9]+)?)\s*%\s*$`)
 	numberedItemPattern  = regexp.MustCompile(`^(\d+)\.\s+(.*)$`)
 	quarterlyHeadPattern = regexp.MustCompile(`^\*\*🚀 .*Objectives`)
@@ -36,60 +35,6 @@ var (
 	embedPattern         = regexp.MustCompile(`!\[\[[^\]]*\]\]`)
 	nonSlugPattern       = regexp.MustCompile(`[^a-z0-9]+`)
 )
-
-// ParseFrontmatter reads the leading `---` block only and reports whether the page's
-// operator flag admits it (the `_approved` key the Python injected).
-//
-// Frontmatter-only on purpose: task bodies quote these keys in prose, so a whole-file
-// scan reads a row as parked on the strength of a sentence about parking.
-func ParseFrontmatter(text string) (map[string]string, bool) {
-	out := map[string]string{}
-	if !strings.HasPrefix(text, "---\n") {
-		return out, false
-	}
-	end := strings.Index(text[4:], "\n---")
-	if end < 0 {
-		return out, false
-	}
-	block := text[4 : 4+end]
-	pending := ""
-	for _, line := range splitLines(block) {
-		if item := fmItemPattern.FindStringSubmatch(line); item != nil && pending != "" {
-			more := trimQuotes(item[1])
-			out[pending] = joinNonEmpty(out[pending], more)
-			continue
-		}
-		if match := fmLinePattern.FindStringSubmatch(line); match != nil {
-			key := match[1]
-			value := trimQuotes(match[2])
-			out[key] = value
-			if value == "" {
-				pending = key
-			} else {
-				pending = ""
-			}
-			continue
-		}
-		pending = ""
-	}
-	return out, pkg.FlagAdmits(block, "task")
-}
-
-// trimQuotes mirrors Python's `.strip('"').strip("'")` — the two quotes are stripped in
-// that order, never as one combined set.
-func trimQuotes(text string) string {
-	return strings.Trim(strings.Trim(strings.TrimSpace(text), `"`), `'`)
-}
-
-func joinNonEmpty(existing, more string) string {
-	if existing == "" {
-		return more
-	}
-	if more == "" {
-		return existing
-	}
-	return existing + ", " + more
-}
 
 // PeriodKeys is the four current plan keys for day: ISO week, month, quarter, year.
 func PeriodKeys(day time.Time) map[string]string {
@@ -280,20 +225,29 @@ func CardKey(vault, kind, name string) string {
 	return fmt.Sprintf("%s%s:%s:%s-%x", ProposalPrefix, slug, kind, item, sum[:4])
 }
 
-// Candidate builds one row. A `phase: todo` row that is not operator-approved carries
-// NO action field — the key's absence is the rule, not an empty value.
-func Candidate(name, kind string, fm map[string]string, approved bool, source RankSource, why string) RankCandidate {
-	phase := fm["phase"]
-	status := fm["status"]
-	row := RankCandidate{
+// Candidate builds one row from a typed vault-api row. A `phase: todo` row that is
+// not operator-approved carries NO action field — the key's absence is the rule, not
+// an empty value.
+func Candidate(name, kind string, row pkg.VaultAPIRow, source RankSource, why string) RankCandidate {
+	phase := row.Phase
+	status := row.Status
+	candidate := RankCandidate{
 		Kind: kind, Name: name, Source: source, Why: why,
 		Phase: phase, Status: status,
-		NeedsApproval: phase == "todo" && !approved,
+		NeedsApproval: phase == "todo" && !approvedRow(row),
 	}
-	if !row.NeedsApproval {
-		row.Action = "/supervisor:open " + openqueue.ShlexQuote(name)
+	if !candidate.NeedsApproval {
+		candidate.Action = "/supervisor:open " + openqueue.ShlexQuote(name)
 	}
-	return row
+	return candidate
+}
+
+// approvedRow is pkg.FlagAdmits(block, "task") on a typed row: the page's `flag:` is a
+// strict YAML boolean and its provenance names an opening actor. vault-api's Flag
+// uses GetBool (a quoted "true" reads set), which is why the strict FlagYAML field
+// exists.
+func approvedRow(row pkg.VaultAPIRow) bool {
+	return row.FlagYAML && slices.Contains(pkg.OpeningActors, strings.TrimSpace(row.FlagSetBy))
 }
 
 // RenderRank is the block the round pastes into the readings output.
