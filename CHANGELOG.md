@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.575.0
 
 - feat: **`pkg/reapheadless` ports the pure decision layer of `scripts/reap-idle-headless.py` — the helper predicates and the `guard()` chain that decide whether an idle headless worker's process may be closed.** `IsHelper` (anchored MCP/stdio/LSP helper filter), `IdleSeconds` (`statusUpdatedAt`/`updatedAt`), `QuestionAgeSeconds` (park clock, naive UTC), `TranscriptPath` (`/` and `.` munge to `-`), `StaleBusy`, `LeakedPendingTurn` and `Guard` (the refusal chain over injected `Readings`). Parity fixture `pkg/reapheadless/testdata/golden.jsonl` (65 cases) + `held_out.json` (6 cases) captured from the script at `origin/master` `fcfe8abc2` by `capture_reapheadless.py`; `pkg/reapheadless/reapheadless_test.go` replays every case. Slice 1 of the port — the I/O half (registry/HTTP reads, pgrep/ps watchers, SIGTERM loop, CLI) and the `.py` deletion follow. Change set: `pkg/reapheadless/reapheadless.go`, `pkg/reapheadless/reapheadless_test.go`, `pkg/reapheadless/reapheadless_suite_test.go`, `pkg/reapheadless/testdata/capture_reapheadless.py`, `pkg/reapheadless/testdata/golden.jsonl`, `pkg/reapheadless/testdata/held_out.json`, `pkg/reapheadless/testdata/README.md`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
