@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **`POST /api/1.0/reconcile` takes a one-shot `now` flag that force-closes the row's session mid-turn with no guards.** `pkg/reconcile_surface.go` `ReconcileRequestBody.Now` (never stored on the page) makes the close leg call the new `Stopper.CloseStopForced` (`pkg/managerfleet/stop.go`): the same one-at-a-time slot with every guard skipped — a wrapper-spawned child is SIGKILLed through the child table regardless of busy or gate state, any other session is SIGTERMed on the harness-registry pid — and no page write; `ReconcileResult.Forced` (`forced: true`) and the reconcile log line's `force=<true|false>` record it; `docs/reconcile-endpoint.md` documents the flag. Change set: `pkg/reconcile_surface.go`, `pkg/managerfleet/stop.go`, `pkg/handler/reconcile.go`, `pkg/reconcile_test.go`, `pkg/managerfleet/reconcile_close_test.go`, `docs/reconcile-endpoint.md`, `CHANGELOG.md`. Task: 33d553b8-987e-445c-9343-fa0899a352ea
 
+## v0.579.1
+
+- fix: **A restart keeps the launcher the session's page names.** `restart_session` started every session on the vault's worker launcher, so a goal or topic manager with `manager_launcher:` came back on another model. It now asks the same rule as an open before the kill, refuses a manager whose launcher cannot be resolved (`launcher-unresolved`), and names `launcher` and `launcher_source` in its reply.
+
 ## v0.579.0
 
 - feat: **`dtach-sessions` is a `claude-wrapper` subcommand and `scripts/dtach_sessions.py` is deleted.** The dtach join maps (`tty_by_pid`, `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`) are precomputed in Go (`DtachSnapshot.SessionMaps` in `pkg/dtach.go`) and printed as one JSON object by `main_subcmd_dtach_sessions.go`; `scripts/jump.py` and `scripts/who-needs-me.py` call `claude-wrapper dtach-sessions` and do plain map lookups instead of loading the Python module; their tests stub the maps. Deleted `scripts/dtach_sessions.py`; added `pkg/dtach_maps_test.go`. Task: 1d694ed6-d333-4ed8-a21b-32b864c0b091

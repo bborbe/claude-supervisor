@@ -1572,8 +1572,11 @@ func newRosterServer(
 		// CLOSED — an unreadable index must never authorise a resume it could not
 		// verify — so it is wired here, once, for the whole fleet face.
 		VaultAPI: vaultAPI,
-		Decider:  decider,
-		Board:    board, // closes a settled answer's card
+		// A restart runs the launcher the session's own page names, through the same
+		// rule `claude-wrapper resolve-launcher` prints.
+		ResumeLauncher: resumeLauncher,
+		Decider:        decider,
+		Board:          board, // closes a settled answer's card
 		// The store's open set, unioned into pending_permissions so a park held
 		// by another daemon still lists. Cached briefly — a manager polls this.
 		OpenCards: pkg.NewCachedOpenCards(pkg.NewBoardOpenCards(board), 2*time.Second, nil),
