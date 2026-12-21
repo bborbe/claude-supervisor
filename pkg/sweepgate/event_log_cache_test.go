@@ -166,6 +166,49 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		}))
 	})
 
+	ginkgo.It("folds a line completed across several appends", func() {
+		half := len(openI1) / 2
+		appendTo(path, openI1[:half], &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.BeEmpty())
+		appendTo(path, openI1[half:]+"\n", &tick)
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
+		// A second partial line in the same file does not disturb the first.
+		appendTo(path, openI2[:10], &tick)
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
+		appendTo(path, openI2[10:]+"\n", &tick)
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{
+			"i1": "open", "i2": "open",
+		}))
+	})
+
+	ginkgo.It("matches a full fold after each append of a multi-tick sequence", func() {
+		appendTo(path, openI1+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		appendTo(path, closeI1+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		appendTo(path, openI2+"\n", &tick)
+		gomega.Expect(cache.items(ctx, dir)).To(gomega.Equal(logItems(dir)))
+		// The appended close clears the open gate's Detail exactly as a full fold.
+		recs := cache.items(ctx, dir)
+		byID := map[string]FeedRecord{}
+		for _, rec := range recs {
+			byID[rec.ItemID] = rec
+		}
+		gomega.Expect(byID["i1"].State).To(gomega.Equal("answered"))
+		gomega.Expect(byID["i1"].Detail).To(gomega.BeEmpty())
+		gomega.Expect(byID["i2"].Detail).To(gomega.Equal("Which?"))
+	})
+
+	ginkgo.It("re-folds a same-size rewrite whose mtime moved", func() {
+		appendTo(path, openI1+"\n", &tick)
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
+		// Same byte length, different item id.
+		sameSize := `{"type":"open","item_id":"i9","session_id":"s1","kind":"permission","detail":"Allow?","ts":1700000000}`
+		gomega.Expect(len(sameSize)).To(gomega.Equal(len(openI1)))
+		rewrite(path, sameSize+"\n", &tick)
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i9": "open"}))
+	})
+
 	ginkgo.It("drops a deleted file's items", func() {
 		appendTo(path, openI1+"\n", &tick)
 		gomega.Expect(cache.items(ctx, dir)).To(gomega.HaveLen(1))
