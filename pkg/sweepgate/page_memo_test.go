@@ -99,7 +99,7 @@ var _ = ginkgo.Describe("pageMemo", func() {
 		gomega.Expect(source.pageCalls).To(gomega.Equal(2))
 	})
 
-	ginkgo.It("delegates ListSubjects without memoizing", func() {
+	ginkgo.It("memoizes ListSubjects per vault and kind", func() {
 		source := newSource()
 		memo := newPageMemo(source)
 
@@ -108,7 +108,9 @@ var _ = ginkgo.Describe("pageMemo", func() {
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(names).To(gomega.Equal([]string{"a"}))
 		}
-		gomega.Expect(source.listCalls).To(gomega.Equal(2))
+		_, err := memo.ListSubjects(ctx, "/vault", SubjectKindTopic)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(source.listCalls).To(gomega.Equal(2), "one call per kind, not per subject")
 	})
 
 	ginkgo.It("returns nil for a nil source, leaving the read disabled", func() {

@@ -131,8 +131,9 @@ func (p *fleetSnapshotPass) persist(ctx context.Context, cfg Config, stderr io.W
 //     must survive.
 //   - An entry this pass changed, and the store still holds what the pass
 //     loaded, takes ours.
-//   - An entry BOTH changed takes theirs: the other writer's update landed while
-//     this pass ran and is the later write.
+//   - An entry another writer ADDED while the pass ran (absent from base, present
+//     in theirs) keeps theirs — their write is the later one.
+//   - An entry BOTH changed takes theirs for the same reason.
 func mergeFleetSnapshots(
 	base, ours, theirs fleetsnapshot.Snapshot,
 ) fleetsnapshot.Snapshot {
@@ -149,8 +150,13 @@ func mergeFleetSnapshots(
 			continue // unchanged by this pass — theirs stays
 		}
 		theirEntry, inTheirs := theirs.Sessions[id]
-		if inTheirs && inBase && theirEntry != baseEntry {
-			continue // both changed — the other writer's later value wins
+		if inTheirs {
+			if !inBase {
+				continue // another writer added it while the pass ran — theirs wins
+			}
+			if theirEntry != baseEntry {
+				continue // both changed — the other writer's later value wins
+			}
 		}
 		out.Sessions[id] = entry
 	}

@@ -131,7 +131,13 @@ func (r *TickRunner) tickOnce(ctx context.Context) {
 		}
 		r.tickSubject(ctx, cfg, shared)
 	}
-	fleet.persist(ctx, r.Base, newLogWriter(r.logfFor(r.Base), ""))
+	// The quarantine path inside persist reads cfg.Now; a hand-built runner's
+	// Base carries no clock, so default it here rather than panic.
+	base := r.Base
+	if base.Now == nil {
+		base.Now = libtime.NewCurrentDateTime()
+	}
+	fleet.persist(ctx, base, newLogWriter(r.logfFor(r.Base), ""))
 }
 
 // newPass builds the snapshot one pass reads through.

@@ -117,6 +117,44 @@ var _ = ginkgo.Describe("fleetSnapshotPass", func() {
 			"the concurrent writer's new session must survive")
 	})
 
+	ginkgo.It("keeps an entry another writer added while the pass ran", func() {
+		// base lacks the id; another family adds a roster-only entry for it during
+		// the pass; this pass also has it (task-owned). Their write is the later
+		// one, so theirs survives.
+		pass := newFleetSnapshotPass()
+		pass.add(ctx, cfgWith(), preparedFor("s1", "busy"), stderr)
+
+		writeStore(fleetsnapshot.Snapshot{
+			SweptAt: "2026-12-21T16:05:00Z",
+			Sessions: map[string]fleetsnapshot.Entry{
+				"s1": {Status: "busy", StallCount: 0},
+			},
+		})
+
+		pass.persist(ctx, cfgWith(), stderr)
+
+		snap, err := fleetsnapshot.Load(ctx, store)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(snap.Sessions["s1"].TaskFile).To(gomega.BeEmpty(),
+			"the later roster-only entry must survive")
+	})
+
+	ginkgo.It("quarantines a store corrupted while the pass ran", func() {
+		pass := newFleetSnapshotPass()
+		pass.add(ctx, cfgWith(), preparedFor("s1", "busy"), stderr)
+		const corrupt = `{"swept_at":"x","sessions":{}}}`
+		gomega.Expect(os.WriteFile(store, []byte(corrupt), 0o600)).To(gomega.Succeed())
+
+		pass.persist(ctx, cfgWith(), stderr)
+
+		snap, err := fleetsnapshot.Load(ctx, store)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(snap.Sessions).To(gomega.HaveKey("s1"))
+		quarantined, err := filepath.Glob(store + ".corrupt-*")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(quarantined).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("writes nothing when no subject ticked", func() {
 		newFleetSnapshotPass().persist(ctx, cfgWith(), stderr)
 		_, err := os.Stat(store)

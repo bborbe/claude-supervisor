@@ -16,9 +16,10 @@ import "context"
 // sweepgate.(*TickRunner).Run profile (7.5 %), and every call is two HTTP reads
 // through SubjectPages.Page.
 type pageMemo struct {
-	source SubjectSource
-	pages  map[string]PageDocument
-	misses map[string]bool
+	source   SubjectSource
+	pages    map[string]PageDocument
+	misses   map[string]bool
+	subjects map[string][]string
 }
 
 // newPageMemo wraps source in a pass memo. A nil source returns nil: nil means
@@ -29,19 +30,29 @@ func newPageMemo(source SubjectSource) *pageMemo {
 		return nil
 	}
 	return &pageMemo{
-		source: source,
-		pages:  map[string]PageDocument{},
-		misses: map[string]bool{},
+		source:   source,
+		pages:    map[string]PageDocument{},
+		misses:   map[string]bool{},
+		subjects: map[string][]string{},
 	}
 }
 
-// ListSubjects delegates: the armed slug lookup runs once per pass, not per
-// subject, so there is nothing to memoize.
+// ListSubjects memoizes the listing per (vaultPath, kind): ResolveSubject lists
+// both kinds for every subject of the pass.
 func (m *pageMemo) ListSubjects(
 	ctx context.Context,
 	vaultPath, kind string,
 ) ([]string, error) {
-	return m.source.ListSubjects(ctx, vaultPath, kind)
+	key := vaultPath + "\x00" + kind
+	if names, ok := m.subjects[key]; ok {
+		return names, nil
+	}
+	names, err := m.source.ListSubjects(ctx, vaultPath, kind)
+	if err != nil {
+		return nil, err
+	}
+	m.subjects[key] = names
+	return names, nil
 }
 
 // Page returns the memoized document for (vaultPath, relPath).
