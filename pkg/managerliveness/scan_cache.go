@@ -5,11 +5,14 @@
 package managerliveness
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 // transcriptScan is one invocation's index of the session transcripts the WORK
@@ -276,25 +279,41 @@ type gateScan struct {
 // gateScan returns the invocation's index, building it on first use.
 func (r *Runner) gateScan() *gateScan {
 	r.gatesOnce.Do(func() {
-		r.gates = buildGateScan(r.Config.GateLoopStateDir)
+		if r.runCtx == nil {
+			// No Run context (a direct helper call in a test): no gate reading.
+			r.gates = &gateScan{newestByBase: map[string]float64{}, failed: true}
+			return
+		}
+		r.gates = buildGateScan(r.runCtx, r.Config.GateLoopStateDir)
 	})
 	return r.gates
 }
 
-func buildGateScan(dir string) *gateScan {
+// buildGateScan indexes the gate's heartbeats with one bulk listing per vault
+// directory (pkg/bulkdir, getattrlistbulk) instead of one stat per heartbeat:
+// measured 2026-12-21 on the 240 s profile of v0.571.3, the per-heartbeat stat
+// was 0.11 s of the 0.63 s ManagerLivenessJob.Run over four ticks.
+func buildGateScan(ctx context.Context, dir string) *gateScan {
 	scan := &gateScan{newestByBase: map[string]float64{}}
-	vaults, err := os.ReadDir(dir)
+	vaults, err := bulkdir.ScanDir(ctx, dir)
 	if err != nil {
 		scan.failed = true
 		return scan
 	}
+	if len(vaults) == 0 && dirUnreadable(dir) {
+		scan.failed = true
+		return scan
+	}
 	for _, vault := range vaults {
-		sub := filepath.Join(dir, vault.Name())
-		info, statErr := os.Stat(sub)
-		if statErr != nil || !info.IsDir() {
-			continue
+		sub := filepath.Join(dir, vault.Name)
+		if !vault.IsDir {
+			// A symlinked vault directory is still a directory to os.Stat, as it
+			// was to the per-entry walk this replaces.
+			if info, statErr := os.Stat(sub); statErr != nil || !info.IsDir() {
+				continue
+			}
 		}
-		if !indexGateDir(sub, scan) {
+		if !indexGateDir(ctx, sub, scan) {
 			scan.failed = true
 			return scan
 		}
@@ -304,19 +323,28 @@ func buildGateScan(dir string) *gateScan {
 
 // indexGateDir records every heartbeat in one vault directory and reports
 // whether the directory could be listed.
-func indexGateDir(dir string, scan *gateScan) bool {
-	files, err := os.ReadDir(dir)
+func indexGateDir(ctx context.Context, dir string, scan *gateScan) bool {
+	files, err := bulkdir.ScanDir(ctx, dir)
 	if err != nil {
 		return false
 	}
+	if len(files) == 0 && dirUnreadable(dir) {
+		return false
+	}
 	for _, file := range files {
-		name := file.Name()
-		if !strings.HasSuffix(name, ".heartbeat") {
+		name := file.Name
+		if file.IsDir || !strings.HasSuffix(name, ".heartbeat") {
 			continue
 		}
-		modified, readable := mtime(filepath.Join(dir, name))
-		if !readable {
-			continue
+		modified := epochOf(file.ModTime)
+		if !file.IsRegular {
+			// A symlinked heartbeat: the direct stat follows the link, as the
+			// per-entry walk this replaces did.
+			var readable bool
+			modified, readable = mtime(filepath.Join(dir, name))
+			if !readable {
+				continue
+			}
 		}
 		if !scan.haveNewest || modified > scan.newest {
 			scan.newest, scan.haveNewest = modified, true

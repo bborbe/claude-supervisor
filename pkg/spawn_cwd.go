@@ -536,6 +536,27 @@ type VaultTaskRowsProjected interface {
 	) ([]VaultAPIRow, error)
 }
 
+// VaultTaskRecord is one task's fresh record reading: the status and the
+// recorded session id the resume guard needs.
+type VaultTaskRecord struct {
+	Status    string
+	SessionID string
+}
+
+// VaultTaskRecordReader is the optional single-record half of VaultTaskRows:
+// one task's record read instead of the whole vault's task list.
+//
+// The terminal-resume guard re-reads ONE task's status on every resume, and
+// the vault-scoped list it used to read was 3.55 MB projected (measured
+// 2026-12-14) — 0.35 s of a 1.14 s FlaggedTick.Run on the 2026-12-21 v0.571.3
+// profile. HTTPVaultAPIClient satisfies it via its task record route; a fake
+// that cannot read one record falls back to taskRowByTitle.
+type VaultTaskRecordReader interface {
+	// TaskRecord reads the task whose opaque index id is id (VaultAPIRow.ID), in
+	// vault. The record route is keyed by that id, never by the task title.
+	TaskRecord(ctx context.Context, vault, id string) (VaultTaskRecord, bool, error)
+}
+
 // taskRowLookupFields are the row fields every taskRowByTitle caller reads: the
 // title the lookup matches, the status the resume guard checks, the session id
 // it compares, and the launcher the headless spawn resolves. Measured
@@ -636,12 +657,15 @@ func TaskStatus(
 	return row.Status, nil
 }
 
-// TaskRef is a task file a lookup resolved: its title, its `status:` and the
-// vault it was found in.
+// TaskRef is a task file a lookup resolved: its title, its `status:`, its
+// opaque index id and the vault it was found in.
 type TaskRef struct {
 	Title  string
 	Status string
 	Vault  string
+	// ID is the vault-api row's opaque index id — the key the task record route
+	// addresses (`/tasks/<id>`), never the title.
+	ID string
 }
 
 // TaskBySessionID returns the task whose `claude_session_id:` names sessionID,
@@ -686,7 +710,7 @@ func TaskBySessionID(
 			if strings.TrimSpace(row.SessionID) != id || strings.TrimSpace(row.Title) == "" {
 				continue
 			}
-			return &TaskRef{Title: row.Title, Status: row.Status, Vault: vault.Name}, nil
+			return &TaskRef{Title: row.Title, Status: row.Status, Vault: vault.Name, ID: row.ID}, nil
 		}
 	}
 	return nil, nil
@@ -754,6 +778,7 @@ func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
 			Title:  strings.TrimSpace(row.Title),
 			Status: row.Status,
 			Vault:  row.Vault,
+			ID:     row.ID,
 		}
 	}
 	return index
@@ -788,16 +813,23 @@ func (i *taskIndexFromRows) Lookup(sessionID string) (TaskRef, bool) {
 // names this page: an index is a snapshot, and this check is what keeps a session
 // id that has since moved from being answered by it.
 //
-// The cost is one vault-scoped list rather than one open() per task file.
+// The cost is one record read (VaultTaskRecordReader) rather than the vault's
+// whole task list: measured 2026-12-21 on the 240 s profile of v0.571.3, the
+// projected list this used to read was 0.35 s of a 1.14 s FlaggedTick.Run.
+// The record route is keyed by the row's opaque index id (rowID), never the
+// title; an empty id, vault or title refuses rather than reading unscoped.
 func TaskRefFromPage(
 	ctx context.Context,
 	rows VaultTaskRows,
-	vaultName, task, sessionID string,
+	vaultName, task, rowID, sessionID string,
 ) (*TaskRef, error) {
 	id := strings.TrimSpace(sessionID)
 	title := strings.TrimSpace(task)
 	if id == "" || title == "" {
 		return nil, nil
+	}
+	if ref, handled, err := taskRefFromRecord(ctx, rows, vaultName, title, rowID, id); handled || err != nil {
+		return ref, err
 	}
 	row, found, err := taskRowByTitle(ctx, rows, vaultName, task)
 	if err != nil {
@@ -806,7 +838,41 @@ func TaskRefFromPage(
 	if !found || strings.TrimSpace(row.SessionID) != id {
 		return nil, nil
 	}
-	return &TaskRef{Title: row.Title, Status: row.Status, Vault: vaultName}, nil
+	return &TaskRef{Title: row.Title, Status: row.Status, Vault: vaultName, ID: row.ID}, nil
+}
+
+// taskRefFromRecord is TaskRefFromPage's single-record fast path. handled is
+// true when the record reader answered (or refused); false falls back to the
+// title list path.
+func taskRefFromRecord(
+	ctx context.Context,
+	rows VaultTaskRows,
+	vaultName, title, rowID, sessionID string,
+) (*TaskRef, bool, error) {
+	reader, ok := rows.(VaultTaskRecordReader)
+	if !ok {
+		return nil, false, nil
+	}
+	vault := strings.TrimSpace(vaultName)
+	opaqueID := strings.TrimSpace(rowID)
+	// A blank vault is refused rather than read unscoped: the record route would
+	// otherwise answer for the default vault, as the list path refuses.
+	if vault == "" {
+		return nil, true, nil
+	}
+	// Without the row's opaque id the record route cannot be addressed; the list
+	// path still resolves the task by title.
+	if opaqueID == "" {
+		return nil, false, nil
+	}
+	record, found, err := reader.TaskRecord(ctx, vault, opaqueID)
+	if err != nil {
+		return nil, true, err
+	}
+	if !found || strings.TrimSpace(record.SessionID) != sessionID {
+		return nil, true, nil
+	}
+	return &TaskRef{Title: title, Status: record.Status, Vault: vault, ID: opaqueID}, true, nil
 }
 
 // TaskBySessionIDWithIndex answers from index when it holds the session id, and
@@ -837,7 +903,7 @@ func TaskBySessionIDWithIndex(
 			if vault.Name != ref.Vault {
 				continue
 			}
-			fresh, err := TaskRefFromPage(ctx, rows, vault.Name, ref.Title, id)
+			fresh, err := TaskRefFromPage(ctx, rows, vault.Name, ref.Title, ref.ID, id)
 			if err != nil {
 				return nil, err
 			}

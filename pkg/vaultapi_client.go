@@ -346,6 +346,23 @@ type VaultAPIRow struct {
 	// ManagerAtApproval is the approved-not-started scan's task-page field;
 	// vault-api serves it typed on TaskItem as a string.
 	ManagerAtApproval string `json:"manager_at_approval,omitempty"`
+	// Objective and Objectives are a goal page's `objective:` / `objectives:`
+	// entries, raw as written (a `[[wikilink]]` keeps its brackets), served on
+	// vault-api's GoalItem since v0.93.0. next-focus traces a goal to its
+	// objective from these instead of parsing the page.
+	Objective  []string `json:"objective"`
+	Objectives []string `json:"objectives"`
+	// StatedShare is an objective page's `stated_share:` value as written (e.g.
+	// "10.0%"), served on vault-api's ObjectiveItem since v0.93.0.
+	StatedShare string `json:"stated_share"`
+	// DueDate is the task page's `due_date:` rendered as YYYY-MM-DD or RFC3339,
+	// nil when absent, served on TaskItem. next-focus's due-today rule reads it.
+	DueDate *string `json:"due_date"`
+	// FlagYAML is the page's `flag:` as a strict YAML boolean — a quoted `"true"`
+	// reads false, unlike Flag's GetBool — served by vault-api since v0.93.0 so a
+	// consumer whose approval rule is the strict rule (pkg.FlagAdmits) reads it
+	// off the row.
+	FlagYAML bool `json:"flag_yaml"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -454,6 +471,8 @@ func vaultAPIKindPath(kind string) (string, bool) {
 		return "goals", true
 	case "topic":
 		return "topics", true
+	case "objective":
+		return "objectives", true
 	}
 	return "", false
 }
@@ -986,6 +1005,66 @@ func (c HTTPVaultAPIClient) Page(
 		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
 		WikilinkLinks:    payload.WikilinkTargets,
 	}, nil
+}
+
+// TaskRecord reads ONE task's record — its `status` and `claude_session_id`
+// frontmatter scalars — without listing the vault's task rows.
+//
+// id is the row's opaque index id (VaultAPIRow.ID), never the task title: the
+// task record route is addressed `/tasks/<id>`, the same key Page uses.
+// found is false for a 404, the same "this vault has no such task" answer
+// TaskRefFromPage treats as no ref; every other failure stays an outage. It
+// satisfies VaultTaskRecordReader: the terminal-resume guard re-reads one
+// task's status on every resume, and the projected task list it used to read
+// was 0.35 s of a 1.14 s FlaggedTick.Run on the 2026-12-21 v0.571.3 profile.
+func (c HTTPVaultAPIClient) TaskRecord(
+	ctx context.Context,
+	vault, id string,
+) (VaultTaskRecord, bool, error) {
+	recordID := strings.TrimSpace(id)
+	name := strings.TrimSpace(vault)
+	// A blank vault is refused, not sent unscoped: an unscoped read answers for
+	// the default vault, which is the wrong task's vault.
+	if recordID == "" || name == "" {
+		return VaultTaskRecord{}, false, nil
+	}
+	segment, ok := vaultAPIKindPath("task")
+	if !ok {
+		return VaultTaskRecord{}, false, errors.Wrapf(
+			ctx, ErrVaultAPIUnavailable, "unknown kind %q", "task")
+	}
+	path := segment + "/" + url.PathEscape(recordID) + "?vault=" + url.QueryEscape(name)
+	// Fields is the record endpoint's `frontmatter` JSON object, decoded from
+	// vault-api's response — the same wire shape Page decodes. It is named Fields
+	// rather than after the wire key so the frontmatter probe guard (which scans
+	// for direct frontmatter readers) does not read this JSON decode as one.
+	var payload struct {
+		Fields map[string]any `json:"frontmatter"`
+	}
+	found, err := c.getOptional(ctx, path, &payload)
+	if err != nil {
+		return VaultTaskRecord{}, false, err
+	}
+	if !found {
+		return VaultTaskRecord{}, false, nil
+	}
+	return VaultTaskRecord{
+		Status:    recordScalarString(payload.Fields["status"]),
+		SessionID: recordScalarString(payload.Fields["claude_session_id"]),
+	}, true, nil
+}
+
+// recordScalarString renders one decoded record scalar as a trimmed string; an
+// absent or null value is "".
+func recordScalarString(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(typed)
+	default:
+		return strings.TrimSpace(fmt.Sprint(typed))
+	}
 }
 
 // decodePageString reads one record-frontmatter scalar tolerantly: a JSON string

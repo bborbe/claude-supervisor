@@ -26,6 +26,7 @@
 package managerliveness
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
@@ -144,6 +145,18 @@ type Runner struct {
 	// invocations: a tick reuses its listing while the project directories are
 	// unchanged. Nil means a fresh listing per invocation.
 	TranscriptIndex *TranscriptIndex
+	// StateCache, when set, is the state directory's shared file cache: each
+	// invocation bulk-lists the state dir once and serves unchanged files'
+	// contents from the cache across invocations. Nil builds a per-invocation
+	// bulk listing with no cross-invocation contents.
+	StateCache *StateCache
+	// stateView is this invocation's state listing, taken on first use — see
+	// state_cache.go.
+	stateView *stateScan
+	stateOnce sync.Once
+	// runCtx is the context Run was called with, so the lazy scans can honour its
+	// cancellation.
+	runCtx context.Context
 	// transcripts is this invocation's index of the session transcripts the WORK
 	// SIGNAL reads. Built on first use, never per subject — see scan_cache.go.
 	transcripts     *transcriptScan
@@ -192,6 +205,18 @@ func WithTranscriptIndex(index *TranscriptIndex) RunnerOption {
 	return func(r *Runner) {
 		if index != nil {
 			r.TranscriptIndex = index
+		}
+	}
+}
+
+// WithStateCache shares one state file cache across Runners.
+//
+// A nil cache is ignored rather than installed: the caller's intent is never
+// "remove the cache", and a nil would read as "no shared cache".
+func WithStateCache(cache *StateCache) RunnerOption {
+	return func(r *Runner) {
+		if cache != nil {
+			r.StateCache = cache
 		}
 	}
 }
