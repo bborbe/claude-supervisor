@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -292,36 +293,27 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient read cache", func() {
 		gomega.Expect(again).To(gomega.Equal(rows))
 		gomega.Expect(paths).To(gomega.HaveLen(1))
 	})
-})
 
-// TestVaultReadCacheHitAllocation gates the cache on allocations: a hit must
-// not allocate the decode it replaces, whatever the server's row count.
-func TestVaultReadCacheHitAllocation(t *testing.T) {
-	body := vaultListFixture(2000)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(body)
-	}))
-	defer server.Close()
-
-	client := HTTPVaultAPIClient{
-		BaseURL:   server.URL + "/api/v1",
-		readCache: NewVaultReadCache(time.Minute, 8, nil),
-	}
-	ctx := context.Background()
-	if _, err := client.ListFields(ctx, "task", []string{"id", "title", "status"}); err != nil {
-		t.Fatalf("warm the cache: %v", err)
-	}
-	hit := testing.AllocsPerRun(100, func() {
-		rows, err := client.ListFields(ctx, "task", []string{"id", "title", "status"})
-		if err != nil || len(rows) != 2000 {
-			t.Fatalf("cached read failed: %v (%d rows)", err, len(rows))
-		}
+	ginkgo.It("serves a cache hit with a handful of allocations, not the decode", func() {
+		// A hit must not allocate the decode it replaces, whatever the server's
+		// row count — the allocation gate the optimisation is judged by.
+		body := vaultListFixture(2000)
+		serve(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+		})
+		fields := []string{"id", "title", "status"}
+		_, err := client.ListFields(ctx, "task", fields)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		hit := testing.AllocsPerRun(100, func() {
+			rows, err := client.ListFields(ctx, "task", fields)
+			if err != nil || len(rows) != 2000 {
+				ginkgo.Fail(fmt.Sprintf("cached read failed: %v (%d rows)", err, len(rows)))
+			}
+		})
+		gomega.Expect(hit).To(gomega.BeNumerically("<=", 12))
 	})
-	if hit > 12 {
-		t.Fatalf("a cached ListFields hit allocated %.1f objects, want <= 12", hit)
-	}
-}
+})
 
 // BenchmarkVaultAPIClientListFieldsCachedHit measures one cache hit against the
 // decode it replaces; run with -benchmem to compare against
