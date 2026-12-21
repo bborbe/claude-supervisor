@@ -78,6 +78,38 @@ var _ = ginkgo.Describe("parked gate", func() {
 		gomega.Expect(held).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("routes the closer read through the injected closer", func() {
+		ctx := context.Background()
+		t0 := time.Date(2026, 11, 18, 12, 0, 0, 0, time.UTC)
+		sessionsDir := ginkgo.GinkgoT().TempDir()
+		parkedDir := ginkgo.GinkgoT().TempDir()
+		writeSessionCloser(
+			sessionsDir,
+			parkedGateSessionID,
+			"⏰ Ends: task ABC-123 flips to a terminal status on disk",
+		)
+		row := FlaggedRow{
+			Kind:      "task",
+			Vault:     "private-personal",
+			Name:      "ABC-123",
+			SessionID: parkedGateSessionID,
+		}
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(t0))
+		gate := NewParkedGate(sessionsDir, parkedDir, nil, nil, clock)
+		setter, ok := gate.(parkedCloserSetter)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		calls := 0
+		setter.SetCloser(func(path string) string {
+			calls++
+			return LastCloser(path)
+		})
+
+		_, held := gate.Hold(ctx, row)
+		gomega.Expect(held).To(gomega.BeTrue())
+		gomega.Expect(calls).To(gomega.Equal(1))
+	})
+
 	ginkgo.It("keeps a baseline inside its directory", func() {
 		ctx := context.Background()
 		parkedDir := ginkgo.GinkgoT().TempDir()
