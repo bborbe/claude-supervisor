@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **A restart keeps the launcher the session's page names.** `restart_session` started every session on the vault's worker launcher, so a goal or topic manager with `manager_launcher:` came back on another model. It now asks the same rule as an open before the kill, refuses a manager whose launcher cannot be resolved (`launcher-unresolved`), and names `launcher` and `launcher_source` in its reply.
+
 ## v0.579.0
 
 - feat: **`dtach-sessions` is a `claude-wrapper` subcommand and `scripts/dtach_sessions.py` is deleted.** The dtach join maps (`tty_by_pid`, `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`) are precomputed in Go (`DtachSnapshot.SessionMaps` in `pkg/dtach.go`) and printed as one JSON object by `main_subcmd_dtach_sessions.go`; `scripts/jump.py` and `scripts/who-needs-me.py` call `claude-wrapper dtach-sessions` and do plain map lookups instead of loading the Python module; their tests stub the maps. Deleted `scripts/dtach_sessions.py`; added `pkg/dtach_maps_test.go`. Task: 1d694ed6-d333-4ed8-a21b-32b864c0b091
