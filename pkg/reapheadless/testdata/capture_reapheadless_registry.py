@@ -118,6 +118,8 @@ GOLDEN = [
     transcript_case("transcript:glob-metachar-bracket", "/a/b.c", "sid[1", ["other/sid[1.jsonl"]),
     transcript_case("transcript:glob-metachar-star-no-match", "/a/b.c", "sid*",
                     ["other/sid-other.jsonl"]),
+    transcript_case("transcript:glob-metachar-star-literal", "/a/b.c", "sid*",
+                    ["other/sid*.jsonl"]),
     registry_case("registry:trailing-data-skipped", [
         ("a.json", '{"sessionId": "s1"}{}'),
         ("b.json", {"sessionId": "s1", "pid": 1})], "s1"),

@@ -16,4 +16,5 @@
 {"fn": "resolve_transcript", "got": null, "input": {"cwd": "/a/b.c", "files": [], "session_id": "sid3"}, "name": "transcript:none"}
 {"fn": "resolve_transcript", "got": "other/sid[1.jsonl", "input": {"cwd": "/a/b.c", "files": ["other/sid[1.jsonl"], "session_id": "sid[1"}, "name": "transcript:glob-metachar-bracket"}
 {"fn": "resolve_transcript", "got": null, "input": {"cwd": "/a/b.c", "files": ["other/sid-other.jsonl"], "session_id": "sid*"}, "name": "transcript:glob-metachar-star-no-match"}
+{"fn": "resolve_transcript", "got": "other/sid*.jsonl", "input": {"cwd": "/a/b.c", "files": ["other/sid*.jsonl"], "session_id": "sid*"}, "name": "transcript:glob-metachar-star-literal"}
 {"fn": "registry_entries", "got": ["b.json"], "input": {"files": [["a.json", "{\"sessionId\": \"s1\"}{}"], ["b.json", {"pid": 1, "sessionId": "s1"}]], "session_id": "s1"}, "name": "registry:trailing-data-skipped"}

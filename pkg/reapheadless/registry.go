@@ -123,11 +123,21 @@ func readRegistryRecord(path string) (map[string]any, bool) {
 	return rec, true
 }
 
-// globEscape is Python's `glob.escape`: `*`, `?` and `[` are wrapped so a
-// session id containing them matches itself literally, never as a pattern.
+// globEscape is Python's `glob.escape`: each `*`, `?` and `[` is wrapped once,
+// so a session id containing them matches itself literally, never as a pattern.
 func globEscape(value string) string {
-	escaped := strings.ReplaceAll(value, "*", "[*]")
-	escaped = strings.ReplaceAll(escaped, "?", "[?]")
-	escaped = strings.ReplaceAll(escaped, "[", "[[]")
-	return escaped
+	var b strings.Builder
+	for _, r := range value {
+		switch r {
+		case '*':
+			b.WriteString("[*]")
+		case '?':
+			b.WriteString("[?]")
+		case '[':
+			b.WriteString("[[]")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }

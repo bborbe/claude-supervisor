@@ -23,8 +23,8 @@ Captured the same way by `capture_reapheadless_registry.py` (script blob
 
     python3 pkg/reapheadless/testdata/capture_reapheadless_registry.py
 
-- `registry_golden.jsonl` — 19 rows: `candidate_session_ids` (10),
-  `registry_entries` (4), `resolve_transcript` (5, incl. glob-metacharacter ids)
+- `registry_golden.jsonl` — 20 rows: `candidate_session_ids` (10),
+  `registry_entries` (4), `resolve_transcript` (6, incl. glob-metacharacter ids)
 - `registry_held_out.json` — 5 rows captured the same way
 
 `pkg/reapheadless/registry_test.go` replays every row against

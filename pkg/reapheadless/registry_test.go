@@ -121,7 +121,7 @@ var _ = ginkgo.Describe("reap-idle-headless registry and transcript parity", fun
 
 	ginkgo.It("matches the Python reference on every registry golden case", func() {
 		rows := readGolden()
-		gomega.Expect(rows).To(gomega.HaveLen(19))
+		gomega.Expect(rows).To(gomega.HaveLen(20))
 		for _, row := range rows {
 			replay(row)
 		}
