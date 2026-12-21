@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // keepersRow is one captured row from scripts/keeper-census.py's keeper logic.
@@ -122,7 +124,7 @@ func buildKeepersWorld(t *testing.T, row keepersRow) *World {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
-	scan := Scan(vault)
+	scan := fixtureScan(t, vault)
 	live := map[string]map[string]any{}
 	for _, sid := range row.Live {
 		live[sid] = map[string]any{"sessionId": sid, "name": sid}
@@ -293,5 +295,76 @@ func keepersMustUnmarshal(t *testing.T, raw json.RawMessage, target any) {
 	t.Helper()
 	if err := json.Unmarshal(raw, target); err != nil {
 		t.Fatalf("decode want: %v", err)
+	}
+}
+
+// TestFlaggedRowIneligibleDeferDate covers the defer-date branch of the
+// row-keyed eligibility gate: a future date is deferred, a past date is due, an
+// unreadable value is ineligible, and a row with no defer date is eligible.
+// Task rows serve defer_date_raw; goal rows serve only defer_date.
+func TestFlaggedRowIneligibleDeferDate(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	base := pkg.VaultAPIRow{Flag: true, Status: "in_progress"}
+
+	deferred := base
+	deferred.DeferDateRaw = "2026-12-22"
+	if !flaggedRowIneligible(ctx, deferred, now) {
+		t.Fatal("a future defer_date must be ineligible")
+	}
+
+	due := base
+	due.DeferDateRaw = "2026-12-20"
+	if flaggedRowIneligible(ctx, due, now) {
+		t.Fatal("a past defer_date must be eligible")
+	}
+
+	invalid := base
+	invalid.DeferDateRaw = "not-a-date"
+	if !flaggedRowIneligible(ctx, invalid, now) {
+		t.Fatal("an unreadable defer_date must be ineligible")
+	}
+
+	if flaggedRowIneligible(ctx, base, now) {
+		t.Fatal("a flagged in-progress row with no defer_date must be eligible")
+	}
+
+	// Goal rows serve defer_date only (vault-api serves defer_date_raw on
+	// TaskItem), so the defer must still be read from defer_date.
+	goalDeferred := base
+	goalDeferred.DeferDate = "2026-12-22"
+	if !flaggedRowIneligible(ctx, goalDeferred, now) {
+		t.Fatal("a goal row deferred by defer_date must be ineligible")
+	}
+
+	goalDue := base
+	goalDue.DeferDate = "2026-12-20"
+	if flaggedRowIneligible(ctx, goalDue, now) {
+		t.Fatal("a goal row due by defer_date must be eligible")
+	}
+
+	goalGoTime := base
+	goalGoTime.DeferDate = "2026-12-22 00:00:00 +0000 UTC"
+	if !flaggedRowIneligible(ctx, goalGoTime, now) {
+		t.Fatal("a goal defer_date in Go time.String() form must be ineligible")
+	}
+
+	goalInvalid := base
+	goalInvalid.DeferDate = "not-a-date"
+	if !flaggedRowIneligible(ctx, goalInvalid, now) {
+		t.Fatal("an unreadable goal defer_date must be ineligible")
+	}
+
+	rawWins := base
+	rawWins.DeferDateRaw = "2026-12-20"
+	rawWins.DeferDate = "2026-12-22"
+	if flaggedRowIneligible(ctx, rawWins, now) {
+		t.Fatal("defer_date_raw must take precedence over defer_date")
+	}
+
+	invalidFlag := base
+	invalidFlag.DeferDateInvalid = true
+	if !flaggedRowIneligible(ctx, invalidFlag, now) {
+		t.Fatal("a row flagged defer_date_invalid must be ineligible")
 	}
 }
