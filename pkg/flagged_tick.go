@@ -674,6 +674,21 @@ type FlaggedTick struct {
 	// abstention too: both are read from the handler goroutine while a tick writes.
 	statesMu   sync.Mutex
 	lastStates *FlaggedStatesSnapshot
+	// closerMu guards closers, the per-session last-closer cache shared across
+	// ticks (see flagged_state_cache.go).
+	closerMu sync.Mutex
+	closers  map[string]closerCacheEntry
+	// lastCloser overrides LastCloser in cachedLastCloser; nil means LastCloser.
+	// A test counts reads through it.
+	lastCloser func(path string) string
+	// transcriptIndexMu guards the project transcript index shared across ticks
+	// (see flagged_state_cache.go).
+	transcriptIndexMu        sync.Mutex
+	transcriptIndexDir       string
+	transcriptIndexRoot      time.Time
+	transcriptIndexDirs      map[string]time.Time
+	transcriptIndex          projectTranscriptIndex
+	transcriptIndexScannedAt time.Time
 	// abstained names why this process published no classification, and when that
 	// tick ran. It is empty on a healthy tick, so a later tick clears a restart's
 	// abstention rather than leaving it to be read forever.

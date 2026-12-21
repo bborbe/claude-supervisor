@@ -510,6 +510,7 @@ func (e *openExecutor) openHeadlessRow(
 		OperatorNamed:   decision.OperatorNamed,
 		CallerSessionID: callerSessionIDFor(mode, callerSessionID),
 		ModeSource:      openModeSourceFor(mode),
+		CarriedTask:     row.Task,
 	})
 	if err != nil {
 		verdict.refuse(OpenRefusal{Reason: OpenReasonSpawnRefused, Message: err.Error()})

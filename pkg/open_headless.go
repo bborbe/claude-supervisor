@@ -436,6 +436,9 @@ type OpenHeadlessRequest struct {
 	// empty-spawner rows to the request path. Empty keeps the historical
 	// `open`, so a caller that does not name one is unchanged.
 	ModeSource string
+	// CarriedTask, when set, is the task row the caller already read for this row.
+	// The terminal-resume guard uses it instead of listing the vault again.
+	CarriedTask *CarriedTask
 }
 
 // OpenBind action tokens. They are part of the verdict contract documented in
@@ -493,6 +496,7 @@ func (s *RosterToolServer) SpawnOpenHeadless(
 		Prompt:        request.Prompt,
 		Shipping:      request.Shipping,
 		OperatorNamed: request.OperatorNamed,
+		CarriedTask:   request.CarriedTask,
 	}, request.CallerSessionID, SpawnModeResolution{
 		Mode:   SpawnModeHeadless,
 		Source: openModeSourceOr(request.ModeSource),

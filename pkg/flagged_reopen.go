@@ -179,6 +179,14 @@ func openRowFor(row FlaggedRow, pageFresh bool) OpenRow {
 	}
 	if pageFresh {
 		openRow.Page = row.OpenPage()
+		if row.Kind == OpenKindTask {
+			openRow.Task = &CarriedTask{
+				Title:     row.Name,
+				Status:    row.Status,
+				SessionID: row.SessionID,
+				Vault:     row.Vault,
+			}
+		}
 	}
 	return openRow
 }

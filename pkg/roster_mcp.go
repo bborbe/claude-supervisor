@@ -1328,6 +1328,11 @@ type spawnAgentArgs struct {
 	// the resumed session, so it must not occupy a slot against itself. It is never
 	// decoded from the wire — `json:"-"` — so no MCP caller can set it.
 	ExcludeFromCensus string `json:"-"`
+	// CarriedTask, when set, is the task row the caller already read for this
+	// spawn's task. The terminal-resume guard uses it instead of listing the vault
+	// again. It is never decoded from the wire — `json:"-"` — so no MCP caller can
+	// set it.
+	CarriedTask *CarriedTask `json:"-"`
 }
 
 // spawnAgent creates a worker on an a2a-worker-controller, in a WezTerm tab, or

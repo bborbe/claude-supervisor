@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const usageLine = "usage: manager-liveness (--arm | --stop | --clear-standdown | --check | " +
@@ -190,6 +191,17 @@ func (o *options) has(mode string) bool { return contains(o.modes, mode) }
 // Run executes one invocation and returns its exit code. argv excludes the
 // program name.
 func (r *Runner) Run(ctx context.Context, argv []string) int {
+	r.runCtx = ctx
+	// One invocation per Runner is the contract, but a caller that reuses a
+	// Runner for a second Run must see a fresh state listing: a write the first
+	// Run made (or another process made) would otherwise be answered from the
+	// first Run's snapshot.
+	r.stateOnce = sync.Once{}
+	r.stateView = nil
+	r.memoMu.Lock()
+	r.sessionMarkers = nil
+	r.cadenceFiles = nil
+	r.memoMu.Unlock()
 	opts, err := parseArgs(argv)
 	if err != nil {
 		return r.usageFail(err.Error())
