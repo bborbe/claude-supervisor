@@ -145,6 +145,11 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 WRAPPER = os.environ.get("CLAUDE_WRAPPER_URL", "http://localhost:18090").rstrip("/")
+#: The `claude-wrapper` binary — the Go `fleet-sessions` subcommand owns the vault stamp walk.
+#: `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
 STATE_ROOT = os.path.realpath(os.path.expanduser("~/.claude/state"))
 #: This service's own state root. The records that moved there stay confined to one of the
 #: two roots, so an override can never point a write at `~/.claude/settings.json`.
@@ -1144,16 +1149,26 @@ def expand_session_token(token, items):
     return out
 
 
-def stamp_index(fleet_mod):
+def stamp_index():
     """`{session_id: [page paths]}` over every vault page's `claude_session_id`, or None.
 
     One walk for the whole run — it reads every vault, so walking once per item made a
-    four-item run cost four full walks (measured 2026-11-18: 16 s for six items).
+    four-item run cost four full walks (measured 2026-11-18: 16 s for six items). The walk
+    is `claude-wrapper fleet-sessions --stamps-json`, the Go home of `fleet-sessions.py`'s
+    `_walk_task_stamps()`.
     """
     try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "fleet-sessions", "--stamps-json"],
+            capture_output=True, text=True, timeout=60)
+        if proc.returncode != 0:
+            return None
+        stamps = json.loads(proc.stdout or "[]")
         index = {}
-        for sid, path, _ in fleet_mod._walk_task_stamps():
-            index.setdefault(sid, []).append(path)
+        for stamp in stamps:
+            sid, path = stamp.get("session_id"), stamp.get("path")
+            if sid and path:
+                index.setdefault(sid, []).append(path)
         return index
     except Exception:
         return None
@@ -1274,13 +1289,12 @@ def load_inputs(self_id=""):
     tier_mod = _load("permission_tier", "permission-tier.py")
     own_mod = _load("own_park_check", "own-park-check.py")
     filt = _load("session_ownership", "session-ownership.py")
-    fleet_mod = _load("fleet_sessions", "fleet-sessions.py")
     scope_mod = _load("session_scope", "session-scope.py")
     return {
         "tier_mod": tier_mod, "own_mod": own_mod, "is_human": filt.is_human,
         "ledger": own_mod._spawn_ledger().read_ledger(), "claims": filt.load_claims(),
         "holds": read_holds(), "sessions": read_sessions(),
-        "allowlist": tier_mod.load_allowlist(), "index": stamp_index(fleet_mod),
+        "allowlist": tier_mod.load_allowlist(), "index": stamp_index(),
         "scope": scope_mod.load(self_id),
         # Live session ids from the Claude Code registry, or None when unreadable. Used only
         # to decide whether a gate's spawner is dead (auto-adoption, below); None means

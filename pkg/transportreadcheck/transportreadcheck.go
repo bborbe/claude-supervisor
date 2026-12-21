@@ -92,10 +92,11 @@ var psBody = map[State]string{
 	HealthyContent: "101 claude --resume x\n",
 }
 
-// psTTYBody is the `ps -o pid=,tty=` answer the PaneJoiner's join matches.
+// psTTYBody is the `ps -axww -o pid=,ppid=,tty=,args=` snapshot the PaneJoiner's
+// join reads its pid → tty half from.
 var psTTYBody = map[State]string{
 	HealthyEmpty:   "",
-	HealthyContent: "1 ttys001\n",
+	HealthyContent: "1 0 ttys001 claude\n",
 }
 
 // Site is one enumerated Go transport-read accessor.
