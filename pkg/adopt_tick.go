@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"sort"
 
 	"github.com/bborbe/errors"
 )
@@ -190,37 +191,64 @@ func (t *AdoptTick) adoptWorker(
 // strandedWorkers returns {exited manager: [live worker, ...]} for LIVE workers
 // whose spawner is a non-live manager.
 //
-// The worker must be live: a worker that also exited holds no gate. The spawner
-// must be a manager (`Role == "manager"`) and must not be live. A wrong spawner
-// field reads as empty, which is treated as "no spawner" and skipped — never as
-// a reason to adopt.
+// Ported from `scripts/adopt-orphans.py`'s `stranded_workers`: the worker must
+// be live, the spawner must be a non-live manager, and the spawn edge is
+// `spawner_session_id` with the file ledger's `parent_session` as its fallback.
+// A spawner is a manager when it was never itself spawned (no ledger row) or was
+// spawned AS a manager — `session-ownership.py`'s `is_manager`: a record with no
+// role reads as a worker, and an absent record is the common case for a manager
+// opened in a plain tab, which writes no ledger row.
 func strandedWorkers(rows []LedgerAdoptRow, live map[string]bool) map[string][]string {
-	// One pass builds the manager set, so the worker loop stays O(rows) rather
-	// than rescanning the ledger per candidate.
-	managers := make(map[string]bool, len(rows))
+	// The Python helper walks a dict keyed by session id: a repeated id keeps
+	// its first position and its last record. Mirror that, so duplicate ledger
+	// rows neither double-count a worker nor read a stale role.
+	order := make([]string, 0, len(rows))
+	bySessionID := make(map[string]LedgerAdoptRow, len(rows))
 	for _, row := range rows {
-		if row.SessionID != "" && row.Role == "manager" {
-			managers[row.SessionID] = true
+		if row.SessionID == "" {
+			continue
 		}
+		if _, seen := bySessionID[row.SessionID]; !seen {
+			order = append(order, row.SessionID)
+		}
+		bySessionID[row.SessionID] = row
 	}
 	out := map[string][]string{}
-	for _, row := range rows {
-		if row.SessionID == "" || !live[row.SessionID] {
+	for _, sessionID := range order {
+		row := bySessionID[sessionID]
+		if !live[sessionID] {
 			continue
 		}
 		parent := row.SpawnerSessionID
+		if parent == "" {
+			parent = row.ParentSessionID
+		}
 		if parent == "" || live[parent] {
 			continue
 		}
-		// The ROW must be a worker (never a manager — a manager is not adopted),
-		// and its PARENT must be a manager. The `&&` form admitted a manager row
-		// whose spawner was not a manager, writing a claim under a non-manager.
-		if row.Role == "manager" || !managers[parent] {
+		if !isManagerRow(bySessionID, parent) {
 			continue
 		}
-		out[parent] = append(out[parent], row.SessionID)
+		out[parent] = append(out[parent], sessionID)
+	}
+	for parent := range out {
+		sort.Strings(out[parent])
 	}
 	return out
+}
+
+// isManagerRow mirrors `session-ownership.py`'s `is_manager`: a spawner is a
+// manager when it was never itself spawned (no ledger row), or was spawned AS a
+// manager. A row with no role reads as a worker.
+func isManagerRow(bySessionID map[string]LedgerAdoptRow, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	row, ok := bySessionID[sessionID]
+	if !ok {
+		return true
+	}
+	return row.Role == "manager"
 }
 
 // alreadyOwned reports whether a LIVE manager already holds the worker.
