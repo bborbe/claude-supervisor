@@ -7,31 +7,45 @@ package reapheadless
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
+	"time"
 )
 
+// FetchTimeout is the reference's per-call `timeout=3` seconds.
+const FetchTimeout = 3 * time.Second
+
 // FetchJSON GETs url and decodes the JSON body, keeping numbers as json.Number.
-// ok is false on any transport, HTTP-status or decode failure.
+// ok is false on any transport, HTTP-status or decode failure. Every call logs
+// its outcome (url, status or error, latency).
 func FetchJSON(ctx context.Context, client *http.Client, url string) (any, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	start := time.Now()
+	fetchCtx, cancel := context.WithTimeout(ctx, FetchTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(fetchCtx, http.MethodGet, url, nil)
 	if err != nil {
+		log.Printf("reap-idle-headless: GET %s failed: %v", url, err)
 		return nil, false
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		log.Printf("reap-idle-headless: GET %s failed after %s: %v", url, time.Since(start), err)
 		return nil, false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
+		log.Printf("reap-idle-headless: GET %s status=%d latency=%s", url, resp.StatusCode, time.Since(start))
 		return nil, false
 	}
 	dec := json.NewDecoder(resp.Body)
 	dec.UseNumber()
 	var value any
 	if err := dec.Decode(&value); err != nil {
+		log.Printf("reap-idle-headless: GET %s status=%d decode failed: %v", url, resp.StatusCode, err)
 		return nil, false
 	}
+	log.Printf("reap-idle-headless: GET %s status=%d latency=%s", url, resp.StatusCode, time.Since(start))
 	return value, true
 }
 

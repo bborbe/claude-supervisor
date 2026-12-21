@@ -8,6 +8,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -96,6 +97,20 @@ var _ = ginkgo.Describe("HTTP readers", func() {
 		cards, ok := OpenCards(ctx, client, server.URL, "s1")
 		gomega.Expect(ok).To(gomega.BeFalse())
 		gomega.Expect(cards).To(gomega.BeNil())
+	})
+
+	ginkgo.It("FetchJSON times out after FetchTimeout", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+		}))
+		defer server.Close()
+		start := time.Now()
+		_, ok := FetchJSON(ctx, client, server.URL)
+		gomega.Expect(ok).To(gomega.BeFalse())
+		gomega.Expect(time.Since(start)).To(gomega.BeNumerically("<", FetchTimeout+2*time.Second))
 	})
 
 	ginkgo.It("OpenCards treats an HTTP error as unreadable", func() {
