@@ -367,7 +367,7 @@ var _ = Describe("Resolve", func() {
 			}
 			deps.VaultConfigs = func(context.Context) ([]pkg.Vault, bool) { return []pkg.Vault{vault}, true }
 
-			restarted, source, err := resolvelauncher.Resolve(context.Background(), "m1", vaultPath, deps)
+			restarted, source, err := resolvelauncher.Resolve(context.Background(), "m1", vaultPath, true, deps)
 			Expect(err).NotTo(HaveOccurred())
 			opened, _ := pkg.ManagerLauncherResolveOwn(vault.ManagerLauncher, own, "manager-default")
 			Expect(restarted).To(Equal(filepath.Join(dir, wantName)))
@@ -378,9 +378,40 @@ var _ = Describe("Resolve", func() {
 		Entry("the page names none", "", managerDefault, "manager-default"),
 	)
 
+	DescribeTable("only the page that currently names the session decides",
+		func(goals []pkg.VaultAPIRow, manager bool, wantName, wantSource string) {
+			deps, vaultPath, scriptPath, _, _ := tempVaultDeps(
+				&fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{"goal": goals}})
+			dir := filepath.Dir(scriptPath)
+			for _, name := range []string{workerDefault, managerDefault, "cc-private-claude"} {
+				Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+			}
+			deps.VaultConfigs = func(context.Context) ([]pkg.Vault, bool) {
+				return []pkg.Vault{{
+					Name: "v", Path: vaultPath, ClaudeScript: scriptPath,
+					WorkerLauncher:  filepath.Join(dir, workerDefault),
+					ManagerLauncher: filepath.Join(dir, managerDefault),
+				}}, true
+			}
+			launcher, source, err := resolvelauncher.Resolve(context.Background(), "m1", vaultPath, manager, deps)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(launcher).To(Equal(filepath.Join(dir, wantName)))
+			Expect(source).To(Equal(wantSource))
+		},
+		Entry("a manager without a page takes the manager default", nil, true, managerDefault, "manager-default"),
+		Entry("a worker without a page takes the worker default", nil, false, workerDefault, "worker-default"),
+		Entry("a worker in a goal's history stays a worker", []pkg.VaultAPIRow{
+			{Vault: "v", Path: "24 Goals/A.md", Title: "A", MetricsSessions: []string{"m1"}, ManagerLauncher: "cc-private-claude"},
+		}, false, workerDefault, "worker-default"),
+		Entry("a manager in another goal's history follows its current page", []pkg.VaultAPIRow{
+			{Vault: "v", Path: "24 Goals/A.md", Title: "A", MetricsSessions: []string{"m1"}},
+			{Vault: "v", Path: "24 Goals/B.md", Title: "B", SessionID: "m1", ManagerLauncher: "cc-private-claude"},
+		}, true, "cc-private-claude", "subject"),
+	)
+
 	It("returns the reason instead of a launcher when vault-api is unavailable", func() {
 		deps, vaultPath, _, _, _ := tempVaultDeps(&fakeVaultAPI{err: pkg.ErrVaultAPIUnavailable})
-		launcher, _, err := resolvelauncher.Resolve(context.Background(), "s1", vaultPath, deps)
+		launcher, _, err := resolvelauncher.Resolve(context.Background(), "s1", vaultPath, true, deps)
 		Expect(err).To(MatchError(ContainSubstring("vault-api unavailable")))
 		Expect(launcher).To(BeEmpty())
 	})

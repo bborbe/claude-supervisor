@@ -728,12 +728,17 @@ var _ = ginkgo.Describe("restartSession launcher", func() {
 		ctx     context.Context
 		killed  []int
 		spawner *fakeRestartSpawner
+		script  string
 	)
 
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
 		killed = nil
 		spawner = &fakeRestartSpawner{}
+		script = filepath.Join(ginkgo.GinkgoT().TempDir(), "cc-own")
+		gomega.Expect(os.WriteFile(
+			script, []byte("#!/bin/bash\nexec claude --permission-mode \"${CC_PERMISSION_MODE}\"\n"), 0o700, // #nosec G306
+		)).To(gomega.Succeed())
 	})
 
 	newServer := func(role, mode string) *RosterToolServer {
@@ -757,43 +762,44 @@ var _ = ginkgo.Describe("restartSession launcher", func() {
 
 	ginkgo.It("restarts a manager tab on the launcher its page names", func() {
 		server := newServer(RoleManager, SpawnModeInteractive)
-		server.ResumeLauncher = func(_ context.Context, sessionID, cwd string) (string, string, error) {
+		server.ResumeLauncher = func(_ context.Context, sessionID, cwd, role string) (string, string, error) {
 			gomega.Expect(sessionID).To(gomega.Equal("s1"))
 			gomega.Expect(cwd).To(gomega.Equal("/tmp"))
-			return "/scripts/cc-private-claude", "subject", nil
+			gomega.Expect(role).To(gomega.Equal(RoleManager))
+			return script, "subject", nil
 		}
 		_, err := restart(server)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(spawner.request.Launcher).To(gomega.Equal("/scripts/cc-private-claude"))
+		gomega.Expect(spawner.request.Launcher).To(gomega.Equal(script))
 		gomega.Expect(spawner.request.LauncherSource).To(gomega.Equal("subject"))
 	})
 
 	ginkgo.It("restarts a worker tab on its task's own launcher", func() {
 		server := newServer(RoleHuman, SpawnModeInteractive)
-		server.ResumeLauncher = func(context.Context, string, string) (string, string, error) {
-			return "/scripts/cc-own", "task", nil
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return script, "task", nil
 		}
 		_, err := restart(server)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(spawner.request.Launcher).To(gomega.Equal("/scripts/cc-own"))
+		gomega.Expect(spawner.request.Launcher).To(gomega.Equal(script))
 	})
 
 	ginkgo.It("names the launcher the tab ran and the rule that chose it", func() {
 		server := newServer(RoleManager, SpawnModeInteractive)
-		server.ResumeLauncher = func(context.Context, string, string) (string, string, error) {
-			return "/scripts/cc-private-claude", "subject", nil
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return script, "subject", nil
 		}
 		out, err := restart(server)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		var reply map[string]any
 		gomega.Expect(json.Unmarshal([]byte(out), &reply)).To(gomega.Succeed())
-		gomega.Expect(reply).To(gomega.HaveKeyWithValue("launcher", "/scripts/cc-private-claude"))
+		gomega.Expect(reply).To(gomega.HaveKeyWithValue("launcher", script))
 		gomega.Expect(reply).To(gomega.HaveKeyWithValue("launcher_source", "subject"))
 	})
 
 	ginkgo.It("refuses a manager whose launcher is unresolved and leaves it alive", func() {
 		server := newServer(RoleManager, SpawnModeInteractive)
-		server.ResumeLauncher = func(context.Context, string, string) (string, string, error) {
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
 			return "", "", errors.New(ctx, "vault-api is down")
 		}
 		_, err := restart(server)
@@ -804,15 +810,23 @@ var _ = ginkgo.Describe("restartSession launcher", func() {
 		gomega.Expect(spawner.called).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("refuses a manager whose launcher cannot be executed and leaves it alive", func() {
+		gomega.Expect(os.Chmod(script, 0o600)).To(gomega.Succeed())
+		server := newServer(RoleManager, SpawnModeInteractive)
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return script, "subject", nil
+		}
+		_, err := restart(server)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalLauncherUnresolved))
+		gomega.Expect(killed).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("restarts a headless worker on its task's own launcher and names it", func() {
-		script := filepath.Join(ginkgo.GinkgoT().TempDir(), "cc-own")
-		gomega.Expect(os.WriteFile(
-			script, []byte("#!/bin/bash\nexec claude --permission-mode \"${CC_PERMISSION_MODE}\"\n"), 0o700, // #nosec G306
-		)).To(gomega.Succeed())
 		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := newServer(RoleAgent, SpawnModeHeadless)
 		server.Supervisor = supervisor
-		server.ResumeLauncher = func(context.Context, string, string) (string, string, error) {
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
 			return script, "task", nil
 		}
 		out, err := restart(server)
@@ -829,7 +843,7 @@ var _ = ginkgo.Describe("restartSession launcher", func() {
 		supervisor := &toolSupervisor{live: make(chan Event, 8)}
 		server := newServer(RoleAgent, SpawnModeHeadless)
 		server.Supervisor = supervisor
-		server.ResumeLauncher = func(context.Context, string, string) (string, string, error) {
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
 			return "", "", errors.New(ctx, "2 task pages claim session s1")
 		}
 		out, err := restart(server)

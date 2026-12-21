@@ -187,7 +187,7 @@ type RosterToolServer struct {
 	// rule that chose it, from the page that claims the session. Nil is legal and
 	// keeps the vault's worker chain, which is correct only for a unit test: a
 	// manager restarted through that chain loses the launcher its page names.
-	ResumeLauncher func(ctx context.Context, sessionID, cwd string) (launcher, source string, err error)
+	ResumeLauncher func(ctx context.Context, sessionID, cwd, role string) (launcher, source string, err error)
 	// Caps enforces the fleet-wide worker cap, manager cap and start rate before
 	// a local spawn — tab or headless — creates anything. Nil disables
 	// enforcement, which is correct only for a unit test; the daemon always wires
@@ -658,8 +658,10 @@ func (s *RosterToolServer) headlessLauncher(
 	body spawnAgentArgs,
 	cwd string,
 ) string {
-	if resolved := ExecLauncherPath(body.Launcher); resolved != "" {
-		return resolved
+	// Already checked executable before the kill. Never fall through from here: a
+	// script that vanished since must fail the start, not swap the model.
+	if body.Launcher != "" {
+		return body.Launcher
 	}
 	vault, err := s.vaultFor(ctx, body, cwd)
 	if err != nil || vault == nil {

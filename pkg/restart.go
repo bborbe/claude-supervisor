@@ -199,9 +199,13 @@ func (s *RosterToolServer) restartLauncher(
 	if s.ResumeLauncher == nil {
 		return "", "", nil
 	}
-	launcher, source, err := s.ResumeLauncher(ctx, sessionID, plan.cwd)
-	if err == nil && plan.mode == SpawnModeHeadless && ExecLauncherPath(launcher) == "" {
-		err = errors.Errorf(ctx, "launcher %s (%s) cannot run a headless session", launcher, source)
+	launcher, source, err := s.ResumeLauncher(ctx, sessionID, plan.cwd, plan.role)
+	runnable := ResolveLauncherPath
+	if plan.mode == SpawnModeHeadless {
+		runnable = ExecLauncherPath
+	}
+	if err == nil && runnable(launcher) == "" {
+		err = errors.Errorf(ctx, "launcher %s (%s) cannot be executed for a %s session", launcher, source, plan.mode)
 	}
 	if err == nil {
 		return launcher, source, nil

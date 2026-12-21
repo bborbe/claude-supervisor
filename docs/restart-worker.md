@@ -317,7 +317,10 @@ v0.577.3 it took the vault's worker launcher for every session, so a manager who
 
 - The reply carries `launcher`, the script the session was started with, and `launcher_source`,
   the rule that chose it.
-- A **manager** whose launcher cannot be resolved is refused `launcher-unresolved` and stays
+- Only a goal or topic page whose `claude_session_id` is this session decides; `metrics_sessions`
+  is history. A manager no page claims, such as the fleet manager, takes the vault's
+  `manager_launcher`.
+- A **manager** whose launcher cannot be resolved or executed is refused `launcher-unresolved` and stays
   alive: a fallback would change its model silently.
 - A **worker** whose page cannot decide keeps the worker chain, and `launcher_source` says why.
 
