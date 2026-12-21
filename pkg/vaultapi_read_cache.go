@@ -1,0 +1,167 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/bborbe/errors"
+)
+
+// VaultReadCacheTTL is how long one vault-api row-list answer is reused by the
+// daemon's callers.
+//
+// It sits strictly below the fastest tick that reads the index (the session
+// census, 60 s), so every census tick still reads fresh rows while the duplicate
+// reads inside a tick and between adjacent ticks collapse to one download.
+// Measured 2026-12-21 on pid 3293 (v0.571.3, 150 s alloc_space):
+// HTTPVaultAPIClient.ListFields 1,891.24 MB (28.71 %) and ListVault 737.55 MB
+// (11.20 %) = 17.52 MB/s — the session census reads the same unfiltered
+// task/goal/topic lists twice per tick (Source.readIndex and the fleet Rows),
+// the adopt tick lists the same vault once per exited manager, sweepgate
+// resolves the same subject listings per subject, and taskRowByTitle re-lists
+// per lookup.
+const VaultReadCacheTTL = 45 * time.Second
+
+// DefaultVaultReadCacheMaxEntries bounds the cache's entry count.
+//
+// One entry is one decoded row list, so the bound is what keeps a long-lived
+// daemon from retaining every projection it ever asked for. 64 covers the
+// daemon's projections (three kinds unfiltered, per vault, per field list) with
+// room for the goal/topic lists without eviction churn.
+const DefaultVaultReadCacheMaxEntries = 64
+
+// VaultReadCache memoises decoded vault-api row lists for a bounded age and
+// size, collapsing concurrent misses for the same request.
+//
+// The cached slice is shared, never copied: callers MUST treat the returned rows
+// as read-only and must not sort or modify them in place. Copying a 60,000-row
+// task list per hit would allocate more than the download it replaces, so the
+// immutability is the contract rather than an implementation detail.
+type VaultReadCache struct {
+	ttl        time.Duration
+	maxEntries int
+	now        func() time.Time
+
+	mu       sync.Mutex
+	entries  map[string]vaultReadCacheEntry
+	inflight map[string]chan struct{}
+}
+
+type vaultReadCacheEntry struct {
+	rows []VaultAPIRow
+	at   time.Time
+}
+
+// NewVaultReadCache returns an empty cache. A nil now means time.Now. A ttl <= 0
+// returns nil, which disables caching at every caller.
+func NewVaultReadCache(
+	ttl time.Duration,
+	maxEntries int,
+	now func() time.Time,
+) *VaultReadCache {
+	if ttl <= 0 {
+		return nil
+	}
+	if now == nil {
+		now = time.Now
+	}
+	if maxEntries <= 0 {
+		maxEntries = DefaultVaultReadCacheMaxEntries
+	}
+	return &VaultReadCache{
+		ttl:        ttl,
+		maxEntries: maxEntries,
+		now:        now,
+		entries:    map[string]vaultReadCacheEntry{},
+		inflight:   map[string]chan struct{}{},
+	}
+}
+
+// defaultVaultReadCache backs VaultAPIClientFromEnv, so every in-process caller
+// of the daemon shares one cache without threading it through each wiring site —
+// the same shape declaredwait.defaultReader uses.
+var defaultVaultReadCache = NewVaultReadCache(
+	VaultReadCacheTTL,
+	DefaultVaultReadCacheMaxEntries,
+	nil,
+)
+
+// Rows returns the cached rows for key, fetching them through fetch on a miss.
+//
+// An entry younger than ttl is served without calling fetch. Concurrent misses
+// for the same key collapse to one fetch: the leader fetches while waiters wait
+// on the in-flight signal, honouring their own context, then re-check the cache.
+// An error is never cached, so a waiter that wakes after a failed leader becomes
+// the new leader and retries with its own context.
+func (c *VaultReadCache) Rows(
+	ctx context.Context,
+	key string,
+	fetch func(context.Context) ([]VaultAPIRow, error),
+) ([]VaultAPIRow, error) {
+	if c == nil {
+		return fetch(ctx)
+	}
+	for {
+		c.mu.Lock()
+		if entry, ok := c.entries[key]; ok && c.now().Sub(entry.at) < c.ttl {
+			rows := entry.rows
+			c.mu.Unlock()
+			return rows, nil
+		}
+		if ch, ok := c.inflight[key]; ok {
+			c.mu.Unlock()
+			select {
+			case <-ch:
+				continue
+			case <-ctx.Done():
+				return nil, errors.Wrapf(ctx, ctx.Err(), "waiting for vault-api read %s", key)
+			}
+		}
+		ch := make(chan struct{})
+		c.inflight[key] = ch
+		c.mu.Unlock()
+
+		rows, err := fetch(ctx)
+
+		c.mu.Lock()
+		if err == nil {
+			c.storeLocked(key, rows)
+		}
+		delete(c.inflight, key)
+		close(ch)
+		c.mu.Unlock()
+		if err != nil {
+			return nil, err
+		}
+		return rows, nil
+	}
+}
+
+// storeLocked records one fetched row list, dropping expired entries and then
+// the oldest entry when the cache is full.
+func (c *VaultReadCache) storeLocked(key string, rows []VaultAPIRow) {
+	now := c.now()
+	for k, entry := range c.entries {
+		if now.Sub(entry.at) >= c.ttl {
+			delete(c.entries, k)
+		}
+	}
+	if _, exists := c.entries[key]; !exists && len(c.entries) >= c.maxEntries {
+		oldestKey := ""
+		var oldest time.Time
+		for k, entry := range c.entries {
+			if oldestKey == "" || entry.at.Before(oldest) {
+				oldestKey, oldest = k, entry.at
+			}
+		}
+		if oldestKey != "" {
+			delete(c.entries, oldestKey)
+		}
+	}
+	c.entries[key] = vaultReadCacheEntry{rows: rows, at: now}
+}

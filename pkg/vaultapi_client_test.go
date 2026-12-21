@@ -194,16 +194,21 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(ok).To(gomega.BeFalse())
 	})
 
-	ginkgo.It("counts every ListVault call at the transport, one per download", func() {
+	ginkgo.It("counts ListVault downloads at the transport, not cache hits", func() {
 		// The close-on-terminal reaper reads this counter before and after a pass,
 		// so the difference must be the number of whole-vault downloads that pass
-		// issued — not a logical-fetch count kept above the decode helper.
+		// issued — not a logical-fetch count kept above the read cache.
 		serve(http.StatusOK, `{"items":[]}`)
 
 		counting := VaultAPIClientFromEnv(server.URL + "/api/v1")
 		gomega.Expect(counting.ListVaultCalls()).To(gomega.BeZero())
-		for i := 0; i < 3; i++ {
+		for range 3 {
 			_, err := counting.ListVault(ctx, "task", "private-personal")
+			gomega.Expect(err).To(gomega.BeNil())
+		}
+		gomega.Expect(counting.ListVaultCalls()).To(gomega.Equal(int64(1)))
+		for _, vault := range []string{"seibert-personal", "third-vault"} {
+			_, err := counting.ListVault(ctx, "task", vault)
 			gomega.Expect(err).To(gomega.BeNil())
 		}
 		gomega.Expect(counting.ListVaultCalls()).To(gomega.Equal(int64(3)))
