@@ -205,7 +205,7 @@ docs/voice-asks.md                               a voiced question is also a boa
 docs/orphan-recovery.md                          stop + recreate a remote worker whose container or pod is gone (canonical)
 claude-wrapper voice-ask-pairing                 flags question `say`s with no `attention-ask post` within 60 s
 claude-wrapper goal-condition                    emits the `/goal` condition for a task row, its Success Criteria inlined, picking full / compact / probe under the 4,000-char cap (`pkg/goalcondition`; the former `scripts/goal-condition.py` is deleted)
-claude-wrapper manager-predispatch                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/) — the Go subcommand `pkg/managerpredispatch`: staging/inspection, gate verdict modes (`--check`, `--print`, `--save`, `--predicate`) and the module API the Python callers load through `scripts/predispatch-api.py`
+claude-wrapper manager-predispatch                   the pre-dispatch gate both manager commands run first (state: ~/.claude/state/manager-predispatch/) — the Go subcommand `pkg/managerpredispatch`: staging/inspection, gate verdict modes (`--check`, `--print`, `--save`, `--predicate`) and the module API the Python callers reach through `--api` (the former predispatch-api client module is deleted)
 claude-wrapper plugin-version-census             the fleet reading of the plugin-install probe — who is stale, and `--reload` the lever that moves them
 claude-wrapper approved-not-started             the approved-but-unstarted reading both loops print (tick = 30 min constant; `unknown`, never `0`, on an unreadable registry)
 scripts/adopt-orphans.py                         adopts an exited manager's live workers into the ownership-claim store — successor-by-subject, else the tick session
@@ -225,6 +225,8 @@ agents/topic-drive-act.md               the TOPIC sweep's act leg — keep-alive
 agents/topic-verify.md                  the topic tier's checks + report shape (dispatched by /topic-verify)
 agents/goal-sweep-reader.md            the GOAL sweep's read half — task rows and their buckets (called by goal-loop/goal-status)
 claude-wrapper fleet-sweep-budget           the fleet sweep leg's share of the round's limit — CONTINUE (0) / REFUSED (2) / TERMINAL: (3) (`pkg/fleetsweepbudget`; the former fleet-sweep-budget script is deleted)
+claude-wrapper dtach-sessions               one `ps` read, resolved into the dtach join maps (`tty_by_pid`, `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`) as JSON — the Go home of the deleted dtach_sessions module (`pkg/dtach.go` `SessionMaps`)
+claude-wrapper ca-bundle                    the CA bundle path the Python attention-store clients pass to `ssl.create_default_context(cafile=…)` — `$SSL_CERT_FILE` then the platform bundles, first that parses (`pkg/cabundle`; the former store-tls resolver is deleted)
 agents/fleet-sweep-reader.md             the fleet sweep's read half, Steps 0b–3 (called by /fleet-loop, read-only by /fleet-drive)
 agents/goal-drive.md                    the GOAL sweep's act leg (composed by goal-loop, runnable by hand)
 agents/goal-verify.md                  the goal tier's checks + report shape (dispatched by /goal-verify)
