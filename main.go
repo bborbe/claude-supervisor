@@ -1002,14 +1002,25 @@ func lifecycleJobs(
 	attentionURL string,
 	vaultProbeInterval time.Duration,
 ) []interface{ Run(context.Context) error } {
+	livenessJob := &pkg.ManagerLivenessJob{
+		Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
+		Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
+		MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
+		Now:           now,
+	}
+	// One card per LAPSED subject, cleared when the manager next arms. With no
+	// attention URL there is no board to write to, so carding stays disabled and
+	// the escalation publish above is the only delivery.
+	if strings.TrimSpace(attentionURL) != "" {
+		store := pkg.NewBoardStore(attentionURL, nil)
+		livenessJob.Poster = pkg.NewAttentionPoster(attentionURL, nil)
+		livenessJob.Cards = pkg.NewBoardCardLookup(store)
+		livenessJob.CardCloser = pkg.NewAttentionCloser(attentionURL, nil)
+		livenessJob.OpenCards = store
+	}
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
-		&pkg.ManagerLivenessJob{
-			Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
-			Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
-			MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
-			Now:           now,
-		},
+		livenessJob,
 		&pkg.FleetKeeperJob{
 			Check: pkg.NewInProcessFleetCheck(inProcessRestarter(*reloadFleetConfig.daemon)),
 		},

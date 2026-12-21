@@ -62,6 +62,59 @@ func (r *Runner) readSessionMarker(s string) (string, bool) {
 	return sid, true
 }
 
+// sessionMarkerMemo is one subject's readSessionMarker answer, cached for the
+// life of one invocation.
+type sessionMarkerMemo struct {
+	sid string
+	ok  bool
+}
+
+// readSessionMarkerMemo is readSessionMarker memoized for the life of one
+// invocation: classify reads the marker for its EXITED check and workAge reads
+// it again for the transcript lookup, so every subject's marker file was
+// resolved and read twice per tick. One check is a snapshot, so the second read
+// is served from the first.
+func (r *Runner) readSessionMarkerMemo(s string) (string, bool) {
+	r.memoMu.Lock()
+	defer r.memoMu.Unlock()
+	if r.sessionMarkers == nil {
+		r.sessionMarkers = map[string]sessionMarkerMemo{}
+	}
+	if memo, seen := r.sessionMarkers[s]; seen {
+		return memo.sid, memo.ok
+	}
+	sid, ok := r.readSessionMarker(s)
+	r.sessionMarkers[s] = sessionMarkerMemo{sid: sid, ok: ok}
+	return sid, ok
+}
+
+// cadenceMemo is one subject's resolved and read cadence file, cached for the
+// life of one invocation.
+type cadenceMemo struct {
+	path   string
+	legacy bool
+	raw    []byte
+	err    error
+}
+
+// readCadence resolves and reads a subject's cadence file once per invocation:
+// classify reads it for the interval and declaredInterval reads it again for the
+// observed period.
+func (r *Runner) readCadence(s string) (string, bool, []byte, error) {
+	r.memoMu.Lock()
+	defer r.memoMu.Unlock()
+	if r.cadenceFiles == nil {
+		r.cadenceFiles = map[string]cadenceMemo{}
+	}
+	if memo, seen := r.cadenceFiles[s]; seen {
+		return memo.path, memo.legacy, memo.raw, memo.err
+	}
+	path, legacy := r.resolve(s, "cadence")
+	raw, err := os.ReadFile(path)
+	r.cadenceFiles[s] = cadenceMemo{path: path, legacy: legacy, raw: raw, err: err}
+	return path, legacy, raw, err
+}
+
 // workAge is the WORK SIGNAL: seconds since the manager session's transcript last
 // moved, or ok=false when it cannot be read.
 //
@@ -73,32 +126,38 @@ func (r *Runner) readSessionMarker(s string) (string, bool) {
 // once per invocation, and this function stays per subject, answering from the
 // index instead of globbing the whole projects tree each time.
 func (r *Runner) workAge(s string, now float64) (int, bool) {
-	sid, ok := r.readSessionMarker(s)
+	sid, ok := r.readSessionMarkerMemo(s)
 	if !ok {
 		return 0, false
 	}
 	return r.transcriptAge(sid, now)
 }
 
-// readSleep is `(epoch, text)` for `<slug>.sleeping`.
+// readSleepState is `(epoch, text)` for `<slug>.sleeping`, plus whether the
+// marker file exists at all: classify needs both the parsed instant and the
+// file's existence (an expired marker must stay STALE), and resolving and
+// stat'ing it once serves both.
 //
 // ⚠️ An unreadable or empty marker reads as ABSENT, never as a future instant:
 // an unreadable sleep must not suppress a real STALE report.
-func (r *Runner) readSleep(s string) (float64, string, bool) {
+func (r *Runner) readSleepState(s string) (float64, string, bool, bool) {
 	target, _ := r.resolve(s, "sleeping")
+	if !exists(target) {
+		return 0, "", false, false
+	}
 	raw, err := os.ReadFile(target)
 	if err != nil {
-		return 0, "", false
+		return 0, "", false, true
 	}
 	text := strings.TrimSpace(string(raw))
 	if text == "" {
-		return 0, "", false
+		return 0, "", false, true
 	}
 	instant, ok := parseSleepInstant(text)
 	if !ok {
-		return 0, "", false
+		return 0, "", false, true
 	}
-	return epochOf(instant), text, true
+	return epochOf(instant), text, true, true
 }
 
 func epochOf(instant time.Time) float64 {
@@ -125,7 +184,8 @@ func (r *Runner) classify(
 ) (string, string) {
 	// SLEEPING is checked BEFORE the cadence age: a date-gated subject does not
 	// re-arm until its instant, so its cadence ages past the limit by design.
-	if until, untilText, ok := r.readSleep(s); ok && now < until {
+	until, untilText, sleepOK, sleepPending := r.readSleepState(s)
+	if sleepOK && now < until {
 		return "SLEEPING", fmt.Sprintf("until %s (%ds remaining)", untilText, int(until-now))
 	}
 	// The page's `defer_date` is the SECOND date gate, the one a stand-down is set
@@ -143,10 +203,7 @@ func (r *Runner) classify(
 	}
 	// An EXPIRED sleep marker must stay STALE (keyed on the FILE's existence, not
 	// the parsed instant), or a date-gated goal manager sleeps for ever.
-	sleepPath, _ := r.resolve(s, "sleeping")
-	sleepPending := exists(sleepPath)
-	cadencePath, legacy := r.resolve(s, "cadence")
-	raw, err := os.ReadFile(cadencePath)
+	cadencePath, legacy, raw, err := r.readCadence(s)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return "UNARMED", "no cadence file under either name"
@@ -203,23 +260,10 @@ func (r *Runner) classify(
 
 	// EXITED covers the FRESH-cadence case only (`age <= limit` is load-bearing),
 	// needs agreement of two signals, and never applies to a gate-watched goal.
-	if sessionID, hasSession := r.readSessionMarker(s); float64(age) <= limit &&
-		hasSession && hasWork && float64(work) > limit {
-		gateHeld := false
-		if strings.HasPrefix(s, "goal--") {
-			if subjectAge, loopAlive, watched := r.gateWatched(s, now); watched {
-				gateHeld = loopAlive && subjectAge <= GateSubjectFresh
-			}
-		}
-		if held := r.Registry.Holds(sessionID); !gateHeld && held != nil && !*held {
-			shortID := sessionID
-			if len(shortID) > 8 {
-				shortID = shortID[:8]
-			}
-			return "EXITED", detail + fmt.Sprintf(
-				" exited (fresh cadence, no NON-DEAD registry entry for %s; transcript idle %ds)",
-				shortID, work)
-		}
+	if exited, ok := r.exitedDetail(
+		s, float64(age), limit, float64(work), hasWork, now, detail,
+	); ok {
+		return "EXITED", exited
 	}
 	if float64(age) > limit {
 		// WORKING, never OK: the work signal proves the session is alive and busy.
@@ -243,6 +287,34 @@ func (r *Runner) classify(
 		return "STALE", detail
 	}
 	return "OK", detail
+}
+
+// exitedDetail returns the EXITED detail line when the row is fresh-cadence, its
+// transcript is idle and the registry holds no NON-DEAD entry for its session.
+func (r *Runner) exitedDetail(
+	s string, age, limit, work float64, hasWork bool, now float64, detail string,
+) (string, bool) {
+	sessionID, hasSession := r.readSessionMarkerMemo(s)
+	if age > limit || !hasSession || !hasWork || work <= limit {
+		return "", false
+	}
+	gateHeld := false
+	if strings.HasPrefix(s, "goal--") {
+		if subjectAge, loopAlive, watched := r.gateWatched(s, now); watched {
+			gateHeld = loopAlive && subjectAge <= GateSubjectFresh
+		}
+	}
+	held := r.Registry.Holds(sessionID)
+	if gateHeld || held == nil || *held {
+		return "", false
+	}
+	shortID := sessionID
+	if len(shortID) > 8 {
+		shortID = shortID[:8]
+	}
+	return detail + fmt.Sprintf(
+		" exited (fresh cadence, no NON-DEAD registry entry for %s; transcript idle %ds)",
+		shortID, int(work)), true
 }
 
 // pyOSError renders an OSError the way Python's `str(exc)` does for the cases a
