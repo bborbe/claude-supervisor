@@ -109,6 +109,8 @@ func (t *FlaggedTick) computeOpenable(ctx context.Context) ([]OpenableEntry, err
 	// at open time; a row it refuses is reported `open` here by design.
 	openCount := 0
 	halted := ""
+	// One census per (mode, operatorNamed) for the whole pass, not one per row.
+	capsCheck := newCapsCheckMemo(t.Caps).check
 	for _, row := range ordered {
 		// A client disconnect must stop the per-row census rather than run it to the end.
 		if err := ctx.Err(); err != nil {
@@ -142,6 +144,7 @@ func (t *FlaggedTick) computeOpenable(ctx context.Context) ([]OpenableEntry, err
 		// The same gateRow the tick runs: classify, budget, caps-with-halt, park.
 		reason, action, halt, _ := t.gateRow(
 			ctx, row, recent, dead, childLive, childErr, now, halted, openCount, true, taskLive,
+			capsCheck,
 		)
 		if halt != "" {
 			halted = halt
