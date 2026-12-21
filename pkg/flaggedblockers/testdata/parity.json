@@ -70,17 +70,17 @@
   {
    "name": "hold",
    "action": "decide",
-   "why": "status hold; scheduling it is yours"
+   "why": "status hold; nothing is running it"
   },
   {
    "name": "backlog",
    "action": "decide",
-   "why": "status backlog; scheduling it is yours"
+   "why": "status backlog; nothing is running it"
   },
   {
    "name": "next",
    "action": "decide",
-   "why": "status next; scheduling it is yours"
+   "why": "status next; nothing is running it"
   },
   {
    "name": "live",
@@ -264,7 +264,7 @@
     "count": 1,
     "target": 2
    },
-   "out": "A \u2014 approve: w.\n`approve and open` approves it and opens it, which unblocks 2 rows: C (running, cannot continue without it), B (flagged, waiting).\n`not now` leaves the row and its 2 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `approve and open` is recommended."
+   "out": "Approve A to unblock 2 rows: C (running, cannot continue without it), B (flagged, waiting).\n`approve and open` approves it and opens it \u2014 w.\n`not now` leaves the row and its 2 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `approve and open` is recommended."
   },
   {
    "row": {
@@ -284,7 +284,7 @@
     "count": 1,
     "target": 2
    },
-   "out": "B \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 1 row: D (flagged, waiting).\n`leave as hold` leaves the row and its 1 blocked row as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended."
+   "out": "Start B to unblock 1 row: D (flagged, waiting).\n`start now` sets it in_progress and opens it \u2014 w.\n`leave as hold` leaves the row and its 1 blocked row as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended."
   },
   {
    "row": {
@@ -302,7 +302,7 @@
     "count": 1,
     "target": 2
    },
-   "out": "C \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 0 rows.\n`leave as ai_review` leaves the row and its 0 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended."
+   "out": "Start C to unblock 0 rows.\n`start now` sets it in_progress and opens it \u2014 w.\n`leave as ai_review` leaves the row and its 0 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended."
   }
  ],
  "row_card_key": [
@@ -372,7 +372,7 @@
       "not now"
      ],
      "recommend": "approve and open",
-     "payload": "A \u2014 approve: w.\n`approve and open` approves it and opens it, which unblocks 2 rows: C (running, cannot continue without it), B (flagged, waiting).\n`not now` leaves the row and its 2 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `approve and open` is recommended.",
+     "payload": "Approve A to unblock 2 rows: C (running, cannot continue without it), B (flagged, waiting).\n`approve and open` approves it and opens it \u2014 w.\n`not now` leaves the row and its 2 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `approve and open` is recommended.",
      "frees": [
       "B",
       "C"
@@ -392,7 +392,7 @@
       "leave as hold"
      ],
      "recommend": "start now",
-     "payload": "B \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 1 row: D (flagged, waiting).\n`leave as hold` leaves the row and its 1 blocked row as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended.",
+     "payload": "Start B to unblock 1 row: D (flagged, waiting).\n`start now` sets it in_progress and opens it \u2014 w.\n`leave as hold` leaves the row and its 1 blocked row as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended.",
      "frees": [
       "D"
      ],
@@ -411,7 +411,7 @@
       "leave as ai_review"
      ],
      "recommend": "start now",
-     "payload": "C \u2014 decide: w.\n`start now` sets it in_progress and opens it, which unblocks 0 rows.\n`leave as ai_review` leaves the row and its 0 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended.",
+     "payload": "Start C to unblock 0 rows.\n`start now` sets it in_progress and opens it \u2014 w.\n`leave as ai_review` leaves the row and its 0 blocked rows as they are.\nA session slot is free (1 of 2 workers), so `start now` is recommended.",
      "frees": [],
      "dedup_key": "flagged-row-card:5afdd0fc299f8cba",
      "liveness_ref": "",
