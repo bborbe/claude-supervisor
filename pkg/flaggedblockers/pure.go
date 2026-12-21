@@ -248,7 +248,7 @@ func ActionFor(page map[string]any, censusReason string, live map[string]bool,
 		return "drop blocker", "aborted, so it can never complete; remove the edge (the round never does)"
 	}
 	if status == "hold" || status == "backlog" || status == "next" {
-		return "decide", "status " + status + "; scheduling it is yours"
+		return "decide", "status " + status + "; nothing is running it"
 	}
 	session := strOf(page["claude_session_id"])
 	if session != "" && live[session] {
@@ -587,7 +587,10 @@ func FreedLabel(row Blocker, name string) string {
 	return name + " (flagged, waiting)"
 }
 
-// RowCardPayload builds one row's card body.
+// RowCardPayload builds one row's card body: what starting it frees, what it is, and what each
+// option does. The first line is the causal fact — starting this row is what frees the flagged
+// rows waiting on it — because that is the consequence the operator is deciding about; the row's
+// own state (its status, or why it waits) is the second clause, never the headline.
 func RowCardPayload(row Blocker, slot *Slot) string {
 	options, recommended := RowCardOptions(row)
 	n := len(row.Frees)
@@ -622,13 +625,17 @@ func RowCardPayload(row Blocker, slot *Slot) string {
 	if n == 1 {
 		plural = ""
 	}
-	payload := row.Name + " — " + row.Action + ": " + row.Why + ".\n" +
-		"`" + recommended + "` " + effect + ", which unblocks " + intToString(n) + " row" + plural
+	verb := "Start"
+	if row.Action == "approve" {
+		verb = "Approve"
+	}
+	payload := verb + " " + row.Name + " to unblock " + intToString(n) + " row" + plural
 	if freed != "" {
 		payload += ": " + freed + "."
 	} else {
 		payload += "."
 	}
+	payload += "\n`" + recommended + "` " + effect + " — " + row.Why + "."
 	payload += "\n`" + options[1] + "` leaves the row and its " + intToString(n) + " blocked row" + plural + " as they are."
 	payload += "\n" + SlotLine(slot, recommended)
 	return payload

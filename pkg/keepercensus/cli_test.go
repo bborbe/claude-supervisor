@@ -7,13 +7,17 @@ package keepercensus
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // cliFixtureRow is one captured row from scripts/keeper-census.py's CLI.
@@ -164,9 +168,13 @@ func runCLIRow(t *testing.T, row cliFixtureRow) {
 		},
 		Now:          func() float64 { return 0 },
 		EpisodesPath: filepath.Join(tmp, "episodes.json"),
+		VaultAPI:     &fixtureVaultAPI{root: vault, vault: "fixture-vault"},
+		Vaults: fixtureVaultLister{vault: pkg.Vault{
+			Name: "fixture-vault", Path: vault,
+		}},
 	}
 	var stdout, stderr bytes.Buffer
-	code := Run(argv, &stdout, &stderr, deps)
+	code := Run(context.Background(), argv, &stdout, &stderr, deps)
 	normalise := func(text string) string {
 		text = strings.ReplaceAll(text, vault, "<VAULT>")
 		return strings.ReplaceAll(text, tmp, "<TMP>")
@@ -185,5 +193,77 @@ func runCLIRow(t *testing.T, row cliFixtureRow) {
 	}
 	if !reflect.DeepEqual(posts, row.Want.Posts) {
 		t.Fatalf("posts = %v, want %v", posts, row.Want.Posts)
+	}
+}
+
+// TestRunScanRefusal covers the vault-api refusal paths: a scan that cannot
+// resolve the vault or read its rows exits 2 with the reason on stderr, never a
+// fleet of zero.
+func TestRunScanRefusal(t *testing.T) {
+	vault := t.TempDir()
+	for _, dir := range []string{"23 Topics", "24 Goals", "25 Tasks"} {
+		if err := os.MkdirAll(filepath.Join(vault, dir), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+	checkScanRefusal(t, vault, "vault-api failure",
+		&fixtureVaultAPI{root: vault, vault: "fixture-vault", err: errors.New("vault-api down")},
+		fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}},
+		"vault-api down")
+	checkScanRefusal(t, vault, "unresolvable vault",
+		&fixtureVaultAPI{root: vault, vault: "fixture-vault"},
+		fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: "/somewhere-else"}},
+		"resolve vault")
+}
+
+// TestRunScanTopicPageRefusal covers a topic members read that fails: the scan
+// refuses rather than dropping the topic's goal edges.
+func TestRunScanTopicPageRefusal(t *testing.T) {
+	vault := t.TempDir()
+	for _, dir := range []string{"23 Topics", "24 Goals", "25 Tasks"} {
+		if err := os.MkdirAll(filepath.Join(vault, dir), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+	}
+	topic := "---\npage_type: topic\nstatus: in_progress\n---\n## Goals\n- [[Goal One]]\n"
+	if err := os.WriteFile(
+		filepath.Join(vault, "23 Topics", "Topic A.md"), []byte(topic), 0o600,
+	); err != nil {
+		t.Fatalf("write topic: %v", err)
+	}
+	checkScanRefusal(t, vault, "topic page failure",
+		&fixtureVaultAPI{root: vault, vault: "fixture-vault", pageErr: errors.New("page read failed")},
+		fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}},
+		"read topic")
+}
+
+func checkScanRefusal(
+	t *testing.T,
+	vault, name string,
+	client VaultAPI,
+	vaults pkg.VaultLister,
+	want string,
+) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run(
+		context.Background(),
+		[]string{"--vault", vault, "--no-card"},
+		&stdout, &stderr,
+		CLIDeps{
+			ReadLive: func() (map[string]map[string]any, bool) {
+				return map[string]map[string]any{}, true
+			},
+			FleetSession: func() string { return "" },
+			VaultAPI:     client,
+			Vaults:       vaults,
+		},
+	)
+	if code != 2 {
+		t.Fatalf("%s: exit code = %d, want 2 (stderr %q)", name, code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "keeper-census: refused") ||
+		!strings.Contains(stderr.String(), want) {
+		t.Fatalf("%s: stderr = %q, want refusal naming %q", name, stderr.String(), want)
 	}
 }
