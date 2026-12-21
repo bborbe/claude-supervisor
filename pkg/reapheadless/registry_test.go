@@ -64,13 +64,14 @@ var _ = ginkgo.Describe("reap-idle-headless registry and transcript parity", fun
 		case "candidate_session_ids":
 			var in struct {
 				Files [][]json.RawMessage `json:"files"`
+				Now   float64             `json:"now"`
 			}
 			gomega.Expect(json.Unmarshal(row.Input, &in)).To(gomega.Succeed())
 			dir := ginkgo.GinkgoT().TempDir()
 			writeSeed(dir, in.Files)
 			var want []string
 			gomega.Expect(json.Unmarshal(row.Got, &want)).To(gomega.Succeed())
-			gomega.Expect(CandidateSessionIDs(dir)).To(gomega.Equal(want), row.Name)
+			gomega.Expect(CandidateSessionIDs(dir, in.Now)).To(gomega.Equal(want), row.Name)
 		case "registry_entries":
 			var in struct {
 				Files     [][]json.RawMessage `json:"files"`
@@ -120,7 +121,7 @@ var _ = ginkgo.Describe("reap-idle-headless registry and transcript parity", fun
 
 	ginkgo.It("matches the Python reference on every registry golden case", func() {
 		rows := readGolden()
-		gomega.Expect(rows).To(gomega.HaveLen(16))
+		gomega.Expect(rows).To(gomega.HaveLen(19))
 		for _, row := range rows {
 			replay(row)
 		}
@@ -128,9 +129,22 @@ var _ = ginkgo.Describe("reap-idle-headless registry and transcript parity", fun
 
 	ginkgo.It("matches the held-out registry cases", func() {
 		rows := readHeldOut()
-		gomega.Expect(rows).To(gomega.HaveLen(4))
+		gomega.Expect(rows).To(gomega.HaveLen(5))
 		for _, row := range rows {
 			replay(row)
 		}
+	})
+})
+
+var _ = ginkgo.Describe("registry reader divergences", func() {
+	ginkgo.It("skips a non-dict registry JSON file (Python raises AttributeError)", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "a.json"),
+			[]byte(`["not", "a", "dict"]`), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "b.json"),
+			[]byte(`{"sessionId": "s1", "pid": 1}`), 0o644)).To(gomega.Succeed())
+		entries := RegistryEntries(dir, "s1")
+		gomega.Expect(entries).To(gomega.HaveLen(1))
+		gomega.Expect(filepath.Base(entries[0].Path)).To(gomega.Equal("b.json"))
 	})
 })

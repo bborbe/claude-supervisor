@@ -23,15 +23,18 @@ Captured the same way by `capture_reapheadless_registry.py` (script blob
 
     python3 pkg/reapheadless/testdata/capture_reapheadless_registry.py
 
-- `registry_golden.jsonl` — 16 rows: `candidate_session_ids` (10),
-  `registry_entries` (3), `resolve_transcript` (3)
-- `registry_held_out.json` — 4 rows captured the same way
+- `registry_golden.jsonl` — 19 rows: `candidate_session_ids` (10),
+  `registry_entries` (4), `resolve_transcript` (5, incl. glob-metacharacter ids)
+- `registry_held_out.json` — 5 rows captured the same way
 
 `pkg/reapheadless/registry_test.go` replays every row against
 `CandidateSessionIDs`, `RegistryEntries` and `ResolveTranscript`. Timestamps in
 the cases are far past or far future so the Python's `time.time()` clock cannot
 make a row flaky.
 
+The capture freezes `time.time()` for `candidate_session_ids`, and each case
+carries its `now` so the Go replay pins the same clock.
+
 Known divergence: a registry file holding a non-dict JSON value makes the Python
 `registry_entries` raise `AttributeError` (the run aborts); the Go reader skips
-the file and continues. No fixture row covers it.
+the file and continues — covered by a Go-only spec, not a fixture row.

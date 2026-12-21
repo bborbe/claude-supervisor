@@ -5,12 +5,13 @@
 package reapheadless
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 )
 
 // RegistryRecord is one registry record claiming a session id, with the file
@@ -39,13 +40,13 @@ func RegistryEntries(sessionsDir, sessionID string) []RegistryRecord {
 }
 
 // CandidateSessionIDs returns every registry sessionId this verb can act on:
-// headless (`sdk-cli`), and not provably mid-turn.
+// headless (`sdk-cli`), and not provably mid-turn. `now` is the unix time in
+// seconds (injected so the age test is deterministic).
 //
 // A non-`idle` record past IdleFloorSeconds IS a candidate — the stale-status
 // reading is decided by the guard, not here; the age test keeps a genuinely
 // mid-turn worker out of the candidate set.
-func CandidateSessionIDs(sessionsDir string) []string {
-	now := float64(time.Now().UnixNano()) / 1e9
+func CandidateSessionIDs(sessionsDir string, now float64) []string {
 	ids := make([]string, 0)
 	seen := map[string]bool{}
 	for _, path := range registryPaths(sessionsDir) {
@@ -83,7 +84,7 @@ func ResolveTranscript(cwd, sessionID, projectsDir string) string {
 	if info, err := os.Stat(derived); err == nil && !info.IsDir() {
 		return derived
 	}
-	hits, _ := filepath.Glob(filepath.Join(projectsDir, "*", sessionID+".jsonl"))
+	hits, _ := filepath.Glob(filepath.Join(projectsDir, "*", globEscape(sessionID)+".jsonl"))
 	if len(hits) == 0 {
 		return ""
 	}
@@ -104,10 +105,15 @@ func readRegistryRecord(path string) (map[string]any, bool) {
 	if err != nil {
 		return nil, false
 	}
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
 	var value any
 	if err := dec.Decode(&value); err != nil {
+		return nil, false
+	}
+	// Python's json.load rejects trailing data after the value; so do we.
+	var extra any
+	if dec.Decode(&extra) != io.EOF {
 		return nil, false
 	}
 	rec, ok := value.(map[string]any)
@@ -115,4 +121,13 @@ func readRegistryRecord(path string) (map[string]any, bool) {
 		return nil, false
 	}
 	return rec, true
+}
+
+// globEscape is Python's `glob.escape`: `*`, `?` and `[` are wrapped so a
+// session id containing them matches itself literally, never as a pattern.
+func globEscape(value string) string {
+	escaped := strings.ReplaceAll(value, "*", "[*]")
+	escaped = strings.ReplaceAll(escaped, "?", "[?]")
+	escaped = strings.ReplaceAll(escaped, "[", "[[]")
+	return escaped
 }
