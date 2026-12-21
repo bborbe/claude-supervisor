@@ -41,6 +41,23 @@ var _ = ginkgo.Describe("Finished", func() {
 		body := "\n# Success Criteria\n\n- [x] one\n\n# Tasks\n\n- [ ] tracking\n\n# Definition of Done\n\n- [x] two\n"
 		gomega.Expect(goalfinishreport.Finished("completed", body)).To(gomega.BeTrue())
 	})
+	ginkgo.It("fails closed when no gating heading is recognised", func() {
+		gomega.Expect(goalfinishreport.Finished("completed", "\n- [ ] open\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n- [x] done\n")).To(gomega.BeTrue())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n## Success Criteria\n\n- [ ] open\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# success criteria\n\n- [ ] open\n")).To(gomega.BeFalse())
+	})
+	ginkgo.It("strips fenced code blocks before reading the sections", func() {
+		body := "\n# Success Criteria\n\n- [x] one\n\n```\n# Definition of Done\n- [ ] example\n```\n\n- [ ] open\n"
+		gomega.Expect(goalfinishreport.Finished("completed", body)).To(gomega.BeFalse())
+		fencedOpen := "\n# Success Criteria\n\n- [x] one\n\n```\n- [ ] example\n```\n"
+		gomega.Expect(goalfinishreport.Finished("completed", fencedOpen)).To(gomega.BeTrue())
+	})
+	ginkgo.It("fails closed on an unterminated fence and handles CRLF", func() {
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# Success Criteria\n\n- [x] one\n\n```\n- [ ] open\n")).To(gomega.BeFalse())
+		crlf := "\r\n# Success Criteria\r\n\r\n- [x] one\r\n\r\n# Tasks\r\n\r\n- [ ] tracking\r\n"
+		gomega.Expect(goalfinishreport.Finished("completed", crlf)).To(gomega.BeTrue())
+	})
 })
 
 // fakeGoalVaultAPI serves the goal rows and page bodies the resolver reads

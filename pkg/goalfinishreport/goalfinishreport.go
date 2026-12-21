@@ -18,6 +18,7 @@ import (
 	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/goalclosureread"
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
@@ -31,8 +32,7 @@ const Undecided = "cannot-tell"
 const StopTimeout = 60 * time.Second
 
 var (
-	openBoxRE       = regexp.MustCompile(`^[ \t]*-[ \t]*\[( |/)\]`)
-	gatingSectionRE = regexp.MustCompile(`^# (Success Criteria|Definition of Done)[ \t]*$`)
+	openBoxRE = regexp.MustCompile(`(?m)^[ \t]*-[ \t]*\[( |/)\]`)
 )
 
 // VaultAPI is the vault-api surface the finish check reads the goal through:
@@ -216,21 +216,25 @@ func Finished(status, body string) bool {
 	return strings.TrimSpace(status) == "completed" && !hasOpenGatingBox(body)
 }
 
-// hasOpenGatingBox reports whether any open checkbox sits under a gating
-// section (`# Success Criteria` or `# Definition of Done`). A section runs
-// from its `# ` heading to the next `# ` heading.
+// hasOpenGatingBox reports whether the goal body carries an open box that
+// refuses the stand-down. Fenced code blocks are stripped first and the gating
+// sections are read with pkg/goalclosureread's section reader, so a `# ` line
+// inside a fence cannot truncate a section and an unterminated fence fails
+// closed. When neither gating heading is recognised the check falls back to
+// counting every open box in the body — the same fail-closed fallback the
+// gated disk probe uses (pkg/goalcondition/goalcondition.go) — so a page with a
+// missing, `##` or differently-cased heading never reads as finished.
 func hasOpenGatingBox(body string) bool {
-	inGating := false
-	for line := range strings.SplitSeq(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-		if strings.HasPrefix(line, "# ") {
-			inGating = gatingSectionRE.MatchString(line)
-			continue
-		}
-		if inGating && openBoxRE.MatchString(line) {
-			return true
-		}
+	stripped, fencedOK := goalclosureread.StripFences(body)
+	if !fencedOK {
+		return true
 	}
-	return false
+	sc := goalclosureread.SectionOf(&stripped, "Success Criteria", false)
+	dod := goalclosureread.SectionOf(&stripped, "Definition of Done", false)
+	if sc == nil && dod == nil {
+		return openBoxRE.MatchString(stripped)
+	}
+	return (sc != nil && sc.Open > 0) || (dod != nil && dod.Open > 0)
 }
 
 func ReportTarget(
