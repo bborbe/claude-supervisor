@@ -69,6 +69,73 @@ _orig_glob = jmp.glob.glob
 jmp.glob.glob = lambda pattern: sorted(_orig_glob(pattern))
 
 
+def dtach_maps(ps_stdout):
+    """What `claude-wrapper dtach-sessions` prints for a `ps` snapshot.
+
+    The Go subcommand is the one producer; the capture builds the same maps here so
+    the Python reference (which consumes them) is exercised without the binary.
+    """
+    procs = []
+    for line in (ps_stdout or "").splitlines():
+        parts = line.split(None, 3)
+        if len(parts) < 4:
+            continue
+        try:
+            pid, ppid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        procs.append((pid, ppid, parts[2], parts[3]))
+    by_pid = {pid: (ppid, tty, args) for pid, ppid, tty, args in procs}
+
+    def socket_of(args):
+        fields = (args or "").split()
+        if len(fields) < 3 or os.path.basename(fields[0]) != "dtach":
+            return None
+        for i in range(1, len(fields) - 1):
+            if fields[i] in ("-A", "-a", "-c", "-n", "-N"):
+                return fields[i + 1]
+        return None
+
+    def socket_for_pid(pid):
+        cur = pid
+        for _hop in range(3):
+            entry = by_pid.get(cur)
+            if entry is None or entry[0] <= 1:
+                return None
+            parent = by_pid.get(entry[0])
+            if parent is None:
+                return None
+            socket = socket_of(parent[2])
+            if socket:
+                return socket
+            cur = entry[0]
+        return None
+
+    tty_by_pid = {str(pid): tty for pid, (_ppid, tty, _args) in by_pid.items()
+                  if tty and tty != "??"}
+    socket_by_pid = {}
+    for pid in by_pid:
+        socket = socket_for_pid(pid)
+        if socket:
+            socket_by_pid[str(pid)] = socket
+    socket_for_tty = {}
+    for _pid, (_ppid, tty, args) in by_pid.items():
+        socket = socket_of(args)
+        if tty and tty != "??" and socket and tty not in socket_for_tty:
+            socket_for_tty[tty] = socket
+    client_tty_for_socket = {}
+    for _pid, (_ppid, tty, args) in by_pid.items():
+        socket = socket_of(args)
+        if tty and tty != "??" and socket and socket not in client_tty_for_socket:
+            client_tty_for_socket[socket] = "/dev/" + tty
+    return {
+        "tty_by_pid": tty_by_pid,
+        "socket_for_pid": socket_by_pid,
+        "socket_for_tty": socket_for_tty,
+        "client_tty_for_socket": client_tty_for_socket,
+    }
+
+
 def write(case, given, golden):
     path = OUT / case
     path.mkdir(parents=True, exist_ok=True)
@@ -371,20 +438,18 @@ def capture_pane_sessions():
             with open(os.path.join(sessions_dir, filename), "w", encoding="utf-8") as fh:
                 json.dump(content, fh)
 
-        ps_calls = []
+        maps_calls = []
 
-        def fake_run(argv, *a, _out=ps_stdout, **k):
-            ps_calls.append(argv)
-            if _out is None:
-                raise OSError("ps failed")
-            return mock.Mock(stdout=_out, returncode=0)
+        def fake_maps(_out=ps_stdout):
+            maps_calls.append(1)
+            return dtach_maps(_out) if _out is not None else None
 
-        with mock.patch.object(jmp.subprocess, "run", fake_run):
+        with mock.patch.object(jmp, "_dtach_maps", fake_maps):
             golden = jmp.pane_sessions(pmap_of(panes))
         write(
             f"pane_sessions/{name}",
             {"panes": panes, "registry": files, "ps_stdout": ps_stdout},
-            {"map": golden, "ps_calls": len(ps_calls)},
+            {"map": golden, "ps_calls": len(maps_calls)},
         )
 
 

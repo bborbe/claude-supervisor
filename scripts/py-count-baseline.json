@@ -1,6 +1,6 @@
 {
   "_note": "Production .py files in the tree this baseline was cut from. `make precommit` fails when the production .py count rises above `count` (counted over the tracked .py files of the checked-out tree, excluding any path with a `testdata/` segment). After a landed deletion run `make update-py-baseline` to tighten; never edit by hand.",
-  "count": 60,
+  "count": 58,
   "files": [
     "scripts/adopt-orphans.py",
     "scripts/close-worker.py",
@@ -57,8 +57,6 @@
     "scripts/tests/test_who_needs_me_endpoint_jq.py",
     "scripts/tests/test_windows_definition.py",
     "scripts/tests/wake-loop-replay.py",
-    "scripts/transport-read-check.py",
-    "scripts/transport-read-check.py",
     "scripts/transport-read-check.py",
     "scripts/wait-reprobe.py",
     "scripts/who-needs-me.py"

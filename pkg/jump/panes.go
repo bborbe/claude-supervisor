@@ -330,20 +330,15 @@ func PaneSessions(pmap PaneMap, deps Deps) (map[string]string, bool) {
 	if !ok {
 		return nil, false
 	}
-	snap := pkg.ParseDtachProcs(ps)
-	ttyByPID := map[int]string{}
-	for _, proc := range snap {
-		if proc.TTY != "" && proc.TTY != "??" {
-			ttyByPID[proc.PID] = proc.TTY
-		}
-	}
+	maps := pkg.ParseDtachProcs(ps).SessionMaps()
 	sidByTTY := map[string]string{}
 	sidBySocket := map[string]string{}
 	for _, entry := range ordered {
-		if tty, exists := ttyByPID[entry.pid]; exists && tty != "" {
+		pidKey := strconv.Itoa(entry.pid)
+		if tty := maps.TTYByPID[pidKey]; tty != "" {
 			sidByTTY[tty] = entry.sid
 		}
-		if socket := snap.SocketForPID(entry.pid); socket != "" {
+		if socket := maps.SocketForPID[pidKey]; socket != "" {
 			sidBySocket[socket] = entry.sid
 		}
 	}
@@ -358,7 +353,7 @@ func PaneSessions(pmap PaneMap, deps Deps) (map[string]string, bool) {
 			out[pane] = sid
 			continue
 		}
-		if socket := snap.SocketForTTY(tty); socket != "" {
+		if socket := maps.SocketForTTY[tty]; socket != "" {
 			if sid, exists := sidBySocket[socket]; exists {
 				out[pane] = sid
 			}
