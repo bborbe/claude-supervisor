@@ -152,6 +152,14 @@ type Runner struct {
 	// on first use, never per subject — see scan_cache.go.
 	gates     *gateScan
 	gatesOnce sync.Once
+	// memoMu guards the per-invocation file memos below: classify reads one
+	// subject's session marker and cadence file more than once per tick (the
+	// marker in its EXITED check and again in workAge; the cadence in classify and
+	// again in declaredInterval), and one check is a snapshot, so the second read
+	// is served from the first.
+	memoMu         sync.Mutex
+	sessionMarkers map[string]sessionMarkerMemo
+	cadenceFiles   map[string]cadenceMemo
 }
 
 // NewRunner builds a Runner over the process environment, with the default side
