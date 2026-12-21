@@ -674,6 +674,18 @@ type FlaggedTick struct {
 	// abstention too: both are read from the handler goroutine while a tick writes.
 	statesMu   sync.Mutex
 	lastStates *FlaggedStatesSnapshot
+	// AsyncOpen moves the tick's spawns off the tick goroutine: openPending hands
+	// the admitted batch to a background goroutine that runs OpenTick and records
+	// the verdicts when it finishes, logging its own `flagged-tick opened=` line.
+	// The tick line of the tick that admitted the rows reports opened=0. Off by
+	// default so a fixture's tick stays synchronous.
+	AsyncOpen bool
+	// asyncOpenWG tracks background open batches; Run waits for them before
+	// returning.
+	asyncOpenWG sync.WaitGroup
+	// stateMu serializes a background open batch's verdict recording against the
+	// next tick body.
+	stateMu sync.Mutex
 	// closerMu guards closers, the per-session last-closer cache shared across
 	// ticks (see flagged_state_cache.go).
 	closerMu sync.Mutex
@@ -1112,10 +1124,25 @@ func (t *FlaggedTick) Run(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
 			<-refreshDone
+			t.waitAsyncOpen()
 			return ctx.Err()
 		case <-ticker.C:
 		case <-firstLive:
 		}
+	}
+}
+
+// waitAsyncOpen waits for background open batches before Run returns, bounded so
+// a hung spawn cannot hold shutdown indefinitely.
+func (t *FlaggedTick) waitAsyncOpen() {
+	done := make(chan struct{})
+	go func() {
+		t.asyncOpenWG.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
 	}
 }
 
@@ -1668,6 +1695,8 @@ func (t *FlaggedTick) tickFromRows(
 func (t *FlaggedTick) tickFromRowsWith(
 	ctx context.Context, snap FlaggedRowSnapshot, publishStates bool,
 ) FlaggedTickResult {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
 	// The auto-close runs FIRST: a held or beyond-floor deferred row is not in the
 	// reopen decision's set, so nothing below would ever close its live session.
 	// It reads its own candidate set and writes its own lines.
@@ -1801,7 +1830,13 @@ func (t *FlaggedTick) tickFromRowsWith(
 	t.publishOpenableGates(gates)
 	// LAST, on the finished result, so the state pass cannot report a verdict the
 	// tick did not act on. See flagged_row_state.go.
-	t.attachRowStatesWith(ctx, ordered, snap, &result, now, publishStates)
+	inFlight := map[string]bool{}
+	if ctx.Err() == nil && t.AsyncOpen && t.Open != nil {
+		for _, row := range pending {
+			inFlight[row.Key()] = true
+		}
+	}
+	t.attachRowStatesWith(ctx, ordered, snap, &result, now, publishStates, inFlight)
 	return result
 }
 
@@ -1847,6 +1882,11 @@ func (t *FlaggedTick) openPending(
 	if len(batch) == 0 {
 		return
 	}
+	if t.AsyncOpen {
+		t.asyncOpenWG.Add(1)
+		go t.runAsyncOpen(ctx, batch, batchIdx, pending, retry, ended, now)
+		return
+	}
 	verdicts := t.Open.OpenTick(ctx, batch)
 	for j, i := range batchIdx {
 		row := pending[i]
@@ -1874,6 +1914,56 @@ func (t *FlaggedTick) openPending(
 // The operator's flag is the durable statement of intent, and it outlives the
 // stop click — the holds that outlast a Stop are `status: hold` and a future
 // `defer_date`, both applied by `decision`'s later rungs.
+// runAsyncOpen runs the admitted open batch on a background goroutine and
+// records its verdicts when it finishes.
+//
+// The spawn runs on context.WithoutCancel with a bound of two tick intervals, so
+// a cancelled tick body does not abort a spawn already handed to the executor;
+// the tick that admitted the rows does not wait for it. Recording is serialized
+// with the tick body through stateMu, and the outcome is logged on its own
+// `flagged-tick opened=` line.
+func (t *FlaggedTick) runAsyncOpen(
+	ctx context.Context,
+	batch []OpenRow,
+	batchIdx []int,
+	pending []FlaggedRow,
+	retry []bool,
+	ended map[string]time.Time,
+	now time.Time,
+) {
+	defer t.asyncOpenWG.Done()
+	defer func() {
+		if rec := recover(); rec != nil {
+			t.logf("flagged-tick async-open panic: %v", rec)
+		}
+	}()
+	timeout := 2 * t.intervalOrDefault()
+	if timeout < time.Minute {
+		timeout = time.Minute
+	}
+	asyncCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	verdicts := t.Open.OpenTick(asyncCtx, batch)
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	var asyncResult FlaggedTickResult
+	asyncResult.Family = t.familyLabel()
+	asyncResult.Considered = len(pending)
+	for j, i := range batchIdx {
+		if j >= len(verdicts) {
+			asyncResult.Refused = append(
+				asyncResult.Refused, pending[i].Key()+": "+reasonUnconsidered,
+			)
+			continue
+		}
+		t.recordOpenVerdict(asyncCtx, pending[i], retry[i], verdicts[j], ended, now, &asyncResult)
+	}
+	t.logf("%s", asyncResult.Line())
+	if detail := asyncResult.Detail(); detail != "" {
+		t.logf("%s", detail)
+	}
+}
+
 func (t *FlaggedTick) ensureRunning(ctx context.Context, row FlaggedRow) {
 	if row.Running || t.Running == nil || !row.OperatorNamed() {
 		return

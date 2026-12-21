@@ -743,6 +743,10 @@ func newFlaggedTick(
 		// board request and never nudges, so a five-second-old row costs it a stale
 		// verdict it already documents. The guard above keeps the raw reader.
 		SnapshotLedger: snapshot,
+		// The spawn itself runs on a background goroutine so the tick body does
+		// not wait for it; the outcome is logged on its own `flagged-tick opened=`
+		// line when it finishes.
+		AsyncOpen: true,
 		// The same `.sleeping` marker the by-name open reads, so the tick's sleep
 		// hold and the open endpoint's park rule are one decision rather than two
 		// that can disagree.

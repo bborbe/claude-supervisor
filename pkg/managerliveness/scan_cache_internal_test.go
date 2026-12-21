@@ -305,3 +305,70 @@ var _ = ginkgo.Describe("the shared transcript index", func() {
 		gomega.Expect(age).To(gomega.Equal(400))
 	})
 })
+
+var _ = ginkgo.Describe("the shared gate index", func() {
+	var gates string
+
+	ginkgo.BeforeEach(func() {
+		gates = ginkgo.GinkgoT().TempDir()
+	})
+
+	runnerWith := func(index *GateIndex) *Runner {
+		runner := newScanRunner("", gates)
+		runner.GateIndex = index
+		return runner
+	}
+
+	ginkgo.It("reuses a directory's heartbeat names while its mtime is unchanged", func() {
+		dir := filepath.Join(gates, "vault-a")
+		writeScanFile(filepath.Join(dir, "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		old := time.Unix(1_760_000_000, 0)
+		gomega.Expect(os.Chtimes(dir, old, old)).To(gomega.Succeed())
+		index := NewGateIndex()
+
+		_, _, ok := runnerWith(index).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		_, _, ok = runnerWith(index).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("re-lists a directory when its mtime moves", func() {
+		dir := filepath.Join(gates, "vault-a")
+		writeScanFile(filepath.Join(dir, "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		old := time.Unix(1_760_000_000, 0)
+		gomega.Expect(os.Chtimes(dir, old, old)).To(gomega.Succeed())
+		index := NewGateIndex()
+		_, _, ok := runnerWith(index).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		// A heartbeat added moves the directory's mtime: the cached names rebuild.
+		writeScanFile(filepath.Join(dir, "y.heartbeat"), "", time.Unix(1_760_000_100, 0))
+		future := time.Unix(1_760_000_200, 0)
+		gomega.Expect(os.Chtimes(dir, future, future)).To(gomega.Succeed())
+		_, _, ok = runnerWith(index).gateWatched("goal--y", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		// A heartbeat removed moves the directory's mtime again: it is gone.
+		gomega.Expect(os.Remove(filepath.Join(dir, "y.heartbeat"))).To(gomega.Succeed())
+		later := time.Unix(1_760_000_300, 0)
+		gomega.Expect(os.Chtimes(dir, later, later)).To(gomega.Succeed())
+		_, _, ok = runnerWith(index).gateWatched("goal--y", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("re-lists a directory whose mtime is not strictly older than the listing", func() {
+		dir := filepath.Join(gates, "vault-a")
+		writeScanFile(filepath.Join(dir, "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		future := time.Now().Add(time.Hour)
+		gomega.Expect(os.Chtimes(dir, future, future)).To(gomega.Succeed())
+		index := NewGateIndex()
+		_, _, ok := runnerWith(index).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		// Same future mtime, new file: only the listedAt guard can force a re-list.
+		writeScanFile(filepath.Join(dir, "z.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		gomega.Expect(os.Chtimes(dir, future, future)).To(gomega.Succeed())
+		_, _, ok = runnerWith(index).gateWatched("goal--z", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+})
