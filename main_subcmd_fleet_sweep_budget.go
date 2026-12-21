@@ -11,7 +11,7 @@ import (
 )
 
 // `claude-wrapper fleet-sweep-budget` — the fleet sweep leg's share of the round's
-// time bound, the Go port of the former `scripts/fleet-sweep-budget.py`. Registered
+// time bound, the Go port of the former fleet-sweep-budget script. Registered
 // through the shared dispatcher in `main_subcommands.go`.
 
 // init registers the helper with the subcommand dispatcher.

@@ -38,7 +38,7 @@ store's `pkg/session-liveness-checker.go`. Pane existence alone is not liveness 
 panes are renumbered and reused, and a session killed without `SessionEnd` leaves
 its item open on a pane that outlives it, which is how orphans reached this feed.
 """
-import argparse, glob, importlib.util, json, math, os, re, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, glob, importlib.util, json, math, os, re, socket, ssl, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
 STATE = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser("~/.claude/state/attention")
@@ -103,7 +103,25 @@ def _load(name, filename):
     return mod
 
 
-store_tls = _load("store_tls", "store-tls.py")
+def _ssl_context():
+    """A verified TLS context from the CA bundle `claude-wrapper ca-bundle` names.
+
+    The resolver lives in Go (`pkg/cabundle`): it prints the first of `$SSL_CERT_FILE`
+    and the platform bundle paths that parses to at least one certificate, or nothing
+    when none does — then the interpreter's default context is kept.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "ca-bundle"], capture_output=True, text=True, timeout=5)
+        cafile = (proc.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        cafile = ""
+    if not cafile:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile)
+    except (OSError, ssl.SSLError):
+        return None
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 # Short on purpose. The store is local, and this runs inside a manager's sweep:
@@ -263,7 +281,7 @@ def store_items():
         with urllib.request.urlopen(
             STORE + "/api/1.0/attention",
             timeout=STORE_TIMEOUT,
-            context=store_tls._ssl_context(),
+            context=_ssl_context(),
         ) as resp:
             return json.loads(resp.read().decode("utf-8") or "[]")
     except (urllib.error.URLError, OSError, ValueError) as e:
@@ -590,7 +608,7 @@ def _wrapper_get(path, timeout):
     """
     req = urllib.request.Request(_wrapper_base() + path, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
@@ -605,7 +623,7 @@ def _wrapper_post(path, body, timeout):
         headers["content-type"] = "application/json"
     req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")

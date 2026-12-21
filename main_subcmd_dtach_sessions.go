@@ -15,7 +15,7 @@ import (
 
 // `claude-wrapper dtach-sessions` — one `ps` snapshot, resolved into the dtach join
 // maps `jump.py` and `who-needs-me.py` read. The Go port of the former
-// `scripts/dtach_sessions.py` module: the parsing and the join live in `pkg/dtach.go`,
+// dtach_sessions module: the parsing and the join live in `pkg/dtach.go`,
 // and the callers do plain map lookups on the printed JSON instead of loading a
 // Python module. Registered through the shared dispatcher in `main_subcommands.go`.
 

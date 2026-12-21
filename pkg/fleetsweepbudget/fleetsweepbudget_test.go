@@ -18,7 +18,7 @@ import (
 )
 
 // fixtureCase is one row of `testdata/fleetsweepbudget/fixtures.json`, captured
-// from `scripts/fleet-sweep-budget.py` by `testdata/fleetsweepbudget/capture.py`
+// from the former fleet-sweep-budget script by `testdata/fleetsweepbudget/capture.py`
 // before the port.
 type fixtureCase struct {
 	Name          string          `json:"name"`

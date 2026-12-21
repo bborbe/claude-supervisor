@@ -22,7 +22,7 @@ The executor for the tab-activation lines that /fleet-status, /fleet-loop,
 
 Attention data is reused from who-needs-me.py (same hook-written state), not re-derived.
 """
-import argparse, base64, glob, importlib.util, json, os, re, subprocess, sys, time
+import argparse, base64, glob, importlib.util, json, os, re, ssl, subprocess, sys, time
 import urllib.error, urllib.parse, urllib.request
 
 # Plugin-relative when running as an installed plugin; falls back to ~/.claude so the
@@ -45,12 +45,31 @@ def _load(name, filename):
     return mod
 
 
-store_tls = _load("store_tls", "store-tls.py")
-
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "/opt/homebrew/bin/claude-wrapper"
 )
 DTACH_TIMEOUT = 15
+
+
+def _ssl_context():
+    """A verified TLS context from the CA bundle `claude-wrapper ca-bundle` names.
+
+    The resolver lives in Go (`pkg/cabundle`): it prints the first of `$SSL_CERT_FILE`
+    and the platform bundle paths that parses to at least one certificate, or nothing
+    when none does — then the interpreter's default context is kept.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "ca-bundle"], capture_output=True, text=True, timeout=5)
+        cafile = (proc.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        cafile = ""
+    if not cafile:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile)
+    except (OSError, ssl.SSLError):
+        return None
 
 WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
 WRAPPER_DEFAULT_BASE = "http://localhost:18090"
@@ -98,7 +117,7 @@ def _wrapper_get(path, timeout=WRAPPER_TIMEOUT):
     """GET one claude-wrapper pane route, returning (status, text)."""
     req = urllib.request.Request(_wrapper_base() + path, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
@@ -113,7 +132,7 @@ def _wrapper_post(path, body=None, timeout=WRAPPER_TIMEOUT):
         headers["content-type"] = "application/json"
     req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")

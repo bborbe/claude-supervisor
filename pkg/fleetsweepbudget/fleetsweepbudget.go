@@ -4,7 +4,7 @@
 
 // Package fleetsweepbudget bounds the fleet sweep leg by its share of the round's limit.
 //
-// The Go port of the former `scripts/fleet-sweep-budget.py`: same arguments, same
+// The Go port of the former fleet-sweep-budget script: same arguments, same
 // stdout/stderr bytes and same exit codes (0 CONTINUE, 2 REFUSED, 3 TERMINAL), pinned
 // by the parity fixture in `testdata/fleetsweepbudget/fixtures.json`.
 package fleetsweepbudget

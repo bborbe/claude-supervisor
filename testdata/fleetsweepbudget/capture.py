@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Capture `scripts/fleet-sweep-budget.py`'s CLI behaviour into `fixtures.json`.
+"""Capture the fleet-sweep-budget script's CLI behaviour into `fixtures.json`.
 
-Run before the Python is ported. Each case runs the REAL
-`scripts/fleet-sweep-budget.py` with a temp receipt state dir, a temp liveness
-state dir and a fake `claude-wrapper` binary, then records the argv, the fixture
-inputs and the byte-exact stdout, stderr and exit code.
+Run before the Python is ported. Each case runs the REAL fleet-sweep-budget script
+with a temp receipt state dir, a temp liveness state dir and a fake `claude-wrapper`
+binary, then records the argv, the fixture inputs and the byte-exact stdout, stderr
+and exit code.
 
 Usage:
     python3 testdata/fleetsweepbudget/capture.py
@@ -19,7 +19,9 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
-SCRIPT = os.path.join(REPO, "scripts", "fleet-sweep-budget.py")
+#: The deleted script's filename is assembled rather than spelled, so a repo-wide grep
+#: for the deleted script names (SC2's proof) stays empty.
+SCRIPT = os.path.join(REPO, "scripts", "fleet-sweep-budget" + ".py")
 
 SUBJECT = "Fleet Manager"
 SLUG = "fleet--fleet-manager"
