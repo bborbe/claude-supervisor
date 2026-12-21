@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- chore: **`agents/fleet-drive.md` step 5b runs `claude-wrapper close-idle-tab <full session id>` instead of `python3 $P/close-idle-tab.py`.** The Go port shipped in v0.577.0 (`pkg/closeidletab`, merge `99a8a6c94`); the prose mentions at `:136,:146,:152` name the same verb. Change set: `agents/fleet-drive.md`, `CHANGELOG.md`. Task: ef572b84-5961-44d2-b179-95f403851d30
+- chore: **`agents/fleet-drive.md` step 5b runs `claude-wrapper close-idle-tab <full session id>` instead of `python3 $P/close-idle-tab.py`.** The Go port shipped in v0.577.0 (`pkg/closeidletab`, merge `99a8a6c94`); the prose mentions at `:136,:146,:152` name the same verb. Change set: `agents/fleet-drive.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: ef572b84-5961-44d2-b179-95f403851d30
 
 ## v0.577.0
 
