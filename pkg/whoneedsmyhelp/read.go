@@ -267,7 +267,11 @@ func (e *engine) enrichment(sessionID string) map[string]any {
 	}
 	rec := map[string]any{}
 	path := filepath.Join(e.cfg.WatcherDir, "enriched", sessionID+".json")
-	if raw, err := os.ReadFile(path); err == nil {
+	raw, err := os.ReadFile(path)
+	if err != nil && os.IsNotExist(err) && e.cfg.LegacyWatcherDir != "" {
+		raw, err = os.ReadFile(filepath.Join(e.cfg.LegacyWatcherDir, "enriched", sessionID+".json"))
+	}
+	if err == nil {
 		var decoded map[string]any
 		if err := json.Unmarshal(raw, &decoded); err == nil && decoded != nil {
 			rec = decoded

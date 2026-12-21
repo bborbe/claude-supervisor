@@ -51,8 +51,7 @@ func cardCensusDeps() (cardcensus.MainDeps, error) {
 	if err != nil {
 		return cardcensus.MainDeps{}, err
 	}
-	outDir := envDefault("ATTENTION_CENSUS_OUT",
-		filepath.Join(home, ".claude", "state", "attention-census"))
+	outDir := envDefault("ATTENTION_CENSUS_OUT", serviceStateDir("attention-census"))
 	ledgerDir := envDefault("SUPERVISOR_LEDGER_DIR",
 		filepath.Join(home, ".local", "state", "claude-supervisor", "sessions"))
 	managerDir := envDefault("SUPERVISOR_WORKER_MANAGER_DIR",
