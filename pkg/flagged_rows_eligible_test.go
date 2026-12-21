@@ -28,8 +28,8 @@ type flaggedEligibleFixtureRow struct {
 }
 
 // TestFlaggedEligibleParity replays the captured Python output for eligible()
-// against the Go port. The fixture was captured from the Python by
-// testdata/capture_flagged_eligible.py before this port existed.
+// against the Go port. The fixture was captured from the Python before this
+// port existed.
 func TestFlaggedEligibleParity(t *testing.T) {
 	rows := readFlaggedEligibleFixture(t)
 	seen := map[string]bool{}

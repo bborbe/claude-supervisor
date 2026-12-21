@@ -527,6 +527,37 @@ class CensusTest(unittest.TestCase):
         self.assertEqual(2, code)
         self.assertEqual("", text)
 
+    def test_a_failed_goals_reader_is_a_refusal_never_a_green_census(self):
+        self.write("task", "Some Task", sid="task-sid", goals=("Some Goal",))
+        self.alive("task-sid")
+
+        def refuse(fronts):
+            raise ValueError("claude-wrapper goals-declaration --batch exited 1")
+
+        self.k.GOALS.goal_names_batch = refuse
+        code, text = self.run_census("--no-card")
+        self.assertEqual(2, code)
+        self.assertEqual("", text)
+
+    def test_a_failed_flagged_eligible_read_is_cannot_tell_never_unkept(self):
+        """A broken `claude-wrapper flagged-eligible` read must not turn a kept goal red."""
+        self.legs.write_text(LEGS_ALL, encoding="utf-8")
+        self.write("topic", "T")
+        self.write_text("goal", "G", flagged("goal", "G", sid="g-sid", topics=["T"]))
+        self.alive("g-sid", "manager")
+        self.states[("topic", "T")] = "UNARMED"
+
+        def refuse(block, kind, now):
+            raise self.k.FlaggedEligibleUnavailable(
+                "claude-wrapper flagged-eligible --batch exited 1")
+
+        self.k.FLAGGED.eligible = refuse
+        code, text = self.run_census("--no-card")
+        self.assertEqual(0, code, text)
+        self.assertNotIn("RED", text)
+        self.assertIn("cannot-tell=1", text)
+        self.assertIn("claude-wrapper flagged-eligible failed", text)
+
     def test_missing_vault_is_a_refusal(self):
         out = io.StringIO()
         with redirect_stdout(out):

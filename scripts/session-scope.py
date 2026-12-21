@@ -122,6 +122,12 @@ from dataclasses import dataclass, field
 
 SCRIPTS = os.path.dirname(os.path.abspath(__file__))
 
+#: The `claude-wrapper` binary — the Go `goals-declaration` subcommand owns the shared
+#: `goals:` reader. `CLAUDE_WRAPPER_BIN` is the test/host override.
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
 _OWNER = None
 
 
@@ -252,28 +258,75 @@ def _frontmatter(text):
 _GOALS_DECLARATION = None
 
 
+class _GoGoalsDeclaration:
+    """The shared `goals:` reader, delegating to `claude-wrapper goals-declaration` — the Go
+    home of `goals-declaration.py`'s `goal_names()`."""
+
+    def goal_names(self, front):
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "goals-declaration", "--json", "--frontmatter=" + (front or "")],
+                capture_output=True, text=True, timeout=20)
+            if proc.returncode != 0:
+                return []
+            payload = json.loads(proc.stdout or "{}")
+            if not isinstance(payload, dict):
+                return []
+            return [str(name) for name in (payload.get("goals") or [])]
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return []
+
+    def goal_names_batch(self, fronts):
+        """`goal_names()` for many frontmatter blocks in ONE `--batch` call, order-preserving.
+
+        ⚠️ `load()` walks every task page; a process per page would spawn tens of thousands
+        of interpreters on the live gate-answer path. The Go verb's `--batch` stream answers
+        them in one process, one JSON result per request line.
+
+        Returns `None` on any failure (spawn failure, non-zero exit, unreadable or short
+        answer) — NEVER an empty list per page: that would read as "no task declares a goal"
+        and narrow a manager's scope, excluding its own workers.
+        """
+        if not fronts:
+            return []
+        request = "".join(
+            json.dumps({"frontmatter": front or ""}) + "\n" for front in fronts)
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "goals-declaration", "--batch"],
+                input=request, capture_output=True, text=True, timeout=120)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        lines = (proc.stdout or "").splitlines()
+        if len(lines) < len(fronts):
+            return None
+        out = []
+        for index in range(len(fronts)):
+            try:
+                payload = json.loads(lines[index])
+            except ValueError:
+                return None
+            if not isinstance(payload, dict):
+                return None
+            out.append([str(name) for name in (payload.get("goals") or [])])
+        return out
+
+
 def _goals_declaration():
-    """Import goals-declaration.py — the shared `goals:` reader.
+    """The shared `goals:` reader — `claude-wrapper goals-declaration`.
 
     ⚠️ **This module carried its own wikilink-only extractor, and it dropped three of the
     four block/scalar shapes silently.** A bare list item (`goals:` then `    - Some Goal`),
     a plain scalar and a nested list-of-list all returned `[]`, so a foreign page named no
     owner (`owner-unknown` instead of `foreign-goal:<goal>`) and a manager whose own task
     declared its goal that way never widened its scope — its own workers' gates left the
-    feed it exists to see. `manager-predispatch`, `reset.py` and `topic-spawn.py` read
-    through the same shared module for the same reason.
+    feed it exists to see.
     """
     global _GOALS_DECLARATION
     if _GOALS_DECLARATION is None:
-        import importlib.util
-
-        spec = importlib.util.spec_from_file_location(
-            "goals_declaration",
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "goals-declaration.py"),
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _GOALS_DECLARATION = mod
+        _GOALS_DECLARATION = _GoGoalsDeclaration()
     return _GOALS_DECLARATION
 
 
@@ -286,6 +339,11 @@ def _goals(front):
     which is the shape a previous regex here regressed on.
     """
     return _goals_declaration().goal_names(front)
+
+
+def _goals_batch(fronts):
+    """`_goals()` for many frontmatter blocks in one `claude-wrapper` process."""
+    return _goals_declaration().goal_names_batch(fronts)
 
 
 def _task_links(text):
@@ -860,12 +918,17 @@ def load(self_id, vault_paths=None, ownership=None):
         if all(other.title != entry.title for other in bucket):
             bucket.append(entry)
 
-    for path, text in task_pages:
-        front = _frontmatter(text)
+    task_fronts = [_frontmatter(text) for _, text in task_pages]
+    declared_batch = _goals_batch(task_fronts)
+    if declared_batch is None:
+        # A failed `goals-declaration` read is NOT "no task declares a goal": that narrows
+        # every manager's scope and excludes its own workers. Return an unresolved scope,
+        # which excludes NOTHING — the fail-open direction `load()` promises.
+        return Scope({}, {}, set(), [], "claude-wrapper goals-declaration --batch failed")
+    for (path, _text), front, declared in zip(task_pages, task_fronts, declared_batch):
         if not front:
             continue
         title = os.path.splitext(os.path.basename(path))[0]
-        declared = _goals(front)
         entry = Entry(title, "task", declared, os.path.dirname(os.path.dirname(path)))
         for goal in declared:
             declaring.setdefault(goal, set()).add(title)

@@ -36,6 +36,7 @@ type stubPaneDriver struct {
 	typedText      string
 	readEscapes    bool
 	readScrollback int
+	listCalls      int
 
 	dtachSocket   string
 	dtachText     string
@@ -45,6 +46,7 @@ type stubPaneDriver struct {
 }
 
 func (s *stubPaneDriver) List(context.Context) ([]pkg.PaneRecord, error) {
+	s.listCalls++
 	return s.panes, s.listErr
 }
 
@@ -130,6 +132,18 @@ var _ = Describe("Panes", func() {
 		rec := servePanes(driver, http.MethodGet, "/api/1.0/panes", "")
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).To(ContainSubstring(`"panes":[]`))
+	})
+
+	It("reuses one listing for a burst of requests", func() {
+		driver := &stubPaneDriver{panes: []pkg.PaneRecord{{PaneID: 11, TTYName: "/dev/ttys008"}}}
+		panesHandler := handler.Panes(driver)
+		for range 3 {
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, "/api/1.0/panes", nil)
+			panesHandler.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(http.StatusOK))
+		}
+		Expect(driver.listCalls).To(Equal(1))
 	})
 
 	It("reports a failed listing as 500, never as an empty fleet", func() {

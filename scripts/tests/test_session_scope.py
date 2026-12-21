@@ -467,6 +467,61 @@ class GoalsDeclarationShapes(unittest.TestCase):
         finally:
             vault.close()
 
+    def test_load_reads_every_task_page_in_one_batch_call(self):
+        """One `--batch` call, not a process per task page — the walk spans tens of thousands."""
+        vault = Vault()
+        try:
+            vault.goal(
+                "Some Goal",
+                "claude_session_id: 12341234-1234-4123-8123-123412341234\n",
+                ["Manager Task", "Other Task", "Third Task"],
+            )
+            vault.task("Manager Task", f"claude_session_id: {ME}\ngoals:\n    - Some Goal\n")
+            vault.task("Other Task", "goals:\n    - Some Goal\n")
+            vault.task("Third Task", "goals:\n    - Some Goal\n")
+            real_run = ss.subprocess.run
+            calls = []
+
+            def counting_run(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and "goals-declaration" in cmd:
+                    calls.append(list(cmd))
+                return real_run(cmd, *args, **kwargs)
+
+            with mock.patch.object(ss.subprocess, "run", side_effect=counting_run):
+                scope = ss.load(ME, [vault.root])
+            self.assertEqual(len(calls), 1)
+            self.assertIn("--batch", calls[0])
+            self.assertEqual(scope.self_goals, ["Some Goal"])
+        finally:
+            vault.close()
+
+    def test_a_failed_goals_batch_leaves_the_scope_unresolved_and_excludes_nothing(self):
+        """A failed Go read must not read as "no task declares a goal" (fail-open)."""
+        vault = Vault()
+        try:
+            vault.goal(
+                "Some Goal",
+                "claude_session_id: 12341234-1234-4123-8123-123412341234\n",
+                ["Own Task"],
+            )
+            vault.task("Own Task", f"claude_session_id: {ME}\n")
+            vault.task("Foreign Task", f"claude_session_id: {FOREIGN_SESSION}\n"
+                                       "goals:\n    - '[[Some Goal]]'\n")
+            real_run = ss.subprocess.run
+
+            def failing_run(cmd, *args, **kwargs):
+                if isinstance(cmd, (list, tuple)) and "goals-declaration" in cmd:
+                    return mock.Mock(returncode=1, stdout="")
+                return real_run(cmd, *args, **kwargs)
+
+            with mock.patch.object(ss.subprocess, "run", side_effect=failing_run):
+                scope = ss.load(ME, [vault.root])
+            self.assertFalse(scope.resolved)
+            self.assertIn("goals-declaration", scope.reason)
+            self.assertEqual(scope.exclusion(FOREIGN_SESSION, ME), (False, ""))
+        finally:
+            vault.close()
+
 
 class Unresolved(unittest.TestCase):
     """A scope that cannot be read must exclude NOTHING — never "nothing is mine"."""
@@ -778,8 +833,16 @@ class KeeperOf(unittest.TestCase):
         self.task("vault", ["A Goal"], folder="Aufgaben")
         self.goal("vault", "A Goal", GOAL_MANAGER, folder="Ziele")
         config = [{"path": self.root("vault"), "tasks_dir": "Aufgaben", "goals_dir": "Ziele"}]
-        with mock.patch.object(ss.subprocess, "run", return_value=mock.Mock(
-                returncode=0, stdout=json.dumps(config))):
+        real_run = ss.subprocess.run
+
+        def fake_run(cmd, *args, **kwargs):
+            # Only the vault-cli config read is faked; the `claude-wrapper` subcommands
+            # (goals-declaration) run for real.
+            if isinstance(cmd, (list, tuple)) and "vault-cli" in cmd[:1] and "config" in cmd:
+                return mock.Mock(returncode=0, stdout=json.dumps(config))
+            return real_run(cmd, *args, **kwargs)
+
+        with mock.patch.object(ss.subprocess, "run", side_effect=fake_run):
             scope = ss.load(ME)
         self.assertEqual(scope.goal_folders, {self.root("vault"): ["Ziele"]})
         self.assertEqual(self.keeper(scope), ("goal", GOAL_MANAGER))
