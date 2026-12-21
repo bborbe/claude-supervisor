@@ -27,9 +27,60 @@ const evidenceID = "11111111-1111-1111-1111-111111111111"
 type fakePsReader struct {
 	table pkg.PsTable
 	err   error
+	calls int
 }
 
-func (f *fakePsReader) Table(context.Context) (pkg.PsTable, error) { return f.table, f.err }
+func (f *fakePsReader) Table(context.Context) (pkg.PsTable, error) {
+	f.calls++
+	return f.table, f.err
+}
+
+// countingTranscriptLister counts the project-directory listings the resume
+// evidence scan issues, so a spec can show the scan is shared across requests.
+type countingTranscriptLister struct {
+	inner pkg.TranscriptLister
+	dirs  int
+}
+
+func (c *countingTranscriptLister) Dirs(
+	ctx context.Context, projectsDir string,
+) ([]pkg.TranscriptDir, error) {
+	c.dirs++
+	return c.inner.Dirs(ctx, projectsDir)
+}
+
+func (c *countingTranscriptLister) Files(
+	ctx context.Context, dir string,
+) ([]pkg.TranscriptFile, error) {
+	return c.inner.Files(ctx, dir)
+}
+
+// fakeBatchLaunchStateSupervisor implements both launch-state interfaces and
+// counts which one a request used.
+type fakeBatchLaunchStateSupervisor struct {
+	*fakeSupervisor
+	states     map[string]pkg.LaunchState
+	batchCalls int
+	perIDCalls int
+}
+
+func (f *fakeBatchLaunchStateSupervisor) LaunchState(
+	_ context.Context, id string,
+) pkg.LaunchState {
+	f.perIDCalls++
+	return f.states[id]
+}
+
+func (f *fakeBatchLaunchStateSupervisor) LaunchStates(
+	_ context.Context, ids []string,
+) map[string]pkg.LaunchState {
+	f.batchCalls++
+	out := make(map[string]pkg.LaunchState, len(ids))
+	for _, id := range ids {
+		out[id] = f.states[id]
+	}
+	return out
+}
 
 type fakeLedgerLookup struct {
 	rows map[string]*pkg.LedgerRow
@@ -255,5 +306,48 @@ var _ = Describe("ActivityBatch resume evidence", func() {
 		_, rows := post(extras,
 			`{"sessions":["`+evidenceID+`"],"include_resume_evidence":true}`)
 		Expect(rows[0].Resume.Origin).To(Equal("unknown"))
+	})
+
+	It("shares one transcript scan and one process-table read across requests", func() {
+		projects := GinkgoT().TempDir()
+		Expect(os.MkdirAll(filepath.Join(projects, "-vault"), 0o750)).To(Succeed())
+		lister := &countingTranscriptLister{inner: pkg.NewTranscriptLister()}
+		ps := &fakePsReader{table: pkg.PsTable{}}
+		extras := base(projects)
+		extras.TranscriptLister = lister
+		extras.PS = ps
+		handler := handler.ActivityBatch(extras)
+
+		for _, id := range []string{"11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"} {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest(
+				http.MethodPost, "/api/1.0/activity",
+				strings.NewReader(`{"sessions":["`+id+`"],"include_resume_evidence":true}`),
+			))
+			Expect(rec.Code).To(Equal(http.StatusOK))
+		}
+
+		Expect(lister.dirs).To(Equal(1), "one transcript scan answers both single-id requests")
+		Expect(ps.calls).To(Equal(1), "one ps read answers both single-id requests")
+	})
+
+	It("uses the batched launch-state inspector once per request", func() {
+		extras := base(GinkgoT().TempDir())
+		supervisor := &fakeBatchLaunchStateSupervisor{
+			fakeSupervisor: &fakeSupervisor{},
+			states: map[string]pkg.LaunchState{
+				evidenceID:      pkg.LaunchStateStarting,
+				"other-session": pkg.LaunchStateHeld,
+			},
+		}
+		extras.Supervisor = supervisor
+
+		_, rows := post(extras,
+			`{"sessions":["`+evidenceID+`","other-session"],"include_resume_evidence":true}`)
+		Expect(rows).To(HaveLen(2))
+		Expect(rows[0].Resume.LocalProcess).To(Equal("starting"))
+		Expect(rows[1].Resume.LocalProcess).To(Equal("starting"))
+		Expect(supervisor.batchCalls).To(Equal(1))
+		Expect(supervisor.perIDCalls).To(Equal(0))
 	})
 })
