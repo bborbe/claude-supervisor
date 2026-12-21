@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // keepersRow is one captured row from scripts/keeper-census.py's keeper logic.
@@ -293,5 +295,36 @@ func keepersMustUnmarshal(t *testing.T, raw json.RawMessage, target any) {
 	t.Helper()
 	if err := json.Unmarshal(raw, target); err != nil {
 		t.Fatalf("decode want: %v", err)
+	}
+}
+
+// TestFlaggedRowIneligibleDeferDate covers the defer-date branch of the
+// row-keyed eligibility gate: a future date is deferred, a past date is due, an
+// unreadable value is ineligible, and a row with no defer date is eligible.
+func TestFlaggedRowIneligibleDeferDate(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.Local)
+	base := pkg.VaultAPIRow{Flag: true, Status: "in_progress"}
+
+	deferred := base
+	deferred.DeferDateRaw = "2026-12-22"
+	if !flaggedRowIneligible(ctx, deferred, now) {
+		t.Fatal("a future defer_date must be ineligible")
+	}
+
+	due := base
+	due.DeferDateRaw = "2026-12-20"
+	if flaggedRowIneligible(ctx, due, now) {
+		t.Fatal("a past defer_date must be eligible")
+	}
+
+	invalid := base
+	invalid.DeferDateRaw = "not-a-date"
+	if !flaggedRowIneligible(ctx, invalid, now) {
+		t.Fatal("an unreadable defer_date must be ineligible")
+	}
+
+	if flaggedRowIneligible(ctx, base, now) {
+		t.Fatal("a flagged in-progress row with no defer_date must be eligible")
 	}
 }

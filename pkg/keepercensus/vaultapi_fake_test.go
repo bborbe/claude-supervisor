@@ -24,6 +24,9 @@ type fixtureVaultAPI struct {
 	// err, when set, is returned by ListVault so a test can drive the
 	// vault-api failure path.
 	err error
+	// pageErr, when set, is returned by Page so a test can drive the topic
+	// members read failure path.
+	pageErr error
 }
 
 // fixtureVaultLister answers the configured vault list with the fixture vault.
@@ -105,6 +108,9 @@ func (f *fixtureVaultAPI) ListVault(
 func (f *fixtureVaultAPI) Page(
 	_ context.Context, kind, id, vault string,
 ) (pkg.VaultAPIPage, error) {
+	if f.pageErr != nil {
+		return pkg.VaultAPIPage{}, f.pageErr
+	}
 	if vault != f.vault || kind != "topic" {
 		return pkg.VaultAPIPage{}, nil
 	}

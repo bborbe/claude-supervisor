@@ -206,52 +206,64 @@ func TestRunScanRefusal(t *testing.T) {
 			t.Fatalf("mkdir %s: %v", dir, err)
 		}
 	}
-	cases := []struct {
-		name   string
-		client VaultAPI
-		vaults pkg.VaultLister
-		want   string
-	}{
-		{
-			name: "vault-api failure",
-			client: &fixtureVaultAPI{
-				root: vault, vault: "fixture-vault", err: errors.New("vault-api down"),
-			},
-			vaults: fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}},
-			want:   "vault-api down",
-		},
-		{
-			name:   "unresolvable vault",
-			client: &fixtureVaultAPI{root: vault, vault: "fixture-vault"},
-			vaults: fixtureVaultLister{vault: pkg.Vault{
-				Name: "fixture-vault", Path: "/somewhere-else",
-			}},
-			want: "resolve vault",
-		},
+	checkScanRefusal(t, vault, "vault-api failure",
+		&fixtureVaultAPI{root: vault, vault: "fixture-vault", err: errors.New("vault-api down")},
+		fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}},
+		"vault-api down")
+	checkScanRefusal(t, vault, "unresolvable vault",
+		&fixtureVaultAPI{root: vault, vault: "fixture-vault"},
+		fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: "/somewhere-else"}},
+		"resolve vault")
+}
+
+// TestRunScanTopicPageRefusal covers a topic members read that fails: the scan
+// refuses rather than dropping the topic's goal edges.
+func TestRunScanTopicPageRefusal(t *testing.T) {
+	vault := t.TempDir()
+	for _, dir := range []string{"23 Topics", "24 Goals", "25 Tasks"} {
+		if err := os.MkdirAll(filepath.Join(vault, dir), 0o700); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			var stdout, stderr bytes.Buffer
-			code := Run(
-				context.Background(),
-				[]string{"--vault", vault, "--no-card"},
-				&stdout, &stderr,
-				CLIDeps{
-					ReadLive: func() (map[string]map[string]any, bool) {
-						return map[string]map[string]any{}, true
-					},
-					FleetSession: func() string { return "" },
-					VaultAPI:     tc.client,
-					Vaults:       tc.vaults,
-				},
-			)
-			if code != 2 {
-				t.Fatalf("exit code = %d, want 2 (stderr %q)", code, stderr.String())
-			}
-			if !strings.Contains(stderr.String(), "keeper-census: refused") ||
-				!strings.Contains(stderr.String(), tc.want) {
-				t.Fatalf("stderr = %q, want refusal naming %q", stderr.String(), tc.want)
-			}
-		})
+	topic := "---\npage_type: topic\nstatus: in_progress\n---\n## Goals\n- [[Goal One]]\n"
+	if err := os.WriteFile(
+		filepath.Join(vault, "23 Topics", "Topic A.md"), []byte(topic), 0o600,
+	); err != nil {
+		t.Fatalf("write topic: %v", err)
+	}
+	checkScanRefusal(t, vault, "topic page failure",
+		&fixtureVaultAPI{root: vault, vault: "fixture-vault", pageErr: errors.New("page read failed")},
+		fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: vault}},
+		"read topic")
+}
+
+func checkScanRefusal(
+	t *testing.T,
+	vault, name string,
+	client VaultAPI,
+	vaults pkg.VaultLister,
+	want string,
+) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	code := Run(
+		context.Background(),
+		[]string{"--vault", vault, "--no-card"},
+		&stdout, &stderr,
+		CLIDeps{
+			ReadLive: func() (map[string]map[string]any, bool) {
+				return map[string]map[string]any{}, true
+			},
+			FleetSession: func() string { return "" },
+			VaultAPI:     client,
+			Vaults:       vaults,
+		},
+	)
+	if code != 2 {
+		t.Fatalf("%s: exit code = %d, want 2 (stderr %q)", name, code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "keeper-census: refused") ||
+		!strings.Contains(stderr.String(), want) {
+		t.Fatalf("%s: stderr = %q, want refusal naming %q", name, stderr.String(), want)
 	}
 }

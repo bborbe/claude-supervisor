@@ -279,7 +279,7 @@ type args struct {
 
 // Run is `unarmed-goals --vault V --tasks-dir D [--registry-dir D] [--heartbeat-dir D]
 // [--json]`. The exit codes are the Python's: 1 for a missing tasks dir, 2 for an
-// unreadable registry, 0 otherwise.
+// unreadable registry, an unresolvable vault or a vault-api failure, 0 otherwise.
 func Run(ctx context.Context, argv []string, out, errOut io.Writer, deps Deps) int {
 	parsed := &args{}
 	for index := 0; index < len(argv); index++ {
@@ -345,7 +345,8 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer, deps Deps) i
 			"live sessions; this is not a count of 0: %v\n", listErr)
 		return 2
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Path < rows[j].Path })
+	// The rows are read-only: the index may hand out a shared cached slice, and
+	// Collect sorts every output it builds, so nothing here mutates the slice.
 
 	unarmed, noSubject := Collect(rows, live, deps.State, parsed.vault)
 

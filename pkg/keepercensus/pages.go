@@ -230,15 +230,16 @@ func rowsInDir(rows []pkg.VaultAPIRow, dirname string) []pkg.VaultAPIRow {
 // pageFromRow turns one vault-api row into the census's Page, or ok=false when
 // the page is terminal (skipped by the census).
 func pageFromRow(kind string, row pkg.VaultAPIRow) (*Page, bool) {
-	if TerminalStatuses[strings.TrimSpace(row.Status)] {
+	status := strings.TrimSpace(row.Status)
+	if TerminalStatuses[status] {
 		return nil, false
 	}
 	page := &Page{
 		Kind:   kind,
 		Name:   strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md"),
 		Sids:   sessionIDsFromRow(row),
-		Status: row.Status,
-		Phase:  row.Phase,
+		Status: status,
+		Phase:  strings.TrimSpace(row.Phase),
 		Goals:  []string{},
 		Topics: []string{},
 		Row:    row,
