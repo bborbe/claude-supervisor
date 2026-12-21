@@ -1,0 +1,190 @@
+[
+  {
+    "alive_pids": [
+      95958
+    ],
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000013",
+      "--sessions-dir",
+      "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/close-idle-tab-capture-kbrn1lbg/sessions-resolved"
+    ],
+    "attention": {
+      "kind": "server",
+      "payload": []
+    },
+    "classify": {
+      "branch": "mid-work",
+      "closer": "(none)"
+    },
+    "expect": {
+      "exit_code": 1,
+      "stderr": "note: 2 registry entries claim aaaa1111-0000-0000-0000-000000000013; resolved to the only live pid 95958 (95958.json)\n",
+      "stdout": "dirty-worktree\n\u274c dirty-worktree: session aaaa1111-0000-0000-0000-000000000013 is the only live session in /var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/close-idle-tab-capture-kbrn1lbg/dirty-repo and that worktree has 1 tracked change(s); a close strands them with nothing coming back to finish the work\n"
+    },
+    "holds": {
+      "holds": {}
+    },
+    "name": "resolved-live-pid-note",
+    "now_ms": 1797857503656,
+    "other_occupants": 0,
+    "registry": {
+      "entries": [
+        {
+          "file": "95958.json",
+          "record": {
+            "cwd": "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/close-idle-tab-capture-kbrn1lbg/dirty-repo",
+            "entrypoint": "cli",
+            "pid": 95958,
+            "sessionId": "aaaa1111-0000-0000-0000-000000000013",
+            "status": "idle",
+            "statusUpdatedAt": 1797853903656,
+            "updatedAt": 1797853903656
+          }
+        },
+        {
+          "file": "999998.json",
+          "record": {
+            "cwd": "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/close-idle-tab-capture-kbrn1lbg/dirty-repo",
+            "entrypoint": "cli",
+            "pid": 999998,
+            "sessionId": "aaaa1111-0000-0000-0000-000000000013",
+            "status": "idle",
+            "statusUpdatedAt": 1797853903656,
+            "updatedAt": 1797853903656
+          }
+        }
+      ],
+      "readable": true
+    },
+    "task": {
+      "carried": true,
+      "complete": true,
+      "open": true
+    },
+    "watchers": {},
+    "worktree": {
+      "tracked": [
+        " M tracked.txt"
+      ],
+      "verdict": "dirty"
+    }
+  },
+  {
+    "alive_pids": [
+      95958
+    ],
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000014",
+      "--sessions-dir",
+      "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/close-idle-tab-capture-kbrn1lbg/sessions-no-pid"
+    ],
+    "attention": {
+      "kind": "server",
+      "payload": []
+    },
+    "classify": {
+      "branch": "mid-work",
+      "closer": "(none)"
+    },
+    "expect": {
+      "exit_code": 1,
+      "stderr": "",
+      "stdout": "ambiguous-pid\n\u274c ambiguous-pid: the registry entry carries no integer pid\n"
+    },
+    "holds": {
+      "holds": {}
+    },
+    "name": "ambiguous-pid-no-integer-pid",
+    "now_ms": 1797857503656,
+    "other_occupants": 0,
+    "registry": {
+      "entries": [
+        {
+          "file": "x.json",
+          "record": {
+            "entrypoint": "cli",
+            "sessionId": "aaaa1111-0000-0000-0000-000000000014",
+            "status": "idle"
+          }
+        }
+      ],
+      "readable": true
+    },
+    "task": {
+      "carried": true,
+      "complete": true,
+      "open": true
+    },
+    "watchers": {},
+    "worktree": {
+      "tracked": [],
+      "verdict": "clean"
+    }
+  },
+  {
+    "alive_pids": [
+      95958
+    ],
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000015",
+      "--sessions-dir",
+      "/var/folders/57/0m88xb757nq2s4ll2vpvpvkc0000gn/T/close-idle-tab-capture-kbrn1lbg/sessions-held-card"
+    ],
+    "attention": {
+      "kind": "server",
+      "payload": [
+        {
+          "item_id": "fedcba9876543210fedcba9876543210",
+          "producer_id": "aaaa1111-0000-0000-0000-000000000015",
+          "state": "open"
+        }
+      ]
+    },
+    "classify": {
+      "branch": "mid-work",
+      "closer": "(none)"
+    },
+    "expect": {
+      "exit_code": 1,
+      "stderr": "",
+      "stdout": "held-session\n\u274c held-session: session aaaa1111-0000-0000-0000-000000000015 carries an operator hold (operator parked); only the operator releases it -- see the /supervisor:hold skill\n"
+    },
+    "holds": {
+      "holds": {
+        "aaaa1111-0000-0000-0000-000000000015": {
+          "reason": "operator parked"
+        }
+      }
+    },
+    "name": "held-outranks-open-card",
+    "now_ms": 1797857503656,
+    "other_occupants": 0,
+    "registry": {
+      "entries": [
+        {
+          "file": "95958.json",
+          "record": {
+            "cwd": "",
+            "entrypoint": "cli",
+            "pid": 95958,
+            "sessionId": "aaaa1111-0000-0000-0000-000000000015",
+            "status": "idle",
+            "statusUpdatedAt": 1797853903656,
+            "updatedAt": 1797853903656
+          }
+        }
+      ],
+      "readable": true
+    },
+    "task": {
+      "carried": true,
+      "complete": true,
+      "open": true
+    },
+    "watchers": {},
+    "worktree": {
+      "tracked": [],
+      "verdict": "clean"
+    }
+  }
+]
