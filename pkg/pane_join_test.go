@@ -5,6 +5,10 @@
 package pkg
 
 import (
+	"context"
+	"errors"
+	"time"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -66,5 +70,51 @@ var _ = ginkgo.Describe("PaneJoin", func() {
 			ttys := snapshotTTYs(DtachSnapshot{{PID: 4242, TTY: "ttys008"}}, nil)
 			gomega.Expect(ttys).To(gomega.BeEmpty())
 		})
+	})
+})
+
+var _ = ginkgo.Describe("weztermPaneJoiner dtach snapshot", func() {
+	ctx := context.Background()
+
+	ginkgo.It("reuses one process-table read inside the TTL and re-reads after it", func() {
+		clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		reads := 0
+		joiner := &weztermPaneJoiner{
+			now: func() time.Time { return clock },
+			readSnapshot: func(context.Context) (DtachSnapshot, error) {
+				reads++
+				return DtachSnapshot{{PID: 1, TTY: "ttys001", Args: "claude"}}, nil
+			},
+		}
+
+		_, err := joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		_, err = joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reads).To(gomega.Equal(1), "a second lookup inside the TTL reuses the snapshot")
+
+		clock = clock.Add(dtachSnapshotTTL)
+		_, err = joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reads).To(gomega.Equal(2), "the TTL expiring re-reads the process table")
+	})
+
+	ginkgo.It("never caches a failed process-table read", func() {
+		reads := 0
+		joiner := &weztermPaneJoiner{
+			readSnapshot: func(context.Context) (DtachSnapshot, error) {
+				reads++
+				if reads == 1 {
+					return nil, errors.New("ps failed")
+				}
+				return DtachSnapshot{{PID: 1, TTY: "ttys001", Args: "claude"}}, nil
+			},
+		}
+
+		_, err := joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		_, err = joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reads).To(gomega.Equal(2))
 	})
 })

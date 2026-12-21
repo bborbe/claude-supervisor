@@ -8,6 +8,8 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/bborbe/errors"
 
@@ -34,10 +36,58 @@ type PaneJoiner interface {
 // route. The bin argument is retained for the callers' signature and is unused:
 // the wrapper is the single owner of the WezTerm CLI.
 func NewWeztermPaneJoiner(_ string) PaneJoiner {
-	return &weztermPaneJoiner{}
+	return &weztermPaneJoiner{now: time.Now, readSnapshot: ReadDtachSnapshot}
 }
 
-type weztermPaneJoiner struct{}
+// dtachSnapshotTTL bounds how long one `ps` snapshot is reused across pane
+// lookups. The board resolves one session's pane per request, and each call
+// spawned `ps -axww` and parsed the whole process table (measured 2026-12-21 on
+// v0.571.3: ReadDtachSnapshot 1.08 s of a 240 s profile). A one-second window
+// keeps the join fresh for a jump while collapsing a burst of requests to one
+// process-table read.
+const dtachSnapshotTTL = time.Second
+
+type weztermPaneJoiner struct {
+	// now and readSnapshot are the seams a test counts through; nil means
+	// time.Now and ReadDtachSnapshot.
+	now          func() time.Time
+	readSnapshot func(ctx context.Context) (DtachSnapshot, error)
+
+	mu       sync.Mutex
+	snapshot DtachSnapshot
+	loaded   bool
+	at       time.Time
+}
+
+// dtachSnapshot returns the process-table snapshot, reusing one taken less than
+// dtachSnapshotTTL ago. A failed read is never cached.
+func (j *weztermPaneJoiner) dtachSnapshot(ctx context.Context) (DtachSnapshot, error) {
+	now := j.now
+	if now == nil {
+		now = time.Now
+	}
+	j.mu.Lock()
+	if j.loaded && now().Sub(j.at) < dtachSnapshotTTL {
+		snapshot := j.snapshot
+		j.mu.Unlock()
+		return snapshot, nil
+	}
+	j.mu.Unlock()
+	read := j.readSnapshot
+	if read == nil {
+		read = ReadDtachSnapshot
+	}
+	snapshot, err := read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	j.mu.Lock()
+	j.snapshot = snapshot
+	j.at = now()
+	j.loaded = true
+	j.mu.Unlock()
+	return snapshot, nil
+}
 
 // PanesForPIDs performs the reads and the join.
 //
@@ -57,7 +107,7 @@ func (j *weztermPaneJoiner) PanesForPIDs(
 	// One `ps` snapshot feeds both joins: the tty column of the requested pids
 	// comes from the same read the dtach join walks, so a lookup no longer spawns
 	// a second `ps` just for the tty column.
-	snap, err := ReadDtachSnapshot(ctx)
+	snap, err := j.dtachSnapshot(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read process table for dtach sessions failed")
 	}
