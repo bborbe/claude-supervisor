@@ -124,6 +124,31 @@ type RegistryResolver interface {
 	Resolve(ctx context.Context, sessionID string) (*string, string, error)
 }
 
+// RegistryResolution is one session's resolved registry cwd and file.
+type RegistryResolution struct {
+	// Cwd is the registry's working directory, nil when the registry does not list
+	// the session.
+	Cwd *string
+	// Location is the registry file backing the session, "" when unlisted.
+	Location string
+}
+
+// RegistryBatchResolver is the optional half of a session registry that resolves
+// many sessions from ONE listing.
+//
+// It exists so a batched activity read does not pay one registry rebuild per id:
+// Resolve re-lists whenever the registry directory mtime moved, which under a
+// live fleet is almost every call.
+type RegistryBatchResolver interface {
+	// ResolveMany returns one resolution per listed session id, first-listed
+	// wins, from one listing. An id the registry does not list is absent from the
+	// map.
+	ResolveMany(
+		ctx context.Context,
+		sessionIDs []string,
+	) (map[string]RegistryResolution, error)
+}
+
 // NewSessionRegistry creates a SessionRegistry over dir.
 //
 // dir defaults to ~/.claude/sessions when empty.
@@ -651,6 +676,40 @@ func (r *sessionRegistry) Resolve(ctx context.Context, sessionID string) (*strin
 	}
 	cwd := entry.Cwd
 	return &cwd, entry.path, nil
+}
+
+// ResolveMany resolves many sessions from one listing, first-listed wins.
+//
+// The listing is the same TTL-bounded one the other bulk readers use
+// (registryListingTTL), so a batch pays at most one rebuild per second rather
+// than one per id; a session created inside that window reads as unlisted until
+// the next listing.
+func (r *sessionRegistry) ResolveMany(
+	ctx context.Context,
+	sessionIDs []string,
+) (map[string]RegistryResolution, error) {
+	all, err := r.entries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	wanted := make(map[string]struct{}, len(sessionIDs))
+	for _, sessionID := range sessionIDs {
+		if sessionID != "" {
+			wanted[sessionID] = struct{}{}
+		}
+	}
+	out := make(map[string]RegistryResolution, len(wanted))
+	for _, entry := range all {
+		if _, ok := wanted[entry.SessionID]; !ok {
+			continue
+		}
+		if _, seen := out[entry.SessionID]; seen {
+			continue
+		}
+		cwd := entry.Cwd
+		out[entry.SessionID] = RegistryResolution{Cwd: &cwd, Location: entry.path}
+	}
+	return out, nil
 }
 
 // pidAlive reports whether a pid names a running process.

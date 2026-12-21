@@ -504,6 +504,21 @@ var indexFieldsByKind = map[string][]string{
 	},
 }
 
+// VaultIndexFields returns the projection the unfiltered index read asks
+// vault-api for one kind.
+//
+// It is exported so the session census's index read asks for the SAME field list
+// as VaultAPIFlaggedRowsSource.allRows: identical requests are one read-cache
+// entry (VaultReadCache), so the two consumers share one download per TTL
+// instead of paying two. The slice is a copy, so a caller cannot mutate the
+// table.
+func VaultIndexFields(kind string) []string {
+	fields := indexFieldsByKind[kind]
+	out := make([]string, len(fields))
+	copy(out, fields)
+	return out
+}
+
 // allRows reads every row of each kind once, projected to the fields the tick's
 // consumers read. The subject index, the blocker statuses, the deferred count,
 // the task index and the close pass all share it, so reading them per consumer
@@ -887,7 +902,7 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		rowLiveness(task.Session, liveByID, verdictErr), item.Title, liveByName, verdictErr,
 	)
 
-	branch, branchRefused := s.resolveBranch(
+	branch, branchRefused, ownerKind, ownerName, ownerLive := s.resolveBranch(
 		kind, item, task, block, role, normalisedRole, live,
 		index, liveByID, liveByName, verdictErr,
 	)
@@ -913,6 +928,9 @@ func (s VaultAPIFlaggedRowsSource) rowForItem(
 		FlagSetBy:    flagSetBy,
 		Cwd:          cwd,
 		Branch:       branch,
+		OwnerKind:    ownerKind,
+		OwnerName:    ownerName,
+		OwnerLive:    ownerLive,
 		BlockedBy:    blockedBy,
 		Refused:      refused,
 		Provenance:   ProvenanceClass(flagSetBy),
@@ -966,7 +984,7 @@ func (s VaultAPIFlaggedRowsSource) resolveBranch(
 	liveByID map[string]LivenessState,
 	liveByName map[string]bool,
 	verdictErr error,
-) (string, []string) {
+) (string, []string, string, string, *bool) {
 	ownerCtx := OwnerContext{
 		TopicOf: topicOfForVault(index, item.Vault),
 		SubjectLive: func(_, name string) *bool {
@@ -980,7 +998,7 @@ func (s VaultAPIFlaggedRowsSource) resolveBranch(
 	owner := ResolveOwner(kind, item.Title, block, ownerCtx)
 	ownerLive, chainLive := OwnerLiveness(owner, kind, item.Title, ownerCtx)
 
-	return ResolveBranch(BranchInput{
+	branch, refused := ResolveBranch(BranchInput{
 		Kind:       kind,
 		Role:       role,
 		SessionID:  task.Session,
@@ -992,6 +1010,7 @@ func (s VaultAPIFlaggedRowsSource) resolveBranch(
 		RegistryOK: verdictErr == nil,
 		Parked:     s.parked(task.Session),
 	})
+	return branch, refused, owner.Kind, owner.Name, ownerLive
 }
 
 // indexVerdicts splits the verdicts into the two indexes the projection reads:

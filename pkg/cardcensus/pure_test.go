@@ -140,6 +140,22 @@ var _ = Describe("the remaining pure readers", func() {
 		}
 	})
 
+	It("bounds the routing_reason split to the enum, with <absent> for a card minted before the field", func() {
+		Expect(cardcensus.RoutingReasonOf(map[string]any{})).To(Equal("<absent>"),
+			"a pre-change card carries no routing_reason and is not guessed")
+		Expect(cardcensus.RoutingReasonOf(map[string]any{"routing_reason": ""})).
+			To(Equal("<absent>"))
+		Expect(cardcensus.RoutingReasonOf(map[string]any{
+			"routing_reason": "ownership-ledger-error",
+		})).To(Equal("ownership-ledger-error"))
+		Expect(cardcensus.RoutingReasonOf(map[string]any{
+			"routing_reason": "  Ownership-No-Scope ",
+		})).To(Equal("ownership-no-scope"))
+		Expect(cardcensus.RoutingReasonOf(map[string]any{
+			"routing_reason": "invented-by-a-stray-writer",
+		})).To(Equal("<other>"), "the split is bounded, never raw text")
+	})
+
 	It("clamps a negative wait at zero rather than reporting it", func() {
 		got := cardcensus.WaitSeconds(map[string]any{
 			"asked_at": "2026-12-13T20:01:00Z", "answered_at": "2026-12-13T20:00:00Z",
@@ -302,6 +318,31 @@ var _ = Describe("Aggregate", func() {
 			Expect(row.Count).To(Equal(0))
 			Expect(row.Percent).To(Equal(0.0))
 		}
+	})
+
+	It("splits each class by routing_reason alongside the answerers and tiers", func() {
+		rows := cardcensus.Aggregate([]map[string]any{
+			{"interrupt_class": "approve", "payload": "fine",
+				"options":        []any{map[string]any{"value": "a"}},
+				"routing_reason": "approve-script-file"},
+			{"interrupt_class": "approve", "payload": "fine",
+				"options":        []any{map[string]any{"value": "a"}},
+				"routing_reason": "ownership-ledger-error"},
+			{"interrupt_class": "approve", "payload": "fine",
+				"options": []any{map[string]any{"value": "a"}}},
+		}, deps)
+		var answerable cardcensus.ClassRow
+		for _, row := range rows {
+			if row.Class == "manager-answerable" {
+				answerable = row
+			}
+		}
+		Expect(answerable.Count).To(Equal(3))
+		Expect(answerable.RoutingReasons).To(Equal(map[string]int{
+			"approve-script-file":    1,
+			"ownership-ledger-error": 1,
+			"<absent>":               1,
+		}))
 	})
 })
 

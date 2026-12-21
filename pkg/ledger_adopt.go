@@ -12,17 +12,29 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// LedgerAdoptRow is the narrow slice of a spawn-ledger row the adopt tick reads.
+// LedgerAdoptRow is the narrow slice of a spawn-ledger row the adopt tick and
+// the heartbeat poster read.
 //
 // The adopt tick asks one question of the ledger: which LIVE worker rows name a
-// spawner that is a manager and is not live. That needs the session id, the role
-// and the spawner — nothing else. Decoding the whole LedgerRow pays for `result`,
-// which is ~90 % of the wire body (measured 2026-12-19: 7.85 MB of 8.66 MB), and
-// for every other string, on a timer-driven read of the whole ledger.
+// spawner that is a manager and is not live. The heartbeat poster asks which
+// headless rows are terminal. Together those need the session id, the role, the
+// spawner, the status and the mode — nothing else. Decoding the whole LedgerRow
+// pays for `result`, which is ~90 % of the wire body (measured 2026-12-19: 7.85
+// MB of 8.66 MB), and for every other string, on a timer-driven read of the
+// whole ledger.
 type LedgerAdoptRow struct {
 	SessionID        string `json:"session_id"`
 	Role             string `json:"role"`
 	SpawnerSessionID string `json:"spawner_session_id"`
+	// ParentSessionID is the file ledger's legacy spelling of the spawn edge.
+	// The Python helper reads `spawner_session_id` and falls back to this key.
+	ParentSessionID string `json:"parent_session"`
+	// Status is the spawn's outcome as the ledger records it; the heartbeat
+	// poster reads its terminal values (`done`, `error`) to skip ended headless
+	// sessions.
+	Status string `json:"status"`
+	// Mode is the spawn mode; only a headless terminal row ends a session.
+	Mode string `json:"mode"`
 }
 
 // LedgerAdoptReader reads the ledger's adopt fields without decoding the whole
@@ -81,6 +93,9 @@ func adoptRowsFromLedgerRows(rows []LedgerRow) []LedgerAdoptRow {
 			SessionID:        rows[index].SessionID,
 			Role:             rows[index].Role,
 			SpawnerSessionID: rows[index].SpawnerSessionID,
+			ParentSessionID:  rows[index].ParentSessionID,
+			Status:           rows[index].Status,
+			Mode:             rows[index].Mode,
 		}
 	}
 	return out
