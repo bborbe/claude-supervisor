@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.571.0
 
 - feat: **`claude-wrapper attention-card-census` prints the `routing_reason` split alongside its nine classes.** `ClassRow` gains `routing_reasons` (`json: routing_reasons`), filled by the new `RoutingReasonOf` over the attention store's closed enum (`RoutingReasons`, mirrored from `bborbe/attention-controller` `pkg/attention-routing-reason.go`): a card minted before the field existed reads `<absent>`, a value outside the enum reads `<other>`, so the split is bounded rather than raw store text. The markdown report adds a `routing reasons` column after `tiers` (`sortedPairs`), and the JSON aggregate carries the same map per class. The census may read this field where it may not read `answered_by`: a stored reason is a CAUSE — the resolver branch that chose the card's target — not an outcome. Falsifiable: `pkg/cardcensus/pure_test.go` covers `<absent>` / known / case-and-space / `<other>`, asserts a per-class split of three cards into three reasons, and the byte-identical `testdata/render_markdown.txt` fixture carries the new column. Change set: `pkg/cardcensus/pure.go`, `pkg/cardcensus/pure_test.go`, `pkg/cardcensus/testdata/render_markdown.txt`, `CHANGELOG.md`. Task: E5FB96F9-79EE-4F26-BF42-33914D0BBF30
 
