@@ -154,70 +154,55 @@ func decodeRaw(raw json.RawMessage) any {
 	return out
 }
 
-var _ = ginkgo.Describe("usage errors and corrupt store", func() {
-	newDeps := func() (Deps, *bytes.Buffer, *bytes.Buffer) {
-		tmp := ginkgo.GinkgoT().TempDir()
-		var out, errOut bytes.Buffer
-		return Deps{
-			ClaimsPath:  filepath.Join(tmp, "state", "ownership-claims.json"),
-			RegistryDir: filepath.Join(tmp, "home", ".claude", "sessions"),
-			Getenv:      func(string) string { return "" },
-			Now:         func() time.Time { return fixedNow },
-			Stdout:      &out,
-			Stderr:      &errOut,
-		}, &out, &errOut
-	}
+func newTestDeps() (Deps, *bytes.Buffer, *bytes.Buffer) {
+	tmp := ginkgo.GinkgoT().TempDir()
+	var out, errOut bytes.Buffer
+	return Deps{
+		ClaimsPath:  filepath.Join(tmp, "state", "ownership-claims.json"),
+		RegistryDir: filepath.Join(tmp, "home", ".claude", "sessions"),
+		Getenv:      func(string) string { return "" },
+		Now:         func() time.Time { return fixedNow },
+		Stdout:      &out,
+		Stderr:      &errOut,
+	}, &out, &errOut
+}
 
+var _ = ginkgo.Describe("usage errors, corrupt stores and robustness", func() {
 	ginkgo.It("exits 2 with no subcommand", func() {
-		deps, _, errOut := newDeps()
+		deps, _, errOut := newTestDeps()
 		gomega.Expect(Run(context.Background(), nil, deps)).To(gomega.Equal(ExitUsage))
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("usage: ownership-claim"))
 	})
 
 	ginkgo.It("exits 2 on an unknown subcommand", func() {
-		deps, _, _ := newDeps()
+		deps, _, _ := newTestDeps()
 		gomega.Expect(Run(context.Background(), []string{"bogus"}, deps)).To(gomega.Equal(ExitUsage))
 	})
 
 	ginkgo.It("exits 2 when a flag is missing its value and the next token is a flag", func() {
-		deps, out, _ := newDeps()
+		deps, out, _ := newTestDeps()
 		gomega.Expect(Run(context.Background(), []string{"claim", "--session", "--manager", "m1"}, deps)).
 			To(gomega.Equal(ExitUsage))
 		gomega.Expect(out.String()).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("exits 2 on an unknown flag", func() {
-		deps, _, _ := newDeps()
+		deps, _, _ := newTestDeps()
 		gomega.Expect(Run(context.Background(), []string{"claim", "--session", "s1", "--bogus", "x"}, deps)).
 			To(gomega.Equal(ExitUsage))
 	})
 
 	ginkgo.It("treats a corrupt store as empty and claims", func() {
-		deps, out, _ := newDeps()
+		deps, out, _ := newTestDeps()
 		gomega.Expect(os.MkdirAll(filepath.Dir(deps.ClaimsPath), 0o750)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(deps.ClaimsPath, []byte("{not json"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(Run(context.Background(), []string{"claim", "--session", "s1", "--manager", "m1"}, deps)).
 			To(gomega.Equal(ExitOK))
 		gomega.Expect(out.String()).To(gomega.Equal("claimed s1\n"))
 	})
-})
-
-var _ = ginkgo.Describe("store robustness", func() {
-	newDeps := func() (Deps, *bytes.Buffer, *bytes.Buffer) {
-		tmp := ginkgo.GinkgoT().TempDir()
-		var out, errOut bytes.Buffer
-		return Deps{
-			ClaimsPath:  filepath.Join(tmp, "state", "ownership-claims.json"),
-			RegistryDir: filepath.Join(tmp, "home", ".claude", "sessions"),
-			Getenv:      func(string) string { return "" },
-			Now:         func() time.Time { return fixedNow },
-			Stdout:      &out,
-			Stderr:      &errOut,
-		}, &out, &errOut
-	}
 
 	ginkgo.It("writes non-ASCII values as \\uXXXX escapes like Python's json.dump", func() {
-		deps, _, _ := newDeps()
+		deps, _, _ := newTestDeps()
 		gomega.Expect(Run(context.Background(),
 			[]string{"claim", "--session", "s1", "--manager", "m1", "--note", "grüße"}, deps)).
 			To(gomega.Equal(ExitOK))
@@ -227,7 +212,7 @@ var _ = ginkgo.Describe("store robustness", func() {
 	})
 
 	ginkgo.It("treats a store with trailing data as corrupt and claims over it", func() {
-		deps, out, _ := newDeps()
+		deps, out, _ := newTestDeps()
 		gomega.Expect(os.MkdirAll(filepath.Dir(deps.ClaimsPath), 0o750)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(deps.ClaimsPath,
 			[]byte(`{"version":1,"claims":{}} trailing`), 0o600)).To(gomega.Succeed())
@@ -237,7 +222,7 @@ var _ = ginkgo.Describe("store robustness", func() {
 	})
 
 	ginkgo.It("release and list treat a corrupt store as empty", func() {
-		deps, out, _ := newDeps()
+		deps, out, _ := newTestDeps()
 		gomega.Expect(os.MkdirAll(filepath.Dir(deps.ClaimsPath), 0o750)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(deps.ClaimsPath, []byte("{not json"), 0o600)).To(gomega.Succeed())
 		gomega.Expect(Run(context.Background(),
@@ -249,7 +234,7 @@ var _ = ginkgo.Describe("store robustness", func() {
 	})
 
 	ginkgo.It("serialises concurrent claims without losing one", func() {
-		deps, _, _ := newDeps()
+		deps, _, _ := newTestDeps()
 		var wg sync.WaitGroup
 		codes := make([]int, 4)
 		for i := range codes {
@@ -282,20 +267,15 @@ var _ = ginkgo.Describe("store robustness", func() {
 		tmp := ginkgo.GinkgoT().TempDir()
 		path := filepath.Join(tmp, "c.json")
 		var out bytes.Buffer
-		code := Run(context.Background(),
-			[]string{"claim", "--session", "s1", "--manager", "m1"},
-			Deps{
-				RegistryDir: filepath.Join(tmp, "sessions"),
-				Getenv: func(key string) string {
-					if key == "SUPERVISOR_OWNERSHIP_CLAIMS" {
-						return path
-					}
-					return ""
-				},
-				Now:    func() time.Time { return fixedNow },
-				Stdout: &out,
-				Stderr: io.Discard,
-			})
+		getenv := func(key string) string {
+			if key == "SUPERVISOR_OWNERSHIP_CLAIMS" {
+				return path
+			}
+			return ""
+		}
+		code := Run(context.Background(), []string{"claim", "--session", "s1", "--manager", "m1"},
+			Deps{RegistryDir: filepath.Join(tmp, "sessions"), Getenv: getenv,
+				Now: func() time.Time { return fixedNow }, Stdout: &out, Stderr: io.Discard})
 		gomega.Expect(code).To(gomega.Equal(ExitOK))
 		gomega.Expect(out.String()).To(gomega.Equal("claimed s1\n"))
 		_, err := os.Stat(path)
