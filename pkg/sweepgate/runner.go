@@ -57,6 +57,13 @@ type TickRunner struct {
 	// subject's read costs one directory listing plus the bytes appended since
 	// the previous read instead of re-parsing every log. See eventLogCache.
 	events *eventLogCache
+
+	// eventIdx is the event-log snapshot's item index and sorted slice, kept
+	// across passes: the memo already rebuilds when the snapshot slice is
+	// replaced, so a pass whose event logs did not change reuses the index and
+	// its sort instead of re-sorting ~160k records (0.07 s per pass on the
+	// v0.577.0 profile).
+	eventIdx *eventIndexMemo
 }
 
 // eventSnapshotFor is this subject's one read of the event logs, taken when its
@@ -109,8 +116,13 @@ func (r *TickRunner) tickOnce(ctx context.Context) {
 	// allocation term (OpenCards 595 MB cum of a 122 MB/s rate, 2026-12-11).
 	cards := &cardsMemo{}
 	// One index of the event-log snapshot for the whole pass: OpenCards and
-	// ReadFeedRecords both build the same map and sorted slice from it.
-	eventIdx := &eventIndexMemo{}
+	// ReadFeedRecords both build the same map and sorted slice from it. It is
+	// kept on the runner across passes; the memo rebuilds when the snapshot
+	// slice is replaced.
+	if r.eventIdx == nil {
+		r.eventIdx = &eventIndexMemo{}
+	}
+	eventIdx := r.eventIdx
 	// One fleet snapshot load and one write for the whole pass: the store is
 	// fleet-wide, so persisting it per subject re-read and re-encoded the 1.2 MB
 	// document once per subject (212 MB of a 150 s profile, 2026-12-21).
@@ -119,6 +131,13 @@ func (r *TickRunner) tickOnce(ctx context.Context) {
 	// page is read by ResolveSubject and again by its row, and a topic's member
 	// goals are read by the topic's render as well.
 	pages := newPageMemo(r.Base.SubjectPages)
+	// One memo each of the worker-manager records, the attention store and the
+	// legacy needs files: each is read by two consumers (SubjectHasManager and
+	// CardsForSubject; ReadFeedRecords and OpenCards) that otherwise read it
+	// twice per pass, and ManagerSubject read a record once per subject and card.
+	manager := newManagerMemo()
+	store := newStoreItemsMemo()
+	legacyNeeds := newLegacyNeedsMemo()
 	for _, cfg := range r.passConfigs(ctx) {
 		if ctx.Err() != nil {
 			break
@@ -126,6 +145,9 @@ func (r *TickRunner) tickOnce(ctx context.Context) {
 		cfg.cards = cards
 		cfg.eventIdx = eventIdx
 		cfg.fleet = fleet
+		cfg.manager = manager
+		cfg.store = store
+		cfg.legacyNeeds = legacyNeeds
 		if pages != nil {
 			cfg.SubjectPages = pages
 		}
