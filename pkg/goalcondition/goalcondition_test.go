@@ -316,7 +316,11 @@ var _ = ginkgo.Describe("disk probe", func() {
 		gomega.Expect(e.Run([]string{"--file", taskFile(twoCriteria), "--vault", "v"})).To(gomega.Equal(0))
 		match := regexp.MustCompile("`(jq [^`]+)`").FindStringSubmatch(out.String())
 		gomega.Expect(match).NotTo(gomega.BeNil())
-		cmd := exec.Command("python3", "../../scripts/permission-tier.py", "--tool", "Bash", "--input", "-")
+		binary := os.Getenv("CLAUDE_WRAPPER_BIN")
+		if binary == "" {
+			binary = "claude-wrapper"
+		}
+		cmd := exec.Command(binary, "permission-tier", "--tool", "Bash", "--input", "-")
 		cmd.Stdin = strings.NewReader(match[1])
 		output, err := cmd.CombinedOutput()
 		gomega.Expect(err).NotTo(gomega.HaveOccurred(), string(output))
