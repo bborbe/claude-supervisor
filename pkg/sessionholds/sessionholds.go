@@ -40,6 +40,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Exit codes, identical to the Python's.
@@ -98,6 +99,10 @@ type Pane struct {
 type Deps struct {
 	// StorePath is the holds store (`SUPERVISOR_SESSION_HOLDS`).
 	StorePath string
+	// LegacyStorePath is the pre-move hold store (`~/.claude/state/session-holds.json`),
+	// read only when StorePath does not exist and no explicit override was set. Empty
+	// disables the fallback; writes always land at StorePath.
+	LegacyStorePath string
 	// LockPath is the sidecar lock (`StorePath + ".lock"`).
 	LockPath string
 	// RegistryDir is Claude Code's session registry (`~/.claude/sessions`).
@@ -125,31 +130,55 @@ type Deps struct {
 	Environ func(string) string
 }
 
+// defaultStorePath is this service's own hold store — outside `~/.claude/state`,
+// which belongs to the claude-wrapper daemon — honouring `XDG_STATE_HOME` as the
+// Python readers do. It must resolve to the same file `pkg/sweepgate` and
+// `pkg/managerfleet` read, or a hold stops suppressing sweeps.
+func defaultStorePath() string {
+	return statehome.ServiceStateDir("session-holds.json")
+}
+
 // DefaultDeps resolves every path from the environment and the home directory,
 // exactly as the Python does at import time.
 func DefaultDeps() Deps {
 	store := os.Getenv("SUPERVISOR_SESSION_HOLDS")
 	if store == "" {
-		store = filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+		store = defaultStorePath()
 	}
 	roleMap := os.Getenv("SUPERVISOR_ROLE_MAP")
 	if roleMap == "" {
 		roleMap = filepath.Join(homeDir(), ".cache", "wezterm-role-map.json")
 	}
-	return Deps{
-		StorePath:   store,
-		LockPath:    store + ".lock",
-		RegistryDir: filepath.Join(homeDir(), ".claude", "sessions"),
-		RoleMapPath: roleMap,
-		Now:         time.Now,
-		Environ:     os.Getenv,
+	legacyStore := ""
+	if os.Getenv("SUPERVISOR_SESSION_HOLDS") == "" {
+		legacyStore = legacyStorePath()
 	}
+	return Deps{
+		StorePath:       store,
+		LegacyStorePath: legacyStore,
+		LockPath:        store + ".lock",
+		RegistryDir:     filepath.Join(homeDir(), ".claude", "sessions"),
+		RoleMapPath:     roleMap,
+		Now:             time.Now,
+		Environ:         os.Getenv,
+	}
+}
+
+// legacyStorePath is the pre-move hold store (`~/.claude/state/session-holds.json`),
+// read as a fallback when the moved store does not exist yet so an operator hold set
+// before the move is not read as "not held".
+func legacyStorePath() string {
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "session-holds.json")
 }
 
 // homeDir is the operator's home, or "." when it cannot be resolved — the same
 // degradation the Python's expanduser gives a machine with no HOME.
 func homeDir() string {
-	home, err := os.UserHomeDir()
+	home, err := statehome.HomeDir()
 	if err != nil {
 		return "."
 	}
@@ -196,6 +225,9 @@ func (d Deps) resolved() Deps {
 func mergeDefaults(caller, defaults Deps) Deps {
 	if caller.StorePath == "" {
 		caller.StorePath = defaults.StorePath
+		if caller.LegacyStorePath == "" {
+			caller.LegacyStorePath = defaults.LegacyStorePath
+		}
 	}
 	if caller.RegistryDir == "" {
 		caller.RegistryDir = defaults.RegistryDir
@@ -588,24 +620,25 @@ func (s *Snapshot) State(ctx context.Context, target string) (Verdict, string) {
 // is an error here and an empty store is not. The tick logs it as `result=error`.
 func Probe(ctx context.Context, deps Deps) error {
 	deps = deps.resolved()
-	raw, err := os.ReadFile(deps.StorePath)
+	path := effectiveStorePath(deps)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
 		}
-		return errors.Wrapf(ctx, err, "read hold store %s failed", deps.StorePath)
+		return errors.Wrapf(ctx, err, "read hold store %s failed", path)
 	}
 	var doc any
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return errors.Wrapf(ctx, err, "parse hold store %s failed", deps.StorePath)
+		return errors.Wrapf(ctx, err, "parse hold store %s failed", path)
 	}
 	object, ok := doc.(map[string]any)
 	if !ok {
-		return errors.Errorf(ctx, "hold store %s is not a JSON object", deps.StorePath)
+		return errors.Errorf(ctx, "hold store %s is not a JSON object", path)
 	}
 	if holds, present := object["holds"]; present {
 		if _, ok := holds.(map[string]any); !ok {
-			return errors.Errorf(ctx, "hold store %s carries a non-object `holds`", deps.StorePath)
+			return errors.Errorf(ctx, "hold store %s carries a non-object `holds`", path)
 		}
 	}
 	return nil
@@ -793,6 +826,18 @@ func isDigits(value string) bool {
 	return true
 }
 
+// effectiveStorePath is the store a read resolves: the moved store when it exists,
+// the pre-move store when the moved one does not and a legacy path is configured.
+// A corrupt moved store still wins — only a missing file falls back.
+func effectiveStorePath(deps Deps) string {
+	if deps.LegacyStorePath != "" && deps.LegacyStorePath != deps.StorePath {
+		if _, err := os.Stat(deps.StorePath); os.IsNotExist(err) {
+			return deps.LegacyStorePath
+		}
+	}
+	return deps.StorePath
+}
+
 // readStore returns the store document, degrading every failure to an empty one.
 //
 // ⚠️ Degrading is the SAFE direction for a reader: a consumer that reads a broken
@@ -803,7 +848,7 @@ func readStore(deps Deps) map[string]any {
 	empty := func() map[string]any {
 		return map[string]any{"version": float64(1), "holds": map[string]any{}}
 	}
-	raw, err := os.ReadFile(deps.StorePath)
+	raw, err := os.ReadFile(effectiveStorePath(deps))
 	if err != nil {
 		return empty()
 	}

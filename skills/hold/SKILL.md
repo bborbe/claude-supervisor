@@ -7,7 +7,7 @@ allowed-tools: Bash(claude-wrapper session-holds *)
 
 The single home of the hold rules. Commands and agents point here instead of restating them.
 
-Storage is on disk, never in context — `~/.claude/state/session-holds.json`, keyed on session id, each entry carrying `reason` / `held_at` / `held_by`. Written ONLY through `claude-wrapper session-holds` (flock on a sidecar, then atomic tmp+rename). Never hand-edit the file.
+Storage is on disk, never in context — `~/.local/state/claude-supervisor/session-holds.json`, keyed on session id, each entry carrying `reason` / `held_at` / `held_by`. Written ONLY through `claude-wrapper session-holds` (flock on a sidecar, then atomic tmp+rename). Never hand-edit the file.
 
 ## Invocation
 

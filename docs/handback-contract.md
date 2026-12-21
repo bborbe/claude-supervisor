@@ -53,7 +53,7 @@ The shape a sweep's **read half** and **act half** return to their caller. Nine 
 
 ## Which readings survive the round
 
-A hand-back is a message: it dies with the session that read it. So every reading that must be auditable later has a file, and the hand-back carries a **verdict about that write** — never the reading's only copy. This is the distinction that was incidental until 2026-11-13, when the fleet keep-alive leg's four `decision-*` readings existed only in the hand-back (`grep -rl decision-candidates ~/.claude/state/fleet-handback/` returned **0 files**) and a round's decision numbers could be recovered from a session transcript and nowhere else.
+A hand-back is a message: it dies with the session that read it. So every reading that must be auditable later has a file, and the hand-back carries a **verdict about that write** — never the reading's only copy. This is the distinction that was incidental until 2026-11-13, when the fleet keep-alive leg's four `decision-*` readings existed only in the hand-back (`grep -rl decision-candidates ${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/fleet-handback/` returned **0 files**) and a round's decision numbers could be recovered from a session transcript and nowhere else.
 
 | Reading (fleet keep-alive leg) | Persisted in | Written by |
 |---|---|---|
@@ -73,14 +73,14 @@ The paths are siblings under one directory, keyed by the subject slug — the su
 
 | Written by | Path | Holds |
 |---|---|---|
-| `claude-wrapper manager-predispatch --write-payload` | `~/.claude/state/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
-| `manager-predispatch --save` | `~/.claude/state/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
-| the caller | `~/.claude/state/manager-predispatch/<slug>.tracked.txt` | the tracked set the caller resolved |
-| the caller, from the drive leg's `Audit` block | `~/.claude/state/manager-predispatch/<slug>.verdicts.json` | the drive leg's per-row audit, cached so the next round does not re-audit cold |
-| `claude-wrapper round-readings` | `~/.claude/state/manager-receipts/<slug>.readings` | the four verdict families, one record per tracked row — the document the sweep reader refuses to render without |
-| `agents/goal-spawn-reader.md` | `~/.claude/state/manager-predispatch/<slug>.spawn` | the per-row spawn decision — each gate it read, the reason it held, and the call shape the caller executes |
-| `manager-receipt --handback --branch fleet` (run by `agents/fleet-round.md` § 5) | `~/.claude/state/fleet-handback/<round>.round` | **the round's completion signal, not a reading** — its PRESENCE says the delegate returned, and its absence while the receipt is open is what `--start` / `--finish` call *in flight*. Nothing reads the body. |
-| the round delegate, from router row 20 | `~/.claude/state/fleet-handback/<round>.render` | **the round's rendered output shape** — what the operator's main view shows, written by the delegate and printed verbatim by the manager **after** its row 19 tail |
+| `claude-wrapper manager-predispatch --write-payload` | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.table` | the table the sweep reader rendered, byte-for-byte, carrying the render's own mtime |
+| `manager-predispatch --save` | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.json` | the gate's verdict — digest, table, `recorded_at` |
+| the caller | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.tracked.txt` | the tracked set the caller resolved |
+| the caller, from the drive leg's `Audit` block | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.verdicts.json` | the drive leg's per-row audit, cached so the next round does not re-audit cold |
+| `claude-wrapper round-readings` | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-receipts/<slug>.readings` | the four verdict families, one record per tracked row — the document the sweep reader refuses to render without |
+| `agents/goal-spawn-reader.md` | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/manager-predispatch/<slug>.spawn` | the per-row spawn decision — each gate it read, the reason it held, and the call shape the caller executes |
+| `manager-receipt --handback --branch fleet` (run by `agents/fleet-round.md` § 5) | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/fleet-handback/<round>.round` | **the round's completion signal, not a reading** — its PRESENCE says the delegate returned, and its absence while the receipt is open is what `--start` / `--finish` call *in flight*. Nothing reads the body. |
+| the round delegate, from router row 20 | `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/fleet-handback/<round>.render` | **the round's rendered output shape** — what the operator's main view shows, written by the delegate and printed verbatim by the manager **after** its row 19 tail |
 
 ⚠️ **`<round>.render` exists because the render cannot travel in either other channel.** Returned as hand-back text it would break the ≤ 1 KB cap this file exists to enforce; printed by the delegate to its own chat it would land in a headless transcript the operator never sees. So the delegate **computes** the render and writes it here, and the manager **prints** it — which is also what makes the row-19-before-render order possible: the tail judges the manager's own `re-arm` epoch and receipt and must reach the operator's block, so it runs before the print, not after.
 
@@ -88,7 +88,7 @@ The paths are siblings under one directory, keyed by the subject slug — the su
 
 ⚠️ **The `<round>.round` file is the one artifact here that is a signal rather than a payload.** Every other row carries something a reader consumes; this one is consumed by its existence alone, which is why it is written by the delegate itself at the end of its turn. ⚠️ **Its name comes from the round id the delegate was DISPATCHED with, not from the current receipt** (`--handback --round <id>`): a delegate that outlives a forced close would otherwise write its successor's file and let that successor's tail close early, recording a window shorter than the round it names. A delegate that dies without writing it leaves a round that must be closed with `--finish --force --reason` — and only after its turn is shown to be gone, because age alone does not prove that.
 
-⚠️ **The store is the producer, not the sweep-gate snapshot.** `~/.claude/state/sweep-gate-loop/<vault>/<subject>.snapshot.json` is a different file on a different cadence, and it carries no bucket concept — a per-bucket set is never obtainable from it. The rule and its measurement have one home: `docs/fleet-surface.md` § Session end.
+⚠️ **The store is the producer, not the sweep-gate snapshot.** `~/Library/Application Support/attention-controller/sweep-gate-loop/<vault>/<subject>.snapshot.json` is a different file on a different cadence, and it carries no bucket concept — a per-bucket set is never obtainable from it. The rule and its measurement have one home: `docs/fleet-surface.md` § Session end.
 
 ## What this file does not own
 

@@ -23,14 +23,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
-	"maps"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Refused is the exit code for a ledger this tool will not touch: unparseable on disk,
@@ -69,15 +71,25 @@ type Corrupt struct {
 func (c Corrupt) Error() string { return c.Reason }
 
 // LedgerPath is the ledger file, from SUPERVISOR_DRIVE_LEDGER or the default path.
+//
+// The default is this service's own state root — `$XDG_STATE_HOME/claude-supervisor/fleet-drive/ledger.json`,
+// else `~/.local/state/claude-supervisor/fleet-drive/ledger.json` — the same path
+// `agents/fleet-drive.md` names, rather than the shared `~/.claude/state` tree.
 func LedgerPath() string {
 	if value := os.Getenv("SUPERVISOR_DRIVE_LEDGER"); value != "" {
 		return value
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	dir := serviceStateDir("fleet-drive")
+	if dir == "" {
 		return ""
 	}
-	return filepath.Join(home, ".claude", "state", "fleet-drive", "ledger.json")
+	return filepath.Join(dir, "ledger.json")
+}
+
+// serviceStateDir is this service's own state root for name, honouring XDG_STATE_HOME
+// exactly as the Python scripts do.
+func serviceStateDir(name string) string {
+	return statehome.ServiceStateDir(name)
 }
 
 func lockPath(ledger string) string { return ledger + ".lock" }
@@ -157,21 +169,21 @@ func canonical(sid string, raw map[string]any) map[string]any {
 		raw = map[string]any{}
 	}
 	return map[string]any{
-		"session_id":              sid,
-		"name":                    orDefault(raw, "name", ""),
-		"verdict":                 orDefault(raw, "verdict", "unverifiable"),
-		"open_boxes":              get(raw, "open_boxes", nil),
-		"probe":                   orDefault(raw, "probe", ""),
-		"nudge":                   orDefault(raw, "nudge", "none"),
-		"suppression":             orDefault(raw, "suppression", "none"),
-		"task_file":               orDefault(raw, "task_file", ""),
-		"reprobe_verdict":         orDefault(raw, "reprobe_verdict", ""),
-		"reprobe_probe":           orDefault(raw, "reprobe_probe", ""),
-		"unverifiable_streak":     streakOf(get(raw, "unverifiable_streak", nil)),
-		"unverifiable_round":      orDefault(raw, "unverifiable_round", ""),
-		"unverifiable_action":     orDefault(raw, "unverifiable_action", ""),
+		"session_id":               sid,
+		"name":                     orDefault(raw, "name", ""),
+		"verdict":                  orDefault(raw, "verdict", "unverifiable"),
+		"open_boxes":               get(raw, "open_boxes", nil),
+		"probe":                    orDefault(raw, "probe", ""),
+		"nudge":                    orDefault(raw, "nudge", "none"),
+		"suppression":              orDefault(raw, "suppression", "none"),
+		"task_file":                orDefault(raw, "task_file", ""),
+		"reprobe_verdict":          orDefault(raw, "reprobe_verdict", ""),
+		"reprobe_probe":            orDefault(raw, "reprobe_probe", ""),
+		"unverifiable_streak":      streakOf(get(raw, "unverifiable_streak", nil)),
+		"unverifiable_round":       orDefault(raw, "unverifiable_round", ""),
+		"unverifiable_action":      orDefault(raw, "unverifiable_action", ""),
 		"unverifiable_observation": orDefault(raw, "unverifiable_observation", ""),
-		"transcript_mtime":        get(raw, "transcript_mtime", ""),
+		"transcript_mtime":         get(raw, "transcript_mtime", ""),
 	}
 }
 

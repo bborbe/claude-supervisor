@@ -32,6 +32,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Placeholder is the literal the drive leg handed over at ticks 90 and 91
@@ -72,10 +74,11 @@ type Config struct {
 	Now func() time.Time
 }
 
-// DefaultStateDir is the live store the Python wrote to.
+// DefaultStateDir is this service's own store for the card's record — outside
+// `~/.claude/state`, which belongs to the claude-wrapper daemon — honouring
+// `XDG_STATE_HOME` exactly as the Python it replaced did.
 func DefaultStateDir() string {
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "state", "manager-waiting-approval")
+	return statehome.ServiceStateDir("manager-waiting-approval")
 }
 
 // CanonicalKey is the one derivation: membership and topic, so a re-ranking that names
@@ -170,11 +173,32 @@ func WriteState(ctx context.Context, cfg Config, topic, itemID string, rows []st
 	return path, nil
 }
 
+// readStatePath resolves the record for reading, falling back to the pre-move
+// dir only when the default moved dir is in use and the moved file is absent.
+func readStatePath(cfg Config, topic string) string {
+	primary := StatePath(cfg, topic)
+	if cfg.StateDir != DefaultStateDir() {
+		return primary
+	}
+	if _, err := os.Stat(primary); err == nil {
+		return primary
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return primary
+	}
+	legacy := filepath.Join(home, ".claude", "state", "manager-waiting-approval", topic+".json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return primary
+}
+
 // ReadState loads one topic's record. A missing record is reported separately from an
 // unreadable one: the caller renders the first as "no state recorded" and the second as a
 // refusal, because "there is nothing" and "could not tell" are different answers.
 func ReadState(ctx context.Context, cfg Config, topic string) (State, bool, error) {
-	path := StatePath(cfg, topic)
+	path := readStatePath(cfg, topic)
 	data, err := os.ReadFile(path) // #nosec G304 -- the path is built from a validated slug.
 	if err != nil {
 		if os.IsNotExist(err) {
