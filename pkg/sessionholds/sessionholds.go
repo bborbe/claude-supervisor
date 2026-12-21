@@ -528,12 +528,55 @@ func cmdIsHeld(ctx context.Context, deps Deps, argv []string, out, errOut io.Wri
 // A store entry wins and its own reason is returned; otherwise the Hold window is
 // resolved at read time. The reason is empty when the answer is NotHeld.
 func State(ctx context.Context, deps Deps, target string) (Verdict, string) {
-	deps = deps.resolved()
-	if raw, present := holdsOf(readStore(deps))[target]; present {
+	return NewSnapshot(deps).State(ctx, target)
+}
+
+// Snapshot answers State for many targets from one read of each source: the hold
+// store, the role map's Hold window, the pane list and the registry names.
+//
+// It exists because State re-reads every source per call, and the default
+// RegistryNames reads every file in ~/.claude/sessions — so a caller asking about
+// N sessions paid N whole-registry reads. A Snapshot reads each source at most
+// once and answers every target from it.
+//
+// A Snapshot is not safe for concurrent use and must not outlive one request: a
+// hold written after it was read is not seen until the next snapshot.
+type Snapshot struct {
+	deps Deps
+
+	holds       map[string]any
+	holdsLoaded bool
+
+	window       int
+	windowOK     bool
+	windowLoaded bool
+
+	panes       []Pane
+	panesErr    error
+	panesLoaded bool
+
+	names       map[string]string
+	namesErr    error
+	namesLoaded bool
+}
+
+// NewSnapshot starts a hold-state snapshot over deps.
+func NewSnapshot(deps Deps) *Snapshot {
+	return &Snapshot{deps: deps.resolved()}
+}
+
+// State answers one target from the snapshot, reading any source it has not read
+// yet. The first call reads the hold store; the role map, pane list and registry
+// names are read on the first call that needs them.
+func (s *Snapshot) State(ctx context.Context, target string) (Verdict, string) {
+	if !s.holdsLoaded {
+		s.holds = holdsOf(readStore(s.deps))
+		s.holdsLoaded = true
+	}
+	if raw, present := s.holds[target]; present {
 		return Held, entryOf(raw).Reason
 	}
-	verdict, reason := inHoldWindow(ctx, deps, target)
-	return verdict, reason
+	return s.inHoldWindow(ctx, target)
 }
 
 // Probe reports whether the hold store is READABLE and parseable.
@@ -634,27 +677,39 @@ func paneTitle(ctx context.Context, deps Deps, paneID string) (string, bool) {
 // A missing role map, an unreadable one, or one carrying no `Hold` key is NOT the
 // third state — it is the documented fallback to explicit holds only.
 func inHoldWindow(ctx context.Context, deps Deps, target string) (Verdict, string) {
-	window, ok := holdWindowID(deps)
-	if !ok {
+	return NewSnapshot(deps).inHoldWindow(ctx, target)
+}
+
+// inHoldWindow is the snapshot-backed form: the role map, the pane list and the
+// registry names are each read at most once per snapshot.
+func (s *Snapshot) inHoldWindow(ctx context.Context, target string) (Verdict, string) {
+	if !s.windowLoaded {
+		s.window, s.windowOK = holdWindowID(s.deps)
+		s.windowLoaded = true
+	}
+	if !s.windowOK {
 		return NotHeld, ""
 	}
-	listing, err := deps.Panes(ctx)
-	if err != nil {
+	if !s.panesLoaded {
+		s.panes, s.panesErr = s.deps.Panes(ctx)
+		s.panesLoaded = true
+	}
+	if s.panesErr != nil {
 		return Unknown, ""
 	}
 	pane := target
 	if !isDigits(target) {
-		resolved, found := sessionPane(ctx, deps, target, listing)
+		resolved, found := s.sessionPane(ctx, target)
 		if !found {
 			return NotHeld, ""
 		}
 		pane = resolved
 	}
-	paneWindow, found := paneWindow(pane, listing)
+	paneWindow, found := paneWindow(pane, s.panes)
 	if !found {
 		return NotHeld, ""
 	}
-	if paneWindow == window {
+	if paneWindow == s.window {
 		return Held, HoldWindowReason
 	}
 	return NotHeld, ""
@@ -662,19 +717,20 @@ func inHoldWindow(ctx context.Context, deps Deps, target string) (Verdict, strin
 
 // sessionPane is the reverse of paneTitle: a session id joins to its pane through
 // the registry `name`, which is what the tab title carries.
-func sessionPane(
-	ctx context.Context, deps Deps, sessionID string, listing []Pane,
-) (string, bool) {
-	names, err := deps.RegistryNames(ctx)
-	if err != nil {
+func (s *Snapshot) sessionPane(ctx context.Context, sessionID string) (string, bool) {
+	if !s.namesLoaded {
+		s.names, s.namesErr = s.deps.RegistryNames(ctx)
+		s.namesLoaded = true
+	}
+	if s.namesErr != nil {
 		return "", false
 	}
-	for _, pane := range listing {
+	for _, pane := range s.panes {
 		name := pane.Title
-		if _, present := names[name]; !present {
+		if _, present := s.names[name]; !present {
 			name = glyph.ReplaceAllString(name, "")
 		}
-		if names[name] == sessionID && sessionID != "" {
+		if s.names[name] == sessionID && sessionID != "" {
 			return pane.PaneID, true
 		}
 	}
