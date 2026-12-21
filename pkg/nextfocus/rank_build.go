@@ -334,7 +334,7 @@ func capProposals(board *RankBoard, kept []RankCandidate, capPerObjective int) (
 // topic row comes from the vault-api client; only the plan notes, the alerts script
 // and the task-lineage script are read from the vault tree.
 func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, target *int, plugin, alertsScript string, moment time.Time, stateDir string, client pkg.VaultAPIClient, stderr io.Writer) (*RankResult, error) {
-	rows, err := newRowSource(ctx, client)
+	rows, err := newRowSource(ctx, client, vault)
 	if err != nil {
 		return nil, err
 	}

@@ -22,20 +22,37 @@ type rowEntry struct {
 	row  pkg.VaultAPIRow
 }
 
+// vaultScopedLister is the vault-scoped list surface HTTPVaultAPIClient offers.
+// next-focus ranks ONE vault — the `--vault` path it was given — so it reads
+// through ListVault when the client has it: ListAll returns every vault the
+// local instance serves, and ranking another vault's tasks would be wrong.
+type vaultScopedLister interface {
+	ListVault(ctx context.Context, kind, vault string) ([]pkg.VaultAPIRow, error)
+}
+
 // rowSource is the vault-api row set next-focus ranks over, built once per Build
-// from the VaultAPIClient: every task, goal, objective and topic row.
+// from the VaultAPIClient: every task, goal, objective and topic row of the vault.
 type rowSource struct {
 	byKind map[string][]pkg.VaultAPIRow
 	byName map[string]rowEntry
 }
 
-func newRowSource(ctx context.Context, client pkg.VaultAPIClient) (*rowSource, error) {
+func newRowSource(ctx context.Context, client pkg.VaultAPIClient, vaultPath string) (*rowSource, error) {
+	vaultName := filepath.Base(filepath.Clean(vaultPath))
 	src := &rowSource{
 		byKind: map[string][]pkg.VaultAPIRow{},
 		byName: map[string]rowEntry{},
 	}
+	scoped, hasScoped := client.(vaultScopedLister)
 	for _, kind := range boardKindOrder {
-		rows, err := client.ListAll(ctx, kind)
+		var rows []pkg.VaultAPIRow
+		var err error
+		if hasScoped {
+			rows, err = scoped.ListVault(ctx, kind, vaultName)
+		} else {
+			rows, err = client.ListAll(ctx, kind)
+			rows = filterRowsByVault(rows, vaultName)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -48,6 +65,18 @@ func newRowSource(ctx context.Context, client pkg.VaultAPIClient) (*rowSource, e
 		}
 	}
 	return src, nil
+}
+
+// filterRowsByVault keeps one vault's rows from an unscoped list: a row naming
+// another vault is dropped, and an unlabelled row (a test fixture) is kept.
+func filterRowsByVault(rows []pkg.VaultAPIRow, vaultName string) []pkg.VaultAPIRow {
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if row.Vault == "" || row.Vault == vaultName {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 func (s *rowSource) lookup(name string) (rowEntry, bool) {
