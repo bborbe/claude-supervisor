@@ -28,3 +28,11 @@ func resolveLauncherDeps() resolvelauncher.Deps {
 	deps.Context = context.Background()
 	return deps
 }
+
+// resumeLauncher answers a restarted session's launcher from the rule the
+// subcommand prints, in-process.
+func resumeLauncher(ctx context.Context, sessionID, cwd string) (string, string, error) {
+	deps := resolvelauncher.DefaultDeps()
+	deps.Context = ctx
+	return resolvelauncher.Resolve(ctx, sessionID, cwd, deps)
+}

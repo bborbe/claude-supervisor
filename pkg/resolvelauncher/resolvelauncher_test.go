@@ -344,3 +344,44 @@ var _ = Describe("vault-api rows", func() {
 		Expect(stderr.String()).To(BeEmpty())
 	})
 })
+
+var _ = Describe("Resolve", func() {
+	const workerDefault, managerDefault = "cc-private-deepseek", "cc-manager-default"
+
+	// A restart asks Resolve; an open asks ManagerLauncherResolveOwn. Both must
+	// answer the same script, and it must be the expected one.
+	DescribeTable("a restart runs the launcher an open would run",
+		func(own, wantName, wantSource string) {
+			client := &fakeVaultAPI{byKind: map[string][]pkg.VaultAPIRow{"goal": {{
+				Vault: "v", Path: "24 Goals/G.md", Title: "G", SessionID: "m1", ManagerLauncher: own,
+			}}}}
+			deps, vaultPath, scriptPath, _, _ := tempVaultDeps(client)
+			dir := filepath.Dir(scriptPath)
+			for _, name := range []string{workerDefault, managerDefault, "cc-private-claude"} {
+				Expect(os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
+			}
+			vault := pkg.Vault{
+				Name: "v", Path: vaultPath, ClaudeScript: scriptPath,
+				WorkerLauncher:  filepath.Join(dir, workerDefault),
+				ManagerLauncher: filepath.Join(dir, managerDefault),
+			}
+			deps.VaultConfigs = func(context.Context) ([]pkg.Vault, bool) { return []pkg.Vault{vault}, true }
+
+			restarted, source, err := resolvelauncher.Resolve(context.Background(), "m1", vaultPath, deps)
+			Expect(err).NotTo(HaveOccurred())
+			opened, _ := pkg.ManagerLauncherResolveOwn(vault.ManagerLauncher, own, "manager-default")
+			Expect(restarted).To(Equal(filepath.Join(dir, wantName)))
+			Expect(opened).To(Equal(filepath.Join(dir, wantName)))
+			Expect(source).To(Equal(wantSource))
+		},
+		Entry("the page names one", "cc-private-claude", "cc-private-claude", "subject"),
+		Entry("the page names none", "", managerDefault, "manager-default"),
+	)
+
+	It("returns the reason instead of a launcher when vault-api is unavailable", func() {
+		deps, vaultPath, _, _, _ := tempVaultDeps(&fakeVaultAPI{err: pkg.ErrVaultAPIUnavailable})
+		launcher, _, err := resolvelauncher.Resolve(context.Background(), "s1", vaultPath, deps)
+		Expect(err).To(MatchError(ContainSubstring("vault-api unavailable")))
+		Expect(launcher).To(BeEmpty())
+	})
+})

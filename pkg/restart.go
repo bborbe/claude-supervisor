@@ -64,6 +64,9 @@ const (
 	// to a successor: restarting would put a second worker on a row this session
 	// no longer owns.
 	RestartRefusalTaskHandedOff = "task-handed-off"
+	// RestartRefusalLauncherUnresolved refuses a manager whose launcher cannot be
+	// resolved, before the kill, so it never comes back on another model.
+	RestartRefusalLauncherUnresolved = "launcher-unresolved"
 )
 
 // The two mode_source values a restart row carries, so a reader can tell a mode
@@ -128,6 +131,9 @@ func (s *RosterToolServer) restartSession(
 	if err != nil {
 		return "", err
 	}
+	if plan.launcher, plan.launcherSource, err = s.restartLauncher(ctx, plan, sessionID); err != nil {
+		return "", err
+	}
 	// Every resume precondition runs BEFORE the kill: a refused resume must never
 	// leave the target dead. The headless preflight also reserves the start slot,
 	// and startHeadless skips its own run because PreflightDone is set.
@@ -178,6 +184,37 @@ func (s *RosterToolServer) restartSession(
 	return out, nil
 }
 
+// restartLauncher resolves the launcher the resumed session runs from the page
+// that claims it, so a restart keeps the model an open would have chosen.
+//
+// A manager whose launcher cannot be resolved is refused while it is still alive:
+// falling back to the worker chain is what put a `manager_launcher:` manager on
+// the vault's worker model (2026-12-21). A worker keeps that chain — it is its own
+// default — and the returned source says why the page did not decide.
+func (s *RosterToolServer) restartLauncher(
+	ctx context.Context,
+	plan restartPlan,
+	sessionID string,
+) (string, string, error) {
+	if s.ResumeLauncher == nil {
+		return "", "", nil
+	}
+	launcher, source, err := s.ResumeLauncher(ctx, sessionID, plan.cwd)
+	if err == nil && plan.mode == SpawnModeHeadless && ExecLauncherPath(launcher) == "" {
+		err = errors.Errorf(ctx, "launcher %s (%s) cannot run a headless session", launcher, source)
+	}
+	if err == nil {
+		return launcher, source, nil
+	}
+	if plan.role == RoleManager {
+		return "", "", restartRefusal(
+			ctx, RestartRefusalLauncherUnresolved, sessionID,
+			"the launcher this manager's page names could not be resolved: "+err.Error(),
+		)
+	}
+	return "", "worker chain, the page did not decide: " + err.Error(), nil
+}
+
 // restartPlan is everything the refusals resolved, before any side effect.
 type restartPlan struct {
 	entry      RegistryEntry
@@ -188,6 +225,11 @@ type restartPlan struct {
 	mode       string
 	modeSource string
 	prompt     string
+	// launcher is the script the resumed session runs and launcherSource the rule
+	// that chose it. An empty launcher leaves the vault's worker chain to decide,
+	// and launcherSource then says why.
+	launcher       string
+	launcherSource string
 	// promptRefusal is the token explaining WHY the opening turn could not be
 	// composed, empty when it could. It is consulted only where the prompt is
 	// REQUIRED: an interactive resume may legitimately carry no opening turn, so
@@ -780,7 +822,7 @@ func (s *RosterToolServer) resumeHeadlessRestart(
 	plan restartPlan,
 	callerSessionID string,
 ) (string, error) {
-	session, mode, permissionSource, err := s.startHeadless(ctx, spawnAgentArgs{
+	arguments := spawnAgentArgs{
 		Resume:             sessionID,
 		Cwd:                plan.cwd,
 		Label:              plan.label,
@@ -791,7 +833,10 @@ func (s *RosterToolServer) resumeHeadlessRestart(
 		// The preflight already ran (before the kill), so the slot is reserved and
 		// the guards are not re-run here.
 		PreflightDone: true,
-	}, callerSessionID, SpawnModeResolution{
+		Launcher:      plan.launcher,
+	}
+	launcher := s.headlessLauncher(ctx, arguments, plan.cwd)
+	session, mode, permissionSource, err := s.startHeadless(ctx, arguments, callerSessionID, SpawnModeResolution{
 		Mode:   SpawnModeHeadless,
 		Source: plan.modeSource,
 	}, false)
@@ -804,6 +849,8 @@ func (s *RosterToolServer) resumeHeadlessRestart(
 		"mode":            mode,
 		"mode_source":     plan.modeSource,
 		"permission_mode": permissionSource,
+		"launcher":        launcher,
+		"launcher_source": plan.launcherSource,
 		"reason":          body.Reason,
 		"state":           string(session.State),
 	})
@@ -835,19 +882,27 @@ func (s *RosterToolServer) resumeTabRestart(
 		Role:             plan.role,
 		SpawnerSessionID: callerSessionID,
 		ModeSource:       plan.modeSource,
+		Launcher:         plan.launcher,
+		LauncherSource:   plan.launcherSource,
 		AllowAgentTab:    true,
 	})
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "resume tab failed")
 	}
+	source := plan.launcherSource
+	if source == "" {
+		source = result.Source
+	}
 	return marshalJSON(ctx, map[string]any{
-		"session_id":   result.SessionID,
-		"resumed_from": sessionID,
-		"mode":         SpawnModeInteractive,
-		"mode_source":  plan.modeSource,
-		"pane_id":      result.PaneID,
-		"tab_name":     result.TabName,
-		"reason":       body.Reason,
+		"launcher":        result.Launcher,
+		"launcher_source": source,
+		"session_id":      result.SessionID,
+		"resumed_from":    sessionID,
+		"mode":            SpawnModeInteractive,
+		"mode_source":     plan.modeSource,
+		"pane_id":         result.PaneID,
+		"tab_name":        result.TabName,
+		"reason":          body.Reason,
 	})
 }
 

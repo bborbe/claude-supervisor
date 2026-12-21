@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -137,6 +138,17 @@ func parseArgs(argv []string, stderr io.Writer) (string, string, int, bool) {
 		}
 	}
 	return sessionID, cwd, 0, true
+}
+
+// Resolve answers the launcher a resume of sessionID must run and the rule that
+// chose it. It is the in-process face of the CLI: a restart and the subcommand
+// share one rule and one answer.
+func Resolve(ctx context.Context, sessionID, cwd string, deps Deps) (string, string, error) {
+	launcher, source, _, _, reason := resolve(ctx, sessionID, cwd, deps)
+	if reason != "" {
+		return "", "", errors.Errorf(ctx, "%s", reason)
+	}
+	return launcher, source, nil
 }
 
 // resolve returns the four output fields, or errText on refusal.
