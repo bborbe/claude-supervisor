@@ -39,11 +39,14 @@ func newRoundReadingsReader(
 	return &roundReadingsReader{client: client, vault: vault}, nil
 }
 
-// ListRows returns the vault's task rows, each carrying the page's file mtime.
+// ListRows returns the vault's task rows. The page's file mtime is NOT filled in
+// here: MTime stats it on demand for the rows ResolveTrackedByMember admits.
 //
 // ⚠️ The mtime is `os.Stat`ed, never taken from vault-api's `updated_at`: that field
 // is the index-build stamp (every row of one vault shares a stamp from the same few
 // seconds), so using it would make every page look modified at the same instant.
+// Stat-ing every row of a 16,786-row vault up front cost 1.7 s wall to read the
+// few dozen mtimes a round uses (measured 2026-12-21).
 func (r *roundReadingsReader) ListRows(ctx context.Context) ([]roundreadings.SourceRow, error) {
 	rows, err := r.client.ListVault(ctx, "task", r.vault.Name)
 	if err != nil {
@@ -64,10 +67,14 @@ func (r *roundReadingsReader) ListRows(ctx context.Context) ([]roundreadings.Sou
 			Goals:     row.Goals,
 			BlockedBy: row.BlockedBy,
 			Path:      row.Path,
-			MTime:     fileMTime(filepath.Join(r.vault.Path, row.Path)),
 		})
 	}
 	return out, nil
+}
+
+// MTime returns one row's page file mtime, stat-ed on demand.
+func (r *roundReadingsReader) MTime(path string) float64 {
+	return fileMTime(filepath.Join(r.vault.Path, path))
 }
 
 // Body returns one row's markdown body, resolved by name through the id map the last
