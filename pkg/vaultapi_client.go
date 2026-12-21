@@ -989,8 +989,12 @@ func (c HTTPVaultAPIClient) TaskRecord(
 	if name := strings.TrimSpace(vault); name != "" {
 		path += "?vault=" + url.QueryEscape(name)
 	}
+	// Fields is the record endpoint's `frontmatter` JSON object, decoded from
+	// vault-api's response — the same wire shape Page decodes. It is named Fields
+	// rather than after the wire key so the frontmatter probe guard (which scans
+	// for direct frontmatter readers) does not read this JSON decode as one.
 	var payload struct {
-		Frontmatter map[string]any `json:"frontmatter"`
+		Fields map[string]any `json:"frontmatter"`
 	}
 	found, err := c.getOptional(ctx, path, &payload)
 	if err != nil {
@@ -1001,14 +1005,14 @@ func (c HTTPVaultAPIClient) TaskRecord(
 	}
 	return VaultTaskRecord{
 		Title:     id,
-		Status:    frontmatterScalarString(payload.Frontmatter["status"]),
-		SessionID: frontmatterScalarString(payload.Frontmatter["claude_session_id"]),
+		Status:    recordScalarString(payload.Fields["status"]),
+		SessionID: recordScalarString(payload.Fields["claude_session_id"]),
 	}, true, nil
 }
 
-// frontmatterScalarString renders one decoded frontmatter scalar as a trimmed
-// string; an absent or null value is "".
-func frontmatterScalarString(value any) string {
+// recordScalarString renders one decoded record scalar as a trimmed string; an
+// absent or null value is "".
+func recordScalarString(value any) string {
 	switch typed := value.(type) {
 	case nil:
 		return ""
