@@ -5,7 +5,6 @@
 package pkg
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 
@@ -78,20 +77,14 @@ func readLedgerTickRows(
 	if resp.StatusCode != http.StatusOK {
 		return nil, errors.Errorf(ctx, "%s read answered %d", path, resp.StatusCode)
 	}
-	buf, ok := ledgerTickBodyPool.Get().(*bytes.Buffer)
-	if !ok {
-		buf = &bytes.Buffer{}
-	}
-	buf.Reset()
+	buf := takeLedgerTickBody()
 	_, readErr := buf.ReadFrom(resp.Body)
 	if readErr != nil {
-		buf.Reset()
-		ledgerTickBodyPool.Put(buf)
+		putLedgerTickBody(buf)
 		return nil, errors.Wrapf(ctx, readErr, "read %s failed", path)
 	}
 	rows, scanErr := scanLedgerTickRows(ctx, buf.Bytes())
-	buf.Reset()
-	ledgerTickBodyPool.Put(buf)
+	putLedgerTickBody(buf)
 	if scanErr != nil {
 		return nil, errors.Wrapf(ctx, scanErr, "decode %s failed", path)
 	}
