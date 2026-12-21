@@ -7,6 +7,7 @@ package main
 import (
 	"os"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/nextfocus"
 )
 
@@ -28,5 +29,6 @@ func nextFocusRankDeps() nextfocus.MainDeps {
 			info, err := os.Stat(path)
 			return err == nil && info.IsDir()
 		},
+		VaultAPI: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	}
 }
