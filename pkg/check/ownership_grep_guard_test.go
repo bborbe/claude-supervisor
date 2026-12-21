@@ -165,21 +165,6 @@ var ogBaselineEntries = []ogBaseline{
 		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
 		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
 	},
-	{
-		path:       "pkg/nextfocus/rank_board.go",
-		owner:      "nextfocus Reads Task Frontmatter Through vault-api",
-		removeWhen: "remove when the nextfocus conversion merges",
-	},
-	{
-		path:       "pkg/nextfocus/rank_build.go",
-		owner:      "nextfocus Reads Task Frontmatter Through vault-api",
-		removeWhen: "remove when the nextfocus conversion merges",
-	},
-	{
-		path:       "pkg/nextfocus/rank_pure.go",
-		owner:      "nextfocus Reads Task Frontmatter Through vault-api",
-		removeWhen: "remove when the nextfocus conversion merges",
-	},
 }
 
 type ogHit struct {
@@ -344,7 +329,7 @@ var _ = ginkgo.Describe("ownership grep guard", func() {
 		for _, hit := range hits {
 			if hit.path == "pkg/goalclosureread/goalclosureread.go" ||
 				hit.path == "pkg/keepercensus/pages.go" ||
-				hit.path == "pkg/nextfocus/rank_pure.go" {
+				hit.path == "pkg/collisioncandidates/collisioncandidates.go" {
 				baselineHits++
 			}
 		}
