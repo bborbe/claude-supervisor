@@ -920,6 +920,7 @@ func startTabRecordWriter(
 	ctx context.Context,
 	registry pkg.SessionRegistry,
 	supervisor pkg.Supervisor,
+	store pkg.SessionStore,
 	attentionURL string,
 ) pkg.TabRecordOwner {
 	writer := sessionRecordWriter(attentionURL)
@@ -936,6 +937,7 @@ func startTabRecordWriter(
 			return pkg.BindTabRecordToken(ctx, attentionURL, sessionID)
 		},
 		pkg.TabHeartbeatStateDir(), pkg.TabAttentionStateDir(),
+		pkg.WithTabRecordStore(store),
 		// The tab's role is the spawn ledger's — the tab writer has no other
 		// source, and the record carries the same role vocabulary as the
 		// headless writer (`ObservedRoleFor`).
