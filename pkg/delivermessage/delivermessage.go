@@ -428,7 +428,7 @@ func realPaneForSession(sessionID string) (string, string) {
 		},
 	})
 	if pane != "" {
-		return pane, reason
+		return pane, string(reason)
 	}
 	// A dtach-wrapped session's claude runs on the dtach server's pty, not on a
 	// pane tty, so the pid → tty → pane join misses it (and a detached session
@@ -436,7 +436,7 @@ func realPaneForSession(sessionID string) (string, string) {
 	if socket := realDtachSocketForSession(sessionID); socket != "" {
 		return dtachTargetPrefix + socket, ""
 	}
-	return pane, reason
+	return pane, string(reason)
 }
 func paneRead(paneID string) (string, bool) {
 	if socket, ok := dtachSocketOf(paneID); ok {

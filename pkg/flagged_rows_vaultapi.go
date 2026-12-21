@@ -504,6 +504,21 @@ var indexFieldsByKind = map[string][]string{
 	},
 }
 
+// VaultIndexFields returns the projection the unfiltered index read asks
+// vault-api for one kind.
+//
+// It is exported so the session census's index read asks for the SAME field list
+// as VaultAPIFlaggedRowsSource.allRows: identical requests are one read-cache
+// entry (VaultReadCache), so the two consumers share one download per TTL
+// instead of paying two. The slice is a copy, so a caller cannot mutate the
+// table.
+func VaultIndexFields(kind string) []string {
+	fields := indexFieldsByKind[kind]
+	out := make([]string, len(fields))
+	copy(out, fields)
+	return out
+}
+
 // allRows reads every row of each kind once, projected to the fields the tick's
 // consumers read. The subject index, the blocker statuses, the deferred count,
 // the task index and the close pass all share it, so reading them per consumer

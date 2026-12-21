@@ -418,7 +418,7 @@ func (p *heartbeatPoster) endedSessions(ctx context.Context) map[string]bool {
 	if p.ledger == nil {
 		return ended
 	}
-	rows, err := p.ledger.Rows(ctx)
+	rows, err := ledgerEndedRows(ctx, p.ledger)
 	if err != nil {
 		// ⚠️ NOT "round skipped". The round continues and posts for every live
 		// session; only the ledger step was abandoned. Saying "skipped" here would
@@ -446,4 +446,26 @@ func (p *heartbeatPoster) endedSessions(ctx context.Context) map[string]bool {
 		ended[row.SessionID] = true
 	}
 	return ended
+}
+
+// ledgerEndedRows reads every ledger row's session id, status and mode, taking
+// the narrow streaming read when the reader serves it so the 30 s heartbeat
+// round does not decode the whole LedgerRow (result is ~90 % of the wire body).
+func ledgerEndedRows(ctx context.Context, ledger LedgerReader) ([]LedgerAdoptRow, error) {
+	if reader, ok := ledger.(LedgerAdoptReader); ok {
+		return reader.AdoptRows(ctx)
+	}
+	rows, err := ledger.Rows(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]LedgerAdoptRow, len(rows))
+	for index := range rows {
+		out[index] = LedgerAdoptRow{
+			SessionID: rows[index].SessionID,
+			Status:    rows[index].Status,
+			Mode:      rows[index].Mode,
+		}
+	}
+	return out, nil
 }

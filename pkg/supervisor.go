@@ -338,8 +338,11 @@ type supervisor struct {
 	// hold answers whether the operator holds a session id — the durable mark a
 	// hand-resume writes before exec. Nil means the hold check in reserve is
 	// skipped.
-	hold    ResumeHold
-	pending Pending
+	hold ResumeHold
+	// holdBatch answers the same question for many ids from one hold snapshot.
+	// Nil makes LaunchStates fall back to hold per id.
+	holdBatch ResumeHoldBatch
+	pending   Pending
 	// transcripts reads a child's conversation from disk. It is what reconciles a
 	// park restored from a session record against the prompt that record described:
 	// the record says a question was open when the previous daemon died, the

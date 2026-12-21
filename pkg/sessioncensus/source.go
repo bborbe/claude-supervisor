@@ -30,24 +30,14 @@ type LiveRegistry interface {
 // IndexReader is the narrow half of pkg.VaultAPIClient the census reads.
 //
 // It is the PROJECTED list: the census reads six fields of a row and the
-// unfiltered task list is 55 MB full against 12.4 MB projected to indexFields
-// (measured 2026-12-14). ListFields falls back to ListAll internally on a
-// vault-api that predates the projection, so an older server still reads.
+// unfiltered task list is 55 MB full against 12.4 MB projected (measured
+// 2026-12-14). ListFields falls back to ListAll internally on a vault-api that
+// predates the projection, so an older server still reads. The projection it
+// asks for is pkg.VaultIndexFields(kind) — the same union field list the
+// flagged-rows source reads — so the two consumers share one VaultReadCache
+// entry instead of downloading the same rows twice per tick.
 type IndexReader interface {
 	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
-}
-
-// indexFields are the row fields the census reads: the session id the anchor
-// map is keyed by, and the five fields anchorOf copies. A renamed field decodes
-// to its zero value silently, so this list must cover every row field readIndex
-// or anchorMap touches.
-var indexFields = []string{
-	"claude_session_id",
-	"role",
-	"mode",
-	"title",
-	"status",
-	"defer_date",
 }
 
 // Stats are the source-side counts the log line's stats slot prints and the
@@ -143,7 +133,7 @@ func (s Source) readIndex(
 ) (map[string][]pkg.VaultAPIRow, bool, error) {
 	rows := make(map[string][]pkg.VaultAPIRow, len(sourceKinds))
 	for _, kind := range sourceKinds {
-		kindRows, err := s.Index.ListFields(ctx, kind, indexFields)
+		kindRows, err := s.Index.ListFields(ctx, kind, pkg.VaultIndexFields(kind))
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				snap.Notes = append(snap.Notes, "index read did not finish: "+err.Error())

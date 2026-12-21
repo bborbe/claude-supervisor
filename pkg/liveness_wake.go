@@ -38,7 +38,7 @@ type WakeEffects struct {
 	// proceeds on recency and the pane lookup is the gate.
 	ResolveManager func(ctx context.Context, subject, tier string) (sessionID, branch string, live *bool)
 	// ResolvePane returns the pane id, or the reason the lookup missed.
-	ResolvePane func(ctx context.Context, sessionID string) (pane, miss string)
+	ResolvePane func(ctx context.Context, sessionID string) (pane string, miss PaneMiss)
 	// IsHeadless reports a live manager with no tty, which has no pane BY CONSTRUCTION.
 	IsHeadless func(ctx context.Context, sessionID string) bool
 	// Guard is the hold check. It returns a verdict starting `wake` when the wake may

@@ -7,6 +7,7 @@ package handler
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -53,6 +54,88 @@ type transcriptEvidence struct {
 	Mtime  *time.Time `json:"mtime,omitempty"`
 }
 
+// resumeEvidenceCacheTTL bounds how long one complete transcript scan and one
+// process-table read are reused across requests.
+//
+// The board's evidence prefetch is one ~850-id request a minute, but its lazy
+// per-row fallback sends one single-id request per session — measured 1,126 in
+// 110 s. Rebuilding the projects-directory scan and spawning `ps` for each of
+// those turned two inputs that do not depend on the id list into the largest
+// cost of the route, so both are cached for a short window.
+const resumeEvidenceCacheTTL = 2 * time.Second
+
+// resumeEvidenceCache holds the request-independent inputs of the resume
+// evidence: the complete project-directory transcript scan and the process
+// table. The handler owns one instance for its lifetime.
+type resumeEvidenceCache struct {
+	mu  sync.Mutex
+	ttl time.Duration
+	now func() time.Time
+
+	transcriptDir   string
+	transcriptAt    time.Time
+	transcriptSet   bool
+	transcriptValue sessioncensus.TranscriptEvidenceSnapshot
+
+	tableAt  time.Time
+	tableSet bool
+	table    pkg.PsTable
+}
+
+// newResumeEvidenceCache builds an empty cache.
+func newResumeEvidenceCache() *resumeEvidenceCache {
+	return &resumeEvidenceCache{ttl: resumeEvidenceCacheTTL, now: time.Now}
+}
+
+// transcriptSnapshot returns the complete transcript scan for projectsDir,
+// reusing a scan taken less than ttl ago for the same directory.
+func (c *resumeEvidenceCache) transcriptSnapshot(
+	ctx context.Context,
+	lister pkg.TranscriptLister,
+	projectsDir string,
+) sessioncensus.TranscriptEvidenceSnapshot {
+	c.mu.Lock()
+	if c.transcriptSet && c.transcriptDir == projectsDir && c.now().Sub(c.transcriptAt) < c.ttl {
+		value := c.transcriptValue
+		c.mu.Unlock()
+		return value
+	}
+	c.mu.Unlock()
+	value := sessioncensus.ScanTranscriptEvidence(ctx, lister, projectsDir)
+	c.mu.Lock()
+	c.transcriptDir = projectsDir
+	c.transcriptAt = c.now()
+	c.transcriptSet = true
+	c.transcriptValue = value
+	c.mu.Unlock()
+	return value
+}
+
+// processTable returns the process table, reusing a successful read taken less
+// than ttl ago. A failed read is never cached, so the next request retries.
+func (c *resumeEvidenceCache) processTable(
+	ctx context.Context,
+	ps pkg.PsReader,
+) (pkg.PsTable, bool) {
+	c.mu.Lock()
+	if c.tableSet && c.now().Sub(c.tableAt) < c.ttl {
+		table := c.table
+		c.mu.Unlock()
+		return table, true
+	}
+	c.mu.Unlock()
+	table, err := ps.Table(ctx)
+	if err != nil || table == nil {
+		return nil, false
+	}
+	c.mu.Lock()
+	c.table = table
+	c.tableAt = c.now()
+	c.tableSet = true
+	c.mu.Unlock()
+	return table, true
+}
+
 // gatherResumeEvidence builds the batch's shared inputs once and answers every
 // requested id from them. Every source that cannot be read degrades only its
 // own field to unknown, never to a confident absent.
@@ -60,16 +143,23 @@ func gatherResumeEvidence(
 	ctx context.Context,
 	extras SessionExtras,
 	ids []string,
+	cache *resumeEvidenceCache,
 ) map[string]resumeEvidence {
+	if cache == nil {
+		cache = newResumeEvidenceCache()
+	}
 	batch := &resumeEvidenceBatch{
-		transcripts: sessioncensus.ScanTranscriptEvidence(
+		transcripts: cache.transcriptSnapshot(
 			ctx, extras.TranscriptLister, resumeEvidenceProjectsDir(extras),
 		),
 	}
 	batch.gatherRegistry(ctx, extras.Registry)
 	batch.gatherChildren(ctx, extras.Supervisor)
-	batch.gatherProcessTable(ctx, extras.PS)
-	if inspector, ok := extras.Supervisor.(pkg.LaunchStateInspector); ok {
+	batch.gatherProcessTable(ctx, extras.PS, cache)
+	if inspector, ok := extras.Supervisor.(pkg.LaunchStateBatchInspector); ok {
+		batch.launchStates = inspector.LaunchStates(ctx, ids)
+		batch.launchBatch = true
+	} else if inspector, ok := extras.Supervisor.(pkg.LaunchStateInspector); ok {
 		batch.inspector = inspector
 	}
 	batch.ledger = extras.Ledger
@@ -103,10 +193,13 @@ type resumeEvidenceBatch struct {
 	childErr bool
 
 	holderTable pkg.PsTable
+	holders     *pkg.HolderIndex
 	psErr       bool
 
-	inspector pkg.LaunchStateInspector
-	ledger    pkg.LedgerLookup
+	inspector    pkg.LaunchStateInspector
+	launchStates map[string]pkg.LaunchState
+	launchBatch  bool
+	ledger       pkg.LedgerLookup
 }
 
 func (b *resumeEvidenceBatch) gatherRegistry(ctx context.Context, registry pkg.SessionRegistry) {
@@ -161,17 +254,24 @@ func (b *resumeEvidenceBatch) gatherChildren(ctx context.Context, supervisor pkg
 	}
 }
 
-func (b *resumeEvidenceBatch) gatherProcessTable(ctx context.Context, ps pkg.PsReader) {
+func (b *resumeEvidenceBatch) gatherProcessTable(
+	ctx context.Context,
+	ps pkg.PsReader,
+	cache *resumeEvidenceCache,
+) {
 	if ps == nil {
 		b.psErr = true
 		return
 	}
-	table, err := ps.Table(ctx)
-	if err != nil || table == nil {
+	table, ok := cache.processTable(ctx, ps)
+	if !ok {
 		b.psErr = true
 		return
 	}
 	b.holderTable = table
+	// One parse of the table answers every id: HolderFromTable re-parses every
+	// command line per call (O(ids × processes)).
+	b.holders = pkg.NewHolderIndex(table)
 }
 
 func (b *resumeEvidenceBatch) evidenceFor(ctx context.Context, id string) resumeEvidence {
@@ -205,7 +305,7 @@ func (b *resumeEvidenceBatch) localProcess(ctx context.Context, id string) strin
 	if b.psErr {
 		unknown = true
 	} else {
-		switch state, _ := pkg.HolderFromTable(b.holderTable, id); state {
+		switch state, _ := b.holders.Lookup(b.holderTable, id); state {
 		case pkg.OracleHolderHeld, pkg.OracleHolderAmbiguous:
 			live = true
 		case pkg.OracleHolderUnreadable:
@@ -213,7 +313,14 @@ func (b *resumeEvidenceBatch) localProcess(ctx context.Context, id string) strin
 		}
 	}
 
-	if b.inspector != nil {
+	if b.launchBatch {
+		switch b.launchStates[id] {
+		case pkg.LaunchStateStarting, pkg.LaunchStateHeld:
+			starting = true
+		case pkg.LaunchStateUnknown:
+			unknown = true
+		}
+	} else if b.inspector != nil {
 		switch b.inspector.LaunchState(ctx, id) {
 		case pkg.LaunchStateStarting, pkg.LaunchStateHeld:
 			starting = true

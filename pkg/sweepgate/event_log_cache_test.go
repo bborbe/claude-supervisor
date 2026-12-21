@@ -97,6 +97,14 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 		path = filepath.Join(dir, "s1.events.jsonl")
 		tick = time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
 		cache = newEventLogCache()
+		// The listing TTL is exercised by its own spec; these specs mutate files
+		// between reads and expect each read to re-list, so every clock reading
+		// here is one full TTL after the previous one.
+		clock := tick
+		cache.now = func() time.Time {
+			clock = clock.Add(eventScanTTL)
+			return clock
+		}
 	})
 
 	ginkgo.It("answers exactly what a full fold answers", func() {
@@ -348,7 +356,7 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 })
 
 var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
-	ginkgo.It("lists the feed directory once per subject and shares the read", func() {
+	ginkgo.It("lists the feed directory once for a pass over many subjects", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		cfg := Config{
 			Vault:            filepath.Join("..", "..", "testdata", "sweepgate", "vault"),
@@ -370,7 +378,9 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		}
 		gomega.Expect(os.MkdirAll(cfg.FeedDir, 0o700)).To(gomega.Succeed())
 		listings := 0
+		clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 		cache := newEventLogCache()
+		cache.now = func() time.Time { return clock }
 		cache.scanDir = func(ctx context.Context, name string) ([]bulkdir.Entry, error) {
 			if name == cfg.FeedDir {
 				listings++
@@ -383,7 +393,11 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		for range subjects {
 			runner.tickSubject(context.Background(), cfg, nil)
 		}
-		gomega.Expect(listings).To(gomega.Equal(subjects))
+		gomega.Expect(listings).To(gomega.Equal(1), "subjects of one pass share the listing")
+
+		clock = clock.Add(eventScanTTL)
+		runner.tickSubject(context.Background(), cfg, nil)
+		gomega.Expect(listings).To(gomega.Equal(2), "the TTL expiring re-lists the directory")
 	})
 
 	ginkgo.It("hands ReadFeed and OpenCards the snapshot, not a fresh read", func() {
@@ -408,11 +422,15 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		path := filepath.Join(dir, "s1.events.jsonl")
 		tick := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
 		cfg := Config{FeedDir: dir, StoreURL: "http://127.0.0.1:1"}
+		clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
 		runner := &TickRunner{}
+		runner.events = newEventLogCache()
+		runner.events.now = func() time.Time { return clock }
 		read := func() map[string]FeedRecord {
 			cfg.events = runner.eventSnapshotFor(context.Background(), dir)
 			feed, err := ReadFeed(context.Background(), cfg, fixedNow)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			clock = clock.Add(eventScanTTL)
 			return feed
 		}
 
