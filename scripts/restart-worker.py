@@ -112,6 +112,25 @@ def load_sibling(filename):
     return mod
 
 
+def _session_id_set(path):
+    """A page's whole session-id set, via `claude-wrapper session-ids --frontmatter`.
+
+    `sessionids.ReadIDs` is the one reader: `claude_session_id` plus every
+    `metrics_sessions[].session_id`, and it refuses a `task_identifier` a shape match
+    would sweep in. A page with no frontmatter (or an unreadable one) exits non-zero
+    and reads as the empty set, as the Python helper's empty frontmatter did.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "session-ids", "--frontmatter", path],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if proc.returncode != 0:
+        return []
+    return [line.strip() for line in (proc.stdout or "").splitlines() if line.strip()]
+
+
 def registry_entries(directory=None):
     """Every registry record as `(path, rec)`. `None` when the directory is unreadable.
 
@@ -493,14 +512,13 @@ def session_claimant(sid, root, fb):
     Two claimants is an error, not a first-match: picking one would resume the session
     under a launcher chosen by page ordering.
     """
-    session_id_set = load_sibling("predispatch-api.py").session_id_set
     claimants = []
     for path in fb._pages(root, fb.TASK_SUBDIRS):
         text = fb._read(path)
         if sid not in text:
             continue
         fm = fb.frontmatter(text)
-        if sid in session_id_set(fm):
+        if sid in _session_id_set(path):
             claimants.append((path, fm))
     if len(claimants) > 1:
         names = ", ".join(os.path.basename(p)[:-3] for p, _ in claimants)
@@ -526,14 +544,13 @@ def session_subject(sid, root, fb):
     Two pages claiming one id is an error, not a first-match, for the same reason: picking
     one would resume the session under a subject chosen by page ordering.
     """
-    session_id_set = load_sibling("predispatch-api.py").session_id_set
     claims = []
     for kind, subdirs in (("topic", fb.TOPIC_SUBDIRS), ("goal", fb.GOAL_SUBDIRS)):
         for path in fb._pages(root, subdirs):
             text = fb._read(path)
             if sid not in text:
                 continue
-            if sid in session_id_set(fb.frontmatter(text)):
+            if sid in _session_id_set(path):
                 claims.append((kind, os.path.basename(path)[:-3]))
     if len(claims) > 1:
         names = ", ".join(f"{k} {t}" for k, t in claims)

@@ -31,7 +31,6 @@ Each case guards a defect the derivation has actually shipped or was filed again
 Run: python3 -m unittest discover -s scripts/tests -v
 """
 
-import importlib.util
 import os
 import pathlib
 import subprocess
@@ -40,7 +39,6 @@ import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_CLIENT = os.path.join(os.path.dirname(_HERE), "predispatch-api.py")
 
 
 def _build_claude_wrapper():
@@ -51,10 +49,6 @@ def _build_claude_wrapper():
 
 
 os.environ.setdefault("CLAUDE_WRAPPER_BIN", _build_claude_wrapper())
-
-_spec = importlib.util.spec_from_file_location("predispatch_api", _CLIENT)
-pa = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(pa)
 
 ROW = """---
 task_identifier: 11111111-2222-3333-4444-555555555555
@@ -96,7 +90,15 @@ class ContentKeyTest(unittest.TestCase):
         return path
 
     def key_of(self, text):
-        return pa.content_key(self.write(text))
+        """The key for `text`, read from the CLI the drive leg calls (`--content-keys`)."""
+        path = self.write(text)
+        out = subprocess.run(
+            [os.environ["CLAUDE_WRAPPER_BIN"], "manager-predispatch",
+             "--vault", self._tmp.name, "--subject", "smoke", "--content-keys"],
+            input=f"{path}\n", capture_output=True, text=True,
+        )
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return out.stdout.strip().split("\t", 1)[0]
 
     # -- the key is a function of the bytes, and nothing else ----------------------------
 
@@ -170,7 +172,10 @@ class ContentKeyTest(unittest.TestCase):
         self.assertEqual(out.returncode, 0, out.stderr)
         lines = out.stdout.strip().splitlines()
         self.assertEqual([ln.split("\t", 1)[1] for ln in lines], [b, a])
-        self.assertEqual(lines[0].split("\t", 1)[0], pa.content_key(b))
+        self.assertEqual(
+            lines[0].split("\t", 1)[0],
+            self.key_of(ROW.replace("phase: planning", "phase: execution")),
+        )
 
     def test_cli_reports_an_unreadable_path_rather_than_skipping_it(self):
         """⚠️ **A silently dropped row is indistinguishable, to the caller, from one that was
