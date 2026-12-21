@@ -67,7 +67,7 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	events, ordered := index.byItem, index.sorted()
 	covered := map[string]bool{}
 
-	items, ok := storeItems(ctx, cfg.StoreURL)
+	items, ok := storeItemsFor(ctx, cfg)
 	kept := make([]FeedRecord, 0, len(items))
 	if ok {
 		for _, item := range items {
@@ -87,7 +87,7 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	// sized for the records it ends up holding: appending them after a slice
 	// sized exactly to len(ordered) reallocated the whole 24 MB slice (measured
 	// 30.45 MB of a 150 s profile, 2026-12-21).
-	legacy := legacyNeedCards(cfg.FeedDir, covered)
+	legacy := legacyNeedCards(cfg, covered)
 	out := make([]FeedRecord, 0, len(ordered)+len(legacy))
 	if ok {
 		out = append(out, kept...)
@@ -127,25 +127,11 @@ func sortedEvents(events map[string]FeedRecord) []FeedRecord {
 //
 // The prefix keeps the synthetic id from colliding with a real item id and from
 // matching a subject slug in CardsForSubject's `:`-segment test.
-func legacyNeedCards(feedDir string, covered map[string]bool) []FeedRecord {
-	entries, err := os.ReadDir(feedDir)
-	if err != nil {
-		return nil
-	}
-	out := make([]FeedRecord, 0)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".needs.json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(feedDir, entry.Name()))
-		if err != nil {
-			continue
-		}
-		var rec FeedRecord
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			continue
-		}
-		if rec.SessionID == "" || covered[rec.SessionID] {
+func legacyNeedCards(cfg Config, covered map[string]bool) []FeedRecord {
+	records := legacyNeedsFor(cfg)
+	out := make([]FeedRecord, 0, len(records))
+	for _, rec := range records {
+		if covered[rec.SessionID] {
 			continue
 		}
 		rec.ItemID = "needs:" + rec.SessionID
@@ -171,6 +157,17 @@ func openGateRecords(ctx context.Context, records []FeedRecord, gc GateContext) 
 // Absent, unreadable or malformed -> ("", false), never a guess: a wrong
 // attribution either suppresses a card that is owed or raises one that is not.
 func ManagerSubject(ctx context.Context, cfg Config, producerSessionID string) (string, bool) {
+	if !safePathComponent(producerSessionID) {
+		return "", false
+	}
+	if cfg.manager != nil {
+		return cfg.manager.subject(cfg, producerSessionID)
+	}
+	return readManagerSubject(cfg, producerSessionID)
+}
+
+// readManagerSubject reads one producer's manager record.
+func readManagerSubject(cfg Config, producerSessionID string) (string, bool) {
 	if !safePathComponent(producerSessionID) {
 		return "", false
 	}
@@ -237,6 +234,14 @@ func SubjectHasManager(ctx context.Context, cfg Config, subject string) bool {
 	if want == "" {
 		return false
 	}
+	if cfg.manager != nil {
+		return cfg.manager.hasManagerSubject(cfg, want)
+	}
+	return subjectHasManagerUncached(cfg, want)
+}
+
+// subjectHasManagerUncached is SubjectHasManager without the pass memo.
+func subjectHasManagerUncached(cfg Config, want string) bool {
 	entries, err := os.ReadDir(cfg.WorkerManagerDir)
 	if err != nil {
 		return false
@@ -246,7 +251,7 @@ func SubjectHasManager(ctx context.Context, cfg Config, subject string) bool {
 			continue
 		}
 		sessionID := strings.TrimSuffix(entry.Name(), ".json")
-		if managed, ok := ManagerSubject(ctx, cfg, sessionID); ok && managed == want {
+		if managed, ok := readManagerSubject(cfg, sessionID); ok && managed == want {
 			return true
 		}
 	}
