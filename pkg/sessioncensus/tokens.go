@@ -30,12 +30,9 @@ const (
 // tokenStampLayout is the 19-character UTC prefix of a transcript timestamp.
 const tokenStampLayout = "2006-01-02T15:04:05"
 
-// transcriptNewline and assistantMarker are the two needles the tail scan looks
-// for. Package-level so the scan allocates neither per line.
-var (
-	transcriptNewline = []byte("\n")
-	assistantMarker   = []byte(`"assistant"`)
-)
+// assistantMarker is the needle the tail scan looks for. Package-level so the
+// scan allocates it neither per line nor per transcript.
+var assistantMarker = []byte(`"assistant"`)
 
 // tokenRecord is the slice of one transcript record the token count reads.
 type tokenRecord struct {
@@ -114,22 +111,41 @@ func (t *TokenCounter) Counts(ctx context.Context, sessionIDs []string) map[stri
 	return counts
 }
 
-// count returns the window's output tokens for one transcript. A cache hit
-// costs no file read at all; a miss reads the tail once and keeps the decoded
-// per-stamp sums for the next tick.
+// count returns the window's output tokens for one transcript. An unchanged
+// transcript costs no file read; a transcript that grew reads only the bytes
+// appended since the previous tick; a cold or rewritten one reads the tail once.
 //
 // The returned buffer is the scratch the read may have grown, so one tick reuses
 // a single allocation across every transcript it reads.
 func (t *TokenCounter) count(hit transcriptHit, cutoffISO string, scratch []byte) (int, bool, []byte) {
 	cache := t.decodedCache()
-	if byStamp, ok := cache.get(hit); ok {
-		return sumStamps(byStamp, cutoffISO), true, scratch
+	entry, cached := cache.entry(hit.path)
+	if cached && entry.size == hit.size && entry.modTime.Equal(hit.modTime) {
+		return sumStamps(entry.byStamp, cutoffISO), true, scratch
 	}
-	byStamp, buf, ok := readStamps(hit, scratch)
+	if cached && entry.offset > 0 && hit.size > entry.offset &&
+		hit.size-entry.offset <= tokenTailBytes {
+		byStamp, offset, buf, ok := appendStamps(entry, hit, scratch)
+		if ok {
+			cache.put(hit.path, tokenCacheEntry{
+				size:    hit.size,
+				modTime: hit.modTime,
+				offset:  offset,
+				byStamp: byStamp,
+			})
+			return sumStamps(byStamp, cutoffISO), true, buf
+		}
+	}
+	byStamp, offset, buf, ok := readStamps(hit, scratch)
 	if !ok {
 		return 0, false, buf
 	}
-	cache.put(hit, byStamp)
+	cache.put(hit.path, tokenCacheEntry{
+		size:    hit.size,
+		modTime: hit.modTime,
+		offset:  offset,
+		byStamp: byStamp,
+	})
 	return sumStamps(byStamp, cutoffISO), true, buf
 }
 
@@ -183,15 +199,16 @@ func (t *TokenCounter) projectsDir() string {
 }
 
 // readStamps reads one transcript's tail and decodes it into per-stamp output
-// token sums.
+// token sums. The second result is the file offset just past the last folded
+// line, so a later tick can resume from there.
 //
 // ⚠️ The tail is scanned as bytes. The previous form built a `string(tail)` and
 // then `strings.Split` it, which copies the whole 4 MB window and allocates one
 // string per line — 882 MB of the daemon's allocations over 150 s on 2026-12-11.
-func readStamps(hit transcriptHit, scratch []byte) (map[string]int, []byte, bool) {
+func readStamps(hit transcriptHit, scratch []byte) (map[string]int, int64, []byte, bool) {
 	file, err := os.Open(hit.path)
 	if err != nil {
-		return nil, scratch, false
+		return nil, 0, scratch, false
 	}
 	defer func() { _ = file.Close() }()
 
@@ -205,37 +222,107 @@ func readStamps(hit transcriptHit, scratch []byte) (map[string]int, []byte, bool
 	}
 	tail := scratch[:need]
 	if _, err := file.ReadAt(tail, offset); err != nil {
-		return nil, scratch, false
+		return nil, 0, scratch, false
 	}
-	return stampsOf(tail, offset > 0), scratch, true
+	byStamp, consumed := stampsOf(tail, offset > 0)
+	return byStamp, offset + int64(consumed), scratch, true
 }
 
-// stampsOf decodes a transcript tail into per-stamp output-token sums.
+// appendStamps folds only the bytes appended since the cached entry's offset
+// into a copy of its per-stamp sums, so a transcript that grew between two ticks
+// is not re-read from its whole 4 MB tail.
+func appendStamps(
+	entry tokenCacheEntry,
+	hit transcriptHit,
+	scratch []byte,
+) (map[string]int, int64, []byte, bool) {
+	file, err := os.Open(hit.path)
+	if err != nil {
+		return nil, 0, scratch, false
+	}
+	defer func() { _ = file.Close() }()
+	need := int(hit.size - entry.offset)
+	if need <= 0 || need > tokenTailBytes {
+		return nil, 0, scratch, false
+	}
+	if cap(scratch) < need {
+		scratch = make([]byte, need)
+	}
+	appended := scratch[:need]
+	if _, err := file.ReadAt(appended, entry.offset); err != nil {
+		return nil, 0, scratch, false
+	}
+	added, consumed := stampsOf(appended, false)
+	merged := make(map[string]int, len(entry.byStamp)+len(added))
+	for stamp, tokens := range entry.byStamp {
+		merged[stamp] = tokens
+	}
+	for stamp, tokens := range added {
+		merged[stamp] += tokens
+	}
+	return merged, entry.offset + int64(consumed), scratch, true
+}
+
+// stampsOf decodes a transcript tail into per-stamp output-token sums and
+// reports how many bytes of tail are complete (folded) lines.
 //
-// When the tail started mid-file its first line is partial and dropped.
-func stampsOf(tail []byte, partialFirst bool) map[string]int {
-	lines := bytes.Split(tail, transcriptNewline)
-	if partialFirst && len(lines) > 0 {
-		lines = lines[1:]
+// When the tail started mid-file its first line is partial and dropped. A
+// trailing line without a newline is folded only when it already parses as a
+// record — a torn write is left for the next read rather than advanced past.
+func stampsOf(tail []byte, partialFirst bool) (map[string]int, int) {
+	byStamp := make(map[string]int, len(tail)/256+1)
+	start := 0
+	if partialFirst {
+		newline := bytes.IndexByte(tail, '\n')
+		if newline < 0 {
+			return byStamp, 0
+		}
+		start = newline + 1
 	}
-	byStamp := make(map[string]int, len(lines)/4+1)
-	for _, line := range lines {
-		if !bytes.Contains(line, assistantMarker) {
-			continue
+	pos := start
+	for pos < len(tail) {
+		newline := bytes.IndexByte(tail[pos:], '\n')
+		if newline < 0 {
+			break
 		}
-		var record tokenRecord
-		if err := json.Unmarshal(line, &record); err != nil {
-			continue
-		}
-		if record.Type != "assistant" {
-			continue
-		}
-		if len(record.Timestamp) < len(tokenStampLayout) {
-			continue
-		}
-		byStamp[record.Timestamp[:len(tokenStampLayout)]] += record.Message.Usage.OutputTokens
+		foldStampLine(byStamp, tail[pos:pos+newline])
+		pos += newline + 1
 	}
-	return byStamp
+	if pos < len(tail) {
+		rest := tail[pos:]
+		if bytes.Contains(rest, assistantMarker) {
+			var record tokenRecord
+			if err := json.Unmarshal(rest, &record); err == nil {
+				applyTokenRecord(byStamp, &record)
+				pos = len(tail)
+			}
+		}
+	}
+	return byStamp, pos
+}
+
+// foldStampLine folds one complete transcript line into byStamp.
+func foldStampLine(byStamp map[string]int, line []byte) {
+	if !bytes.Contains(line, assistantMarker) {
+		return
+	}
+	var record tokenRecord
+	if err := json.Unmarshal(line, &record); err != nil {
+		return
+	}
+	applyTokenRecord(byStamp, &record)
+}
+
+// applyTokenRecord adds one decoded record's output tokens when it is an
+// assistant record carrying a stamp.
+func applyTokenRecord(byStamp map[string]int, record *tokenRecord) {
+	if record.Type != "assistant" {
+		return
+	}
+	if len(record.Timestamp) < len(tokenStampLayout) {
+		return
+	}
+	byStamp[record.Timestamp[:len(tokenStampLayout)]] += record.Message.Usage.OutputTokens
 }
 
 // sumStamps totals the per-stamp sums at or after the cutoff stamp.

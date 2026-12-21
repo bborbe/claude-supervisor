@@ -26,9 +26,14 @@ type tokenCache struct {
 // UTC stamp of each record. Summing per stamp rather than per record keeps the
 // entry small and preserves the window comparison exactly: the filter is on the
 // stamp alone, so grouping records that share one stamp cannot change the total.
+//
+// offset is the byte position just past the last complete line folded into
+// byStamp, so a transcript that grew is read from there instead of re-reading
+// the whole 4 MB tail on every 60 s tick.
 type tokenCacheEntry struct {
 	size    int64
 	modTime time.Time
+	offset  int64
 	byStamp map[string]int
 }
 
@@ -37,27 +42,21 @@ func newTokenCache() *tokenCache {
 	return &tokenCache{byPath: map[string]tokenCacheEntry{}}
 }
 
-// get returns the decoded sums for hit, or false when the entry is missing or
-// describes a different version of the file.
-func (c *tokenCache) get(hit transcriptHit) (map[string]int, bool) {
+// entry returns the cached entry for path, whether or not it describes the
+// current file: the caller decides between an unchanged hit, an incremental
+// append and a full re-read.
+func (c *tokenCache) entry(path string) (tokenCacheEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	entry, ok := c.byPath[hit.path]
-	if !ok || entry.size != hit.size || !entry.modTime.Equal(hit.modTime) {
-		return nil, false
-	}
-	return entry.byStamp, true
+	entry, ok := c.byPath[path]
+	return entry, ok
 }
 
 // put records one transcript's decoded sums.
-func (c *tokenCache) put(hit transcriptHit, byStamp map[string]int) {
+func (c *tokenCache) put(path string, entry tokenCacheEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.byPath[hit.path] = tokenCacheEntry{
-		size:    hit.size,
-		modTime: hit.modTime,
-		byStamp: byStamp,
-	}
+	c.byPath[path] = entry
 }
 
 // prune drops every entry whose transcript was not read this tick, so the cache
