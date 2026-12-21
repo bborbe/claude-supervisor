@@ -35,6 +35,11 @@ type TabSpawnRequest struct {
 	// Resume is the full session id a restart continues, or empty for a fresh
 	// conversation. Only restart_session sets it.
 	Resume string
+	// Launcher is the script the tab runs, and LauncherSource the rule that chose
+	// it. Only restart_session sets them, from the session's own page; empty means
+	// the vault's worker chain decides, as it does for every fresh spawn.
+	Launcher       string
+	LauncherSource string
 	// AllowAgentTab lifts Rule 2's agent-tab refusal for the one caller that may
 	// cross it: an explicit operator restart_session switching an agent session
 	// into a tab. It is set only by that path and recorded as `override`.
@@ -161,6 +166,12 @@ func (s *tabSpawner) Spawn(
 	target, err := ResolveWorkerTarget(ctx, vaults, request.Cwd, request.Vault, serverCwd)
 	if err != nil {
 		return nil, err
+	}
+	if launcher := strings.TrimSpace(request.Launcher); launcher != "" {
+		if err := validateLauncher(ctx, launcher, "launcher", target.Vault); err != nil {
+			return nil, err
+		}
+		target.Launcher, target.Source = launcher, request.LauncherSource
 	}
 	role, err := ResolveRole(ctx, s.roleMap, request.Role)
 	if err != nil {
