@@ -45,10 +45,17 @@ const MaxReconcileFieldBytes = 512
 const maxReconcileLogDetail = 200
 
 // ReconcileRequestBody is the body of POST /api/1.0/reconcile.
+//
+// Now is the one-shot force flag the card's Force stop sends: when true and the
+// decision is close, the row's session is force-closed mid-turn, skipping the
+// idle/busy and gate guards. It lives only on the request and is never stored on
+// the page.
 type ReconcileRequestBody struct {
 	Vault string `json:"vault"`
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
+	// Now is the one-shot force flag; see the type comment above.
+	Now bool `json:"now,omitempty"`
 }
 
 // ReconcileResult is the answer to one reconcile request.
@@ -65,12 +72,17 @@ type ReconcileResult struct {
 	Result string `json:"result"`
 	// Detail says more where the token alone does not.
 	Detail string `json:"detail"`
+	// Forced reports that the close ran with no guards (the request's one-shot
+	// "now" flag).
+	Forced bool `json:"forced,omitempty"`
 }
 
 // ReconcileCloser closes one recorded session for a page that says it should
-// stop, through the Stop click's own guards. *managerfleet.Stopper satisfies it.
+// stop: through the Stop click's own guards, or with no guards at all for a
+// request's one-shot "now" flag. *managerfleet.Stopper satisfies it.
 type ReconcileCloser interface {
 	CloseStopGuarded(ctx context.Context, kind, sessionID string) (result, detail string)
+	CloseStopForced(ctx context.Context, sessionID string) (result, detail string)
 }
 
 // ReconcileLiveness answers one row's actual session state.
@@ -156,7 +168,8 @@ func liveManagerNamed(verdicts []LivenessVerdict, name, kind string) bool {
 //
 // The page is the wanted state (`running`), the liveness verdicts are the
 // actual state, and the two halves reuse the fleet's own paths: a close goes
-// through ReconcileCloser (the Stop click's guarded closer, task gate dropped),
+// through ReconcileCloser (the Stop click's guarded closer, task gate dropped —
+// or the unguarded closer when the request carried the one-shot "now" flag),
 // an open through Open.OpenTick (the open decision and executor). The vault-ui
 // card writes only `running` and calls this; it decides nothing.
 type ReconcileSurface struct {
@@ -257,6 +270,7 @@ func (s *ReconcileSurface) reconcile(
 	result := ReconcileResult{
 		Vault: request.Vault, Kind: request.Kind, Name: request.Name,
 		Action: string(ReconcileNoop), Result: ReconcileResultNoop,
+		Forced: request.Now,
 	}
 	vault, found, err := s.vaultByName(ctx, request.Vault)
 	if err != nil {
@@ -313,7 +327,8 @@ func (s *ReconcileSurface) reconcile(
 	return result
 }
 
-// closeRow closes the row's live session through the Stop click's guards.
+// closeRow closes the row's live session through the Stop click's guards, or
+// with no guards at all when the request carried the one-shot "now" flag.
 func (s *ReconcileSurface) closeRow(
 	ctx context.Context, request ReconcileRequestBody, sessionID string, result *ReconcileResult,
 ) {
@@ -324,6 +339,12 @@ func (s *ReconcileSurface) closeRow(
 	if s.Closer == nil {
 		result.Result = "refused:close-worker-unrunnable"
 		result.Detail = "no closer is configured"
+		return
+	}
+	if request.Now {
+		token, detail := s.Closer.CloseStopForced(ctx, sessionID)
+		result.Result = token
+		result.Detail = detail
 		return
 	}
 	token, detail := s.Closer.CloseStopGuarded(ctx, request.Kind, sessionID)
@@ -537,6 +558,7 @@ func (s *ReconcileSurface) logResult(result ReconcileResult) {
 		"name", strconv.Quote(result.Name),
 		"session", session,
 		"running", running,
+		"force", strconv.FormatBool(result.Forced),
 		"decision", result.Action,
 		"result", result.Result,
 		"detail", strconv.Quote(truncateRunes(result.Detail, maxReconcileLogDetail)),
