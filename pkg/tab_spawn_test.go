@@ -254,6 +254,26 @@ var _ = ginkgo.Describe("tabSpawner.Spawn", func() {
 		gomega.Expect(result.SessionID).To(gomega.Equal("s1"))
 	})
 
+	ginkgo.It("runs the launcher a restart resolved instead of the vault's worker one", func() {
+		tabs.onSpawn = func() { registry.names["⚙ v1"] = []string{"s1"} }
+		result, err := spawner.Spawn(ctx, TabSpawnRequest{
+			Vault: "v1", Role: RoleManager, Resume: "s1",
+			Launcher: "/scripts/cc-private-claude", LauncherSource: "subject",
+		})
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(tabs.spawned[0].Launcher).To(gomega.Equal("/scripts/cc-private-claude"))
+		gomega.Expect(result.Launcher).To(gomega.Equal("/scripts/cc-private-claude"))
+		gomega.Expect(result.Source).To(gomega.Equal("subject"))
+	})
+
+	ginkgo.It("refuses an unsafe resolved launcher before opening a tab", func() {
+		_, err := spawner.Spawn(ctx, TabSpawnRequest{
+			Vault: "v1", Role: RoleManager, Resume: "s1", Launcher: "cc; rm -rf x",
+		})
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("opens one tab under the vault's launcher and files a row carrying the agent id", func() {
 		registry.names["⚙ v1"] = nil
 		tabs.onSpawn = func() { registry.names["⚙ v1"] = []string{"s1"} }
