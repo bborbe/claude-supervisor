@@ -31,7 +31,8 @@ const Undecided = "cannot-tell"
 const StopTimeout = 60 * time.Second
 
 var (
-	openBoxRE = regexp.MustCompile(`(?m)^[ \t]*-[ \t]*\[( |/)\]`)
+	openBoxRE       = regexp.MustCompile(`^[ \t]*-[ \t]*\[( |/)\]`)
+	gatingSectionRE = regexp.MustCompile(`^# (Success Criteria|Definition of Done)[ \t]*$`)
 )
 
 // VaultAPI is the vault-api surface the finish check reads the goal through:
@@ -205,11 +206,31 @@ func (ExecRunner) Run(
 }
 
 // Finished reports whether the goal is finished: the row's status is
-// `completed` and the body carries no open checkbox. The status comes from the
-// vault-api row and the body from the page endpoint — this package parses no
-// frontmatter.
+// `completed` and no gating section — `# Success Criteria` or
+// `# Definition of Done` — carries an open checkbox. Open rows under
+// `# Tasks` or `# Progress` are tracking rows and never hold a goal open
+// (the vault's completion rule, matching vault-cli's closure gate). The
+// status comes from the vault-api row and the body from the page endpoint —
+// this package parses no frontmatter.
 func Finished(status, body string) bool {
-	return strings.TrimSpace(status) == "completed" && !openBoxRE.MatchString(body)
+	return strings.TrimSpace(status) == "completed" && !hasOpenGatingBox(body)
+}
+
+// hasOpenGatingBox reports whether any open checkbox sits under a gating
+// section (`# Success Criteria` or `# Definition of Done`). A section runs
+// from its `# ` heading to the next `# ` heading.
+func hasOpenGatingBox(body string) bool {
+	inGating := false
+	for line := range strings.SplitSeq(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "# ") {
+			inGating = gatingSectionRE.MatchString(line)
+			continue
+		}
+		if inGating && openBoxRE.MatchString(line) {
+			return true
+		}
+	}
+	return false
 }
 
 func ReportTarget(
