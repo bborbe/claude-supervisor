@@ -75,6 +75,13 @@ func paneWakeEffects() panewake.Effects {
 			return panes, true
 		},
 		PIDTTYs: paneWakePIDTTYs,
+		DtachSnapshot: func(ctx context.Context) (pkg.DtachSnapshot, bool) {
+			snap, err := pkg.ReadDtachSnapshot(ctx)
+			if err != nil {
+				return nil, false
+			}
+			return snap, true
+		},
 		ReadPane: func(ctx context.Context, paneID string) *string {
 			readCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 			defer cancel()
