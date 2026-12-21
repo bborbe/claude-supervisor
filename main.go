@@ -1379,7 +1379,7 @@ func startFleetFaces(
 		)
 	}, ledgerSnapshot, registry, now)
 
-	tabRecords := startTabRecordWriter(ctx, registry, supervisor, attentionURL)
+	tabRecords := startTabRecordWriter(ctx, registry, supervisor, sessions, attentionURL)
 	startHeartbeatPoster(
 		ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor, tabRecords,
 	)

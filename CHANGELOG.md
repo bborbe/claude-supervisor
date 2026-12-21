@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a tab session's re-bound record token is persisted in its local session record, and the exited post carries the session's own `session_type`.** `TabRecordWriter.rebind` and the initial bind in `ensure` persist the token and `session_type: tab` through one `store.Update` (`WithTabRecordStore`, wired in `startTabRecordWriter`), so a successor's `Adopt` → `postExitedRecord` posts with the current token instead of the stale token persisted at spawn and is no longer refused 403; `postExitedRecord` posts `record.SessionType` (falling back to the spawn mode) instead of the hardcoded `headless`. Change set: `pkg/tab_record_writer.go`, `pkg/tab_record_writer_test.go`, `pkg/session_record_writer.go`, `pkg/sessionstore.go`, `main.go`, `main_jobs.go`, `CHANGELOG.md`. Task: 2cfaff35-5bbd-45d6-bf22-26842c6ef0da
+
 ## v0.570.6
 
 - feat: **`POST /api/1.0/activity` with `include_resume_evidence: true` answers a typed `resume` object per session id: transcript `found` (with `mtime`) / `missing` / `ambiguous` / `unknown` from one complete project-directory scan, `local_process` `live` / `starting` / `absent` / `unknown`, and `origin` `local` / `pod` / `unknown` from the spawn ledger.** The evidence rides the existing batched route behind the opt-in, so a request without it keeps the previous response shape. `pkg/sessioncensus` adds a complete-scan transcript lookup (a failed directory read or more than one match is never `missing`); `pkg.LedgerLookup` adds the per-session ledger read; `pkg.LaunchStateInspector` reports an in-flight or held resume. Change set: `main.go`, `pkg/handler/activity_batch.go`, `pkg/handler/resume_evidence.go`, `pkg/handler/routes.go`, `pkg/launch_state.go`, `pkg/ledger.go`, `pkg/sessioncensus/transcripts.go`, tests, `CHANGELOG.md`. Task: bfc0b232-3569-441a-ad77-69d267e81c40

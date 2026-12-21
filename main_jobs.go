@@ -920,6 +920,7 @@ func startTabRecordWriter(
 	ctx context.Context,
 	registry pkg.SessionRegistry,
 	supervisor pkg.Supervisor,
+	store pkg.SessionStore,
 	attentionURL string,
 ) pkg.TabRecordOwner {
 	writer := sessionRecordWriter(attentionURL)
@@ -936,6 +937,7 @@ func startTabRecordWriter(
 			return pkg.BindTabRecordToken(ctx, attentionURL, sessionID)
 		},
 		pkg.TabHeartbeatStateDir(), pkg.TabAttentionStateDir(),
+		pkg.WithTabRecordStore(store),
 	)
 	go func() {
 		if err := tabWriter.Run(ctx); err != nil {

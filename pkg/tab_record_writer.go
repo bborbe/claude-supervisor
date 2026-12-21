@@ -73,6 +73,7 @@ type TabRecordWriter struct {
 	headless  HeadlessSessionLookup
 	writer    SessionRecordWriter
 	binder    TabRecordBinder
+	store     SessionStore
 	heartbeat string
 	attention string
 
@@ -142,6 +143,38 @@ func WithTabRecordIntervals(poll, adopt, repost time.Duration) TabRecordWriterOp
 		if repost > 0 {
 			w.repostInterval = repost
 		}
+	}
+}
+
+// WithTabRecordStore wires the session store the writer persists a tab's
+// current record token into.
+//
+// ⚠️ Without it the token lives only in memory, so a successor's Adopt posts
+// the exited record with the stale token persisted at spawn and the store
+// refuses it with 403. Nil is a no-op, which keeps the writer's old behaviour.
+func WithTabRecordStore(store SessionStore) TabRecordWriterOption {
+	return func(w *TabRecordWriter) {
+		w.store = store
+	}
+}
+
+// persistToken writes the tab's current token and session type into its local
+// session record, so a successor's Adopt posts the exited record with the token
+// the controller actually bound.
+//
+// ⚠️ A tab the daemon never spawned has no local record; Update then fails
+// with not-exist, which is expected rather than a failure. The in-memory token
+// stays current for this process either way.
+func (w *TabRecordWriter) persistToken(ctx context.Context, sessionID, token string) {
+	if w.store == nil || token == "" {
+		return
+	}
+	err := w.store.Update(ctx, sessionID, func(record *SessionRecord) {
+		record.RecordToken = token
+		record.SessionType = ObservedSessionTypeFor("tab")
+	})
+	if err != nil && !stderrors.Is(err, os.ErrNotExist) {
+		log.Printf("WARNING: tab session %s record token not persisted: %v", sessionID, err)
 	}
 }
 
@@ -238,6 +271,7 @@ func (w *TabRecordWriter) ensure(ctx context.Context, sessionID string) {
 		w.mutex.Lock()
 		tracked.token = token
 		w.mutex.Unlock()
+		w.persistToken(ctx, sessionID, token)
 	}
 	signature := w.signature(sessionID)
 	w.mutex.Lock()
@@ -383,6 +417,7 @@ func (w *TabRecordWriter) rebind(
 		tracked.token = token
 	}
 	w.mutex.Unlock()
+	w.persistToken(ctx, sessionID, token)
 	log.Printf("tab session %s record token re-bound after 403 refusal", sessionID)
 	if err := w.writer.Post(ctx, token, record); err != nil {
 		log.Printf("WARNING: tab session %s record post failed after re-bind: %v", sessionID, err)
