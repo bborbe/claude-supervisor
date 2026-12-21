@@ -1,6 +1,6 @@
 {
   "_note": "Production .py files in the tree this baseline was cut from. `make precommit` fails when the production .py count rises above `count` (counted over the tracked .py files of the checked-out tree, excluding any path with a `testdata/` segment). After a landed deletion run `make update-py-baseline` to tighten; never edit by hand.",
-  "count": 60,
+  "count": 58,
   "files": [
     "scripts/adopt-orphans.py",
     "scripts/close-worker.py",
@@ -17,7 +17,6 @@
     "scripts/reap-idle-headless.py",
     "scripts/resource-lock.py",
     "scripts/restart-precheck.py",
-    "scripts/restart-worker.py",
     "scripts/session-ownership.py",
     "scripts/spawn-ledger.py",
     "scripts/tests/endpoint_fixture.py",
@@ -43,7 +42,6 @@
     "scripts/tests/test_owner.py",
     "scripts/tests/test_ownership_claim.py",
     "scripts/tests/test_reap_idle_headless.py",
-    "scripts/tests/test_resolve_owned_target.py",
     "scripts/tests/test_resource_lock.py",
     "scripts/tests/test_restart_precheck.py",
     "scripts/tests/test_round_liveness_step.py",

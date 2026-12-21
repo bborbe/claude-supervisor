@@ -30,6 +30,15 @@ const (
 	dryRunWouldRestart     = "would-restart"
 )
 
+// DryRunRefusal is the exported form of dryRunRefusal, shared with
+// `claude-wrapper restart-worker` — the Go home of `scripts/restart-worker.py
+// <session-id> --dry-run`: the guard probe that prints the refusal token (or
+// `would-restart`) and signals nothing. It returns the stdout text and the exit code the
+// script would have produced.
+func DryRunRefusal(ctx context.Context, sessionID string) (string, int) {
+	return dryRunRefusal(ctx, sessionID)
+}
+
 // dryRunRefusal is the Go home of `restart-worker.py <session_id> --reason lapse --dry-run`:
 // the guard probe that prints the refusal token (or `would-restart`) and signals nothing.
 // It returns the stdout text and the exit code the script would have produced.

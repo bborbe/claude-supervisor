@@ -427,6 +427,19 @@ func refuse(out io.Writer, token, detail string) int {
 	return 1
 }
 
+// ResolveOwnedTarget is the exported form of the owning-pid guard, shared with
+// `claude-wrapper restart-worker` (the Python `restart_worker.resolve_owned_target`):
+// the record that owns sid, the ambiguous claimants when none can be told apart, or
+// nil when no entry claims it — plus the note naming the pid chosen when several
+// entries claimed the id.
+func ResolveOwnedTarget(
+	ctx context.Context,
+	records []sessionidentity.Record,
+	sid string,
+) (*sessionidentity.Record, []sessionidentity.Record, string) {
+	return resolveOwnedTarget(ctx, records, sid, pidAlive, parentPID)
+}
+
 // resolveOwnedTarget is `restart_worker.resolve_owned_target()`: the entry that
 // owns sid, `ambiguous` when the claimants cannot be told apart, or nil when no
 // entry claims it.

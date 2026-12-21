@@ -1,11 +1,16 @@
 # restart-worker.py
 
-⚠️ **The kill+resume this page was written about lives in `claude-wrapper`'s `restart_session`
-verb now** (`claude-wrapper --restart-session`, `pkg/restart.go`); `restart-worker.py` is the
-guard library its sibling scripts import. The refusal table below describes the tokens the
-restart serves, wherever the code that raises them lives — read it as the contract, not as a
-map of this one file. The `--fresh-prompt*` flags named in the Usage section went with the
-resume path; a worker's opening turn is now composed by the verb itself.
+⚠️ **Deleted 2026-12-21 — the guard library is Go now.** `scripts/restart-worker.py` is gone:
+`claude-wrapper restart-worker` (`pkg/restartworker`) serves its one entry point
+(`restart-worker <session-id> --dry-run`, same stdout and exit codes) and the JSON query
+verbs the Python consumers call (`--entries`, `--resolve-owned`, `--find-target`,
+`--held-reason`), reusing `pkg/stalledtabs`, `pkg/closeidletab`, `pkg/sessionidentity` and
+`pkg/managerfleet`. The kill+resume this page was written about lives in
+`claude-wrapper`'s `restart_session` verb (`claude-wrapper --restart-session`,
+`pkg/restart.go`). The refusal table below describes the tokens the restart serves,
+wherever the code that raises them lives — read it as the contract, not as a map of this
+one file. The `--fresh-prompt*` flags named in the Usage section went with the resume path;
+a worker's opening turn is now composed by the verb itself.
 
 Restart ONE stale idle session — worker **or manager** — under a narrow allow rule.
 

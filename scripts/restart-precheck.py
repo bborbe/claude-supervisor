@@ -232,6 +232,52 @@ def refuse(reason, detail):
     return 1
 
 
+def _restart_worker_json(args):
+    """`claude-wrapper restart-worker <args…>` as a parsed JSON object, or None."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "restart-worker", *args],
+            capture_output=True, text=True, timeout=30)
+        payload = json.loads(proc.stdout or "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def registry_entries(directory=None):
+    """Every registry record as `(path, rec)`. `None` when the directory is unreadable.
+
+    The registry read is Go now (`claude-wrapper restart-worker --entries`,
+    `pkg/sessionidentity`), the guard library `restart-worker.py` used to import.
+    """
+    payload = _restart_worker_json(["--entries", "--sessions-dir", directory or SESSIONS_DIR])
+    if payload is None or not payload.get("ok"):
+        return None
+    return [(entry.get("path", ""), entry.get("record") or {})
+            for entry in (payload.get("entries") or [])]
+
+
+def find_target(sid, directory=None):
+    """`(path, rec)` or `('ambiguous', matches)` or `(None, None)` — the Go first-match rule.
+
+    `claude-wrapper restart-worker --find-target` owns the rule now, so this script and
+    the restart guard agree on which entry claims a session id.
+    """
+    payload = _restart_worker_json(
+        ["--find-target", sid, "--sessions-dir", directory or SESSIONS_DIR])
+    if payload is None or not payload.get("ok"):
+        return None, None
+    kind = payload.get("kind")
+    if kind == "found":
+        return payload.get("path") or "", payload.get("record") or {}
+    if kind == "ambiguous":
+        return "ambiguous", [
+            (match.get("path", ""), match.get("record") or {})
+            for match in (payload.get("matches") or [])
+        ]
+    return None, None
+
+
 def pid_is_alive(pid):
     """A pid we are not allowed to signal still exists — EPERM means "there, not yours"."""
     if not isinstance(pid, int) or pid <= 0:
@@ -424,14 +470,13 @@ def main():
         print("❌ usage: restart-precheck.py <session-id>", file=sys.stderr)
         return 2
 
-    restart_worker = load_sibling("restart-worker.py")
     who_needs_me = load_sibling("who-needs-me.py")
 
-    entries = restart_worker.registry_entries(args.sessions_dir or SESSIONS_DIR)
+    entries = registry_entries(args.sessions_dir or SESSIONS_DIR)
     if entries is None:
         return refuse("unknown-session-id", f"the registry at {SESSIONS_DIR} could not be read")
 
-    path, rec = restart_worker.find_target(entries, sid)
+    path, rec = find_target(sid, args.sessions_dir or SESSIONS_DIR)
     if path == "ambiguous":
         return refuse("ambiguous-pid", f"{len(rec)} registry entries claim session {sid}")
     if rec is None:

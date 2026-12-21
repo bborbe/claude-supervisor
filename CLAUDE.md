@@ -181,7 +181,7 @@ commands/worker-restart.md                       DEPRECATED alias for commands/r
 commands/close.md                                close ONE finished session — eight guards, never a resume
 commands/slash.md                                run one allowlisted slash command (`/effort`, `/model`, `/reload-plugins` …) in named sessions or `--all`, through `fleet_slash_command`
 scripts/restart-precheck.py                      its read-only pre-kill probe: worktree, transcript, cause of death
-scripts/restart-worker.py                        the kill+resume leg — eight refusals, never a broad `kill`
+claude-wrapper restart-worker                    the guard library the close/reap/precheck scripts share — `--dry-run` refusal probe plus the JSON query verbs (entries, resolve-owned, find-target, held-reason); Go port of `scripts/restart-worker.py` (deleted); the kill+resume is `claude-wrapper --restart-session`
 claude-wrapper resolve-launcher                      the resume's launcher + chip, resolved by code — Go port carrying `restart-worker.py`'s `resume_role`/`resolve_launcher` and `manager-launcher.py`'s resolve; the open endpoint applies the same rule in code (`commands/open.md` is a thin caller)
 scripts/close-worker.py                          the close leg — reuses restart-worker/restart-precheck/jump, adds the task gate
 commands/open.md                                 resolve a name → jump / resume / spawn (manager-only)
