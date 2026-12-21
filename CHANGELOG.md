@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.574.1
 
 - perf: **the manager-liveness gate scan keeps the per-heartbeat stat instead of a bulk listing of every file in the gate state directory.** Measured 2026-12-21 on the 300 s profile of v0.573.0 (1,930 POST/min): `gateScan` with `pkg/bulkdir` cost 0.23 s over 5 ticks (46 ms/tick) over 3,900 files of which 255 are `.heartbeat`, against ~27 ms/tick for ReadDir + stat of the heartbeats only; the gate scan reverts to the per-heartbeat stat while `StateCache` keeps the bulk listing for the liveness state directory (0.07 s over 5 ticks). Change set: `pkg/managerliveness/scan_cache.go`, `pkg/managerliveness/scan_cache_internal_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
 
