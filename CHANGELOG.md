@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.579.1
+## Unreleased
 
 - fix: **a flagged-blocker row card leads with the rows it frees, not with the row's scheduling status.** `pkg/flaggedblockers` `RowCardPayload` opened every per-row card with `<name> — <action>: <why>.`, so a `decide` row's first line read `status next; scheduling it is yours` — the card explained how to schedule and buried the causal fact that starting this row is what frees the flagged rows waiting on it, which sat in the second sentence after the recommendation. Measured 2026-12-11 on the `flagged-row-card:` item for `vault-api Serves Every Task Page With a Status` (attention item `9a426cec5998aa7c08af445b4361f726`): the operator could not tell from the first line why the decision mattered. The first line is now `Start <name> to unblock <n> row(s): <freed names with their labels>.` for a `decide` row and `Approve <name> to unblock <n> row(s): <freed names with their labels>.` for an `approve` row (no colon when the row frees nothing), and the row's own state moves into the option line as `` `<option>` <effect> — <why> ``. `ActionFor`'s `decide` reason no longer reads `scheduling it is yours`; it reads `nothing is running it` (a `decide` row's `why` reaches only its card payload, because `Route` skips `OperatorKinds`). ⚠️ **The option labels are unchanged** (`start now` / `leave as <status or phase>`, `approve and open` / `not now`), so `flagged-blockers act` answer-matching still holds. Change set: `pkg/flaggedblockers/pure.go`, `pkg/flaggedblockers/row_card_payload_test.go` (new), `pkg/flaggedblockers/testdata/parity.json`, `CHANGELOG.md`. Task: 3b3af2d7-fb8f-451c-996d-af99dbe3d20d
+
+## v0.579.1
+
 - fix: **A restart keeps the launcher the session's page names.** `restart_session` started every session on the vault's worker launcher, so a goal or topic manager with `manager_launcher:` came back on another model. It now asks the same rule as an open before the kill, refuses a manager whose launcher cannot be resolved (`launcher-unresolved`), and names `launcher` and `launcher_source` in its reply.
 
 ## v0.579.0
