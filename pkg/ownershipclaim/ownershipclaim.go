@@ -16,25 +16,34 @@
 package ownershipclaim
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // Exit codes of the reference script. HELD is a verdict, not an error.
 const (
-	ExitOK    = 0
+	// ExitOK is success.
+	ExitOK = 0
+	// ExitError is a runtime failure — the store could not be read or written.
 	ExitError = 1
+	// ExitUsage is an argv error.
 	ExitUsage = 2
-	ExitHeld  = 3
+	// ExitHeld is the verdict that a live manager (or an unreadable registry) holds the claim.
+	ExitHeld = 3
 )
 
 // Deps carries every input the CLI reads from the process environment, so a
@@ -45,11 +54,15 @@ type Deps struct {
 	ClaimsPath string
 	// RegistryDir is Claude Code's session registry; empty resolves ~/.claude/sessions.
 	RegistryDir string
-	Getenv      func(string) string
-	Now         func() time.Time
-	Pid         int
-	Stdout      io.Writer
-	Stderr      io.Writer
+	// Getenv reads the environment for the manager id (CLAUDE_CODE_SESSION_ID,
+	// CLAUDE_SESSION_ID); nil reads the real process environment.
+	Getenv func(string) string
+	// Now supplies `claimed_at`; nil uses the wall clock.
+	Now func() time.Time
+	// Stdout receives the command's stdout lines.
+	Stdout io.Writer
+	// Stderr receives usage and error lines.
+	Stderr io.Writer
 }
 
 // DefaultDeps resolves the paths the Python script resolves.
@@ -63,7 +76,6 @@ func DefaultDeps(stdout, stderr io.Writer) Deps {
 		RegistryDir: filepath.Join(homeDir(), ".claude", "sessions"),
 		Getenv:      os.Getenv,
 		Now:         time.Now,
-		Pid:         os.Getpid(),
 		Stdout:      stdout,
 		Stderr:      stderr,
 	}
@@ -71,15 +83,28 @@ func DefaultDeps(stdout, stderr io.Writer) Deps {
 
 // Run executes `ownership-claim <claim|release|list> ...` and returns the exit code.
 func Run(argv []string, deps Deps) int {
+	ctx := context.Background()
+	if deps.Getenv == nil {
+		deps.Getenv = os.Getenv
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.Stdout == nil {
+		deps.Stdout = io.Discard
+	}
+	if deps.Stderr == nil {
+		deps.Stderr = io.Discard
+	}
 	if len(argv) == 0 {
 		usage(deps)
 		return ExitUsage
 	}
 	switch argv[0] {
 	case "claim":
-		return cmdClaim(argv[1:], deps)
+		return cmdClaim(ctx, argv[1:], deps)
 	case "release":
-		return cmdRelease(argv[1:], deps)
+		return cmdRelease(ctx, argv[1:], deps)
 	case "list":
 		if len(argv) > 1 {
 			usage(deps)
@@ -97,8 +122,8 @@ func usage(deps Deps) {
 }
 
 // cmdClaim is `ownership-claim claim --session <id> [--manager <id>] [--note <text>]`.
-func cmdClaim(args []string, deps Deps) int {
-	flags, err := parseFlags(args, "session", "manager", "note")
+func cmdClaim(ctx context.Context, args []string, deps Deps) int {
+	flags, err := parseFlags(ctx, args, "session", "manager", "note")
 	if err != nil || flags["session"] == "" {
 		fmt.Fprintln(deps.Stderr,
 			"usage: ownership-claim claim --session <id> [--manager <id>] [--note <text>]")
@@ -109,7 +134,7 @@ func cmdClaim(args []string, deps Deps) int {
 	if !ok {
 		return ExitError
 	}
-	unlock, err := lockStore(deps.ClaimsPath)
+	unlock, err := lockStore(ctx, deps.ClaimsPath)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
 		return ExitError
@@ -132,7 +157,7 @@ func cmdClaim(args []string, deps Deps) int {
 			}
 			entry["note"] = noteVal
 			entry["claimed_at"] = nowString(deps)
-			if err := writeStore(deps, data); err != nil {
+			if err := writeStore(ctx, deps, data); err != nil {
 				fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
 				return ExitError
 			}
@@ -160,7 +185,7 @@ func cmdClaim(args []string, deps Deps) int {
 		"note":       normalise(flags["note"]),
 		"claimed_at": nowString(deps),
 	}
-	if err := writeStore(deps, data); err != nil {
+	if err := writeStore(ctx, deps, data); err != nil {
 		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
 		return ExitError
 	}
@@ -171,14 +196,14 @@ func cmdClaim(args []string, deps Deps) int {
 }
 
 // cmdRelease is `ownership-claim release --session <id>`.
-func cmdRelease(args []string, deps Deps) int {
-	flags, err := parseFlags(args, "session")
+func cmdRelease(ctx context.Context, args []string, deps Deps) int {
+	flags, err := parseFlags(ctx, args, "session")
 	if err != nil || flags["session"] == "" {
 		fmt.Fprintln(deps.Stderr, "usage: ownership-claim release --session <id>")
 		return ExitUsage
 	}
 	session := flags["session"]
-	unlock, err := lockStore(deps.ClaimsPath)
+	unlock, err := lockStore(ctx, deps.ClaimsPath)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
 		return ExitError
@@ -192,7 +217,7 @@ func cmdRelease(args []string, deps Deps) int {
 		return ExitOK
 	}
 	delete(claims, session)
-	if err := writeStore(deps, data); err != nil {
+	if err := writeStore(ctx, deps, data); err != nil {
 		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
 		return ExitError
 	}
@@ -289,7 +314,7 @@ func liveSessions(registryDir string) (map[string]bool, bool) {
 			continue
 		}
 		var data any
-		if json.Unmarshal(raw, &data) != nil {
+		if decodeJSON(raw, &data) != nil {
 			continue
 		}
 		obj, ok := data.(map[string]any)
@@ -302,6 +327,14 @@ func liveSessions(registryDir string) (map[string]bool, bool) {
 		}
 	}
 	return ids, true
+}
+
+// decodeJSON decodes keeping numbers as json.Number, so a stored number keeps
+// its Python type (`1` stays an int, `1.0` stays a float) through pyStr.
+func decodeJSON(raw []byte, out any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	return dec.Decode(out)
 }
 
 // firstString is the Python `data.get("sessionId") or data.get("session_id")`.
@@ -349,6 +382,8 @@ func truthy(v any) bool {
 		return t
 	case string:
 		return t != ""
+	case json.Number:
+		return t.String() != "0"
 	case float64:
 		return t != 0
 	case map[string]any:
@@ -372,14 +407,44 @@ func pyStr(v any) string {
 			return "True"
 		}
 		return "False"
+	case json.Number:
+		return pyNumber(t.String())
 	case float64:
-		if !math.IsInf(t, 0) && !math.IsNaN(t) && t == math.Trunc(t) {
-			return strconv.FormatInt(int64(t), 10)
-		}
-		return strconv.FormatFloat(t, 'g', -1, 64)
+		return pyFloat(t)
 	default:
 		return fmt.Sprint(v)
 	}
+}
+
+// pyNumber renders a JSON number the way Python's `%s` does: an integer literal
+// stays an int (`1` → `1`), anything with a fraction or exponent is a float
+// (`1.0` → `1.0`, `1.5` → `1.5`).
+func pyNumber(raw string) string {
+	if !strings.ContainsAny(raw, ".eE") {
+		return raw
+	}
+	f, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return raw
+	}
+	return pyFloat(f)
+}
+
+// pyFloat is Python's str() of a float: exponent form below 1e-4 or from 1e16,
+// otherwise a decimal form that always carries a decimal point.
+func pyFloat(f float64) string {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return strconv.FormatFloat(f, 'g', -1, 64)
+	}
+	abs := math.Abs(f)
+	if f != 0 && (abs < 1e-4 || abs >= 1e16) {
+		return strconv.FormatFloat(f, 'g', -1, 64)
+	}
+	out := strconv.FormatFloat(f, 'f', -1, 64)
+	if !strings.Contains(out, ".") {
+		out += ".0"
+	}
+	return out
 }
 
 // normalise is `" ".join((text or "").split())`.
@@ -392,7 +457,7 @@ func nowString(deps Deps) string {
 }
 
 // parseFlags accepts `--name value` and `--name=value` for the allowed names.
-func parseFlags(args []string, allowed ...string) (map[string]string, error) {
+func parseFlags(ctx context.Context, args []string, allowed ...string) (map[string]string, error) {
 	allowedSet := map[string]bool{}
 	for _, name := range allowed {
 		allowedSet[name] = true
@@ -401,7 +466,7 @@ func parseFlags(args []string, allowed ...string) (map[string]string, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		if !strings.HasPrefix(a, "--") {
-			return nil, fmt.Errorf("unrecognized argument: %s", a)
+			return nil, errors.Errorf(ctx, "unrecognized argument: %s", a)
 		}
 		name := strings.TrimPrefix(a, "--")
 		value := ""
@@ -410,13 +475,13 @@ func parseFlags(args []string, allowed ...string) (map[string]string, error) {
 			name = name[:eq]
 		} else {
 			if i+1 >= len(args) {
-				return nil, fmt.Errorf("argument --%s: expected one argument", name)
+				return nil, errors.Errorf(ctx, "argument --%s: expected one argument", name)
 			}
 			i++
 			value = args[i]
 		}
 		if !allowedSet[name] {
-			return nil, fmt.Errorf("unrecognized argument: --%s", name)
+			return nil, errors.Errorf(ctx, "unrecognized argument: --%s", name)
 		}
 		out[name] = value
 	}
@@ -426,13 +491,13 @@ func parseFlags(args []string, allowed ...string) (map[string]string, error) {
 // readStore is the Python `_read`: an absent or malformed file reads as the
 // empty store, and a non-dict `claims` does too.
 func readStore(path string) map[string]any {
-	empty := map[string]any{"version": float64(1), "claims": map[string]any{}}
+	empty := map[string]any{"version": json.Number("1"), "claims": map[string]any{}}
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return empty
 	}
 	var data any
-	if json.Unmarshal(raw, &data) != nil {
+	if decodeJSON(raw, &data) != nil {
 		return empty
 	}
 	obj, ok := data.(map[string]any)
@@ -447,45 +512,55 @@ func readStore(path string) map[string]any {
 
 // writeStore replaces the store atomically in the Python's own shape
 // (`json.dump(indent=2, sort_keys=True)` plus a trailing newline).
-func writeStore(deps Deps, data map[string]any) error {
-	if dir := filepath.Dir(deps.ClaimsPath); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
+//
+// The store directory is 0750 and the file 0600, matching `pkg.FileClaimStore`
+// — the store carries session ids and notes, so it is not world-readable.
+func writeStore(ctx context.Context, deps Deps, data map[string]any) error {
+	dir := filepath.Dir(deps.ClaimsPath)
+	if dir != "" {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return errors.Wrap(ctx, err, "create claims dir")
 		}
 	}
-	tmp := fmt.Sprintf("%s.tmp.%d", deps.ClaimsPath, deps.Pid)
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	tmp, err := os.CreateTemp(dir, filepath.Base(deps.ClaimsPath)+".tmp.*")
 	if err != nil {
-		return err
+		return errors.Wrap(ctx, err, "create claims tmp")
 	}
-	enc := json.NewEncoder(f)
+	tmpName := tmp.Name()
+	enc := json.NewEncoder(tmp)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(data); err != nil {
-		_ = f.Close()
-		return err
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return errors.Wrap(ctx, err, "encode claims")
 	}
-	if err := f.Close(); err != nil {
-		return err
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return errors.Wrap(ctx, err, "close claims tmp")
 	}
-	return os.Rename(tmp, deps.ClaimsPath)
+	if err := os.Rename(tmpName, deps.ClaimsPath); err != nil {
+		_ = os.Remove(tmpName)
+		return errors.Wrap(ctx, err, "replace claims store")
+	}
+	return nil
 }
 
 // lockStore holds the store's sidecar flock across a read-modify-write.
-func lockStore(claimsPath string) (func(), error) {
+func lockStore(ctx context.Context, claimsPath string) (func(), error) {
 	lockPath := claimsPath + ".lock"
 	if dir := filepath.Dir(lockPath); dir != "" {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, err
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return nil, errors.Wrap(ctx, err, "create lock dir")
 		}
 	}
-	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
-		return nil, err
+		return nil, errors.Wrap(ctx, err, "open claims lock")
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
 		_ = f.Close()
-		return nil, err
+		return nil, errors.Wrap(ctx, err, "lock claims store")
 	}
 	return func() {
 		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
@@ -493,14 +568,17 @@ func lockStore(claimsPath string) (func(), error) {
 	}, nil
 }
 
-// homeDir is Python's `os.path.expanduser("~")`, which honours $HOME.
+// homeDir is Python's `os.path.expanduser("~")`: $HOME first, then the passwd
+// database (which is what expanduser falls back to when HOME is unset).
 func homeDir() string {
 	if home := os.Getenv("HOME"); home != "" {
 		return home
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return home
 	}
-	return home
+	if current, err := user.Current(); err == nil {
+		return current.HomeDir
+	}
+	return ""
 }

@@ -231,6 +231,31 @@ HELD_OUT = [
         "claims_seed": {"version": 1, "claims": {"sess-ooo": ["not", "dict"]}},
         "registry": ["manager-alpha-123"],
     },
+    {
+        "name": "claim:manager-from-CLAUDE_SESSION_ID",
+        "argv": ["claim", "--session", "sess-ppp", "--note", "via legacy env"],
+        "env": {"CLAUDE_SESSION_ID": "manager-legacy-555"},
+        "claims_seed": seed_store({}),
+        "registry": ["manager-legacy-555"],
+    },
+    {
+        "name": "claim:equals-flag-syntax",
+        "argv": ["claim", "--session=sess-sss", "--manager=manager-alpha-123",
+                 "--note=equals form"],
+        "claims_seed": seed_store({}),
+        "registry": ["manager-alpha-123"],
+    },
+    {
+        "name": "list:numeric-values",
+        "argv": ["list"],
+        "claims_seed": seed_store({
+            "sess-qqq": {"manager": "manager-alpha-123", "note": 12345,
+                         "claimed_at": 1.0},
+            "sess-rrr": {"manager": "manager-dead-999", "note": 2.5,
+                         "claimed_at": 1.5},
+        }),
+        "registry": ["manager-alpha-123"],
+    },
 ]
 
 

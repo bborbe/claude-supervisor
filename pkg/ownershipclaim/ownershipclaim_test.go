@@ -72,7 +72,7 @@ var _ = ginkgo.Describe("ownership-claim CLI parity", func() {
 
 	ginkgo.It("matches the held-out Python cases not in the golden table", func() {
 		cases := readHeldOut()
-		gomega.Expect(cases).To(gomega.HaveLen(4))
+		gomega.Expect(cases).To(gomega.HaveLen(7))
 		for _, c := range cases {
 			stdout, stderr, exit, after := replayCase(c)
 			gomega.Expect(exit).To(gomega.Equal(c.Exit), c.Name+" exit")
@@ -107,7 +107,6 @@ func replayCase(c fixtureCase) (string, string, int, any) {
 		RegistryDir: registryDir,
 		Getenv:      func(key string) string { return c.Env[key] },
 		Now:         func() time.Time { return fixedNow },
-		Pid:         4242,
 		Stdout:      &out,
 		Stderr:      &errOut,
 	}

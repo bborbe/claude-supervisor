@@ -136,5 +136,113 @@
   ],
   "stderr": "",
   "stdout": "released sess-ooo (was held by ?)\n"
+ },
+ {
+  "argv": [
+   "claim",
+   "--session",
+   "sess-ppp",
+   "--note",
+   "via legacy env"
+  ],
+  "claims_after": {
+   "claims": {
+    "sess-ppp": {
+     "claimed_at": "<now>",
+     "manager": "manager-legacy-555",
+     "note": "via legacy env",
+     "session": "sess-ppp"
+    }
+   },
+   "version": 1
+  },
+  "claims_seed": {
+   "claims": {},
+   "version": 1
+  },
+  "env": {
+   "CLAUDE_SESSION_ID": "manager-legacy-555"
+  },
+  "exit": 0,
+  "name": "claim:manager-from-CLAUDE_SESSION_ID",
+  "registry": [
+   "manager-legacy-555"
+  ],
+  "stderr": "",
+  "stdout": "claimed sess-ppp\n"
+ },
+ {
+  "argv": [
+   "claim",
+   "--session=sess-sss",
+   "--manager=manager-alpha-123",
+   "--note=equals form"
+  ],
+  "claims_after": {
+   "claims": {
+    "sess-sss": {
+     "claimed_at": "<now>",
+     "manager": "manager-alpha-123",
+     "note": "equals form",
+     "session": "sess-sss"
+    }
+   },
+   "version": 1
+  },
+  "claims_seed": {
+   "claims": {},
+   "version": 1
+  },
+  "env": {},
+  "exit": 0,
+  "name": "claim:equals-flag-syntax",
+  "registry": [
+   "manager-alpha-123"
+  ],
+  "stderr": "",
+  "stdout": "claimed sess-sss\n"
+ },
+ {
+  "argv": [
+   "list"
+  ],
+  "claims_after": {
+   "claims": {
+    "sess-qqq": {
+     "claimed_at": 1.0,
+     "manager": "manager-alpha-123",
+     "note": 12345
+    },
+    "sess-rrr": {
+     "claimed_at": 1.5,
+     "manager": "manager-dead-999",
+     "note": 2.5
+    }
+   },
+   "version": 1
+  },
+  "claims_seed": {
+   "claims": {
+    "sess-qqq": {
+     "claimed_at": 1.0,
+     "manager": "manager-alpha-123",
+     "note": 12345
+    },
+    "sess-rrr": {
+     "claimed_at": 1.5,
+     "manager": "manager-dead-999",
+     "note": 2.5
+    }
+   },
+   "version": 1
+  },
+  "env": {},
+  "exit": 0,
+  "name": "list:numeric-values",
+  "registry": [
+   "manager-alpha-123"
+  ],
+  "stderr": "",
+  "stdout": "ownership-claims: 2 claim(s)\n  sess-qqq                              holder=manager- (live)  since=1.0  12345\n  sess-rrr                              holder=manager- (GONE)  since=1.5  2.5\n"
  }
 ]
