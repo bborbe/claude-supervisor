@@ -256,7 +256,7 @@ The session is read with `scripts/liveness-oracle.py --check`, the loop with
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter
 resolves ownership through it.** The worker keep-alive, `topic-keepalive.py`,
-`gate-owner-filter.py` and `session-scope.py` each used to combine the two signals themselves,
+`gate-owner-filter.py` and the former Python session-scope (now `claude-wrapper session-scope`) each used to combine the two signals themselves,
 and they disagreed: the worker keep-alive read the session alone, so a manager stood down with
 `/supervisor:stop` (session `LIVE`, loop `STOPPED`) still counted as an owner there, its worker
 was deferred to a goal round that had stopped, and nothing kept it. The resolver returns one of
