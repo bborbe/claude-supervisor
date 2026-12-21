@@ -13,8 +13,17 @@ import (
 	"syscall"
 	"time"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
+
+// wallNow is the current wall-clock time through libtime (the repository's
+// clock type) for cache freshness stamps, which must be comparable with the
+// filesystem's mtimes.
+func wallNow() time.Time {
+	return libtime.NewCurrentDateTime().Now().Time()
+}
 
 // stateFileCache is one state file's contents plus the listing facts they were
 // read under.
@@ -144,6 +153,11 @@ func (s *stateScan) mtime(path string) (float64, bool) {
 		if !ok {
 			return 0, false
 		}
+		if !entry.IsRegular {
+			// A symlink's listing mtime is the link's; the direct stat follows it,
+			// as the previous code did.
+			return mtime(path)
+		}
 		return epochOf(entry.ModTime), true
 	}
 	return mtime(path)
@@ -178,6 +192,11 @@ func (s *stateScan) read(path string) ([]byte, error) {
 	if entry.IsDir {
 		return nil, &os.PathError{Op: "read", Path: path, Err: syscall.EISDIR}
 	}
+	if !entry.IsRegular {
+		// A symlink or special file: read directly, never cached under the link's
+		// own listing facts.
+		return os.ReadFile(path)
+	}
 	c := s.cache
 	if c != nil {
 		c.mu.Lock()
@@ -206,7 +225,7 @@ func (s *stateScan) read(path string) ([]byte, error) {
 		c.files[entry.Name] = &stateFileCache{
 			size:    entry.Size,
 			modTime: entry.ModTime,
-			readAt:  time.Now(),
+			readAt:  wallNow(),
 			data:    data,
 		}
 		c.mu.Unlock()
@@ -217,15 +236,17 @@ func (s *stateScan) read(path string) ([]byte, error) {
 // stateScan returns the invocation's state listing, taking it on first use.
 func (r *Runner) stateScan() *stateScan {
 	r.stateOnce.Do(func() {
-		ctx := r.runCtx
-		if ctx == nil {
-			ctx = context.Background()
-		}
 		cache := r.StateCache
 		if cache == nil {
 			cache = &StateCache{}
 		}
-		r.stateView = cache.scan(ctx, r.Config.StateDir)
+		if r.runCtx == nil {
+			// No Run context (a direct helper call in a test): use the direct os
+			// reads rather than inventing a context.
+			r.stateView = &stateScan{cache: cache, entries: map[string]bulkdir.Entry{}, failed: true}
+			return
+		}
+		r.stateView = cache.scan(r.runCtx, r.Config.StateDir)
 	})
 	return r.stateView
 }

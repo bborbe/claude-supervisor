@@ -25,7 +25,7 @@ var _ = ginkgo.Describe("the shared state cache", func() {
 	})
 
 	newRunner := func(cache *StateCache) *Runner {
-		return &Runner{Config: Config{StateDir: stateDir}, StateCache: cache}
+		return &Runner{Config: Config{StateDir: stateDir}, StateCache: cache, runCtx: context.Background()}
 	}
 
 	ginkgo.It("serves an unchanged state file from the cache across invocations", func() {
@@ -81,8 +81,10 @@ var _ = ginkgo.Describe("the shared state cache", func() {
 	ginkgo.It("re-reads a file whose mtime is not strictly older than the read", func() {
 		cadence := filepath.Join(stateDir, "goal--x.cadence")
 		gomega.Expect(os.WriteFile(cadence, []byte("300\n"), 0o644)).To(gomega.Succeed())
-		old := time.Now().Add(-10 * time.Second)
-		gomega.Expect(os.Chtimes(cadence, old, old)).To(gomega.Succeed())
+		// The first read's mtime is in the future, so the cached entry's mtime is
+		// never strictly older than its readAt.
+		future := time.Now().Add(time.Hour)
+		gomega.Expect(os.Chtimes(cadence, future, future)).To(gomega.Succeed())
 
 		cache := NewStateCache()
 		reads := 0
@@ -93,11 +95,8 @@ var _ = ginkgo.Describe("the shared state cache", func() {
 		_, _ = newRunner(cache).declaredInterval("goal--x")
 		gomega.Expect(reads).To(gomega.Equal(1))
 
-		// Same size, but an mtime in the future: a write in the same timestamp tick
-		// as the read cannot be told apart from no change, so the cache must not be
-		// trusted.
+		// Same size and the SAME mtime: only the readAt guard can force a re-read.
 		gomega.Expect(os.WriteFile(cadence, []byte("700\n"), 0o644)).To(gomega.Succeed())
-		future := time.Now().Add(time.Hour)
 		gomega.Expect(os.Chtimes(cadence, future, future)).To(gomega.Succeed())
 
 		interval, ok := newRunner(cache).declaredInterval("goal--x")

@@ -647,6 +647,9 @@ func TaskStatus(
 	vaultName, task string,
 ) (string, error) {
 	if reader, ok := rows.(VaultTaskRecordReader); ok {
+		if strings.TrimSpace(vaultName) == "" || strings.TrimSpace(task) == "" {
+			return "", nil
+		}
 		record, found, err := reader.TaskRecord(ctx, vaultName, task)
 		if err != nil {
 			return "", err
@@ -832,6 +835,11 @@ func TaskRefFromPage(
 		return nil, nil
 	}
 	if reader, ok := rows.(VaultTaskRecordReader); ok {
+		// A blank vault is refused rather than read unscoped: the record route
+		// would otherwise answer for the default vault, as the list path refuses.
+		if strings.TrimSpace(vaultName) == "" {
+			return nil, nil
+		}
 		record, found, err := reader.TaskRecord(ctx, vaultName, title)
 		if err != nil {
 			return nil, err

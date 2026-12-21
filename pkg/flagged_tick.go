@@ -678,9 +678,9 @@ type FlaggedTick struct {
 	// ticks (see flagged_state_cache.go).
 	closerMu sync.Mutex
 	closers  map[string]closerCacheEntry
-	// lastCloser overrides LastCloser in cachedLastCloser; nil means LastCloser.
-	// A test counts reads through it.
-	lastCloser func(path string) string
+	// lastCloser overrides lastCloserText in cachedLastCloser; nil means
+	// lastCloserText. A test counts reads through it.
+	lastCloser func(path string) (string, bool)
 	// transcriptIndexMu guards the project transcript index shared across ticks
 	// (see flagged_state_cache.go).
 	transcriptIndexMu        sync.Mutex

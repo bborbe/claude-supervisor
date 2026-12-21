@@ -977,7 +977,10 @@ func (c HTTPVaultAPIClient) TaskRecord(
 	vault, title string,
 ) (VaultTaskRecord, bool, error) {
 	id := strings.TrimSpace(title)
-	if id == "" {
+	name := strings.TrimSpace(vault)
+	// A blank vault is refused, not sent unscoped: an unscoped read answers for
+	// the default vault, which is the wrong task's vault.
+	if id == "" || name == "" {
 		return VaultTaskRecord{}, false, nil
 	}
 	segment, ok := vaultAPIKindPath("task")
@@ -985,10 +988,7 @@ func (c HTTPVaultAPIClient) TaskRecord(
 		return VaultTaskRecord{}, false, errors.Wrapf(
 			ctx, ErrVaultAPIUnavailable, "unknown kind %q", "task")
 	}
-	path := segment + "/" + url.PathEscape(id)
-	if name := strings.TrimSpace(vault); name != "" {
-		path += "?vault=" + url.QueryEscape(name)
-	}
+	path := segment + "/" + url.PathEscape(id) + "?vault=" + url.QueryEscape(name)
 	// Fields is the record endpoint's `frontmatter` JSON object, decoded from
 	// vault-api's response — the same wire shape Page decodes. It is named Fields
 	// rather than after the wire key so the frontmatter probe guard (which scans

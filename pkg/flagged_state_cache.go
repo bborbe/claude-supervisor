@@ -9,7 +9,16 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	libtime "github.com/bborbe/time"
 )
+
+// wallNow is the current wall-clock time through libtime (the repository's
+// clock type) for cache freshness stamps, which must be comparable with the
+// filesystem's mtimes.
+func wallNow() time.Time {
+	return libtime.NewCurrentDateTime().Now().Time()
+}
 
 // closerCacheLimit bounds the closer cache; a full cache is dropped rather than
 // grown without limit.
@@ -50,9 +59,14 @@ func (t *FlaggedTick) cachedLastCloser(path string) string {
 	t.closerMu.Unlock()
 	read := t.lastCloser
 	if read == nil {
-		read = LastCloser
+		read = lastCloserText
 	}
-	text := read(path)
+	text, readable := read(path)
+	if !readable {
+		// An unreadable file is not cached: a transient read error must not be
+		// served until the file's mtime moves.
+		return ""
+	}
 	t.closerMu.Lock()
 	if t.closers == nil || len(t.closers) >= closerCacheLimit {
 		// Bounded: a long-lived daemon sees every session's event file; a full
@@ -62,7 +76,7 @@ func (t *FlaggedTick) cachedLastCloser(path string) string {
 	t.closers[path] = closerCacheEntry{
 		size:    info.Size(),
 		modTime: info.ModTime(),
-		readAt:  time.Now(),
+		readAt:  wallNow(),
 		text:    text,
 	}
 	t.closerMu.Unlock()
@@ -82,9 +96,17 @@ func (t *FlaggedTick) cachedProjectTranscriptIndex(dir string) projectTranscript
 	t.transcriptIndexMu.Lock()
 	defer t.transcriptIndexMu.Unlock()
 	if t.transcriptIndexStale(dir) {
-		t.transcriptIndexScannedAt = time.Now()
-		t.transcriptIndex, t.transcriptIndexDirs, t.transcriptIndexRoot =
-			buildProjectTranscriptListing(dir)
+		scannedAt := wallNow()
+		index, dirs, root, ok := buildProjectTranscriptListing(dir)
+		if !ok {
+			// A failed or partial listing is NOT cached: caching it would poison
+			// every later tick until the directory mtime moves. The partial index
+			// answers this call only, as the per-tick build did, and the next call
+			// retries.
+			return index
+		}
+		t.transcriptIndexScannedAt = scannedAt
+		t.transcriptIndex, t.transcriptIndexDirs, t.transcriptIndexRoot = index, dirs, root
 		t.transcriptIndexDir = dir
 	}
 	return t.transcriptIndex
@@ -115,14 +137,16 @@ func (t *FlaggedTick) transcriptIndexStale(dir string) bool {
 }
 
 // buildProjectTranscriptListing lists every project directory once and returns
-// the paths-by-base index plus the mtimes it was built from.
+// the paths-by-base index plus the mtimes it was built from. ok is false when
+// the root or any project directory could not be listed: the partial index is
+// still returned for the caller to use this once, but it must not be cached.
 //
 // Each directory's mtime is read BEFORE it is listed: a transcript added while
 // the listing is in progress moves the directory's mtime past the recorded
 // value, so the next scan sees the difference and rebuilds.
 func buildProjectTranscriptListing(
 	dir string,
-) (projectTranscriptIndex, map[string]time.Time, time.Time) {
+) (projectTranscriptIndex, map[string]time.Time, time.Time, bool) {
 	index := projectTranscriptIndex{}
 	dirMtimes := map[string]time.Time{}
 	rootMtime := time.Time{}
@@ -131,8 +155,9 @@ func buildProjectTranscriptListing(
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return index, dirMtimes, rootMtime
+		return index, dirMtimes, rootMtime, false
 	}
+	ok := true
 	for _, entry := range entries {
 		sub := filepath.Join(dir, entry.Name())
 		info, statErr := os.Stat(sub)
@@ -142,6 +167,7 @@ func buildProjectTranscriptListing(
 		dirMtimes[sub] = info.ModTime()
 		files, readErr := os.ReadDir(sub)
 		if readErr != nil {
+			ok = false
 			continue
 		}
 		for _, file := range files {
@@ -152,5 +178,5 @@ func buildProjectTranscriptListing(
 			index[name] = append(index[name], filepath.Join(sub, name))
 		}
 	}
-	return index, dirMtimes, rootMtime
+	return index, dirMtimes, rootMtime, ok
 }

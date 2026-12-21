@@ -279,11 +279,12 @@ type gateScan struct {
 // gateScan returns the invocation's index, building it on first use.
 func (r *Runner) gateScan() *gateScan {
 	r.gatesOnce.Do(func() {
-		ctx := r.runCtx
-		if ctx == nil {
-			ctx = context.Background()
+		if r.runCtx == nil {
+			// No Run context (a direct helper call in a test): no gate reading.
+			r.gates = &gateScan{newestByBase: map[string]float64{}, failed: true}
+			return
 		}
-		r.gates = buildGateScan(ctx, r.Config.GateLoopStateDir)
+		r.gates = buildGateScan(r.runCtx, r.Config.GateLoopStateDir)
 	})
 	return r.gates
 }
@@ -336,6 +337,15 @@ func indexGateDir(ctx context.Context, dir string, scan *gateScan) bool {
 			continue
 		}
 		modified := epochOf(file.ModTime)
+		if !file.IsRegular {
+			// A symlinked heartbeat: the direct stat follows the link, as the
+			// per-entry walk this replaces did.
+			var readable bool
+			modified, readable = mtime(filepath.Join(dir, name))
+			if !readable {
+				continue
+			}
+		}
 		if !scan.haveNewest || modified > scan.newest {
 			scan.newest, scan.haveNewest = modified, true
 		}

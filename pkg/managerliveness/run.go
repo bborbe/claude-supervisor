@@ -198,6 +198,10 @@ func (r *Runner) Run(ctx context.Context, argv []string) int {
 	// first Run's snapshot.
 	r.stateOnce = sync.Once{}
 	r.stateView = nil
+	r.transcriptsOnce = sync.Once{}
+	r.transcripts = nil
+	r.gatesOnce = sync.Once{}
+	r.gates = nil
 	r.memoMu.Lock()
 	r.sessionMarkers = nil
 	r.cadenceFiles = nil

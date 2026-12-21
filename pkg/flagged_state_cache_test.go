@@ -22,9 +22,9 @@ var _ = ginkgo.Describe("the flagged tick's cross-tick caches", func() {
 		gomega.Expect(os.Chtimes(path, old, old)).To(gomega.Succeed())
 
 		reads := 0
-		tick := &FlaggedTick{lastCloser: func(string) string {
+		tick := &FlaggedTick{lastCloser: func(string) (string, bool) {
 			reads++
-			return "closer-1"
+			return "closer-1", true
 		}}
 		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-1"))
 		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-1"))
@@ -34,9 +34,9 @@ var _ = ginkgo.Describe("the flagged tick's cross-tick caches", func() {
 		gomega.Expect(os.WriteFile(path, []byte("longer\n"), 0o644)).To(gomega.Succeed())
 		recent := time.Now().Add(-1 * time.Second)
 		gomega.Expect(os.Chtimes(path, recent, recent)).To(gomega.Succeed())
-		tick.lastCloser = func(string) string {
+		tick.lastCloser = func(string) (string, bool) {
 			reads++
-			return "closer-2"
+			return "closer-2", true
 		}
 		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-2"))
 		gomega.Expect(reads).To(gomega.Equal(2))
@@ -46,28 +46,55 @@ var _ = ginkgo.Describe("the flagged tick's cross-tick caches", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		path := filepath.Join(dir, "events.jsonl")
 		gomega.Expect(os.WriteFile(path, []byte("one\n"), 0o644)).To(gomega.Succeed())
-		old := time.Now().Add(-10 * time.Second)
-		gomega.Expect(os.Chtimes(path, old, old)).To(gomega.Succeed())
+		// The first read's mtime is in the future, so the cached entry's mtime is
+		// never strictly older than its readAt.
+		future := time.Now().Add(time.Hour)
+		gomega.Expect(os.Chtimes(path, future, future)).To(gomega.Succeed())
 
 		reads := 0
-		tick := &FlaggedTick{lastCloser: func(string) string {
+		tick := &FlaggedTick{lastCloser: func(string) (string, bool) {
 			reads++
-			return "closer-1"
+			return "closer-1", true
 		}}
 		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-1"))
 		gomega.Expect(reads).To(gomega.Equal(1))
 
-		// Same size, but an mtime not strictly older than the read: a write in the
-		// same filesystem timestamp tick as the read cannot be told apart from no
-		// change, so the cache must not be trusted.
+		// Same size and the SAME mtime: only the readAt guard can force a re-read.
 		gomega.Expect(os.WriteFile(path, []byte("two\n"), 0o644)).To(gomega.Succeed())
-		future := time.Now().Add(time.Hour)
 		gomega.Expect(os.Chtimes(path, future, future)).To(gomega.Succeed())
-		tick.lastCloser = func(string) string {
+		tick.lastCloser = func(string) (string, bool) {
 			reads++
-			return "closer-2"
+			return "closer-2", true
 		}
 		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-2"))
+		gomega.Expect(reads).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("does not cache an unreadable session event file", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "events.jsonl")
+		gomega.Expect(os.WriteFile(path, []byte("one\n"), 0o644)).To(gomega.Succeed())
+		old := time.Now().Add(-10 * time.Second)
+		gomega.Expect(os.Chtimes(path, old, old)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(path, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(path, 0o644) }()
+
+		reads := 0
+		tick := &FlaggedTick{lastCloser: func(p string) (string, bool) {
+			reads++
+			return lastCloserText(p)
+		}}
+		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.BeEmpty())
+		gomega.Expect(reads).To(gomega.Equal(1))
+
+		// Readable again with the same size and mtime: the failed read must not
+		// have been cached.
+		gomega.Expect(os.Chmod(path, 0o644)).To(gomega.Succeed())
+		tick.lastCloser = func(string) (string, bool) {
+			reads++
+			return "closer-1", true
+		}
+		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-1"))
 		gomega.Expect(reads).To(gomega.Equal(2))
 	})
 
@@ -104,5 +131,24 @@ var _ = ginkgo.Describe("the flagged tick's cross-tick caches", func() {
 		future := time.Now().Add(2 * time.Second)
 		gomega.Expect(os.Chtimes(sub, future, future)).To(gomega.Succeed())
 		gomega.Expect(tick.cachedProjectTranscriptIndex(root)).To(gomega.HaveKey("s-2.jsonl"))
+	})
+
+	ginkgo.It("does not cache a failed project directory listing", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		sub := filepath.Join(root, "-proj")
+		gomega.Expect(os.MkdirAll(sub, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(sub, "s-1.jsonl"), []byte("{}\n"), 0o644,
+		)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(sub, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(sub, 0o755) }()
+
+		tick := &FlaggedTick{}
+		gomega.Expect(tick.cachedProjectTranscriptIndex(root)).NotTo(gomega.HaveKey("s-1.jsonl"))
+
+		// Readable again with the same directory mtime: the failed listing must not
+		// have been cached.
+		gomega.Expect(os.Chmod(sub, 0o755)).To(gomega.Succeed())
+		gomega.Expect(tick.cachedProjectTranscriptIndex(root)).To(gomega.HaveKey("s-1.jsonl"))
 	})
 })

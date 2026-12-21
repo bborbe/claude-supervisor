@@ -70,6 +70,32 @@ var _ = ginkgo.Describe("the single-task record read", func() {
 		gomega.Expect(status).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("refuses a blank vault instead of reading the default vault", func() {
+		rows := &taskRecordRows{
+			record: VaultTaskRecord{Title: "Some Task", Status: "in_progress", SessionID: "s-1"},
+			found:  true,
+		}
+		ref, err := TaskRefFromPage(context.Background(), rows, "", "Some Task", "s-1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ref).To(gomega.BeNil())
+		status, err := TaskStatus(context.Background(), rows, "", "Some Task")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(status).To(gomega.BeEmpty())
+		gomega.Expect(rows.recordHit).To(gomega.Equal(0))
+
+		called := false
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			called = true
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		defer server.Close()
+		client := HTTPVaultAPIClient{BaseURL: server.URL}
+		_, found, err := client.TaskRecord(context.Background(), "", "Some Task")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(called).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("reads one task record over HTTP and maps a 404 to not found", func() {
 		var path string
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
