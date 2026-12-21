@@ -335,7 +335,10 @@ func (f *fakeRestartSpawner) Spawn(
 ) (*TabSpawnResult, error) {
 	f.called = true
 	f.request = request
-	return &TabSpawnResult{SessionID: request.Resume, PaneID: "p1", TabName: "t"}, nil
+	return &TabSpawnResult{
+		SessionID: request.Resume, PaneID: "p1", TabName: "t",
+		Launcher: request.Launcher, Source: request.LauncherSource,
+	}, nil
 }
 
 var _ = ginkgo.Describe("restartSession resume paths", func() {
@@ -717,5 +720,135 @@ var _ = ginkgo.Describe("restartSession hard cap", func() {
 		// The cap was consulted WITH the caller's assertion and still refused —
 		// so the refusal is the hard limit, not a dropped flag.
 		gomega.Expect(caps.named).To(gomega.Equal([]bool{true}))
+	})
+})
+
+var _ = ginkgo.Describe("restartSession launcher", func() {
+	var (
+		ctx     context.Context
+		killed  []int
+		spawner *fakeRestartSpawner
+		script  string
+	)
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		killed = nil
+		spawner = &fakeRestartSpawner{}
+		script = filepath.Join(ginkgo.GinkgoT().TempDir(), "cc-own")
+		gomega.Expect(os.WriteFile(
+			script, []byte("#!/bin/bash\nexec claude --permission-mode \"${CC_PERMISSION_MODE}\"\n"), 0o700, // #nosec G306
+		)).To(gomega.Succeed())
+	})
+
+	newServer := func(role, mode string) *RosterToolServer {
+		return &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: "/tmp"},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: mode, Role: role, Label: "subject"},
+			}},
+			Spawner:     spawner,
+			KillProcess: func(pid int) error { killed = append(killed, pid); return nil },
+		}
+	}
+	restart := func(server *RosterToolServer) (string, error) {
+		return server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"prompt":     "continue",
+		}), "caller")
+	}
+
+	ginkgo.It("restarts a manager tab on the launcher its page names", func() {
+		server := newServer(RoleManager, SpawnModeInteractive)
+		server.ResumeLauncher = func(_ context.Context, sessionID, cwd, role string) (string, string, error) {
+			gomega.Expect(sessionID).To(gomega.Equal("s1"))
+			gomega.Expect(cwd).To(gomega.Equal("/tmp"))
+			gomega.Expect(role).To(gomega.Equal(RoleManager))
+			return script, "subject", nil
+		}
+		_, err := restart(server)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(spawner.request.Launcher).To(gomega.Equal(script))
+		gomega.Expect(spawner.request.LauncherSource).To(gomega.Equal("subject"))
+	})
+
+	ginkgo.It("restarts a worker tab on its task's own launcher", func() {
+		server := newServer(RoleHuman, SpawnModeInteractive)
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return script, "task", nil
+		}
+		_, err := restart(server)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(spawner.request.Launcher).To(gomega.Equal(script))
+	})
+
+	ginkgo.It("names the launcher the tab ran and the rule that chose it", func() {
+		server := newServer(RoleManager, SpawnModeInteractive)
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return script, "subject", nil
+		}
+		out, err := restart(server)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		var reply map[string]any
+		gomega.Expect(json.Unmarshal([]byte(out), &reply)).To(gomega.Succeed())
+		gomega.Expect(reply).To(gomega.HaveKeyWithValue("launcher", script))
+		gomega.Expect(reply).To(gomega.HaveKeyWithValue("launcher_source", "subject"))
+	})
+
+	ginkgo.It("refuses a manager whose launcher is unresolved and leaves it alive", func() {
+		server := newServer(RoleManager, SpawnModeInteractive)
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return "", "", errors.New(ctx, "vault-api is down")
+		}
+		_, err := restart(server)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalLauncherUnresolved))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("vault-api is down"))
+		gomega.Expect(killed).To(gomega.BeEmpty())
+		gomega.Expect(spawner.called).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a manager whose launcher cannot be executed and leaves it alive", func() {
+		gomega.Expect(os.Chmod(script, 0o600)).To(gomega.Succeed())
+		server := newServer(RoleManager, SpawnModeInteractive)
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return script, "subject", nil
+		}
+		_, err := restart(server)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.HavePrefix(RestartRefusalLauncherUnresolved))
+		gomega.Expect(killed).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("restarts a headless worker on its task's own launcher and names it", func() {
+		supervisor := &toolSupervisor{live: make(chan Event, 8)}
+		server := newServer(RoleAgent, SpawnModeHeadless)
+		server.Supervisor = supervisor
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return script, "task", nil
+		}
+		out, err := restart(server)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
+		gomega.Expect(supervisor.spawned[0].Launcher).To(gomega.Equal(script))
+		var reply map[string]any
+		gomega.Expect(json.Unmarshal([]byte(out), &reply)).To(gomega.Succeed())
+		gomega.Expect(reply).To(gomega.HaveKeyWithValue("launcher", script))
+		gomega.Expect(reply).To(gomega.HaveKeyWithValue("launcher_source", "task"))
+	})
+
+	ginkgo.It("keeps a worker's default when its page cannot decide, and says why", func() {
+		supervisor := &toolSupervisor{live: make(chan Event, 8)}
+		server := newServer(RoleAgent, SpawnModeHeadless)
+		server.Supervisor = supervisor
+		server.ResumeLauncher = func(context.Context, string, string, string) (string, string, error) {
+			return "", "", errors.New(ctx, "2 task pages claim session s1")
+		}
+		out, err := restart(server)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
+		gomega.Expect(out).To(gomega.ContainSubstring("2 task pages claim session s1"))
 	})
 })

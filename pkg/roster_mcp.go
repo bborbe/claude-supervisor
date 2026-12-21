@@ -183,6 +183,11 @@ type RosterToolServer struct {
 	// first. Nil uses a real timer; a test injects a fake so the 120 s
 	// manager-tier grace wait runs on a fake clock without sleeping.
 	Sleep func(ctx context.Context, d time.Duration) bool
+	// ResumeLauncher answers the launcher a restarted session must run, and the
+	// rule that chose it, from the page that claims the session. Nil is legal and
+	// keeps the vault's worker chain, which is correct only for a unit test: a
+	// manager restarted through that chain loses the launcher its page names.
+	ResumeLauncher func(ctx context.Context, sessionID, cwd, role string) (launcher, source string, err error)
 	// Caps enforces the fleet-wide worker cap, manager cap and start rate before
 	// a local spawn — tab or headless — creates anything. Nil disables
 	// enforcement, which is correct only for a unit test; the daemon always wires
@@ -653,6 +658,11 @@ func (s *RosterToolServer) headlessLauncher(
 	body spawnAgentArgs,
 	cwd string,
 ) string {
+	// Already checked executable before the kill. Never fall through from here: a
+	// script that vanished since must fail the start, not swap the model.
+	if body.Launcher != "" {
+		return body.Launcher
+	}
 	vault, err := s.vaultFor(ctx, body, cwd)
 	if err != nil || vault == nil {
 		return ""
@@ -1319,6 +1329,9 @@ type spawnAgentArgs struct {
 	// override. It is never decoded from the wire — `json:"-"` — so no MCP caller
 	// can set it by sending an argument.
 	AllowRule2Override bool `json:"-"`
+	// Launcher is the script a restart already resolved from the session's own
+	// page. Never decoded from the wire: the value is executed.
+	Launcher string `json:"-"`
 	// PreflightDone says the caller already ran headlessPreflight (a restart runs
 	// it before killing the target, so a refused resume cannot leave a dead
 	// session). startHeadless then skips the guards and the slot reservation.
@@ -1586,6 +1599,7 @@ func (s *RosterToolServer) enforceCaps(
 		ctx, s.Caps, mode, manager, body.OperatorNamed, body.ExcludeFromCensus,
 	)
 }
+
 // enforceWorkerCaps runs the worker cap and reserves a start slot.
 //
 // Shared with the A2A path, which the node holds to these two and not to the

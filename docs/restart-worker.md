@@ -310,6 +310,20 @@ sent every human row to the Claude launcher is removed, because it put routine o
 on Opus 5.5 for no reason (measured 2026-11-20: BRO-22863 Check Alerts). The manager rule
 above still applies to managers only.
 
+**`restart_session` runs the same rule in-process** (`pkg/restart.go` `restartLauncher`, through
+`resolvelauncher.Resolve`), before the kill, for a tab and a headless restart alike. Until
+v0.577.3 it took the vault's worker launcher for every session, so a manager whose page named
+`manager_launcher: cc-private-claude` came back on the worker model (measured 2026-12-21).
+
+- The reply carries `launcher`, the script the session was started with, and `launcher_source`,
+  the rule that chose it.
+- Only a goal or topic page whose `claude_session_id` is this session decides; `metrics_sessions`
+  is history. A manager no page claims, such as the fleet manager, takes the vault's
+  `manager_launcher`.
+- A **manager** whose launcher cannot be resolved or executed is refused `launcher-unresolved` and stays
+  alive: a fallback would change its model silently.
+- A **worker** whose page cannot decide keeps the worker chain, and `launcher_source` says why.
+
 ## The one deliberate copy
 
 The resume recipe (`wezterm cli spawn … --resume <session-id>`, with the four

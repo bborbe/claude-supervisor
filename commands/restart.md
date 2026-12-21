@@ -80,13 +80,13 @@ claude-wrapper --restart-session <session-id> --restart-mode carried ${PROMPT:+-
 
 **The wrapper owns the kill, the resume, the ledger row and the caps.** A worker's opening turn is built by the wrapper from its own task (`/vault-cli:work-on-task "<title>"`); a manager's is the loop command above, because only the caller can name its subject — the wrapper refuses a manager restart that carries neither.
 
-**A refusal carries a stable token as its first word** — `unknown-session-id`, `ambiguous-pid`, `busy-target`, `held-session`, `role-undetermined`, `override-not-permitted`, `kill-not-confirmed`. Surface it verbatim and stop. `busy-target` is what "the session is mid-turn" reduces to here — do not re-derive it, and do not retry around it.
+**A refusal carries a stable token as its first word** — `unknown-session-id`, `ambiguous-pid`, `busy-target`, `held-session`, `role-undetermined`, `override-not-permitted`, `launcher-unresolved`, `kill-not-confirmed`. Surface it verbatim and stop. `busy-target` is what "the session is mid-turn" reduces to here — do not re-derive it, and do not retry around it.
 
 ⚠️ **A refused path is terminal — never fall back to another resume route.** A fallback resume is not a retry — it is a second resume the gate never authorised.
 
 ## Step 3 — Take the new pane id from the wrapper's reply
 
-The wrapper prints one JSON line — `{"session_id": "<id>", "pane_id": "<n>", "mode_source": "carried|override", ...}`. **Parse `pane_id` and `session_id` from it and use them for everything below.**
+The wrapper prints one JSON line — `{"session_id": "<id>", "pane_id": "<n>", "mode_source": "carried|override", "launcher": "<script>", "launcher_source": "<rule>", ...}`. **Parse `pane_id` and `session_id` from it and use them for everything below.**
 
 ⚠️ **The pre-kill pane id is not the resumed one, and the old id is never handed to anyone.** The report may name it once as the before-value; nothing downstream may. WezTerm renumbers panes on a restart, so a recorded coordinate goes stale within the hour.
 
