@@ -471,6 +471,10 @@ func newKeepaliveProcedures(
 				dueParkVaultName(rowCache, filtered),
 			),
 			Resume: newDueParkResume(rowCache, filtered, act),
+			// A detached dtach-held session is alive with no pane to resume
+			// into: the watch is re-parked once with reason=detached instead of
+			// skipping every tick with reason=live forever.
+			Detached: newDetachedSessionChecker(registry),
 		},
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
@@ -585,6 +589,44 @@ func newPaneResolver(registry pkg.SessionRegistry) func(sessionID string) (strin
 		}
 		pane, ok := panes[pid]
 		return pane, ok
+	}
+}
+
+// newDetachedSessionChecker reports which of sessionIDs are live dtach-held
+// sessions with no attach client: the registry pid is dtach-wrapped (its socket
+// resolves through its parent dtach server) and no process attaches to that
+// socket. The registry and the process table are read ONCE for the whole batch.
+func newDetachedSessionChecker(
+	registry pkg.SessionRegistry,
+) func(ctx context.Context, sessionIDs []string) map[string]bool {
+	return func(ctx context.Context, sessionIDs []string) map[string]bool {
+		detached := map[string]bool{}
+		if len(sessionIDs) == 0 {
+			return detached
+		}
+		entries, err := registry.Live(ctx)
+		if err != nil {
+			return detached
+		}
+		snap, err := pkg.ReadDtachSnapshot(ctx)
+		if err != nil {
+			return detached
+		}
+		pidByID := make(map[string]int, len(entries))
+		for _, entry := range entries {
+			pidByID[entry.SessionID] = entry.PID
+		}
+		for _, sessionID := range sessionIDs {
+			pid := pidByID[sessionID]
+			if pid == 0 {
+				continue
+			}
+			socket := snap.SocketForPID(pid)
+			if socket != "" && snap.ClientTTYForSocket(socket) == "" {
+				detached[sessionID] = true
+			}
+		}
+		return detached
 	}
 }
 
