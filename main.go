@@ -1369,6 +1369,23 @@ func startFleetFaces(
 		mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers,
 	)
 
+	// The card's session toggle nudge: one row's wanted state (`running`) against
+	// its actual state, decided by the same function the flagged tick runs, with
+	// a close through the Stop click's guards and an open through the open
+	// decision. Contract: docs/reconcile-endpoint.md.
+	mux.Handle("/api/1.0/reconcile", handler.Reconcile(&pkg.ReconcileSurface{
+		Vaults:   vaults,
+		OwnVault: ownVault,
+		Liveness: pkg.LiveVerdictLiveness{
+			Registry:   registry,
+			Children:   supervisor.List,
+			Heartbeats: heartbeats.Rows,
+		},
+		Open:     openExecutor,
+		Closer:   stopper,
+		VaultCLI: pkg.ExecCommandRunner{},
+	}))
+
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
 	// value instead of inheriting the primary's; with no -family the list holds
