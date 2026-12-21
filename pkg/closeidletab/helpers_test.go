@@ -5,6 +5,7 @@
 package closeidletab
 
 import (
+	"context"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -63,30 +64,67 @@ var _ = ginkgo.Describe("resolveOwnedTarget", func() {
 			Data: map[string]any{"sessionId": sid, "pid": float64(pid)},
 		}
 	}
+	// noParent stubs the process-tree walk so the test never reads the live
+	// process table.
+	noParent := func(context.Context, int) int { return 0 }
 	ginkgo.It("resolves to the only live claimant with a note", func() {
-		rec, ambiguous, note := resolveOwnedTarget([]sessionidentity.Record{
-			record("/r/100.json", "sid", 100),
-			record("/r/200.json", "sid", 200),
-		}, "sid", func(pid int) bool { return pid == 200 })
+		rec, ambiguous, note := resolveOwnedTarget(
+			context.Background(),
+			[]sessionidentity.Record{
+				record("/r/100.json", "sid", 100),
+				record("/r/200.json", "sid", 200),
+			}, "sid", func(pid int) bool { return pid == 200 }, noParent)
 		gomega.Expect(ambiguous).To(gomega.BeNil())
 		gomega.Expect(rec).NotTo(gomega.BeNil())
 		gomega.Expect(rec.Path).To(gomega.Equal("/r/200.json"))
 		gomega.Expect(note).To(gomega.ContainSubstring("resolved to the only live pid 200 (200.json)"))
 	})
 	ginkgo.It("refuses ambiguous when several unrelated claimants are live", func() {
-		rec, ambiguous, _ := resolveOwnedTarget([]sessionidentity.Record{
-			record("/r/100.json", "sid", 100),
-			record("/r/200.json", "sid", 200),
-		}, "sid", func(pid int) bool { return true })
+		rec, ambiguous, _ := resolveOwnedTarget(
+			context.Background(),
+			[]sessionidentity.Record{
+				record("/r/100.json", "sid", 100),
+				record("/r/200.json", "sid", 200),
+			}, "sid", func(pid int) bool { return true }, noParent)
 		gomega.Expect(rec).To(gomega.BeNil())
 		gomega.Expect(ambiguous).To(gomega.HaveLen(2))
 	})
+	ginkgo.It("resolves to the descendant claimant when the parent chain proves it", func() {
+		rec, ambiguous, note := resolveOwnedTarget(
+			context.Background(),
+			[]sessionidentity.Record{
+				record("/r/100.json", "sid", 100),
+				record("/r/200.json", "sid", 200),
+			}, "sid", func(pid int) bool { return true },
+			func(_ context.Context, pid int) int {
+				if pid == 200 {
+					return 100
+				}
+				return 0
+			})
+		gomega.Expect(ambiguous).To(gomega.BeNil())
+		gomega.Expect(rec).NotTo(gomega.BeNil())
+		gomega.Expect(rec.Path).To(gomega.Equal("/r/200.json"))
+		gomega.Expect(note).To(gomega.ContainSubstring("resolved to the descendant pid 200 (200.json)"))
+	})
 	ginkgo.It("reports absent when no record claims the session", func() {
-		rec, ambiguous, note := resolveOwnedTarget([]sessionidentity.Record{
-			record("/r/100.json", "other", 100),
-		}, "sid", func(pid int) bool { return true })
+		rec, ambiguous, note := resolveOwnedTarget(
+			context.Background(),
+			[]sessionidentity.Record{
+				record("/r/100.json", "other", 100),
+			}, "sid", func(pid int) bool { return true }, noParent)
 		gomega.Expect(rec).To(gomega.BeNil())
 		gomega.Expect(ambiguous).To(gomega.BeNil())
 		gomega.Expect(note).To(gomega.Equal(""))
+	})
+})
+
+var _ = ginkgo.Describe("globEscape", func() {
+	ginkgo.It("leaves a plain session id untouched", func() {
+		gomega.Expect(globEscape("0af55177-6d5e-4a1f-9c1b-2f7b1e3c9d10")).
+			To(gomega.Equal("0af55177-6d5e-4a1f-9c1b-2f7b1e3c9d10"))
+	})
+	ginkgo.It("quotes every glob metacharacter", func() {
+		gomega.Expect(globEscape(`a*b?c[d]\e`)).To(gomega.Equal(`a\*b\?c\[d\]\\e`))
 	})
 })

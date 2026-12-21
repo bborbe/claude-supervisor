@@ -8,7 +8,6 @@ import (
 	"context"
 	"os"
 	"strings"
-	"time"
 
 	libtime "github.com/bborbe/time"
 
@@ -38,7 +37,7 @@ func runCloseIdleTab(argv []string) int {
 		Anchor: &managerfleet.VaultAnchor{Client: pkg.VaultAPIClientFromEnv(vaultAPIURL)},
 		Store:  managerfleet.NewHTTPStoreGetter(storeBase, nil),
 		Pane:   managerfleet.NewPane(pkg.NewWeztermPaneJoiner(""), pkg.NewTabClient(""), now),
-		Now:    time.Now(),
+		Now:    now.Now().Time(),
 	}
 	return closeidletab.Run(context.Background(), argv, os.Stdout, os.Stderr, deps)
 }

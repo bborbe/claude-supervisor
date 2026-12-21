@@ -285,6 +285,15 @@ def main():
             "alive_pids": [live_pid], "now_ms": now_ms,
         },
         {
+            # argparse's `--opt=value` form: the flag must set the registry dir, not
+            # be read as a session id (the Go parser once ignored it).
+            "name": "arg-sessions-dir-equals",
+            "argv": [f"--sessions-dir={missing}", sid_unreadable],
+            "registry_dir": missing, "registry_readable": False, "registry_entries": [],
+            "attention": {"kind": "server", "payload": []},
+            "alive_pids": [live_pid], "now_ms": now_ms,
+        },
+        {
             "name": "held-session",
             "argv": [sid_held, "--sessions-dir", held],
             "registry_dir": held, "registry_readable": True,

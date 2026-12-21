@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -98,7 +99,7 @@ type Deps struct {
 	Entries           func(dir string) ([]sessionidentity.Record, bool)
 	PidAlive          func(pid int) bool
 	OpenCards         func(ctx context.Context, baseURL, sessionID string) ([]Card, bool)
-	Watchers          func(pid int) ([]string, bool)
+	Watchers          func(ctx context.Context, pid int) ([]string, bool)
 	WorktreeProbe     func(ctx context.Context, cwd string) (string, []string)
 	OtherOccupants    func(records []sessionidentity.Record, cwd, sessionID string) int
 	Classify          func(transcriptPath, entrypoint, sessionID string, get managerfleet.StoreGetter) (string, string)
@@ -114,9 +115,9 @@ type PaneResolver interface {
 // Run is `close-idle-tab.py`'s `main()`: parse, guard and close each session id,
 // print, and return the exit code (0 closed, 1 refusal or error, 2 usage).
 func Run(ctx context.Context, argv []string, out, errOut io.Writer, deps Deps) int {
-	args, code, ok := ParseArgs(argv, errOut)
+	args, code, ok := ParseArgs(argv, out, errOut)
 	if !ok {
-		fmt.Fprintln(errOut, "❌ usage: claude-wrapper close-idle-tab <session-id>... [--dry-run] [--sessions-dir DIR]")
+		// ParseArgs already printed the help or the usage error.
 		return code
 	}
 	d := withDefaults(deps)
@@ -151,7 +152,7 @@ func runOne(
 			"the registry at %s could not be read, so %s cannot be resolved", where, sessionID,
 		))
 	}
-	rec, ambiguous, note := resolveOwnedTarget(records, sessionID, d.PidAlive)
+	rec, ambiguous, note := resolveOwnedTarget(ctx, records, sessionID, d.PidAlive, parentPID)
 	if note != "" {
 		fmt.Fprintf(errOut, "note: %s\n", note)
 	}
@@ -181,7 +182,7 @@ func runOne(
 	var children []string
 	childrenReadable := false
 	if pidOK {
-		children, childrenReadable = d.Watchers(pid)
+		children, childrenReadable = d.Watchers(ctx, pid)
 	}
 	idle, idleOK := idleSeconds(data, d.Now)
 	if token, detail, refused := tabGate(gateInput{
@@ -383,6 +384,14 @@ func tabGate(in gateInput) (token, detail string, refused bool) {
 // closes a parked one and refuses a finished one. unanchored=true means a
 // COMPLETE search found no page carrying the session — the close proceeds and its
 // success line names `unanchored-closed`.
+//
+// The absent-search guard is the Python's `unanchored_verdict` proof, in the
+// vault-api world: the anchor's `complete` is "every kind's row index was read"
+// (the vault API serves every configured vault, so there is no per-cwd vault to
+// miss), and the empty-search check below is the analogue of Python's `not dirs`
+// guard — a search that found NO page at all cannot prove any single session
+// unanchored. Without it an empty or misconfigured read would read the whole
+// fleet as unanchored and close every tab in one tick.
 func taskGate(
 	ctx context.Context, anchor managerfleet.AnchorReader, sessionID string,
 ) (unanchored bool, token, detail string, refused bool) {
@@ -394,6 +403,10 @@ func taskGate(
 	if !complete {
 		return false, TokenTaskUnresolved,
 			"the task lookup did not complete, so absence is unproven — the vault index could not be read", true
+	}
+	if len(carried) == 0 {
+		return false, TokenTaskUnresolved,
+			"no page carries any session id, so the search proved nothing — absence is unproven", true
 	}
 	if !carried[sessionID] {
 		return true, "", "", false
@@ -426,7 +439,11 @@ func refuse(out io.Writer, token, detail string) int {
 //  3. several are alive and exactly one is a descendant of every other -> it;
 //  4. anything else -> ambiguous.
 func resolveOwnedTarget(
-	records []sessionidentity.Record, sid string, alive func(int) bool,
+	ctx context.Context,
+	records []sessionidentity.Record,
+	sid string,
+	alive func(int) bool,
+	parent func(context.Context, int) int,
 ) (rec *sessionidentity.Record, ambiguous []sessionidentity.Record, note string) {
 	matches := make([]sessionidentity.Record, 0, 1)
 	for _, candidate := range records {
@@ -462,7 +479,7 @@ func resolveOwnedTarget(
 			if other.Path == candidate.Path {
 				continue
 			}
-			if isAncestor(candidatePID, asIntOrZero(other.Data["pid"])) {
+			if isAncestor(ctx, candidatePID, asIntOrZero(other.Data["pid"]), parent) {
 				ancestors[candidate.Path] = true
 			}
 		}
@@ -486,22 +503,30 @@ func resolveOwnedTarget(
 // isAncestor reports whether ancestorPID sits anywhere above descendantPID in the
 // process tree. An unreadable parent reads as "no parent" — the close then treats
 // the id as ambiguous and refuses rather than guessing.
-func isAncestor(ancestorPID, descendantPID int) bool {
+func isAncestor(
+	ctx context.Context, ancestorPID, descendantPID int, parent func(context.Context, int) int,
+) bool {
 	seen := map[int]bool{}
-	pid := parentPID(descendantPID)
+	pid := parent(ctx, descendantPID)
 	for pid > 1 && !seen[pid] {
 		if pid == ancestorPID {
 			return true
 		}
 		seen[pid] = true
-		pid = parentPID(pid)
+		pid = parent(ctx, pid)
 	}
 	return false
 }
 
+// processProbeTimeout is the Python's `timeout=5` on every ps/pgrep probe: a hung
+// process query must read as unreadable (which refuses) rather than hang the close.
+const processProbeTimeout = 5 * time.Second
+
 // parentPID is the pid's parent: 0 when unreadable or no parent.
-func parentPID(pid int) int {
-	out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+func parentPID(ctx context.Context, pid int) int {
+	runCtx, cancel := context.WithTimeout(ctx, processProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, "ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
 	if err != nil {
 		return 0
 	}
@@ -577,8 +602,13 @@ func isHelper(args string) bool {
 // watchers is `reap.watchers()`: child pids of pid that are not MCP/stdio/LSP
 // helpers. readable=false means the process tree could not be read (the Python
 // `None`), which refuses rather than reading as "no watcher".
-func watchers(pid int) (children []string, readable bool) {
-	out, err := exec.Command("pgrep", "-P", strconv.Itoa(pid)).Output()
+//
+// Every probe is bounded by processProbeTimeout, as the Python's `timeout=5` is:
+// a hung pgrep/ps is unreadable, never an empty child list.
+func watchers(ctx context.Context, pid int) (children []string, readable bool) {
+	runCtx, cancel := context.WithTimeout(ctx, processProbeTimeout)
+	defer cancel()
+	out, err := exec.CommandContext(runCtx, "pgrep", "-P", strconv.Itoa(pid)).Output()
 	if err != nil {
 		// pgrep exits 1 when nothing matches; that is the zero-match case, not a
 		// failure.
@@ -591,7 +621,7 @@ func watchers(pid int) (children []string, readable bool) {
 	listed := strings.Fields(string(out))
 	result := make([]string, 0, len(listed))
 	for _, child := range listed {
-		argsOut, psErr := exec.Command("ps", "-o", "args=", "-p", child).Output()
+		argsOut, psErr := exec.CommandContext(runCtx, "ps", "-o", "args=", "-p", child).Output()
 		if psErr != nil {
 			return nil, false
 		}
@@ -602,6 +632,11 @@ func watchers(pid int) (children []string, readable bool) {
 	}
 	return result, true
 }
+
+// maxAttentionBodyBytes caps the attention store's response body read: a
+// misbehaving store must not be able to make the close allocate without bound.
+// An answer over the cap is unreadable, which fails closed (`gate-held`).
+const maxAttentionBodyBytes = 4 << 20
 
 // openCards is `reap.open_cards()`: the session's open attention cards and
 // whether the store answered.
@@ -622,8 +657,9 @@ func openCards(ctx context.Context, baseURL, sessionID string) ([]Card, bool) {
 	if response.StatusCode != http.StatusOK {
 		return nil, false
 	}
-	raw, err := io.ReadAll(response.Body)
-	if err != nil {
+	raw, err := io.ReadAll(io.LimitReader(response.Body, maxAttentionBodyBytes+1))
+	if err != nil || len(raw) > maxAttentionBodyBytes {
+		// An oversized answer is unreadable, not a card list: fail closed.
 		return nil, false
 	}
 	var payload any
@@ -697,18 +733,34 @@ func otherOccupants(
 // The cwd-derived path is preferred, with a `*/<sid>.jsonl` glob as the fallback:
 // a vault reached through a symlink produces two project directories, and the
 // derived one can be the copy that does not exist. Both `/` and `.` munge to `-`.
+// The session id is glob-escaped before it enters the pattern, so a value carrying
+// `*`, `?` or `[` cannot widen the search beyond that one session's transcript.
 func resolveTranscript(cwd, sessionID, projectsDir string) string {
 	escaped := strings.ReplaceAll(strings.ReplaceAll(cwd, "/", "-"), ".", "-")
 	derived := filepath.Join(projectsDir, escaped, sessionID+".jsonl")
 	if info, err := os.Stat(derived); err == nil && !info.IsDir() {
 		return derived
 	}
-	hits, err := filepath.Glob(filepath.Join(projectsDir, "*", sessionID+".jsonl"))
+	hits, err := filepath.Glob(filepath.Join(projectsDir, "*", globEscape(sessionID)+".jsonl"))
 	if err == nil && len(hits) > 0 {
 		sort.Strings(hits)
 		return hits[0]
 	}
 	return ""
+}
+
+// globEscape quotes filepath.Glob's metacharacters so a session id is matched
+// literally.
+func globEscape(value string) string {
+	var builder strings.Builder
+	for _, r := range value {
+		switch r {
+		case '*', '?', '[', ']', '\\':
+			builder.WriteByte('\\')
+		}
+		builder.WriteRune(r)
+	}
+	return builder.String()
 }
 
 // transcriptPathFor is the classifier's transcript lookup: the newest transcript
@@ -739,7 +791,7 @@ func withDefaults(deps Deps) Deps {
 		)
 	}
 	if deps.Now.IsZero() {
-		deps.Now = time.Now()
+		deps.Now = libtime.NewCurrentDateTime().Now().Time()
 	}
 	if deps.Entries == nil {
 		deps.Entries = func(dir string) ([]sessionidentity.Record, bool) {

@@ -74,10 +74,16 @@ type fixtureAnchor struct {
 	carried   bool
 	complete  bool
 	open      bool
+	// others are other session ids the search found, so an unanchored case can
+	// still show a non-empty search.
+	others []string
 }
 
 func (a fixtureAnchor) Sessions(context.Context) (map[string]bool, bool) {
 	carried := map[string]bool{}
+	for _, sessionID := range a.others {
+		carried[sessionID] = true
+	}
 	if a.carried {
 		carried[a.sessionID] = true
 	}
@@ -178,7 +184,7 @@ func runCaptured(c capturedCase) (string, string, int) {
 			}
 			return cards, true
 		},
-		Watchers: func(pid int) ([]string, bool) {
+		Watchers: func(ctx context.Context, pid int) ([]string, bool) {
 			watcher, ok := c.Watchers[strconv.Itoa(pid)]
 			if !ok {
 				return nil, true
@@ -227,9 +233,10 @@ var _ = ginkgo.Describe("close-idle-tab parity", func() {
 // passingDeps returns deps whose guards all pass up to the task gate, so a test
 // can drive the task gate directly.
 func passingDeps(sid string, anchor managerfleet.AnchorReader) Deps {
+	now := time.Unix(2000, 0)
 	return Deps{
 		Anchor: anchor,
-		Now:    time.Now(),
+		Now:    now,
 		Entries: func(dir string) ([]sessionidentity.Record, bool) {
 			return []sessionidentity.Record{{
 				Path: filepath.Join(dir, "1.json"),
@@ -238,13 +245,13 @@ func passingDeps(sid string, anchor managerfleet.AnchorReader) Deps {
 					"pid":             4321,
 					"status":          "idle",
 					"entrypoint":      "cli",
-					"statusUpdatedAt": float64(time.Now().Add(-time.Hour).UnixMilli()),
+					"statusUpdatedAt": float64(now.Add(-time.Hour).UnixMilli()),
 				},
 			}}, true
 		},
 		PidAlive:      func(pid int) bool { return true },
 		OpenCards:     func(ctx context.Context, baseURL, sessionID string) ([]Card, bool) { return nil, true },
-		Watchers:      func(pid int) ([]string, bool) { return nil, true },
+		Watchers:      func(ctx context.Context, pid int) ([]string, bool) { return nil, true },
 		WorktreeProbe: func(ctx context.Context, cwd string) (string, []string) { return "clean", nil },
 		OtherOccupants: func(records []sessionidentity.Record, cwd, sid string) int {
 			return 0
@@ -296,5 +303,122 @@ var _ = ginkgo.Describe("close-idle-tab task gate", func() {
 		)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(out.String()).To(gomega.ContainSubstring("task-unresolved"))
+	})
+
+	ginkgo.It("refuses task-unresolved when the search found no page at all", func() {
+		var out, errBuf bytes.Buffer
+		code := Run(
+			context.Background(),
+			[]string{"sid-emptysearch"},
+			&out, &errBuf,
+			passingDeps("sid-emptysearch", fixtureAnchor{
+				sessionID: "sid-emptysearch", carried: false, complete: true, open: true,
+			}),
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("task-unresolved"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("no page carries any session id"))
+	})
+})
+
+// fakePane resolves every pid to the next scripted pane id; the last one repeats.
+type fakePane struct {
+	panes []string
+	calls int
+}
+
+func (p *fakePane) PaneFor(context.Context, int) (string, error) {
+	index := p.calls
+	if index >= len(p.panes) {
+		index = len(p.panes) - 1
+	}
+	p.calls++
+	return p.panes[index], nil
+}
+
+// successDeps is passingDeps plus a resolvable pane, a KillPane recorder and a
+// transcript lookup that finds one.
+func successDeps(
+	sid string, anchor managerfleet.AnchorReader, panes ...string,
+) (Deps, *[]string) {
+	killed := &[]string{}
+	deps := passingDeps(sid, anchor)
+	deps.Pane = &fakePane{panes: panes}
+	deps.KillPane = func(ctx context.Context, paneID string) error {
+		*killed = append(*killed, paneID)
+		return nil
+	}
+	deps.ResolveTranscript = func(cwd, sessionID string) string {
+		return filepath.Join("/tmp/transcripts", sessionID+".jsonl")
+	}
+	return deps, killed
+}
+
+var _ = ginkgo.Describe("close-idle-tab success path", func() {
+	ginkgo.It("dry-run names the pane and signals nothing", func() {
+		deps, killed := successDeps("sid-ok", fixtureAnchor{
+			sessionID: "sid-ok", carried: true, complete: true, open: true,
+		}, "pane-7")
+		var out, errBuf bytes.Buffer
+		code := Run(context.Background(), []string{"sid-ok", "--dry-run"}, &out, &errBuf, deps)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.Equal("✅ would close pane pane-7 (session sid-ok)\n"))
+		gomega.Expect(*killed).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("closes the pane and keeps the task", func() {
+		deps, killed := successDeps("sid-7", fixtureAnchor{
+			sessionID: "sid-7", carried: true, complete: true, open: true,
+		}, "pane-7")
+		var out, errBuf bytes.Buffer
+		code := Run(context.Background(), []string{"sid-7"}, &out, &errBuf, deps)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(*killed).To(gomega.Equal([]string{"pane-7"}))
+		gomega.Expect(out.String()).To(gomega.Equal(
+			"✅ closed pane pane-7 (session sid-7); task stays in_progress, " +
+				"claude_session_id kept, transcript sid-7.jsonl intact\n",
+		))
+	})
+
+	ginkgo.It("closes an unanchored session and names unanchored-closed", func() {
+		deps, killed := successDeps("sid-un", fixtureAnchor{
+			sessionID: "sid-un", carried: false, complete: true, open: true,
+			others: []string{"sid-other"},
+		}, "pane-7")
+		var out, errBuf bytes.Buffer
+		code := Run(context.Background(), []string{"sid-un"}, &out, &errBuf, deps)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(*killed).To(gomega.Equal([]string{"pane-7"}))
+		gomega.Expect(out.String()).To(gomega.Equal(
+			"unanchored-closed\n" +
+				"✅ closed pane pane-7 (session sid-un); no page owned it, so there is " +
+				"no task state to preserve; transcript sid-un.jsonl intact\n",
+		))
+	})
+
+	ginkgo.It("aborts when the pane changed before the kill", func() {
+		deps, killed := successDeps("sid-7", fixtureAnchor{
+			sessionID: "sid-7", carried: true, complete: true, open: true,
+		}, "pane-7", "pane-9")
+		var out, errBuf bytes.Buffer
+		code := Run(context.Background(), []string{"sid-7"}, &out, &errBuf, deps)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(*killed).To(gomega.BeEmpty())
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(
+			"the pane for sid-7 changed before the kill (pane pane-7 → pane-9",
+		))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("nothing was signalled"))
+	})
+
+	ginkgo.It("reports a missing transcript after the pane closed", func() {
+		deps, killed := successDeps("sid-7", fixtureAnchor{
+			sessionID: "sid-7", carried: true, complete: true, open: true,
+		}, "pane-7")
+		deps.ResolveTranscript = func(cwd, sessionID string) string { return "" }
+		var out, errBuf bytes.Buffer
+		code := Run(context.Background(), []string{"sid-7"}, &out, &errBuf, deps)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(*killed).To(gomega.Equal([]string{"pane-7"}))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("no transcript was found for sid-7"))
 	})
 })
