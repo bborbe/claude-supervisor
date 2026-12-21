@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,13 +30,18 @@ type scopedVaultReader interface {
 
 // sortRows orders rows by vault then path, so a duplicate title resolves the
 // same way every read (the old disk walk sorted paths too).
-func sortVaultRows(rows []pkg.VaultAPIRow) {
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].Vault != rows[j].Vault {
-			return rows[i].Vault < rows[j].Vault
+//
+// It sorts a copy: the vault-api read cache hands out shared row slices, and
+// sorting one in place would reorder another caller's rows under it.
+func sortVaultRows(rows []pkg.VaultAPIRow) []pkg.VaultAPIRow {
+	sorted := slices.Clone(rows)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Vault != sorted[j].Vault {
+			return sorted[i].Vault < sorted[j].Vault
 		}
-		return rows[i].Path < rows[j].Path
+		return sorted[i].Path < sorted[j].Path
 	})
+	return sorted
 }
 
 // VaultIndexFromVaultAPI builds the vault index from the vault-api row
@@ -111,9 +117,9 @@ func VaultIndexFromVaultAPI(
 	if err != nil {
 		return nil
 	}
-	sortVaultRows(topicRows)
-	sortVaultRows(goalRows)
-	sortVaultRows(taskRows)
+	topicRows = sortVaultRows(topicRows)
+	goalRows = sortVaultRows(goalRows)
+	taskRows = sortVaultRows(taskRows)
 
 	var topics, goals, taskTitles []string
 	type topicRef struct {
