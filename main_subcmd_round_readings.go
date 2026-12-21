@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"time"
@@ -166,9 +167,22 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 			projectsDir = filepath.Join(home, ".claude", "projects")
 		}
 	}
-	livenessProbe := pkg.NewInProcessSessionLivenessProbe(
-		pkg.DefaultOracleProbeSources(*endpoint, libtime.NewCurrentDateTime()),
-	)
+	oracleSources := pkg.DefaultOracleProbeSources(*endpoint, libtime.NewCurrentDateTime())
+	// The transcript tree is the same projectsDir this command ages transcripts
+	// from below, so the oracle and the age seam share one snapshot source.
+	oracleSources.Transcript = pkg.NewTranscriptSource(projectsDir, libtime.NewCurrentDateTime())
+	oracleSources = pkg.CachedOracleProbeSources(oracleSources)
+	livenessProbe := pkg.NewInProcessSessionLivenessProbe(oracleSources)
+	// One snapshot of the transcript tree serves every session id: TranscriptAgeFunc
+	// globs projectsDir/*/<sid>.jsonl per id, measured 2026-12-21 at ~20 ms CPU per
+	// glob (a 166-id invocation paid ~3.3 s).
+	transcriptAge := func(sessionID string) float64 {
+		idle := oracleSources.Transcript.Snapshot(context.Background()).Idle(sessionID)
+		if idle == nil {
+			return math.Inf(1)
+		}
+		return idle.Seconds()
+	}
 	livenessSeam := func(sessionIDs []string) string {
 		if len(sessionIDs) == 0 {
 			return roundreadings.LivenessUnknown
@@ -200,7 +214,8 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	doc := roundreadings.Compute(context.Background(), roundreadings.ComputeInput{
 		ProjectsDir:    projectsDir,
 		Liveness:       livenessSeam,
-		TranscriptAge:  roundreadings.TranscriptAgeFunc(projectsDir, now),
+		TranscriptAge:  transcriptAge,
+		PaneCachePath:  roundreadings.DefaultPaneCachePath(),
 		Subject:        *subject,
 		Members:        members,
 		Tracked:        trackedRows,

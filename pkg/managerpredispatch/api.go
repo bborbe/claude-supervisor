@@ -39,6 +39,39 @@ type apiRequest struct {
 	Registry map[string]map[string]any `json:"registry"`
 	Feed     map[string]map[string]any `json:"feed"`
 	Rows     []map[string]any          `json:"rows"`
+	// Fms is the `frontmatter_terms` batch: every page's frontmatter block, in
+	// the caller's order.
+	Fms []string `json:"fms"`
+}
+
+// frontmatterTermsItem is one page's `frontmatter_terms` answer: the session-id
+// set and the three scalars the fleet readings gate hashes.
+type frontmatterTermsItem struct {
+	IDs     []string `json:"ids"`
+	Status  string   `json:"status"`
+	Session string   `json:"claude_session_id"`
+	Created string   `json:"created_date"`
+}
+
+// frontmatterTerms answers a whole directory's frontmatter in one request.
+//
+// The fleet readings gate used to send split_frontmatter(text) + session_id_set +
+// three fm_scalar calls per page — 50,659 requests and 249 MB of page text over
+// the NDJSON pipe for one 16,786-file pass (measured 2026-12-21: 2.58–3.41 s CPU
+// of the `manager-predispatch --api` child). The caller now splits the frontmatter
+// locally and sends every block once; this answers the id set and the scalars in
+// a single pass.
+func frontmatterTerms(fms []string) []frontmatterTermsItem {
+	items := make([]frontmatterTermsItem, len(fms))
+	for index, fm := range fms {
+		items[index] = frontmatterTermsItem{
+			IDs:     sessionIDSet(fm),
+			Status:  fmScalar(fm, "status"),
+			Session: fmScalar(fm, "claude_session_id"),
+			Created: fmScalar(fm, "created_date"),
+		}
+	}
+	return items
 }
 
 // runAPI is the Go-only `--api` mode: newline-delimited JSON requests on stdin,
@@ -46,7 +79,10 @@ type apiRequest struct {
 // to reach the module API functions that used to live in the deleted script.
 func runAPI(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer) int {
 	scanner := bufio.NewScanner(stdin)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	// A `frontmatter_terms` batch carries every page's frontmatter in one line
+	// (~12 MB for a 16,786-file vault); 64 MB leaves headroom over the 16 MB a
+	// single text carried before.
+	scanner.Buffer(make([]byte, 0, 64*1024), 64*1024*1024)
 	writer := bufio.NewWriter(stdout)
 	defer func() { _ = writer.Flush() }()
 	code := 0
@@ -126,6 +162,8 @@ func handleAPIRequest(ctx context.Context, request apiRequest) map[string]any {
 			ids = []string{}
 		}
 		return map[string]any{"ids": ids}
+	case "frontmatter_terms":
+		return map[string]any{"items": frontmatterTerms(request.Fms)}
 	case "blocked_by_verdict":
 		index := request.Index
 		if index == nil {
