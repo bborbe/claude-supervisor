@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -641,5 +642,62 @@ var _ = ginkgo.Describe("TabRecordWriter token re-bind on 403", func() {
 		gomega.Expect(buf.String()).To(gomega.ContainSubstring("tab session tab-1 record post refused (403)"))
 		gomega.Expect(buf.String()).To(gomega.ContainSubstring("tab session tab-1 record token re-bound after 403 refusal"))
 		gomega.Expect(buf.String()).NotTo(gomega.ContainSubstring("record post failed"))
+	})
+
+	// The re-bound token must survive this process: the local record still holds
+	// the token persisted at spawn, so the next daemon's Adopt posts the exited
+	// record with that stale token and the store refuses it 403.
+	ginkgo.It("persists the re-bound token so a successor's adopt posts it", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		storeDir := ginkgo.GinkgoT().TempDir()
+		store := NewSessionStore(storeDir)
+		gomega.Expect(os.MkdirAll(filepath.Join(storeDir, "tab-1"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(store.Save(context.Background(), SessionRecord{
+			ID: "tab-1", RecordToken: "tok-0", Options: SpawnOptions{Mode: "headless"},
+		})).To(gomega.Succeed())
+
+		writer := &refusingRecordWriter{refused: "tok-1", seen: make(chan struct{}, 8)}
+		var binds atomic.Int32
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) {
+				return fmt.Sprintf("tok-%d", binds.Add(1)), nil
+			},
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordStore(store),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() []recordedPost {
+			return writer.snapshot()
+		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+
+		persisted, err := store.Load(ctx, "tab-1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(persisted.RecordToken).To(gomega.Equal("tok-2"))
+		gomega.Expect(persisted.SessionType).To(gomega.Equal("tab"))
+
+		exited := &recordingSessionRecordWriter{}
+		s := &supervisor{store: store, recordWriter: exited}
+		_, err = s.Adopt(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(exited.snapshot()).To(gomega.HaveLen(1))
+		gomega.Expect(exited.snapshot()[0].SessionType).To(gomega.Equal("tab"))
+		gomega.Expect(exited.snapshot()[0].Activity).To(gomega.Equal(ObservedActivityExited))
+		gomega.Expect(exited.tokens).To(gomega.ConsistOf("tok-2"))
 	})
 })

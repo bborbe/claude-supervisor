@@ -414,11 +414,25 @@ func (s *supervisor) postExitedRecord(ctx context.Context, record SessionRecord)
 	}
 	if err := s.recordWriter.Post(ctx, record.RecordToken, ObservedRecord{
 		SessionID:   record.ID,
-		SessionType: "headless",
+		SessionType: exitedSessionType(record),
 		Activity:    ObservedActivityExited,
 	}); err != nil {
 		log.Printf("WARNING: session %s exited record not posted: %v", record.ID, err)
 	}
+}
+
+// exitedSessionType is the session type an exited post carries: the record's
+// own persisted type, else the type its spawn mode implies.
+//
+// ⚠️ A tab session's exited post must not overwrite the stored
+// `session_type: tab` with `headless`; the tab arm persists "tab" on the record
+// when it binds the token, and a record written before that field existed falls
+// back to the spawn mode.
+func exitedSessionType(record SessionRecord) string {
+	if record.SessionType != "" {
+		return record.SessionType
+	}
+	return ObservedSessionTypeFor(sessionMode(record.Options.Mode))
 }
 
 // Headless reports whether the id is a headless child this wrapper holds.
