@@ -592,37 +592,41 @@ func newPaneResolver(registry pkg.SessionRegistry) func(sessionID string) (strin
 	}
 }
 
-// newDetachedSessionChecker reports whether a session is a live dtach-held
-// session with no attach client: the registry pid is dtach-wrapped (its socket
+// newDetachedSessionChecker reports which of sessionIDs are live dtach-held
+// sessions with no attach client: the registry pid is dtach-wrapped (its socket
 // resolves through its parent dtach server) and no process attaches to that
-// socket.
+// socket. The registry and the process table are read ONCE for the whole batch.
 func newDetachedSessionChecker(
 	registry pkg.SessionRegistry,
-) func(ctx context.Context, sessionID string) bool {
-	return func(ctx context.Context, sessionID string) bool {
+) func(ctx context.Context, sessionIDs []string) map[string]bool {
+	return func(ctx context.Context, sessionIDs []string) map[string]bool {
+		detached := map[string]bool{}
+		if len(sessionIDs) == 0 {
+			return detached
+		}
 		entries, err := registry.Live(ctx)
 		if err != nil {
-			return false
-		}
-		pid := 0
-		for _, entry := range entries {
-			if entry.SessionID == sessionID {
-				pid = entry.PID
-				break
-			}
-		}
-		if pid == 0 {
-			return false
+			return detached
 		}
 		snap, err := pkg.ReadDtachSnapshot(ctx)
 		if err != nil {
-			return false
+			return detached
 		}
-		socket := snap.SocketForPID(pid)
-		if socket == "" {
-			return false
+		pidByID := make(map[string]int, len(entries))
+		for _, entry := range entries {
+			pidByID[entry.SessionID] = entry.PID
 		}
-		return snap.ClientTTYForSocket(socket) == ""
+		for _, sessionID := range sessionIDs {
+			pid := pidByID[sessionID]
+			if pid == 0 {
+				continue
+			}
+			socket := snap.SocketForPID(pid)
+			if socket != "" && snap.ClientTTYForSocket(socket) == "" {
+				detached[sessionID] = true
+			}
+		}
+		return detached
 	}
 }
 

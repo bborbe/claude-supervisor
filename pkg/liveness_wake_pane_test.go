@@ -99,7 +99,7 @@ var _ = ginkgo.Describe("wake pane lookup", func() {
 		fx, sleeps := newLookup()
 		fx.PaneList = func(context.Context) []PaneInfo { return []PaneInfo{} }
 		_, reason := ResolvePane(ctx, "sid", fx)
-		gomega.Expect(reason).To(gomega.HavePrefix(PaneMissTTYNotAPanePrefix))
+		gomega.Expect(string(reason)).To(gomega.HavePrefix(string(PaneMissTTYNotAPanePrefix)))
 		gomega.Expect(*sleeps).To(gomega.Equal(0))
 	})
 
@@ -154,5 +154,16 @@ var _ = ginkgo.Describe("wake pane lookup — dtach chain", func() {
 		_, reason := ResolvePane(ctx, "sid", fx)
 		gomega.Expect(reason).To(gomega.Equal(PaneMissDetached))
 		gomega.Expect(sleeps).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("maps a failed dtach snapshot read to tty-unreadable and retries", func() {
+		sleeps := 0
+		fx := dtachLookup(nil)
+		fx.DtachSnapshot = func(context.Context) (DtachSnapshot, bool) { return nil, false }
+		fx.Sleep = func(context.Context, time.Duration) { sleeps++ }
+		pane, reason := ResolvePane(ctx, "sid", fx)
+		gomega.Expect(pane).To(gomega.BeEmpty())
+		gomega.Expect(reason).To(gomega.Equal(PaneMissTTYUnreadable))
+		gomega.Expect(sleeps).To(gomega.Equal(PaneAttempts - 1))
 	})
 })

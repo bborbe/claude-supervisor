@@ -133,6 +133,80 @@ var _ = ginkgo.Describe("panewake dtach chain", func() {
 		gomega.Expect(*sends).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("refuses a single-session wake whose pane another live session also holds", func() {
+		const other = "11111111-2222-3333-4444-555555555555"
+		records := []panewake.LiveRecord{
+			{SessionID: sid, PID: intPtr(34058), Name: "worker-a", Alive: true},
+			{SessionID: other, PID: intPtr(34059), Name: "worker-b", Alive: true},
+		}
+		ps := dtachAttachedPS + "34059 34056 ttys018 claude --resume 11111111\n"
+		sends := &[]string{}
+		fx := dtachEffects(records, map[int]string{34058: "ttys017", 34059: "ttys018"},
+			pkg.ParseDtachProcs(ps), sends)
+		var out, errOut bytes.Buffer
+
+		// Production calls pane-wake with ONE --session; the other live session is
+		// not in argv but still shares the pane.
+		code := panewake.Run(context.Background(),
+			[]string{"--session", sid, "--send"}, &out, &errOut, fx)
+
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(`"verdict": "skip:ambiguous-pane"`))
+		gomega.Expect(*sends).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not treat a duplicate --session argument as an ambiguous pane", func() {
+		records := []panewake.LiveRecord{{
+			SessionID: sid, PID: intPtr(34058), Name: "worker", Alive: true,
+		}}
+		fx := dtachEffects(records, map[int]string{34058: "ttys017"},
+			pkg.ParseDtachProcs(dtachAttachedPS), nil)
+		var out, errOut bytes.Buffer
+
+		code := panewake.Run(context.Background(),
+			[]string{"--session", sid, "--session", sid}, &out, &errOut, fx)
+
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(strings.Count(out.String(), `"verdict": "wake"`)).To(gomega.Equal(2))
+		gomega.Expect(out.String()).NotTo(gomega.ContainSubstring("skip:ambiguous-pane"))
+	})
+
+	ginkgo.It("resolves a mixed batch — one attached session and one detached", func() {
+		const other = "11111111-2222-3333-4444-555555555555"
+		records := []panewake.LiveRecord{
+			{SessionID: sid, PID: intPtr(34058), Name: "worker-a", Alive: true},
+			{SessionID: other, PID: intPtr(34061), Name: "worker-b", Alive: true},
+		}
+		ps := dtachAttachedPS +
+			"34060     1 ?? dtach -A /tmp/cc-detach-501/cc-23889.sock -r winch\n" +
+			"34061 34060 ttys039 claude --resume 11111111\n"
+		fx := dtachEffects(records, map[int]string{34058: "ttys017", 34061: "ttys039"},
+			pkg.ParseDtachProcs(ps), nil)
+		var out, errOut bytes.Buffer
+
+		code := panewake.Run(context.Background(),
+			[]string{"--session", sid, "--session", other}, &out, &errOut, fx)
+
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(`"pane": "pane-1"`))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(`"verdict": "skip:detached"`))
+	})
+
+	ginkgo.It("exits 2 when the dtach snapshot read fails", func() {
+		records := []panewake.LiveRecord{{
+			SessionID: sid, PID: intPtr(34058), Name: "worker", Alive: true,
+		}}
+		fx := dtachEffects(records, map[int]string{34058: "ttys017"},
+			pkg.ParseDtachProcs(dtachAttachedPS), nil)
+		fx.DtachSnapshot = func(context.Context) (pkg.DtachSnapshot, bool) { return nil, false }
+		var out, errOut bytes.Buffer
+
+		code := panewake.Run(context.Background(), []string{"--session", sid}, &out, &errOut, fx)
+
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(`"error": "dtach snapshot failed"`))
+	})
+
 	ginkgo.It("leaves a plain non-dtach session's miss as skip:no-pane", func() {
 		records := []panewake.LiveRecord{{
 			SessionID: sid, PID: intPtr(4242), Name: "worker", Alive: true,

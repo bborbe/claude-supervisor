@@ -323,7 +323,14 @@ type resolvedPane struct {
 }
 
 // resolvePanes resolves every live, unrefused requested session once, and
-// counts how many sessions resolved to each pane so a shared pane is refused.
+// counts how many live sessions resolved to each pane so a shared pane is
+// refused.
+//
+// The count covers EVERY live session in the registry, not only the requested
+// ones: production calls pane-wake with a single `--session`, and a requested
+// session that resolves to a pane another live session also holds is an
+// unverified binding that must still be refused. Each session id counts once,
+// so a duplicate `--session` argument does not manufacture an ambiguity.
 func resolvePanes(
 	sessionIDs []string,
 	bySID map[string]LiveRecord,
@@ -335,17 +342,21 @@ func resolvePanes(
 ) (map[string]resolvedPane, map[string]int) {
 	resolved := make(map[string]resolvedPane, len(sessionIDs))
 	paneCounts := map[string]int{}
+	for _, rec := range bySID {
+		if !rec.Alive || rec.SessionID == "" {
+			continue
+		}
+		if entry := resolveSessionPane(rec, byTTY, panesByID, pidTTYs, snap); entry.pane != "" {
+			paneCounts[entry.pane]++
+		}
+	}
 	for _, sid := range sessionIDs {
 		rec, listed := bySID[sid]
 		if !listed || !rec.Alive || sid == fx.SelfSession ||
 			strings.TrimSpace(rec.Name) == FleetManagerName || isPusher(rec.Name) {
 			continue
 		}
-		entry := resolveSessionPane(rec, byTTY, panesByID, pidTTYs, snap)
-		resolved[sid] = entry
-		if entry.pane != "" {
-			paneCounts[entry.pane]++
-		}
+		resolved[sid] = resolveSessionPane(rec, byTTY, panesByID, pidTTYs, snap)
 	}
 	return resolved, paneCounts
 }

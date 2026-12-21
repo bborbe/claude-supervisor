@@ -56,10 +56,12 @@ type DueParkWatchProcedure struct {
 	// list). It takes the TASK, not a session id: the watch names a task, and the
 	// resume opens that task so a fresh session picks it up.
 	Resume func(ctx context.Context, task string) error
-	// Detached reports whether sessionID is a live dtach-held session with no
-	// attach client — alive but with no pane to resume into. nil means never
-	// detached (the pre-fix behaviour).
-	Detached func(ctx context.Context, sessionID string) bool
+	// Detached reports which of sessionIDs are live dtach-held sessions with no
+	// attach client — alive but with no pane to resume into. Called ONCE per
+	// run with every watch session of a live due task, so the process table and
+	// registry are read once, not once per watch. nil means never detached (the
+	// pre-fix behaviour).
+	Detached func(ctx context.Context, sessionIDs []string) map[string]bool
 }
 
 // Name is the `action=` value this procedure writes.
@@ -174,6 +176,7 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 	tasks []DueParkTask,
 ) (KeepaliveEffect, error) {
 	budget := resumeBudget(len(tasks))
+	detached := p.detachedSessions(ctx, tasks)
 	resumed := 0
 	var firstResume *KeepaliveEffect
 	var firstSkip *KeepaliveEffect
@@ -183,7 +186,7 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 		if due.Task == "" {
 			return KeepaliveEffect{}, errors.New(ctx, "due park watch names no task")
 		}
-		outcome, err := p.actOnTask(ctx, index, due)
+		outcome, err := p.actOnTask(ctx, index, due, detached)
 		if err != nil {
 			return KeepaliveEffect{}, err
 		}
@@ -243,6 +246,7 @@ func (p *DueParkWatchProcedure) actOnTask(
 	ctx context.Context,
 	index DueParkIndex,
 	due DueParkTask,
+	detached map[string]bool,
 ) (taskOutcome, error) {
 	task := due.Task
 	status, err := index.TaskStatus(task)
@@ -263,7 +267,7 @@ func (p *DueParkWatchProcedure) actOnTask(
 		return taskOutcome{action: taskSkipped, effect: *blockedSkip(task, blockers)}, nil
 	}
 	if liveOutcome, skip := liveSkipOutcome(due); skip {
-		if p.detachedLive(ctx, due) {
+		if detachedLive(due, detached) {
 			effect := *liveSkip(due.Task, "detached")
 			effect.Reparked = p.repark(ctx, due)
 			return taskOutcome{action: taskSkipped, effect: effect}, nil
@@ -330,16 +334,47 @@ func (p *DueParkWatchProcedure) repark(ctx context.Context, due DueParkTask) []s
 	return reparked
 }
 
+// detachedSessions asks the Detached seam once per run about every watch
+// session of every live due task, so the process table and registry are read
+// once rather than once per watch. A nil seam or no live watch sessions
+// answers nil.
+func (p *DueParkWatchProcedure) detachedSessions(
+	ctx context.Context,
+	tasks []DueParkTask,
+) map[string]bool {
+	if p.Detached == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(tasks))
+	for _, due := range tasks {
+		if due.Live != ParkLiveYes {
+			continue
+		}
+		if ctx.Err() != nil {
+			break
+		}
+		for _, watch := range due.Watches {
+			if watch.Session != "" {
+				ids = append(ids, watch.Session)
+			}
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	return p.Detached(ctx, ids)
+}
+
 // detachedLive reports a due task whose parked session is live AND is a
 // dtach-held session with no attach client. Such a session is alive but has no
 // pane to resume into, so the watch is re-parked once instead of skipping every
 // tick with reason=live forever.
-func (p *DueParkWatchProcedure) detachedLive(ctx context.Context, due DueParkTask) bool {
-	if p.Detached == nil || due.Live != ParkLiveYes {
+func detachedLive(due DueParkTask, detached map[string]bool) bool {
+	if due.Live != ParkLiveYes || len(detached) == 0 {
 		return false
 	}
 	for _, watch := range due.Watches {
-		if watch.Session != "" && p.Detached(ctx, watch.Session) {
+		if watch.Session != "" && detached[watch.Session] {
 			return true
 		}
 	}

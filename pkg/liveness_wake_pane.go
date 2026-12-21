@@ -16,20 +16,25 @@ import (
 // pane with that `tty_name` — rather than through a `{tty: session}` map, which is
 // last-write-wins: any second registered session on the manager's tty made the
 // manager's pane resolve to that other session and the wake read NO-PANE.
+// PaneMiss is why a pane lookup missed: the closed vocabulary FindPane and
+// ResolvePane return beside the pane id.
+type PaneMiss string
+
 const (
 	// PaneMissWeztermUnreadable is the pane list failing.
-	PaneMissWeztermUnreadable = "wezterm-unreadable"
+	PaneMissWeztermUnreadable PaneMiss = "wezterm-unreadable"
 	// PaneMissNoRegistryEntry is no registry record carrying the id.
-	PaneMissNoRegistryEntry = "no-registry-entry"
+	PaneMissNoRegistryEntry PaneMiss = "no-registry-entry"
 	// PaneMissTTYUnreadable is `ps` failing for every pid.
-	PaneMissTTYUnreadable = "tty-unreadable"
+	PaneMissTTYUnreadable PaneMiss = "tty-unreadable"
 	// PaneMissNoTTY is the pid holding no terminal.
-	PaneMissNoTTY = "no-tty"
-	// PaneMissTTYNotAPanePrefix prefixes a tty that matches no WezTerm pane.
-	PaneMissTTYNotAPanePrefix = "tty-not-a-pane:"
+	PaneMissNoTTY PaneMiss = "no-tty"
+	// PaneMissTTYNotAPanePrefix prefixes a tty that matches no WezTerm pane; the
+	// complete miss value is PaneMissTTYNotAPanePrefix + the bare tty name.
+	PaneMissTTYNotAPanePrefix PaneMiss = "tty-not-a-pane:"
 	// PaneMissDetached is a live dtach-held session with no attach client on any
 	// pane tty — a socket with no pane to type into, not a lookup that missed.
-	PaneMissDetached = "detached"
+	PaneMissDetached PaneMiss = "detached"
 	// PaneAttempts is how many times a TRANSIENT miss is retried before the tick gives
 	// the wake up.
 	//
@@ -42,9 +47,19 @@ const (
 	PaneRetryDelay = 2 * time.Second
 )
 
+// AvailablePaneMisses is the closed set of static PaneMiss values; the
+// PaneMissTTYNotAPanePrefix family carries a tty suffix.
+var AvailablePaneMisses = []PaneMiss{
+	PaneMissWeztermUnreadable,
+	PaneMissNoRegistryEntry,
+	PaneMissTTYUnreadable,
+	PaneMissNoTTY,
+	PaneMissDetached,
+}
+
 // paneTransientMisses are the reasons a second read may not repeat; anything else is a
 // standing fact about the session and is reported on the first read.
-var paneTransientMisses = map[string]bool{
+var paneTransientMisses = map[PaneMiss]bool{
 	PaneMissWeztermUnreadable: true,
 	PaneMissTTYUnreadable:     true,
 }
@@ -80,7 +95,7 @@ type PaneLookupEffects struct {
 // client argv → socket) for a dtach-wrapped session whose claude runs on the
 // dtach server's pty rather than the pane's tty. A live dtach socket with no
 // attach client is reported as PaneMissDetached, never as a tty miss.
-func FindPane(ctx context.Context, sessionID string, fx PaneLookupEffects) (string, string) {
+func FindPane(ctx context.Context, sessionID string, fx PaneLookupEffects) (string, PaneMiss) {
 	panes := fx.PaneList(ctx)
 	if panes == nil {
 		return "", PaneMissWeztermUnreadable
@@ -126,9 +141,9 @@ func findDtachPane(
 	panes []PaneInfo,
 	ttys []string,
 	fx PaneLookupEffects,
-) (string, string) {
+) (string, PaneMiss) {
 	if fx.DtachSnapshot == nil {
-		return "", PaneMissTTYNotAPanePrefix + ttys[0]
+		return "", ttyNotAPaneMiss(ttys[0])
 	}
 	snap, ok := fx.DtachSnapshot(ctx)
 	if !ok {
@@ -150,7 +165,7 @@ func findDtachPane(
 			return "", PaneMissDetached
 		}
 	}
-	return "", PaneMissTTYNotAPanePrefix + ttys[0]
+	return "", ttyNotAPaneMiss(ttys[0])
 }
 
 // ResolvePane is FindPane, retried on a transient miss.
@@ -159,7 +174,7 @@ func findDtachPane(
 // pane throughout, all read NO-PANE in one six-minute window and resolved again
 // afterwards. The reason is carried on the result line so that window is diagnosable,
 // and a transient read is retried before the tick gives the wake up.
-func ResolvePane(ctx context.Context, sessionID string, fx PaneLookupEffects) (string, string) {
+func ResolvePane(ctx context.Context, sessionID string, fx PaneLookupEffects) (string, PaneMiss) {
 	sleep := fx.Sleep
 	if sleep == nil {
 		sleep = func(ctx context.Context, d time.Duration) {
@@ -178,4 +193,9 @@ func ResolvePane(ctx context.Context, sessionID string, fx PaneLookupEffects) (s
 		pane, reason = FindPane(ctx, sessionID, fx)
 	}
 	return pane, reason
+}
+
+// ttyNotAPaneMiss builds the miss value for a tty that matches no WezTerm pane.
+func ttyNotAPaneMiss(tty string) PaneMiss {
+	return PaneMissTTYNotAPanePrefix + PaneMiss(tty)
 }

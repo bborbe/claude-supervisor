@@ -154,8 +154,14 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 				*reparked = append(*reparked, slug)
 				return nil
 			},
-			Detached: func(_ context.Context, sessionID string) bool {
-				return sessionID == "sid-detached"
+			Detached: func(_ context.Context, sessionIDs []string) map[string]bool {
+				out := map[string]bool{}
+				for _, sessionID := range sessionIDs {
+					if sessionID == "sid-detached" {
+						out[sessionID] = true
+					}
+				}
+				return out
 			},
 			Resume: func(context.Context, string) error {
 				return errors.New(ctx, "must not resume a detached watch")
@@ -172,6 +178,42 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 			Reparked:  []string{"watch-a"},
 		}))
 		gomega.Expect(*reparked).To(gomega.Equal([]string{"watch-a"}))
+	})
+
+	ginkgo.It("asks the Detached seam once per run with every live watch session", func() {
+		calls := 0
+		var asked []string
+		procedure := &DueParkWatchProcedure{
+			DueTasks: func(context.Context) ([]DueParkTask, error) {
+				return []DueParkTask{
+					{
+						Task: "live-task",
+						Live: ParkLiveYes,
+						Watches: []DueParkWatchRef{
+							{Slug: "watch-a", Session: "sid-a"},
+							{Slug: "watch-b", Session: "sid-b"},
+						},
+					},
+					{
+						Task:    "dead-task",
+						Live:    ParkLiveNo,
+						Watches: []DueParkWatchRef{{Slug: "watch-c", Session: "sid-c"}},
+					},
+				}, nil
+			},
+			Detached: func(_ context.Context, sessionIDs []string) map[string]bool {
+				calls++
+				asked = append(asked, sessionIDs...)
+				return map[string]bool{}
+			},
+			Resume: func(context.Context, string) error { return nil },
+		}
+
+		_, err := procedure.Run(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(calls).To(gomega.Equal(1))
+		gomega.Expect(asked).To(gomega.ConsistOf("sid-a", "sid-b"))
 	})
 
 	ginkgo.It("skips an unknown-liveness watch with its own reason, never as live=no", func() {
