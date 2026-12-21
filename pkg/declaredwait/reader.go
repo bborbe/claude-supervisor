@@ -5,6 +5,7 @@
 package declaredwait
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 // Reader is a per-log caching declared-wait reader.
@@ -39,6 +42,10 @@ type Reader struct {
 	// os.ReadFile / os.Stat.
 	readFile func(path string) ([]byte, error)
 	stat     func(path string) (os.FileInfo, error)
+	// scanDir lists the state directory with size and mtime in one bulk pass, so
+	// DeclaredWaitIDs pays one getattrlistbulk scan instead of a glob plus one
+	// os.Stat per log. Nil means bulkdir.ScanDir.
+	scanDir func(ctx context.Context, dir string) ([]bulkdir.Entry, error)
 }
 
 // waitFile is one log's cached fold.
@@ -119,19 +126,23 @@ func (r *Reader) DeclaredWaitIDs(cfg Config) []string {
 	// so an override like "/tmp/state/" or "/tmp/a/../state" would never compare
 	// equal to filepath.Dir(path) and its pruned entries would never be evicted.
 	base := filepath.Clean(StateDir(cfg.StateDir))
-	paths, err := filepath.Glob(filepath.Join(base, "*.events.jsonl"))
-	if err != nil {
-		return nil
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.ensureLocked()
-	seen := make(map[string]bool, len(paths))
-	out := make([]string, 0, len(paths))
-	for _, path := range paths {
+	entries, err := r.scanDir(context.Background(), base)
+	if err != nil {
+		return nil
+	}
+	seen := make(map[string]bool, len(entries))
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir || !strings.HasSuffix(entry.Name, ".events.jsonl") {
+			continue
+		}
+		path := filepath.Join(base, entry.Name)
 		seen[path] = true
-		sid := strings.TrimSuffix(filepath.Base(path), ".events.jsonl")
-		candidate, found := r.candidateLocked(path)
+		sid := strings.TrimSuffix(entry.Name, ".events.jsonl")
+		candidate, found := r.candidateAt(path, entry.Size, entry.ModTime, entry.SizeKnown)
 		if found && candidate.record(sid, cfg).Verdict == VerdictDeclared {
 			out = append(out, sid)
 		}
@@ -176,6 +187,9 @@ func (r *Reader) ensureLocked() {
 	if r.stat == nil {
 		r.stat = os.Stat
 	}
+	if r.scanDir == nil {
+		r.scanDir = bulkdir.ScanDir
+	}
 }
 
 // candidateLocked returns path's cached candidate, re-reading the log only when
@@ -186,8 +200,22 @@ func (r *Reader) candidateLocked(path string) (waitCandidate, bool) {
 		delete(r.files, path)
 		return waitCandidate{}, false
 	}
+	return r.candidateAt(path, info.Size(), info.ModTime(), true)
+}
+
+// candidateAt returns path's cached candidate for a version with the given size
+// and mtime. A listing entry with no known size falls back to one stat.
+func (r *Reader) candidateAt(
+	path string,
+	size int64,
+	modTime time.Time,
+	sizeKnown bool,
+) (waitCandidate, bool) {
+	if !sizeKnown {
+		return r.candidateLocked(path)
+	}
 	if entry, ok := r.files[path]; ok &&
-		entry.size == info.Size() && entry.modTime.Equal(info.ModTime()) {
+		entry.size == size && entry.modTime.Equal(modTime) {
 		return entry.candidate, entry.found
 	}
 	data, err := r.readFile(path)
@@ -197,8 +225,8 @@ func (r *Reader) candidateLocked(path string) (waitCandidate, bool) {
 	}
 	candidate, found := candidateFromLog(data)
 	r.files[path] = &waitFile{
-		size:      info.Size(),
-		modTime:   info.ModTime(),
+		size:      size,
+		modTime:   modTime,
 		candidate: candidate,
 		found:     found,
 	}

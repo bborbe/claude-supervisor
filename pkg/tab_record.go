@@ -264,6 +264,11 @@ type TabRecordInputs struct {
 	// `starting`: the file is removed by SessionEnd, and only a session we had
 	// already seen can have had it removed.
 	WasTracked bool
+	// Role is the spawn ledger's role word for this session (`agent`, `human`,
+	// `manager`), empty when the ledger has no row for it. It is translated by
+	// `ObservedRoleFor`, the same mapping the headless writer uses, so the
+	// record carries one role vocabulary for both session types.
+	Role string
 }
 
 // BuildTabObservedRecord derives a tab's record from the hook files.
@@ -275,6 +280,7 @@ func BuildTabObservedRecord(sessionID string, in TabRecordInputs) ObservedRecord
 	question := tabQuestionFor(sessionID, in.Open)
 	record := ObservedRecord{
 		SessionID:   sessionID,
+		Role:        ObservedRoleFor(in.Role),
 		SessionType: ObservedSessionTypeFor("tab"),
 		Activity:    tabActivityFor(in, question),
 		Question:    question,
