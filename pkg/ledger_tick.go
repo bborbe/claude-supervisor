@@ -5,23 +5,12 @@
 package pkg
 
 import (
+	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 
 	"github.com/bborbe/errors"
 )
-
-// ledgerTickRow is the narrow slice of a spawn-ledger row the flagged tick
-// reads: the double-open guard (session_id, label, spawned_at, status) and the
-// resume-delay measurement (ended_at).
-type ledgerTickRow struct {
-	SessionID string  `json:"session_id"`
-	Label     string  `json:"label"`
-	Status    string  `json:"status"`
-	SpawnedAt string  `json:"spawned_at"`
-	EndedAt   *string `json:"ended_at,omitempty"`
-}
 
 // LedgerTickReader reads the ledger's flagged-tick fields without decoding the
 // whole row.
@@ -60,10 +49,13 @@ func (s *ledgerSnapshot) TickRows(ctx context.Context) ([]LedgerRow, error) {
 	return s.refreshLocked(ctx)
 }
 
-// readLedgerTickRows streams the ledger array one row at a time into the narrow
-// tick shape, preserving order and duplicates. The error discipline is
-// readJSONArray's: only a 200 is a read, and a decode failure is "could not
-// read it" rather than an empty list.
+// readLedgerTickRows reads the ledger into the narrow tick shape, preserving
+// order and duplicates. The error discipline is readJSONArray's: only a 200 is a
+// read, and a decode failure is "could not read it" rather than an empty list.
+//
+// The body is read into a pooled buffer and scanned by scanLedgerTickRows, which
+// skips the unknown fields (the `result` payload is ~90 % of the body) without
+// the decoder's validation and allocation cost.
 func readLedgerTickRows(
 	ctx context.Context,
 	httpClient *http.Client,
@@ -86,30 +78,22 @@ func readLedgerTickRows(
 	if resp.StatusCode != http.StatusOK {
 		return nil, errors.Errorf(ctx, "%s read answered %d", path, resp.StatusCode)
 	}
-	decoder := json.NewDecoder(resp.Body)
-	opening, err := decoder.Token()
-	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "decode %s failed", path)
+	buf, ok := ledgerTickBodyPool.Get().(*bytes.Buffer)
+	if !ok {
+		buf = &bytes.Buffer{}
 	}
-	if delim, ok := opening.(json.Delim); !ok || delim != '[' {
-		return nil, errors.Errorf(ctx, "%s did not answer an array", path)
+	buf.Reset()
+	_, readErr := buf.ReadFrom(resp.Body)
+	if readErr != nil {
+		buf.Reset()
+		ledgerTickBodyPool.Put(buf)
+		return nil, errors.Wrapf(ctx, readErr, "read %s failed", path)
 	}
-	rows := make([]LedgerRow, 0, ledgerTickPrealloc)
-	for decoder.More() {
-		var narrow ledgerTickRow
-		if err := decoder.Decode(&narrow); err != nil {
-			return nil, errors.Wrapf(ctx, err, "decode %s failed", path)
-		}
-		rows = append(rows, LedgerRow{
-			SessionID: narrow.SessionID,
-			Label:     narrow.Label,
-			Status:    narrow.Status,
-			SpawnedAt: narrow.SpawnedAt,
-			EndedAt:   narrow.EndedAt,
-		})
-	}
-	if _, err := decoder.Token(); err != nil {
-		return nil, errors.Wrapf(ctx, err, "decode %s failed", path)
+	rows, scanErr := scanLedgerTickRows(ctx, buf.Bytes())
+	buf.Reset()
+	ledgerTickBodyPool.Put(buf)
+	if scanErr != nil {
+		return nil, errors.Wrapf(ctx, scanErr, "decode %s failed", path)
 	}
 	return rows, nil
 }
