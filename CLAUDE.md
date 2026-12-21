@@ -224,6 +224,7 @@ agents/topic-sweep-reader.md            the TOPIC sweep's read half — goal row
 agents/topic-drive-act.md               the TOPIC sweep's act leg — keep-alive and the ranked start hand-over
 agents/topic-verify.md                  the topic tier's checks + report shape (dispatched by /topic-verify)
 agents/goal-sweep-reader.md            the GOAL sweep's read half — task rows and their buckets (called by goal-loop/goal-status)
+claude-wrapper fleet-sweep-budget           the fleet sweep leg's share of the round's limit — CONTINUE (0) / REFUSED (2) / TERMINAL: (3) (`pkg/fleetsweepbudget`; the former `scripts/fleet-sweep-budget.py` is deleted)
 agents/fleet-sweep-reader.md             the fleet sweep's read half, Steps 0b–3 (called by /fleet-loop, read-only by /fleet-drive)
 agents/goal-drive.md                    the GOAL sweep's act leg (composed by goal-loop, runnable by hand)
 agents/goal-verify.md                  the goal tier's checks + report shape (dispatched by /goal-verify)
