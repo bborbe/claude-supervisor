@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.579.1
 
 - fix: **A restart keeps the launcher the session's page names.** `restart_session` started every session on the vault's worker launcher, so a goal or topic manager with `manager_launcher:` came back on another model. It now asks the same rule as an open before the kill, refuses a manager whose launcher cannot be resolved (`launcher-unresolved`), and names `launcher` and `launcher_source` in its reply.
 
