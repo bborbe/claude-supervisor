@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """Capture the `scripts/ownership-claim.py` CLI parity fixture from the Python.
 
-Run from the repo root, with `scripts/ownership-claim.py` still present:
+Run from the repo root with the script still present:
 
     python3 pkg/ownershipclaim/testdata/capture_ownership_claim.py
 
-Writes `golden.jsonl` (the fixture table the Go parity test replays) and
-`held_out.json` (cases kept out of the golden table so a fixture-keyed stub
-cannot pass) beside this script. Each case runs the reference script in a temp
-directory with `SUPERVISOR_OWNERSHIP_CLAIMS` and `HOME` pinned, and records
-argv, env, the claims seed, the registry session ids, the script's exit code,
-stdout, stderr and resulting claims store (a `claimed_at` the case itself wrote
-is normalised to `<now>` so the Go test can compare against its fixed clock).
+Writes `golden.jsonl` and `held_out.json` beside this script: each case runs
+the reference in a temp dir (`SUPERVISOR_OWNERSHIP_CLAIMS` + `HOME` pinned) and
+records argv, env, seed, registry, exit code, stdout, stderr and the store (a
+`claimed_at` the case wrote is normalised to `<now>` for the fixed-clock replay).
 """
 import json
 import os
