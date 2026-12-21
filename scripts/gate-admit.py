@@ -54,6 +54,8 @@ import importlib.util
 import json
 import os
 import re
+import ssl
+import subprocess
 import sys
 import urllib.error
 import urllib.request
@@ -78,14 +80,37 @@ def _load(name, filename):
     return mod
 
 
-store_tls = _load("store_tls", "store-tls.py")
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+
+
+def _ssl_context():
+    """A verified TLS context from the CA bundle `claude-wrapper ca-bundle` names.
+
+    The resolver lives in Go (`pkg/cabundle`): it prints the first of `$SSL_CERT_FILE`
+    and the platform bundle paths that parses to at least one certificate, or nothing
+    when none does — then the interpreter's default context is kept.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "ca-bundle"], capture_output=True, text=True, timeout=5)
+        cafile = (proc.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        cafile = ""
+    if not cafile:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile)
+    except (OSError, ssl.SSLError):
+        return None
 
 
 def _get_json(url):
     """Parsed body, `{}` on a 404, `None` on any other failure."""
     try:
         with urllib.request.urlopen(
-            url, timeout=TIMEOUT, context=store_tls._ssl_context()
+            url, timeout=TIMEOUT, context=_ssl_context()
         ) as resp:
             return json.load(resp)
     except urllib.error.HTTPError as err:

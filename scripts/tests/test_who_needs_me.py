@@ -57,11 +57,6 @@ _spec = importlib.util.spec_from_file_location("who_needs_me", _SCRIPT)
 wnm = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(wnm)
 
-_dtach_spec = importlib.util.spec_from_file_location(
-    "dtach_sessions", os.path.join(os.path.dirname(_HERE), "dtach_sessions.py"))
-dtach_sessions = importlib.util.module_from_spec(_dtach_spec)
-_dtach_spec.loader.exec_module(dtach_sessions)
-
 #: The real reader, captured before any test can stub it. Several classes in this
 #: module swap `wnm.last_assistant_text` for a fixed string and restore whatever they
 #: found — so once one leaks, every later class inherits the stub and a test that
@@ -2169,41 +2164,50 @@ class PaneTablePlausibilityTest(unittest.TestCase):
 
     # --- dtach-wrapped sessions ----------------------------------------------
 
-    DTACH_PS = "\n".join([
-        # session 1: claude 101 on ttys037 (dtach pty), attach client 190 on ttys036 (pane)
-        "190 8889 ttys036 dtach -A /tmp/cc-detach-501/cc-190.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "100 190 ?? dtach -A /tmp/cc-detach-501/cc-190.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "101 100 ttys037 claude --resume a",
-        # session 2: claude 102 on ttys038, attach client 290 on ttys040 (pane)
-        "290 8889 ttys040 dtach -A /tmp/cc-detach-501/cc-290.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "200 290 ?? dtach -A /tmp/cc-detach-501/cc-290.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "102 200 ttys038 claude --resume b",
-        # session 3: claude 103 on ttys039, attach client 390 on ttys041 (pane)
-        "390 8889 ttys041 dtach -A /tmp/cc-detach-501/cc-390.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "300 390 ?? dtach -A /tmp/cc-detach-501/cc-390.sock -r winch -z env CC_DETACHED=1 cc-private",
-        "103 300 ttys039 claude --resume c",
-    ])
+    SOCKET_190 = "/tmp/cc-detach-501/cc-190.sock"
+    SOCKET_290 = "/tmp/cc-detach-501/cc-290.sock"
+    SOCKET_390 = "/tmp/cc-detach-501/cc-390.sock"
+    #: What `claude-wrapper dtach-sessions` prints for the three dtach-wrapped
+    #: sessions: claude 101 on ttys037 with attach client 190 on ttys036 (pane),
+    #: 102 on ttys038 with 290 on ttys040, 103 on ttys039 with 390 on ttys041.
+    DTACH_MAPS = {
+        "tty_by_pid": {"190": "ttys036", "101": "ttys037",
+                       "290": "ttys040", "102": "ttys038",
+                       "390": "ttys041", "103": "ttys039"},
+        "socket_for_pid": {"100": SOCKET_190, "101": SOCKET_190,
+                           "200": SOCKET_290, "102": SOCKET_290,
+                           "300": SOCKET_390, "103": SOCKET_390},
+        "socket_for_tty": {"ttys036": SOCKET_190, "ttys040": SOCKET_290,
+                           "ttys041": SOCKET_390},
+        "client_tty_for_socket": {SOCKET_190: "/dev/ttys036",
+                                  SOCKET_290: "/dev/ttys040",
+                                  SOCKET_390: "/dev/ttys041"},
+    }
+    #: The same fleet with every attach client gone (detached sessions).
+    DETACHED_MAPS = {
+        "tty_by_pid": {"101": "ttys037", "102": "ttys038", "103": "ttys039"},
+        "socket_for_pid": {"101": SOCKET_190, "102": SOCKET_290, "103": SOCKET_390},
+        "socket_for_tty": {},
+        "client_tty_for_socket": {},
+    }
 
     def test_dtach_attached_sessions_match_through_the_attach_client_tty(self):
         """claude's tty is the dtach pty, not the pane tty — the socket join must match."""
         self.stub_ttys({101: "/dev/ttys037", 102: "/dev/ttys038", 103: "/dev/ttys039"})
-        wnm._dtach_snapshot = lambda: dtach_sessions.parse_snapshot(self.DTACH_PS)
+        wnm._dtach_snapshot = lambda: self.DTACH_MAPS
         self.assertFalse(wnm.pane_table_implausible(
             self.panes("/dev/ttys036", "/dev/ttys040", "/dev/ttys041"), self.live()))
 
     def test_dtach_attached_sessions_still_refuse_a_foreign_pane_table(self):
         self.stub_ttys({101: "/dev/ttys037", 102: "/dev/ttys038", 103: "/dev/ttys039"})
-        wnm._dtach_snapshot = lambda: dtach_sessions.parse_snapshot(self.DTACH_PS)
+        wnm._dtach_snapshot = lambda: self.DTACH_MAPS
         self.assertTrue(wnm.pane_table_implausible(
             self.panes("/dev/ttys099"), self.live()))
 
     def test_dtach_detached_sessions_do_not_count_against_the_pane_table(self):
         """A detached dtach session has no pane to account for — excluded like headless."""
-        detached = "\n".join(line for line in self.DTACH_PS.splitlines()
-                             if "ttys036" not in line and "ttys040" not in line
-                             and "ttys041" not in line)
         self.stub_ttys({101: "/dev/ttys037", 102: "/dev/ttys038", 103: "/dev/ttys039"})
-        wnm._dtach_snapshot = lambda: dtach_sessions.parse_snapshot(detached)
+        wnm._dtach_snapshot = lambda: self.DETACHED_MAPS
         self.assertFalse(wnm.pane_table_implausible(self.panes(), self.live()))
 
     # --- fail-open on every unreadable input ---------------------------------
