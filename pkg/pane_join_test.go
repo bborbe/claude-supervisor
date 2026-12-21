@@ -45,15 +45,26 @@ var _ = ginkgo.Describe("PaneJoin", func() {
 		})
 	})
 
-	ginkgo.Describe("parsePIDTTYs", func() {
-		ginkgo.It("reads pid tty pairs and strips the device prefix", func() {
-			ttys := parsePIDTTYs("  4242 ttys008\n  4243 ttys023\n")
+	ginkgo.Describe("snapshotTTYs", func() {
+		ginkgo.It("reads the requested pids' ttys and strips the device prefix", func() {
+			snap := DtachSnapshot{
+				{PID: 4242, PPID: 1, TTY: "/dev/ttys008", Args: "claude"},
+				{PID: 4243, PPID: 1, TTY: "ttys023", Args: "claude"},
+				{PID: 9999, PPID: 1, TTY: "ttys099", Args: "other"},
+			}
+			ttys := snapshotTTYs(snap, []int{4242, 4243})
 			gomega.Expect(ttys).To(gomega.Equal(map[int]string{4242: "ttys008", 4243: "ttys023"}))
 		})
 
-		ginkgo.It("skips lines that are not a pid tty pair", func() {
-			ttys := parsePIDTTYs("garbage\n  4242 ttys008\n")
+		ginkgo.It("omits a requested pid the snapshot does not list", func() {
+			snap := DtachSnapshot{{PID: 4242, PPID: 1, TTY: "ttys008", Args: "claude"}}
+			ttys := snapshotTTYs(snap, []int{4242, 5555})
 			gomega.Expect(ttys).To(gomega.Equal(map[int]string{4242: "ttys008"}))
+		})
+
+		ginkgo.It("returns an empty map for no pids", func() {
+			ttys := snapshotTTYs(DtachSnapshot{{PID: 4242, TTY: "ttys008"}}, nil)
+			gomega.Expect(ttys).To(gomega.BeEmpty())
 		})
 	})
 })
