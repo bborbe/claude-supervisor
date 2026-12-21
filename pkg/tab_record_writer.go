@@ -38,6 +38,17 @@ const (
 
 	// childTokenPath is attention-controller's token-binding route.
 	childTokenPath = "/api/1.0/attention-child-token" //nolint:gosec // a route path, not a credential
+
+	// tabRoleLookupTimeout bounds one ledger lookup inside the writer's single
+	// loop, so a stalled ledger store costs one refresh rather than the loop.
+	tabRoleLookupTimeout = 5 * time.Second
+	// tabRoleLookupMaxAttempts is how many 404 answers are retried before an
+	// empty role is settled. A tab registers in the registry BEFORE its spawn
+	// path posts the ledger row (`pkg/open_tab.go` `resolveSessionID` then
+	// `postLedger`), so an adopt in that gap sees 404 for a row that is about to
+	// exist; settling on the first 404 would freeze an empty role for the
+	// session's whole life.
+	tabRoleLookupMaxAttempts = 20
 )
 
 // TabRecordBinder mints and binds a record token for a session this daemon did
@@ -100,10 +111,13 @@ type tabTracked struct {
 	// ledger has no row (or the lookup has not run yet).
 	role string
 	// roleResolved reports whether the ledger lookup has settled the role — a
-	// row was read, or the store answered 404. A lookup error leaves it false so
-	// the next refresh retries rather than posting a record with no role for the
-	// session's whole life.
+	// row was read, or the 404 retry window is spent. A lookup error or an early
+	// 404 leaves it false so the next refresh retries rather than posting a
+	// record with no role for the session's whole life.
 	roleResolved bool
+	// roleAttempts counts the 404 answers so far; the role settles empty only
+	// once tabRoleLookupMaxAttempts is reached.
+	roleAttempts int
 }
 
 // NewTabRecordWriter creates the tab arm's writer.
@@ -358,16 +372,26 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	w.mutex.Unlock()
 
 	if !roleResolved && w.ledger != nil {
-		row, err := w.ledger.Lookup(ctx, sessionID)
+		lookupCtx, cancel := context.WithTimeout(ctx, tabRoleLookupTimeout)
+		row, err := w.ledger.Lookup(lookupCtx, sessionID)
+		cancel()
 		if err != nil {
 			// Logged and retried on the next refresh: a store outage must not
 			// freeze the session's role at empty for its whole life.
 			log.Printf("WARNING: tab session %s ledger role lookup failed: %v", sessionID, err)
 		} else {
 			w.mutex.Lock()
-			tracked.roleResolved = true
 			if row != nil {
+				tracked.roleResolved = true
 				tracked.role = row.Role
+			} else {
+				// A 404 right after adoption is the spawn's ledger write still in
+				// flight (the tab registers before its row is posted); retry until
+				// the window is spent, then settle empty.
+				tracked.roleAttempts++
+				if tracked.roleAttempts >= tabRoleLookupMaxAttempts {
+					tracked.roleResolved = true
+				}
 			}
 			role = tracked.role
 			w.mutex.Unlock()
