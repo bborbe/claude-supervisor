@@ -30,12 +30,14 @@ type managerLivenessRun func(ctx context.Context, args []string) (string, string
 func NewInProcessManagerLiveness() ManagerLivenessInvoker {
 	index := managerliveness.NewTranscriptIndex()
 	stateCache := managerliveness.NewStateCache()
+	gateIndex := managerliveness.NewGateIndex()
 	return newManagerLivenessInvoker(func(ctx context.Context, args []string) (string, string, int) {
 		var out, errOut bytes.Buffer
 		code := managerliveness.NewRunner(&out, &errOut,
 			managerliveness.WithWorkers(NewEnvLiveWorkerLister()),
 			managerliveness.WithTranscriptIndex(index),
-			managerliveness.WithStateCache(stateCache)).Run(ctx, args)
+			managerliveness.WithStateCache(stateCache),
+			managerliveness.WithGateIndex(gateIndex)).Run(ctx, args)
 		return out.String(), errOut.String(), code
 	})
 }

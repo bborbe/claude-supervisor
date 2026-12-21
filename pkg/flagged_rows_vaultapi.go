@@ -442,16 +442,28 @@ func (s VaultAPIFlaggedRowsSource) closableRow(
 	if strings.TrimSpace(deferDate) == "" && kind == "task" {
 		deferDate = index.parentGoalDeferDate(item.Vault, item.Goals)
 	}
-	if strings.TrimSpace(deferDate) == "" {
-		return ClosableRow{}, false
-	}
-	if !sweepgate.DeferredBeyond(
+	deferred := strings.TrimSpace(deferDate) != "" && sweepgate.DeferredBeyond(
 		s.now(), sweepgate.Task{DeferDate: deferDate}, DeferredAutoCloseFloor,
-	) {
+	)
+	// The wanted-state decision is the one the reconcile endpoint runs for a
+	// single row: a row the page says should stop (`running: false`) closes a
+	// live session exactly as a deferred row does, and nothing else in progress
+	// is closable.
+	if DecideReconcile(ReconcileFacts{
+		Running:        item.Running,
+		RunningSet:     item.RunningSet,
+		Actual:         RowActualLive,
+		HoldOrDeferred: deferred,
+	}) != ReconcileClose {
 		return ClosableRow{}, false
 	}
-	base.Reason = "deferred"
-	base.Detail = deferDate
+	if deferred {
+		base.Reason = "deferred"
+		base.Detail = deferDate
+		return base, true
+	}
+	base.Reason = "stopped"
+	base.Detail = "running: false"
 	return base, true
 }
 
@@ -493,14 +505,17 @@ var indexFieldsByKind = map[string][]string{
 	"task": {
 		"id", "title", "status", "vault", "claude_session_id",
 		"goals", "defer_date", "flag", "role", "mode",
+		"running", "running_set",
 	},
 	"goal": {
 		"title", "status", "vault", "claude_session_id",
 		"defer_date", "flag", "role", "mode",
+		"running", "running_set",
 	},
 	"topic": {
 		"title", "status", "vault", "claude_session_id",
 		"goals", "defer_date", "flag", "role", "mode",
+		"running", "running_set",
 	},
 }
 

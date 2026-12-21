@@ -61,6 +61,7 @@ var ownRouteAllowList = []string{
 	"/api/1.0/managers/park",
 	"/api/1.0/open",
 	"/api/1.0/openable",
+	"/api/1.0/reconcile",
 	"/api/1.0/reload-fleet",
 	"/api/1.0/restart",
 	"/api/1.0/stop",
