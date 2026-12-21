@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## v0.579.1
 
+- test: **`pkg/managerfleet/close_dtach_test.go` covers close-worker's detached-dtach close branch.** A real detached `dtach -n <socket> sleep 300` session registered as an `entrypoint: cli` session is closed through `RunClose` with a pane resolver that finds no pane: the dtach socket disappears and the child pid is gone (the `closeDtachSession` fallback). A second case pins the refusal for a session whose anchor task is still `in_progress` (`task-not-terminal`, pid and socket left alive). The fixture fails on the pre-fix revision `a441e2ebf` with `pane-close-unported` (the pane-only refusal) and passes on the current tree; the ps parsing is local so it compiles at `a441e2ebf` (pkg/dtach.go did not exist before `84a7d26f9`). Change set: `pkg/managerfleet/close_dtach_test.go`, `CHANGELOG.md`. Task: 19b2c7ee-a903-4f06-a719-bc0bf642e61b
 - fix: **A restart keeps the launcher the session's page names.** `restart_session` started every session on the vault's worker launcher, so a goal or topic manager with `manager_launcher:` came back on another model. It now asks the same rule as an open before the kill, refuses a manager whose launcher cannot be resolved (`launcher-unresolved`), and names `launcher` and `launcher_source` in its reply.
 
 ## v0.579.0
