@@ -276,6 +276,10 @@ type gateScan struct {
 // gateScan returns the invocation's index, building it on first use.
 func (r *Runner) gateScan() *gateScan {
 	r.gatesOnce.Do(func() {
+		if r.GateIndex != nil {
+			r.gates = buildGateScanWith(r.GateIndex, r.Config.GateLoopStateDir)
+			return
+		}
 		r.gates = buildGateScan(r.Config.GateLoopStateDir)
 	})
 	return r.gates

@@ -25,12 +25,38 @@ func TestGoalFinishReport(t *testing.T) {
 }
 
 var _ = ginkgo.Describe("Finished", func() {
-	ginkgo.It("requires completed status and zero open boxes", func() {
+	ginkgo.It("requires completed status and zero open gating boxes", func() {
 		gomega.Expect(goalfinishreport.Finished("completed", "\n# Success Criteria\n\n- [x] one\n")).To(gomega.BeTrue())
-		gomega.Expect(goalfinishreport.Finished("completed", "- [ ] open\n")).To(gomega.BeFalse())
-		gomega.Expect(goalfinishreport.Finished("completed", "- [/] half\n")).To(gomega.BeFalse())
-		gomega.Expect(goalfinishreport.Finished("in_progress", "- [x] one\n")).To(gomega.BeFalse())
-		gomega.Expect(goalfinishreport.Finished("", "- [x] one\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# Success Criteria\n\n- [ ] open\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# Success Criteria\n\n- [/] half\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# Definition of Done\n\n- [ ] open\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("in_progress", "\n# Success Criteria\n\n- [x] one\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("", "\n# Success Criteria\n\n- [x] one\n")).To(gomega.BeFalse())
+	})
+	ginkgo.It("ignores open rows outside the gating sections", func() {
+		body := "\n# Success Criteria\n\n- [x] one\n\n# Tasks\n\n- [ ] ~~[[Aborted Task]]~~ — aborted\n- [ ] open tracking row\n\n# Progress\n\n- [ ] note\n"
+		gomega.Expect(goalfinishreport.Finished("completed", body)).To(gomega.BeTrue())
+	})
+	ginkgo.It("stops the gating section at the next heading", func() {
+		body := "\n# Success Criteria\n\n- [x] one\n\n# Tasks\n\n- [ ] tracking\n\n# Definition of Done\n\n- [x] two\n"
+		gomega.Expect(goalfinishreport.Finished("completed", body)).To(gomega.BeTrue())
+	})
+	ginkgo.It("fails closed when no gating heading is recognised", func() {
+		gomega.Expect(goalfinishreport.Finished("completed", "\n- [ ] open\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n- [x] done\n")).To(gomega.BeTrue())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n## Success Criteria\n\n- [ ] open\n")).To(gomega.BeFalse())
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# success criteria\n\n- [ ] open\n")).To(gomega.BeFalse())
+	})
+	ginkgo.It("strips fenced code blocks before reading the sections", func() {
+		body := "\n# Success Criteria\n\n- [x] one\n\n```\n# Definition of Done\n- [ ] example\n```\n\n- [ ] open\n"
+		gomega.Expect(goalfinishreport.Finished("completed", body)).To(gomega.BeFalse())
+		fencedOpen := "\n# Success Criteria\n\n- [x] one\n\n```\n- [ ] example\n```\n"
+		gomega.Expect(goalfinishreport.Finished("completed", fencedOpen)).To(gomega.BeTrue())
+	})
+	ginkgo.It("fails closed on an unterminated fence and handles CRLF", func() {
+		gomega.Expect(goalfinishreport.Finished("completed", "\n# Success Criteria\n\n- [x] one\n\n```\n- [ ] open\n")).To(gomega.BeFalse())
+		crlf := "\r\n# Success Criteria\r\n\r\n- [x] one\r\n\r\n# Tasks\r\n\r\n- [ ] tracking\r\n"
+		gomega.Expect(goalfinishreport.Finished("completed", crlf)).To(gomega.BeTrue())
 	})
 })
 
