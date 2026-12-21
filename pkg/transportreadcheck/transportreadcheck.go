@@ -22,11 +22,14 @@
 //     directly);
 //   - pkg.PsReader.Table — a `ps` stub on `PATH`;
 //   - pkg.PaneJoiner.PanesForPIDs — the pane route plus a `ps` stub;
-//   - wnmsurface.IsLive — the nil-vs-empty pane map contract.
+//   - wnmsurface.IsLive — the nil-vs-empty pane map contract;
+//   - fleetroster.LiveProcesses — the roster's `ps` read through `Config.PS`;
+//   - sessionidentity.Registry.Read — a readable vs unreadable registry directory;
+//   - stop-probe.gateProcesses — registered by `main_subcmd_stop_probe.go` and
+//     driven through the `stopProbeExec` seam.
 //
 // The Python check's remaining sites are Python accessors with no Go accessor
-// yet (`who-needs-me.py` live_pane_ids, `jump.py`, `fleet-sessions.py`
-// live_processes, `stop-probe.py` gate_processes, `restart-worker.py` panes /
+// yet (`who-needs-me.py` live_pane_ids, `jump.py`, `restart-worker.py` panes /
 // parent_pid, `reap-idle-headless.py` watchers / process_start, `who-needs-me.py`
 // pane_for). They join this table as their ports land.
 //
@@ -44,10 +47,14 @@ import (
 	"reflect"
 	"time"
 
+	"github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
+	"github.com/bborbe/claude-supervisor/pkg/fleetroster"
 	"github.com/bborbe/claude-supervisor/pkg/notifygate"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
@@ -109,9 +116,20 @@ type Site struct {
 	Probe func(ctx context.Context, state State) (value any, failed bool)
 }
 
+// registeredSites holds accessors that live in package main and cannot be
+// imported from here (stop-probe's gate_processes read). main_subcmd_stop_probe.go
+// registers its site at init so the check drives it alongside the package-resident
+// accessors.
+var registeredSites []Site
+
+// RegisterSite adds one accessor to the check's table.
+func RegisterSite(site Site) {
+	registeredSites = append(registeredSites, site)
+}
+
 // Sites returns the enumerated Go transport-read accessors.
 func Sites() []Site {
-	return []Site{
+	sites := []Site{
 		{Name: "wnmsurface.WeztermPanes", Probe: func(ctx context.Context, state State) (any, bool) {
 			return withPaneRoute(ctx, state, paneRouteBody, probeWnmsurfacePanes)
 		}},
@@ -136,7 +154,69 @@ func Sites() []Site {
 				return withPaneRoute(ctx, state, paneRouteTTYBody, probePaneJoiner)
 			})
 		}},
+		{Name: "fleetroster.LiveProcesses", Probe: func(ctx context.Context, state State) (any, bool) {
+			return probeFleetrosterLiveProcesses(ctx, state)
+		}},
+		{Name: "sessionidentity.Registry.Read", Probe: func(ctx context.Context, state State) (any, bool) {
+			return probeSessionidentityRead(ctx, state)
+		}},
 	}
+	return append(sites, registeredSites...)
+}
+
+// probeFleetrosterLiveProcesses drives the roster's `ps` read through Config.PS.
+// A failed read is a nil count (never a zero); healthy-empty answers an empty
+// resumed map; healthy-with-content answers a resumed session id.
+func probeFleetrosterLiveProcesses(ctx context.Context, state State) (any, bool) {
+	cfg := fleetroster.Config{}
+	switch state {
+	case Broken:
+		cfg.PS = func(psCtx context.Context) (string, error) {
+			return "", errors.New(psCtx, "ps failed")
+		}
+	case HealthyEmpty:
+		cfg.PS = func(context.Context) (string, error) {
+			return "", nil
+		}
+	default:
+		cfg.PS = func(context.Context) (string, error) {
+			return "101 claude --settings {} --model m --resume 11111111-2222-3333-4444-555555555555\n", nil
+		}
+	}
+	count, resumed := fleetroster.LiveProcesses(ctx, cfg)
+	if count == nil {
+		return nil, true
+	}
+	return resumed, false
+}
+
+// probeSessionidentityRead drives the session-registry read into the three states
+// with real directories: a path that is a file is unreadable (ok=false), an empty
+// directory is a readable empty registry, and one record file is content.
+func probeSessionidentityRead(ctx context.Context, state State) (any, bool) {
+	base, err := os.MkdirTemp("", "transport-read-check-registry-")
+	if err != nil {
+		return nil, true
+	}
+	defer os.RemoveAll(base)
+	dir := base
+	if state == Broken {
+		dir = filepath.Join(base, "not-a-dir")
+		if writeErr := os.WriteFile(dir, []byte("x"), 0o600); writeErr != nil {
+			return nil, true
+		}
+	}
+	if state == HealthyContent {
+		record := `{"sessionId":"11111111-2222-3333-4444-555555555555","status":"idle","name":"probe"}`
+		if writeErr := os.WriteFile(filepath.Join(dir, "1.json"), []byte(record), 0o600); writeErr != nil {
+			return nil, true
+		}
+	}
+	registry, ok := sessionidentity.NewRegistry(dir).ReadContext(ctx)
+	if !ok {
+		return nil, true
+	}
+	return registry, false
 }
 
 func probeWnmsurfacePanes(ctx context.Context) (any, bool) {
