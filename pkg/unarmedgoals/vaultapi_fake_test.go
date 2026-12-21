@@ -62,7 +62,7 @@ func (f *fixtureVaultAPI) ListVault(
 	}
 	entries, err := os.ReadDir(f.root)
 	if err != nil {
-		return []pkg.VaultAPIRow{}, nil
+		return nil, err
 	}
 	names := make([]string, 0, len(entries))
 	for _, entry := range entries {

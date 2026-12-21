@@ -154,7 +154,7 @@ func rowsUnderDir(
 	rows []pkg.VaultAPIRow,
 	vaultPath, tasksDir string,
 ) ([]pkg.VaultAPIRow, error) {
-	rel, err := filepath.Rel(vaultPath, tasksDir)
+	rel, err := filepath.Rel(resolvedPath(vaultPath), resolvedPath(tasksDir))
 	if err != nil || rel == "." || rel == ".." ||
 		strings.HasPrefix(rel, ".."+string(os.PathSeparator)) {
 		return nil, errors.Errorf(
@@ -169,6 +169,33 @@ func rowsUnderDir(
 		}
 	}
 	return out, nil
+}
+
+// resolvedPath returns the absolute, symlink-resolved form of path so relative,
+// mixed or symlinked spellings of the same directory compare equal. A path whose
+// leaf does not exist resolves its nearest existing ancestor and re-appends the
+// remaining segments.
+func resolvedPath(path string) string {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	if resolved, resolveErr := filepath.EvalSymlinks(abs); resolveErr == nil {
+		return resolved
+	}
+	rest := ""
+	current := abs
+	for {
+		parent := filepath.Dir(current)
+		if parent == current {
+			return abs
+		}
+		rest = filepath.Join(filepath.Base(current), rest)
+		current = parent
+		if resolved, resolveErr := filepath.EvalSymlinks(current); resolveErr == nil {
+			return filepath.Join(resolved, rest)
+		}
+	}
 }
 
 // liveIDs is the set of session ids that are actually alive. `alive` defaults to true when

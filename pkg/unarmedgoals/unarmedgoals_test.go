@@ -250,4 +250,37 @@ var _ = ginkgo.Describe("unarmed-goals argument handling", func() {
 		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())
 		gomega.Expect(stdout.String()).To(gomega.Equal("unarmed goals: 0\n"))
 	})
+
+	ginkgo.It("accepts mixed and symlinked spellings of --vault and --tasks-dir", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		tasksDir := filepath.Join(root, "25 Tasks")
+		gomega.Expect(os.MkdirAll(tasksDir, 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(tasksDir, "Task A.md"),
+			[]byte("---\nstatus: in_progress\nclaude_session_id: abc\ngoals:\n  - \"[[G]]\"\n---\n"),
+			0o600)).To(gomega.Succeed())
+		link := filepath.Join(ginkgo.GinkgoT().TempDir(), "vault-link")
+		gomega.Expect(os.Symlink(root, link)).To(gomega.Succeed())
+		var stdout, stderr bytes.Buffer
+		exit := unarmedgoals.Run(context.Background(),
+			[]string{
+				"--vault", link,
+				"--tasks-dir", filepath.Join(root, "25 Tasks") + string(os.PathSeparator) + ".",
+			}, &stdout, &stderr,
+			unarmedgoals.Deps{
+				ReadLive: func(_, _ string) ([]unarmedgoals.LiveRecord, bool) {
+					return []unarmedgoals.LiveRecord{{SessionID: "abc"}}, true
+				},
+				State: func(goal, _ string) (string, bool) {
+					if goal == "G" {
+						return "UNARMED", true
+					}
+					return "", false
+				},
+				VaultAPI: &fixtureVaultAPI{root: tasksDir, vault: "fixture-vault"},
+				Vaults:   fixtureVaultLister{vault: pkg.Vault{Name: "fixture-vault", Path: root}},
+			},
+		)
+		gomega.Expect(exit).To(gomega.Equal(0), stderr.String())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("1 unarmed goal"))
+	})
 })
