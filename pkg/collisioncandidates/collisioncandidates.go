@@ -17,7 +17,6 @@ import (
 )
 
 var (
-	frontmatterRE = regexp.MustCompile(`(?s)\A---\n(.*?)\n---\n`)
 	githubPRRE    = regexp.MustCompile(`github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/(\d+)`)
 	githubRepoRE  = regexp.MustCompile(`\bgithub\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b`)
 	hashPRRE      = regexp.MustCompile(`\b([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)#(\d+)\b`)
@@ -26,9 +25,6 @@ var (
 	repoFieldRE   = regexp.MustCompile(`(?m)^\s*repo:\s*(\S+)`)
 	repoTokenRE   = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*`)
 	backtickRE    = regexp.MustCompile("`([^`\\s]+)`")
-	goalsRE       = regexp.MustCompile(`(?m)^goals:[ \t]*(.*)$`)
-	wikiLinkRE    = regexp.MustCompile(`\[\[([^\]]+)\]\]`)
-	indentDashRE  = regexp.MustCompile(`^\s+-\s+`)
 	tokenRE       = regexp.MustCompile(`[A-Za-z0-9][A-Za-z0-9_-]*`)
 	ownerRE       = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 	repoNameRE    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
@@ -124,57 +120,6 @@ func union(left, right map[string]struct{}) map[string]struct{} {
 		out[key] = struct{}{}
 	}
 	return out
-}
-
-// Frontmatter returns the frontmatter block, or "" when the text has none.
-func Frontmatter(text string) string {
-	match := frontmatterRE.FindStringSubmatch(text)
-	if match == nil {
-		return ""
-	}
-	return match[1]
-}
-
-// ParentGoals returns the parent goal names from the `goals:` list in a
-// frontmatter block.
-func ParentGoals(block string) map[string]struct{} {
-	goals := map[string]struct{}{}
-	loc := goalsRE.FindStringSubmatchIndex(block)
-	if loc == nil {
-		return goals
-	}
-	rest := strings.TrimSpace(block[loc[2]:loc[3]])
-	if rest != "" {
-		links := wikiLinkRE.FindAllStringSubmatch(rest, -1)
-		if len(links) == 0 {
-			if cleaned := strings.Trim(strings.TrimSpace(rest), "\"'"); cleaned != "" {
-				goals[cleaned] = struct{}{}
-			}
-			return goals
-		}
-		for _, link := range links {
-			if cleaned := strings.Trim(strings.TrimSpace(link[1]), "\"'"); cleaned != "" {
-				goals[cleaned] = struct{}{}
-			}
-		}
-		return goals
-	}
-	for line := range strings.SplitSeq(block[loc[1]:], "\n") {
-		if indentDashRE.MatchString(line) {
-			if link := wikiLinkRE.FindStringSubmatch(line); link != nil {
-				goals[link[1]] = struct{}{}
-				continue
-			}
-			value := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "-"))
-			value = strings.Trim(value, "\"'")
-			if value != "" {
-				goals[value] = struct{}{}
-			}
-		} else if strings.TrimSpace(line) != "" && !strings.HasPrefix(line, " ") {
-			break
-		}
-	}
-	return goals
 }
 
 // DistinctiveTokens returns the lowercased distinctive tokens from a task

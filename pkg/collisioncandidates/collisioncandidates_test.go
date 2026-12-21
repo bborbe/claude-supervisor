@@ -261,11 +261,4 @@ var _ = ginkgo.Describe("Parsing", func() {
 		tokens := collisioncandidates.DistinctiveTokens("Update-Go Module Bump")
 		gomega.Expect(tokens).To(gomega.HaveKey("update-go"))
 	})
-
-	ginkgo.It("reads parent goals from frontmatter", func() {
-		block := "goals:\n    - '[[Goal One]]'\n    - '[[Goal Two]]'"
-		goals := collisioncandidates.ParentGoals(block)
-		gomega.Expect(goals).To(gomega.HaveKey("Goal One"))
-		gomega.Expect(goals).To(gomega.HaveKey("Goal Two"))
-	})
 })
