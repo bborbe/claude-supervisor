@@ -50,6 +50,15 @@ type Reader interface {
 	Body(ctx context.Context, name string) (string, error)
 }
 
+// MTimeReader is implemented by a Reader that stats a page's file mtime on
+// demand. ListRows then leaves SourceRow.MTime zero, and ResolveTrackedByMember
+// asks only for the admitted rows: a vault list holds 16,786 rows, and stat-ing
+// every one cost 1.7 s wall / ~0.4 s CPU of a 2.6 s invocation (measured
+// 2026-12-21) to read the 9–159 mtimes a round actually uses.
+type MTimeReader interface {
+	MTime(path string) float64
+}
+
 // Task is one task's reading.
 type Task struct {
 	Name         string
@@ -136,7 +145,11 @@ func ResolveTrackedByMember(
 			// verdict. Dropping it would change the match count.
 			body = ""
 		}
-		tracked = append(tracked, ReadTask(row, body, row.MTime))
+		mtime := row.MTime
+		if mtimeReader, ok := reader.(MTimeReader); ok {
+			mtime = mtimeReader.MTime(row.Path)
+		}
+		tracked = append(tracked, ReadTask(row, body, mtime))
 	}
 
 	sort.Slice(tracked, func(left, right int) bool {

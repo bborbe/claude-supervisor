@@ -61,6 +61,20 @@ func GatedSessionsFromPanes(
 	attentionDir string,
 	storeEndpoint string,
 ) (map[string]bool, string, string) {
+	return GatedSessionsFromPanesWithCache(ctx, feed, attentionDir, storeEndpoint, "")
+}
+
+// GatedSessionsFromPanesWithCache is GatedSessionsFromPanes with the events-log
+// pane join memoised at paneCachePath: an unchanged log is not re-read, and only
+// the changed ones are folded. "" keeps the full LogItems fold (the parity path
+// tests and callers without a cache path use).
+func GatedSessionsFromPanesWithCache(
+	ctx context.Context,
+	feed Feed,
+	attentionDir string,
+	storeEndpoint string,
+	paneCachePath string,
+) (map[string]bool, string, string) {
 	out := make(map[string]bool, len(feed.OrphanOwners)+len(feed.Panes))
 	for _, sessionID := range feed.OrphanOwners {
 		out[sessionID] = true
@@ -74,7 +88,7 @@ func GatedSessionsFromPanes(
 	}
 
 	digit, headless := splitPanes(feed.Panes)
-	addDigitSessions(digit, attentionDir, out)
+	addDigitSessions(ctx, digit, attentionDir, out, paneCachePath)
 	unresolved := addOwnedHeadless(headless, feed.Owners, out)
 	if len(unresolved) == 0 {
 		return out, state, ""
@@ -98,15 +112,27 @@ func splitPanes(panes []string) (digit, headless []string) {
 
 // addDigitSessions resolves digit panes through the events log. A pane that
 // resolves to no session adds nothing and does not degrade the read.
-func addDigitSessions(digit []string, attentionDir string, out map[string]bool) {
+func addDigitSessions(
+	ctx context.Context,
+	digit []string,
+	attentionDir string,
+	out map[string]bool,
+	paneCachePath string,
+) {
 	if len(digit) == 0 {
 		return
 	}
-	items := LogItems(attentionDir)
-	for _, pane := range digit {
-		if sessionID, ok := SessionForPane(pane, items); ok {
-			out[sessionID] = true
+	if paneCachePath == "" {
+		items := LogItems(attentionDir)
+		for _, pane := range digit {
+			if sessionID, ok := SessionForPane(pane, items); ok {
+				out[sessionID] = true
+			}
 		}
+		return
+	}
+	for sessionID := range resolvePaneSessions(ctx, attentionDir, paneCachePath, digit) {
+		out[sessionID] = true
 	}
 }
 
