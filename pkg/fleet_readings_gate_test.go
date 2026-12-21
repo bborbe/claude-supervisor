@@ -92,7 +92,17 @@ func newReadingsGateFixture() *readingsGateFixture {
 	}
 	f.writeTask("A Row", "status: in_progress\nphase: execution\n", "Body text.")
 	f.writeInstalled("0.442.1")
+	// One live registry session, so `liveness-oracle --list --json` answers a degraded
+	// list instead of refusing UNKNOWN on a host with no claude-wrapper daemon (CI).
+	f.writeSession("1.json", "11111111-2222-3333-4444-555555555555", "cli")
 	return f
+}
+
+func (f *readingsGateFixture) writeSession(name, sessionID, entrypoint string) {
+	path := filepath.Join(f.home, ".claude", "sessions", name)
+	body := `{"sessionId":"` + sessionID + `","pid":` + strconv.Itoa(os.Getpid()) +
+		`,"entrypoint":"` + entrypoint + `"}`
+	gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
 }
 
 func (f *readingsGateFixture) writeTask(name, frontmatter, body string) {
@@ -128,6 +138,10 @@ func (f *readingsGateFixture) env() []string {
 		"SUPERVISOR_SESSIONS_DIR="+filepath.Join(f.home, ".claude", "sessions"),
 		"CLAUDE_WRAPPER_BIN="+f.wrapper,
 		"CLAUDE_CODE_SESSION_ID=",
+		// Unreachable on purpose: the liveness oracle degrades to the registry the test
+		// seeds, identically on a Mac with a running daemon and on a bare CI runner.
+		"WRAPPER_LIVENESS_ORACLE_URL=http://127.0.0.1:1",
+		"ATTENTION_STORE_URL=http://127.0.0.1:1",
 	)
 	return env
 }
@@ -168,9 +182,10 @@ func (f *readingsGateFixture) check() (string, int) {
 // baseline records the current tree as the stored digest: check (CHANGE), save, check
 // (NOCHANGE).
 func (f *readingsGateFixture) baseline() {
-	stdout, _, code := f.run("")
-	gomega.Expect(code).To(gomega.Equal(readingsGateChange), "baseline check stdout=%s", stdout)
-	stdout, stderr, code := f.run("", "--save")
+	stdout, stderr, code := f.run("")
+	gomega.Expect(code).To(gomega.Equal(readingsGateChange),
+		"baseline check stdout=%s stderr=%s", stdout, stderr)
+	stdout, stderr, code = f.run("", "--save")
 	gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "save stderr=%s", stderr)
 	gomega.Expect(strings.TrimSpace(stdout)).To(gomega.Equal("saved"))
 	stdout, _, code = f.run("")
@@ -322,10 +337,7 @@ var _ = ginkgo.Describe("scripts/fleet-readings-gate.py contract", func() {
 	ginkgo.It("moves when a live session appears", func() {
 		f := newReadingsGateFixture()
 		f.expectChangeAfter(func() {
-			path := filepath.Join(f.home, ".claude", "sessions", "1.json")
-			body := `{"sessionId":"11111111-2222-3333-4444-555555555555","pid":` +
-				strconv.Itoa(os.Getpid()) + `,"entrypoint":"cli"}`
-			gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+			f.writeSession("2.json", "22222222-3333-4444-8555-666666666666", "cli")
 		})
 	})
 
