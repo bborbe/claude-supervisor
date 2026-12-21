@@ -24,6 +24,18 @@ const (
 // DefaultRole is the role an absent or empty `role` argument resolves to.
 const DefaultRole = RoleAgent
 
+// RoleOrDefault resolves an absent or empty role argument to DefaultRole — the
+// same rule the role map and the spawn ledger already apply. Used where a
+// Session's Role is populated from a spawn argument that may omit the role, so
+// the session record carries the role the spawn actually ran under instead of
+// posting none while the ledger row reads `agent`.
+func RoleOrDefault(role string) string {
+	if strings.TrimSpace(role) == "" {
+		return DefaultRole
+	}
+	return role
+}
+
 // rolePurposes maps a role to the role-map key that carries its window and chip.
 //
 // Only manager and human roles carry a window: an agent never opens a tab
