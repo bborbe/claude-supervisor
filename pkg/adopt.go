@@ -209,7 +209,7 @@ func (s *supervisor) adoptedChild(
 			// arrived during the restart gap was refused — the exact case this
 			// change exists to make deliverable.
 			Mode:      sessionMode(record.Options.Mode),
-			Role:      record.Options.Role,
+			Role:      RoleOrDefault(record.Options.Role),
 			Launcher:  record.Options.Launcher,
 			StartedAt: record.StartedAt,
 		},
