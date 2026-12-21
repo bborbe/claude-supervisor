@@ -103,6 +103,9 @@ type Config struct {
 	VaultDirs map[string][]string
 	// ReadVaultDirs overrides the vault-cli query itself, for tests.
 	ReadVaultDirs func(ctx context.Context) map[string][]string
+	// StampsCachePath overrides the TaskStamps fingerprint cache file; empty uses
+	// DefaultStampsCachePath ("" from there disables the cache).
+	StampsCachePath string
 }
 
 // BuildTaskIndex walks every vault once and returns the titles and meta indexes.
@@ -120,17 +123,67 @@ type TaskStamp struct {
 // TaskStamps returns every stamped page's session id and path, in walk order — the port of
 // `fleet-sessions.py`'s `_walk_task_stamps()` list shape, which preserves two pages claiming
 // one session id where the Index's Meta collapses them.
+//
+// The stamp lives in the page's head, so a page is opened for its first headBytes
+// only — never read in full and never parsed for state (the index's readStamped
+// does both, and TaskStamps discards the state). The verdict is memoised in a
+// (path, size, mtime) fingerprint cache so an unchanged page is not opened at all:
+// measured 2026-12-21, 69,630 pages across 14 vaults cost 11.7–13.2 s CPU per
+// invocation, of which 20,641 stamped pages paid a full read and four regexes.
 func TaskStamps(ctx context.Context, cfg Config) []TaskStamp {
 	pages := listPageFiles(ctx, cfg)
+	cachePath := cfg.StampsCachePath
+	if cachePath == "" {
+		cachePath = DefaultStampsCachePath()
+	}
+	cached := loadStampCache(cachePath)
 	out := make([]TaskStamp, 0, len(pages))
+	next := make(map[string]stampCacheEntry, len(pages))
+	changed := len(cached) != len(pages)
 	for _, page := range pages {
-		sessionID, _, ok := readStamped(page.path)
-		if !ok {
-			continue
+		entry, ok := cached[page.path]
+		if !ok || entry.Size != page.size || entry.ModTime != page.modTime.UnixNano() {
+			sessionID, stamped := readStamp(page.path)
+			entry = stampCacheEntry{
+				Size:      page.size,
+				ModTime:   page.modTime.UnixNano(),
+				SessionID: sessionID,
+				Stamped:   stamped,
+			}
+			changed = true
 		}
-		out = append(out, TaskStamp{SessionID: sessionID, Path: page.path})
+		next[page.path] = entry
+		if entry.Stamped {
+			out = append(out, TaskStamp{SessionID: entry.SessionID, Path: page.path})
+		}
+	}
+	if changed {
+		saveStampCache(cachePath, next)
 	}
 	return out
+}
+
+// readStamp returns a page's claude_session_id stamp, reading only the page's head.
+//
+// The stamp sits in the frontmatter, inside the first headBytes — the same bound
+// readStamped matches it in. The whole page is not read and the page state is not
+// parsed: TaskStamps needs neither.
+func readStamp(path string) (string, bool) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer func() { _ = file.Close() }()
+	head := make([]byte, headBytes)
+	read, err := io.ReadFull(file, head)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return "", false
+	}
+	match := stampRe.FindSubmatch(head[:read])
+	if match == nil {
+		return "", false
+	}
+	return string(match[1]), true
 }
 
 // pageState is the parsed state of one stamped page. Its strings are copies of
