@@ -102,7 +102,10 @@ type parkedGate struct {
 	// Closer overrides LastCloser for the session event tail; nil means
 	// LastCloser. The flagged tick sets it to its cross-tick closer cache, so a
 	// row's parked declaration and its state classification read one tail.
-	Closer func(path string) string
+	// closerMutex guards Closer: one gate is shared by every family tick and the
+	// openable endpoint, so a SetCloser can run while another caller reads it.
+	Closer      func(path string) string
+	closerMutex sync.RWMutex
 
 	// pendingMutex guards pending.
 	pendingMutex sync.Mutex
@@ -121,14 +124,19 @@ type parkedCloserSetter interface {
 
 // SetCloser routes the gate's session-tail reads through closer.
 func (g *parkedGate) SetCloser(closer func(path string) string) {
+	g.closerMutex.Lock()
+	defer g.closerMutex.Unlock()
 	g.Closer = closer
 }
 
 // closerText reads the session event tail through Closer, or LastCloser when
 // no override is wired.
 func (g *parkedGate) closerText(path string) string {
-	if g.Closer != nil {
-		return g.Closer(path)
+	g.closerMutex.RLock()
+	closer := g.Closer
+	g.closerMutex.RUnlock()
+	if closer != nil {
+		return closer(path)
 	}
 	return LastCloser(path)
 }
