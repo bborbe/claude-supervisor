@@ -61,10 +61,13 @@ match wins:
   retried by the tick's auto-close pass on the next tick.
 - **open** — `OpenExecutor.OpenTick` (`pkg/open_executor.go`): the same open
   decision `POST /api/1.0/open` and the flagged tick run — resume the recorded
-  session, or create one — in the wanted mode. It does not consult the tick's
-  `recently-spawned` ledger guard, so an operator toggle is never held for 90
-  minutes; the open decision's own park guard still refuses a sleeping row
-  `refused:parked`.
+  session, or create one — in the wanted mode. The row carries the page the
+  surface read fresh through `vault-cli` (`OpenRow.Page`), so the open decision
+  never reads the cached vault-api row — which can still show `running: false`
+  for up to the read-cache TTL and would park the row `refused:parked` on a
+  stale value. It does not consult the tick's `recently-spawned` ledger guard,
+  so an operator toggle is never held for 90 minutes; the open decision's own
+  park guard still refuses a sleeping row `refused:parked`.
 - **none** — nothing runs.
 
 The tick's side is the same function: the reopen decision admits a row when
