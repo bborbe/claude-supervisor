@@ -253,6 +253,8 @@ HELD_OUT = [
                          "claimed_at": 1.0},
             "sess-rrr": {"manager": "manager-dead-999", "note": 2.5,
                          "claimed_at": 1.5},
+            "sess-ttt": {"manager": "manager-alpha-123", "note": 0.0,
+                         "claimed_at": 0e0},
         }),
         "registry": ["manager-alpha-123"],
     },

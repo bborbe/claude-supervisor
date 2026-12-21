@@ -12,7 +12,7 @@ Captured from `scripts/ownership-claim.py` (blob `49dfa63fb`, at `origin/master`
   reclaim with an empty note keeping the stored note, takeover of an entry with
   no `manager` key, list with null manager/note/claimed_at, release of a
   malformed entry, manager from `CLAUDE_SESSION_ID`, `--flag=value` argv syntax,
-  numeric `claimed_at`/`note` values (int, float)
+  numeric `claimed_at`/`note` values (int, float, zero-valued `0.0`/`0e0`)
 
 `pkg/ownershipclaim/ownershipclaim_test.go` replays every row against
 `ownershipclaim.Run` — exit code, stdout, stderr and the resulting claims store

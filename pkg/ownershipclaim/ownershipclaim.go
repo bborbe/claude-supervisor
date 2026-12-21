@@ -383,7 +383,15 @@ func truthy(v any) bool {
 	case string:
 		return t != ""
 	case json.Number:
-		return t.String() != "0"
+		raw := t.String()
+		if !strings.ContainsAny(raw, ".eE") {
+			return raw != "0" && raw != "-0"
+		}
+		f, err := strconv.ParseFloat(raw, 64)
+		if err != nil {
+			return raw != ""
+		}
+		return f != 0
 	case float64:
 		return t != 0
 	case map[string]any:
@@ -474,7 +482,7 @@ func parseFlags(ctx context.Context, args []string, allowed ...string) (map[stri
 			value = name[eq+1:]
 			name = name[:eq]
 		} else {
-			if i+1 >= len(args) {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
 				return nil, errors.Errorf(ctx, "argument --%s: expected one argument", name)
 			}
 			i++
@@ -534,6 +542,13 @@ func writeStore(ctx context.Context, deps Deps, data map[string]any) error {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 		return errors.Wrap(ctx, err, "encode claims")
+	}
+	// fsync before the rename: without it a crash can leave the replaced file
+	// empty while the rename already happened — pkg.FileClaimStore syncs too.
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return errors.Wrap(ctx, err, "sync claims tmp")
 	}
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpName)

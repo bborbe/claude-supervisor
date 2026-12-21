@@ -149,3 +149,51 @@ func decodeRaw(raw json.RawMessage) any {
 	gomega.Expect(json.Unmarshal(raw, &out)).To(gomega.Succeed())
 	return out
 }
+
+var _ = ginkgo.Describe("usage errors and corrupt store", func() {
+	newDeps := func() (Deps, *bytes.Buffer, *bytes.Buffer) {
+		tmp := ginkgo.GinkgoT().TempDir()
+		var out, errOut bytes.Buffer
+		return Deps{
+			ClaimsPath:  filepath.Join(tmp, "state", "ownership-claims.json"),
+			RegistryDir: filepath.Join(tmp, "home", ".claude", "sessions"),
+			Getenv:      func(string) string { return "" },
+			Now:         func() time.Time { return fixedNow },
+			Stdout:      &out,
+			Stderr:      &errOut,
+		}, &out, &errOut
+	}
+
+	ginkgo.It("exits 2 with no subcommand", func() {
+		deps, _, errOut := newDeps()
+		gomega.Expect(Run(nil, deps)).To(gomega.Equal(ExitUsage))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("usage: ownership-claim"))
+	})
+
+	ginkgo.It("exits 2 on an unknown subcommand", func() {
+		deps, _, _ := newDeps()
+		gomega.Expect(Run([]string{"bogus"}, deps)).To(gomega.Equal(ExitUsage))
+	})
+
+	ginkgo.It("exits 2 when a flag is missing its value and the next token is a flag", func() {
+		deps, out, _ := newDeps()
+		gomega.Expect(Run([]string{"claim", "--session", "--manager", "m1"}, deps)).
+			To(gomega.Equal(ExitUsage))
+		gomega.Expect(out.String()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("exits 2 on an unknown flag", func() {
+		deps, _, _ := newDeps()
+		gomega.Expect(Run([]string{"claim", "--session", "s1", "--bogus", "x"}, deps)).
+			To(gomega.Equal(ExitUsage))
+	})
+
+	ginkgo.It("treats a corrupt store as empty and claims", func() {
+		deps, out, _ := newDeps()
+		gomega.Expect(os.MkdirAll(filepath.Dir(deps.ClaimsPath), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(deps.ClaimsPath, []byte("{not json"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(Run([]string{"claim", "--session", "s1", "--manager", "m1"}, deps)).
+			To(gomega.Equal(ExitOK))
+		gomega.Expect(out.String()).To(gomega.Equal("claimed s1\n"))
+	})
+})
