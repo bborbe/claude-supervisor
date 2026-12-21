@@ -32,7 +32,7 @@ type goalsDeclarationResult struct {
 
 // goalsDeclarationRequest is one line of a `--batch` stream.
 type goalsDeclarationRequest struct {
-	Frontmatter string `json:"frontmatter"`
+	Text string `json:"frontmatter"`
 }
 
 // runGoalsDeclaration is `goals-declaration [--frontmatter TEXT | --file PATH | --batch]`.
@@ -59,7 +59,7 @@ func runGoalsDeclaration(argv []string, in io.Reader, out, errOut io.Writer) int
 			fmt.Fprintf(errOut, "goals-declaration: %v\n", err)
 			return 1
 		}
-		*frontmatter = frontmatterBlock(string(raw))
+		*frontmatter = string(raw)
 	}
 	names := goalsdeclaration.GoalNames(*frontmatter)
 	if names == nil {
@@ -70,19 +70,6 @@ func runGoalsDeclaration(argv []string, in io.Reader, out, errOut io.Writer) int
 		return 1
 	}
 	return 0
-}
-
-// frontmatterBlock returns the YAML block between the leading `---` delimiters, or the text
-// unchanged when it carries no delimiters.
-func frontmatterBlock(text string) string {
-	if !strings.HasPrefix(text, "---") {
-		return text
-	}
-	rest := strings.TrimPrefix(text, "---")
-	if end := strings.Index(rest, "\n---"); end >= 0 {
-		return strings.TrimPrefix(rest[:end], "\n")
-	}
-	return strings.TrimPrefix(rest, "\n")
 }
 
 // runGoalsDeclarationBatch answers every request on stdin, one JSON object per line.
@@ -100,7 +87,7 @@ func runGoalsDeclarationBatch(in io.Reader, out, errOut io.Writer) int {
 			fmt.Fprintf(errOut, "goals-declaration: %v\n", err)
 			return 1
 		}
-		names := goalsdeclaration.GoalNames(request.Frontmatter)
+		names := goalsdeclaration.GoalNames(request.Text)
 		if names == nil {
 			names = []string{}
 		}
