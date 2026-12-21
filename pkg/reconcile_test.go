@@ -56,6 +56,7 @@ func (l *reconcileFakeLiveness) Actual(
 // reconcileFakeCloser records every close and answers one fixed token.
 type reconcileFakeCloser struct {
 	calls  []string
+	forced []string
 	token  string
 	detail string
 }
@@ -64,6 +65,13 @@ func (c *reconcileFakeCloser) CloseStopGuarded(
 	_ context.Context, kind, sessionID string,
 ) (string, string) {
 	c.calls = append(c.calls, kind+":"+sessionID)
+	return c.token, c.detail
+}
+
+func (c *reconcileFakeCloser) CloseStopForced(
+	_ context.Context, sessionID string,
+) (string, string) {
+	c.forced = append(c.forced, sessionID)
 	return c.token, c.detail
 }
 
@@ -182,8 +190,37 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		gomega.Expect(result.Action).To(gomega.Equal("close"))
 		gomega.Expect(result.Result).To(gomega.Equal(ReconcileResultClosed))
 		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:sid-1"}))
+		gomega.Expect(closer.forced).To(gomega.BeEmpty())
+		gomega.Expect(result.Forced).To(gomega.BeFalse())
 		gomega.Expect(opener.rows).To(gomega.BeEmpty())
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=closed"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("force=false"))
+	})
+
+	ginkgo.It("force-closes a stopped row with a live session when the request carries now", func() {
+		cli.fields["running"] = "false"
+		liveness.actual = RowActualLive
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T","now":true}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("close"))
+		gomega.Expect(result.Result).To(gomega.Equal(ReconcileResultClosed))
+		gomega.Expect(result.Forced).To(gomega.BeTrue())
+		gomega.Expect(closer.forced).To(gomega.Equal([]string{"sid-1"}))
+		gomega.Expect(closer.calls).To(gomega.BeEmpty())
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("force=true"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=closed"))
+		gomega.Expect(lines[0]).NotTo(gomega.ContainSubstring("refused:busy-target"))
+	})
+
+	ginkgo.It("does not close a running row on a now request", func() {
+		liveness.actual = RowActualLive
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T","now":true}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("none"))
+		gomega.Expect(closer.forced).To(gomega.BeEmpty())
+		gomega.Expect(closer.calls).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("passes a busy-target refusal through verbatim", func() {
