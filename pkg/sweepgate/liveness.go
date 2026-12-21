@@ -257,7 +257,7 @@ func ReadFeedRecords(
 	out := map[string]FeedRecord{}
 	covered := map[string]bool{}
 
-	items, ok := storeItems(ctx, cfg.StoreURL)
+	items, ok := storeItemsFor(ctx, cfg)
 	kept := make([]FeedRecord, 0, len(items))
 	if ok {
 		for _, item := range items {
@@ -285,7 +285,7 @@ func ReadFeedRecords(
 	// sized for the records it ends up holding: appending them after a slice
 	// sized exactly to len(events) reallocated the whole 24 MB slice (measured
 	// 30.45 MB of a 150 s profile, 2026-12-21).
-	legacy := mergeLegacyNeeds(ctx, cfg.FeedDir, out, covered)
+	legacy := mergeLegacyNeeds(ctx, cfg, out, covered)
 	all := make([]FeedRecord, 0, len(events)+len(legacy))
 	if ok {
 		all = append(all, kept...)
@@ -404,28 +404,14 @@ func foldEventLog(path string) []FeedRecord {
 // cover into out, and returns them so the caller's full-record list stays complete.
 func mergeLegacyNeeds(
 	ctx context.Context,
-	feedDir string,
+	cfg Config,
 	out map[string]FeedRecord,
 	covered map[string]bool,
 ) []FeedRecord {
-	entries, err := os.ReadDir(feedDir)
-	if err != nil {
-		return nil
-	}
-	merged := make([]FeedRecord, 0)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".needs.json") {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(feedDir, entry.Name()))
-		if err != nil {
-			continue
-		}
-		var rec FeedRecord
-		if err := json.Unmarshal(raw, &rec); err != nil {
-			continue
-		}
-		if rec.SessionID == "" || covered[rec.SessionID] {
+	records := legacyNeedsFor(cfg)
+	merged := make([]FeedRecord, 0, len(records))
+	for _, rec := range records {
+		if covered[rec.SessionID] {
 			continue
 		}
 		keepRecord(ctx, out, rec)

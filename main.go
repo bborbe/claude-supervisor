@@ -1384,6 +1384,7 @@ func startFleetFaces(
 		Open:     openExecutor,
 		Closer:   stopper,
 		VaultCLI: pkg.ExecCommandRunner{},
+		Pages:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	}))
 
 	// One flagged tick per vault family. Each carries its own vault, its own row

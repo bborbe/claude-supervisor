@@ -108,6 +108,17 @@ type Config struct {
 	// once per subject. Nil means "load and persist this tick", which is what
 	// every one-shot caller gets.
 	fleet *fleetSnapshotPass
+	// manager is one pass's memo of the worker-manager records, set by
+	// TickRunner so SubjectHasManager lists the directory once and
+	// ManagerSubject reads each producer's record once instead of once per
+	// subject and per card.
+	manager *managerMemo
+	// store is one pass's read of the attention store, set by TickRunner so
+	// ReadFeedRecords and OpenCards share one HTTP read.
+	store *storeItemsMemo
+	// legacyNeeds is one pass's read of the legacy `.needs.json` files, set by
+	// TickRunner so ReadFeedRecords and OpenCards share one directory listing.
+	legacyNeeds *legacyNeedsMemo
 	// eventIdx is one pass's index of the event-log snapshot, set by TickRunner
 	// so OpenCards and ReadFeedRecords share the map and sorted slice they both
 	// build from the same records. Nil means "build it now".
