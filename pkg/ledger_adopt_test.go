@@ -70,12 +70,12 @@ var _ = ginkgo.Describe("the streaming adopt decode", func() {
 		)
 	}
 
-	ginkgo.It("decodes the adopt fields and ignores the rest of the row", func() {
-		// A body shaped like the live ledger: the fields the adopt decision needs
-		// beside the large `result` payload it never reads.
+	ginkgo.It("decodes the adopt, status and mode fields and ignores the rest of the row", func() {
+		// A body shaped like the live ledger: the fields the adopt decision and the
+		// heartbeat round need beside the large `result` payload neither reads.
 		body := []byte(`[
 			{"session_id":"m1","role":"manager","spawner_session_id":"","result":{"big":"payload"},"label":"manager"},
-			{"session_id":"w1","role":"agent","spawner_session_id":"m1","result":"a very long terminal result","mode":"headless"},
+			{"session_id":"w1","role":"agent","spawner_session_id":"m1","result":"a very long terminal result","mode":"headless","status":"done"},
 			{"session_id":"w2","role":"human","spawner_session_id":"m1"}
 		]`)
 
@@ -83,7 +83,7 @@ var _ = ginkgo.Describe("the streaming adopt decode", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{
 			{SessionID: "m1", Role: "manager"},
-			{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1"},
+			{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1", Mode: "headless", Status: "done"},
 			{SessionID: "w2", Role: "human", SpawnerSessionID: "m1"},
 		}))
 	})

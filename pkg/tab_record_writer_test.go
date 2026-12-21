@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -52,7 +53,244 @@ func (w *recordingRecordWriter) snapshot() []recordedPost {
 	return out
 }
 
+// fakeTabLedgerLookup answers Lookup from a map.
+type fakeTabLedgerLookup struct {
+	rows map[string]*LedgerRow
+	err  error
+}
+
+func (f *fakeTabLedgerLookup) Lookup(_ context.Context, id string) (*LedgerRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return f.rows[id], nil
+}
+
+// flakyTabLedgerLookup fails the first lookup, then answers the row — the
+// store-outage shape the writer must retry rather than freeze at empty.
+type flakyTabLedgerLookup struct {
+	mutex sync.Mutex
+	calls int
+	row   *LedgerRow
+}
+
+func (f *flakyTabLedgerLookup) Lookup(_ context.Context, _ string) (*LedgerRow, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.calls++
+	if f.calls == 1 {
+		return nil, fmt.Errorf("store down")
+	}
+	return f.row, nil
+}
+
+// nilUntilTabLedgerLookup answers 404 (nil row) for the first `until` lookups,
+// then the row — the shape of a spawn whose ledger write lands after the tab
+// registers in the registry.
+type nilUntilTabLedgerLookup struct {
+	mutex sync.Mutex
+	calls int
+	until int
+	row   *LedgerRow
+}
+
+func (f *nilUntilTabLedgerLookup) Lookup(_ context.Context, _ string) (*LedgerRow, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.calls++
+	if f.calls <= f.until {
+		return nil, nil
+	}
+	return f.row, nil
+}
+
+func (f *nilUntilTabLedgerLookup) count() int {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	return f.calls
+}
+
 var _ = ginkgo.Describe("TabRecordWriter", func() {
+	ginkgo.It("posts the role from the spawn ledger", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordLedger(&fakeTabLedgerLookup{rows: map[string]*LedgerRow{
+				"tab-1": {SessionID: "tab-1", Role: "human"},
+			}}),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() string {
+			posts := writer.snapshot()
+			if len(posts) == 0 {
+				return ""
+			}
+			return posts[0].record.Role
+		}, time.Second, 5*time.Millisecond).Should(gomega.Equal("worker"))
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("retries a failed ledger role lookup on the next refresh", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordLedger(&flakyTabLedgerLookup{row: &LedgerRow{SessionID: "tab-1", Role: "manager"}}),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Role == "manager" {
+					return true
+				}
+			}
+			return false
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("retries a 404 until the spawn's ledger row appears", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &nilUntilTabLedgerLookup{until: 2, row: &LedgerRow{SessionID: "tab-1", Role: "human"}}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Role == "worker" {
+					return true
+				}
+			}
+			return false
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("settles an empty role after the 404 retry window is spent", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &nilUntilTabLedgerLookup{until: tabRoleLookupMaxAttempts + 100}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(lookup.count, time.Second, 5*time.Millisecond).
+			Should(gomega.Equal(tabRoleLookupMaxAttempts))
+		// Once settled, further refreshes stop calling the ledger.
+		gomega.Consistently(lookup.count, 100*time.Millisecond, 5*time.Millisecond).
+			Should(gomega.Equal(tabRoleLookupMaxAttempts))
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("posts no role when no ledger lookup is wired", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() []recordedPost {
+			return writer.snapshot()
+		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
+		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.BeEmpty())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
 	ginkgo.It("adopts a live tab and posts its activity from the hook file", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(registryDir, registryFile{
@@ -404,5 +642,62 @@ var _ = ginkgo.Describe("TabRecordWriter token re-bind on 403", func() {
 		gomega.Expect(buf.String()).To(gomega.ContainSubstring("tab session tab-1 record post refused (403)"))
 		gomega.Expect(buf.String()).To(gomega.ContainSubstring("tab session tab-1 record token re-bound after 403 refusal"))
 		gomega.Expect(buf.String()).NotTo(gomega.ContainSubstring("record post failed"))
+	})
+
+	// The re-bound token must survive this process: the local record still holds
+	// the token persisted at spawn, so the next daemon's Adopt posts the exited
+	// record with that stale token and the store refuses it 403.
+	ginkgo.It("persists the re-bound token so a successor's adopt posts it", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		storeDir := ginkgo.GinkgoT().TempDir()
+		store := NewSessionStore(storeDir)
+		gomega.Expect(os.MkdirAll(filepath.Join(storeDir, "tab-1"), 0o700)).To(gomega.Succeed())
+		gomega.Expect(store.Save(context.Background(), SessionRecord{
+			ID: "tab-1", RecordToken: "tok-0", Options: SpawnOptions{Mode: "headless"},
+		})).To(gomega.Succeed())
+
+		writer := &refusingRecordWriter{refused: "tok-1", seen: make(chan struct{}, 8)}
+		var binds atomic.Int32
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) {
+				return fmt.Sprintf("tok-%d", binds.Add(1)), nil
+			},
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordStore(store),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() []recordedPost {
+			return writer.snapshot()
+		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+
+		persisted, err := store.Load(ctx, "tab-1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(persisted.RecordToken).To(gomega.Equal("tok-2"))
+		gomega.Expect(persisted.SessionType).To(gomega.Equal("tab"))
+
+		exited := &recordingSessionRecordWriter{}
+		s := &supervisor{store: store, recordWriter: exited}
+		_, err = s.Adopt(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(exited.snapshot()).To(gomega.HaveLen(1))
+		gomega.Expect(exited.snapshot()[0].SessionType).To(gomega.Equal("tab"))
+		gomega.Expect(exited.snapshot()[0].Activity).To(gomega.Equal(ObservedActivityExited))
+		gomega.Expect(exited.tokens).To(gomega.ConsistOf("tok-2"))
 	})
 })

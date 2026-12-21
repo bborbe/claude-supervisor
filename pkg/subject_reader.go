@@ -23,6 +23,17 @@ import (
 // under-skipping costs the operator's decision. The fleet tier has no page.
 var standdownPageKinds = []string{OpenKindGoal, OpenKindTopic, OpenKindTask}
 
+// VaultAllLister is the optional half of a page lister that reads one kind
+// across every vault in a single call.
+//
+// It exists because ListVault downloads the UNFILTERED list for the goal and
+// topic kinds and filters in Go (vault-api serves no vault filter on those
+// routes), so a per-vault loop repeated the same all-vault download once per
+// vault — 28 full goal/topic downloads for one Stopped call across 14 vaults.
+type VaultAllLister interface {
+	ListAll(ctx context.Context, kind string) ([]VaultAPIRow, error)
+}
+
 // FileSubjectReader is the SubjectReader backed by the on-disk stores and the
 // vault pages.
 type FileSubjectReader struct {
@@ -95,15 +106,29 @@ func (r *FileSubjectReader) Stopped(
 	if err != nil {
 		return "", false, errors.Wrapf(ctx, err, "list vaults for stand-down read")
 	}
-	for _, vault := range vaults {
-		for _, kind := range standdownPageKinds {
+	// Kind outer, vault inner. For goal and topic one unfiltered read covers
+	// every vault (ListVault downloads the all-vault list and filters in Go for
+	// those kinds), so a vault-major loop paid one full download per vault for
+	// nothing; task stays per vault because its route filters server-side.
+	for _, kind := range standdownPageKinds {
+		if all, ok := r.Pages.(VaultAllLister); ok && kind != OpenKindTask {
+			rows, listErr := all.ListAll(ctx, kind)
+			if listErr != nil {
+				return "", false, errors.Wrapf(ctx, listErr, "read %s pages for stand-down read", kind)
+			}
+			if page, found := standdownPageFromRows(vaults, kind, subject, rows); found {
+				return page.Path, true, nil
+			}
+			continue
+		}
+		for _, vault := range vaults {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				return "", false, errors.Wrapf(ctx, ctxErr, "read %s page %q", kind, subject)
 			}
-			page, err := r.subjectPage(ctx, vault, kind, subject)
-			if err != nil {
+			page, pageErr := r.subjectPage(ctx, vault, kind, subject)
+			if pageErr != nil {
 				return "", false, errors.Wrapf(
-					ctx, err, "read %s page %q in %s", kind, subject, vault.Name,
+					ctx, pageErr, "read %s page %q in %s", kind, subject, vault.Name,
 				)
 			}
 			if page.Found && pageSaysNotRunning(page.Fields) {
@@ -112,6 +137,38 @@ func (r *FileSubjectReader) Stopped(
 		}
 	}
 	return "", false, nil
+}
+
+// standdownPageFromRows matches subject against rows from every vault and
+// returns the first page that says the subject is not running.
+func standdownPageFromRows(
+	vaults []Vault,
+	kind, subject string,
+	rows []VaultAPIRow,
+) (OpenPage, bool) {
+	byName := make(map[string]Vault, len(vaults))
+	for _, vault := range vaults {
+		byName[vault.Name] = vault
+	}
+	for i := range rows {
+		if !strings.EqualFold(strings.TrimSpace(rows[i].Title), strings.TrimSpace(subject)) {
+			continue
+		}
+		page := openPageFromRow(byName[rows[i].Vault], kind, rows[i])
+		if pageSaysNotRunning(page.Fields) {
+			return page, true
+		}
+	}
+	return OpenPage{}, false
+}
+
+// openPageFromRow renders one vault-api row as the page a stand-down read checks.
+func openPageFromRow(vault Vault, kind string, row VaultAPIRow) OpenPage {
+	pagePath := openPagePath(vault, row.Path)
+	if kind != OpenKindTask {
+		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(row)}
+	}
+	return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromTaskRow(row)}
 }
 
 // subjectPage reads the subject's page of one kind in one vault, matching the
@@ -139,11 +196,7 @@ func (r *FileSubjectReader) subjectPage(
 	if matched == nil {
 		return OpenPage{}, nil
 	}
-	pagePath := openPagePath(vault, matched.Path)
-	if kind != OpenKindTask {
-		return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromRow(*matched)}, nil
-	}
-	return OpenPage{Found: true, Path: pagePath, Fields: openPageFieldsFromTaskRow(*matched)}, nil
+	return openPageFromRow(vault, kind, *matched), nil
 }
 
 // normaliseSubject folds a subject for comparison: casefolded and

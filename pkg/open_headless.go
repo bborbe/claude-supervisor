@@ -146,7 +146,7 @@ func (s *RosterToolServer) headlessSpawnOptions(
 		Cwd:            cwd,
 		PermissionMode: mode,
 		Label:          body.Label,
-		Role:           body.Role,
+		Role:           RoleOrDefault(body.Role),
 		Vault:          vaultName,
 		Policy:         body.Policy,
 		Resume:         body.Resume,

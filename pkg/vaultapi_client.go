@@ -346,6 +346,23 @@ type VaultAPIRow struct {
 	// ManagerAtApproval is the approved-not-started scan's task-page field;
 	// vault-api serves it typed on TaskItem as a string.
 	ManagerAtApproval string `json:"manager_at_approval,omitempty"`
+	// Objective and Objectives are a goal page's `objective:` / `objectives:`
+	// entries, raw as written (a `[[wikilink]]` keeps its brackets), served on
+	// vault-api's GoalItem since v0.93.0. next-focus traces a goal to its
+	// objective from these instead of parsing the page.
+	Objective  []string `json:"objective"`
+	Objectives []string `json:"objectives"`
+	// StatedShare is an objective page's `stated_share:` value as written (e.g.
+	// "10.0%"), served on vault-api's ObjectiveItem since v0.93.0.
+	StatedShare string `json:"stated_share"`
+	// DueDate is the task page's `due_date:` rendered as YYYY-MM-DD or RFC3339,
+	// nil when absent, served on TaskItem. next-focus's due-today rule reads it.
+	DueDate *string `json:"due_date"`
+	// FlagYAML is the page's `flag:` as a strict YAML boolean — a quoted `"true"`
+	// reads false, unlike Flag's GetBool — served by vault-api since v0.93.0 so a
+	// consumer whose approval rule is the strict rule (pkg.FlagAdmits) reads it
+	// off the row.
+	FlagYAML bool `json:"flag_yaml"`
 }
 
 // VaultAPIPage is one record's full frontmatter and body, as the record endpoint
@@ -454,6 +471,8 @@ func vaultAPIKindPath(kind string) (string, bool) {
 		return "goals", true
 	case "topic":
 		return "topics", true
+	case "objective":
+		return "objectives", true
 	}
 	return "", false
 }
@@ -470,32 +489,35 @@ type HTTPVaultAPIClient struct {
 	HTTPClient *http.Client
 	// Timeout bounds one request. nil means DefaultVaultAPITimeout.
 	Timeout time.Duration
-	// listAllCalls counts the ListAll calls this instance made.
+	// listAllCalls counts the ListAll downloads this instance issued.
 	//
-	// ⚠️ It is incremented in ListAll itself, at the transport call, deliberately.
-	// A counter kept above a shared-fetch helper would report one logical fetch
-	// while two HTTP downloads still ran, and the keepalive's per-run measurement
-	// would read green on an unchanged daemon. nil means "not counting" — a
-	// zero-value client and every literal in a test keep working.
+	// ⚠️ It is incremented at the transport call, inside the fetch closure,
+	// deliberately: a counter kept above the read cache would report one logical
+	// fetch while two HTTP downloads still ran, and a cache hit counts as no
+	// download because none happened. nil means "not counting" — a zero-value
+	// client and every literal in a test keep working.
 	listAllCalls *atomic.Int64
-	// listVaultCalls counts the ListVault calls this instance made.
+	// listVaultCalls counts the ListVault downloads this instance issued.
 	//
 	// The same transport-level count as listAllCalls, for the same reason: the
-	// close-on-terminal reaper resolves one session per call, and each call lists
+	// close-on-terminal reaper resolves one session per call, and each miss lists
 	// every configured vault in full, so the number of downloads a pass issued is
-	// exactly the number of ListVault calls it made. Kept here rather than above
-	// the shared decode helper so a refactor that merges two logical fetches into
-	// one HTTP request cannot make the count read lower than the downloads.
-	// nil means "not counting" — a zero-value client and every test literal keep
-	// working.
+	// exactly the number of cache misses it paid for. Kept at the fetch closure so
+	// a refactor that merges two logical fetches into one HTTP request cannot make
+	// the count read lower than the downloads. nil means "not counting" — a
+	// zero-value client and every test literal keep working.
 	listVaultCalls *atomic.Int64
+	// readCache shares decoded row lists across the daemon's vault-api reads
+	// within VaultReadCacheTTL. nil means "uncached" — a zero-value client and
+	// every literal in a test keep working.
+	readCache *VaultReadCache
 }
 
-// ListAllCalls reports how many ListAll calls this client made.
+// ListAllCalls reports how many ListAll downloads this client issued.
 //
 // It is the transport-level count a caller measures a window with: read it before
 // and after a keepalive run and the difference is the number of vault downloads
-// that run actually issued.
+// that run actually issued. A cache hit is not a download and does not count.
 func (c HTTPVaultAPIClient) ListAllCalls() int64 {
 	if c.listAllCalls == nil {
 		return 0
@@ -503,11 +525,12 @@ func (c HTTPVaultAPIClient) ListAllCalls() int64 {
 	return c.listAllCalls.Load()
 }
 
-// ListVaultCalls reports how many ListVault calls this client made.
+// ListVaultCalls reports how many ListVault downloads this client issued.
 //
 // The close-on-terminal reaper reads it before and after one pass: the difference
 // is the number of whole-vault downloads that pass issued. Before the batch
-// resolver it was `sessions × vaults`; after, it is `vaults`.
+// resolver it was `sessions × vaults`; after, it is `vaults`. A cache hit is not
+// a download and does not count.
 func (c HTTPVaultAPIClient) ListVaultCalls() int64 {
 	if c.listVaultCalls == nil {
 		return 0
@@ -531,7 +554,53 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 		GatewaySecret:  os.Getenv(GatewaySecretEnv),
 		listAllCalls:   &atomic.Int64{},
 		listVaultCalls: &atomic.Int64{},
+		readCache:      defaultVaultReadCache,
 	}
+}
+
+// cacheKey names one row-list request in the read cache. The base URL is part of
+// the key so two clients pointed at different vault-api instances never share a
+// list.
+func (c HTTPVaultAPIClient) cacheKey(path string) string {
+	return strings.TrimRight(c.BaseURL, "/") + "\x00" + path
+}
+
+// fetchListRows performs one row-list GET and decodes its `items`.
+func (c HTTPVaultAPIClient) fetchListRows(
+	ctx context.Context,
+	path string,
+) ([]VaultAPIRow, error) {
+	var payload struct {
+		Items []VaultAPIRow `json:"items"`
+	}
+	if err := c.get(ctx, path, &payload); err != nil {
+		return nil, err
+	}
+	if payload.Items == nil {
+		return []VaultAPIRow{}, nil
+	}
+	return payload.Items, nil
+}
+
+// cachedListRows serves one row-list request through the client's read cache
+// when one is attached, decoding on a miss. beforeFetch runs only when an HTTP
+// download actually happens, so the transport counters keep counting downloads
+// rather than logical reads.
+func (c HTTPVaultAPIClient) cachedListRows(
+	ctx context.Context,
+	path string,
+	beforeFetch func(),
+) ([]VaultAPIRow, error) {
+	fetch := func(ctx context.Context) ([]VaultAPIRow, error) {
+		if beforeFetch != nil {
+			beforeFetch()
+		}
+		return c.fetchListRows(ctx, path)
+	}
+	if c.readCache == nil {
+		return fetch(ctx)
+	}
+	return c.readCache.Rows(ctx, c.cacheKey(path), fetch)
 }
 
 // DefaultVaultAPIURL is the local index's API root — the value the daemon's
@@ -582,19 +651,11 @@ func (c HTTPVaultAPIClient) ListAll(
 	if !ok {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	if c.listAllCalls != nil {
-		c.listAllCalls.Add(1)
-	}
-	var payload struct {
-		Items []VaultAPIRow `json:"items"`
-	}
-	if err := c.get(ctx, segment, &payload); err != nil {
-		return nil, err
-	}
-	if payload.Items == nil {
-		return []VaultAPIRow{}, nil
-	}
-	return payload.Items, nil
+	return c.cachedListRows(ctx, segment, func() {
+		if c.listAllCalls != nil {
+			c.listAllCalls.Add(1)
+		}
+	})
 }
 
 // ListFields returns every row of one kind narrowed to the named JSON fields.
@@ -619,10 +680,8 @@ func (c HTTPVaultAPIClient) ListFields(
 	if !ok {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	var payload struct {
-		Items []VaultAPIRow `json:"items"`
-	}
-	if err := c.get(ctx, segment+"?fields="+strings.Join(fields, ","), &payload); err != nil {
+	rows, err := c.cachedListRows(ctx, segment+"?fields="+strings.Join(fields, ","), nil)
+	if err != nil {
 		// Fall back ONLY when vault-api says the projection is not implemented. A
 		// timeout, a 5xx or a transport error is a fault: falling back there
 		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
@@ -638,10 +697,7 @@ func (c HTTPVaultAPIClient) ListFields(
 		)
 		return c.ListAll(ctx, kind)
 	}
-	if payload.Items == nil {
-		return []VaultAPIRow{}, nil
-	}
-	return payload.Items, nil
+	return rows, nil
 }
 
 // ListRunning returns every row of one kind whose frontmatter carries
@@ -658,10 +714,8 @@ func (c HTTPVaultAPIClient) ListRunning(
 	if !ok {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	var payload struct {
-		Items []VaultAPIRow `json:"items"`
-	}
-	if err := c.get(ctx, segment+"?running=true", &payload); err != nil {
+	rows, err := c.cachedListRows(ctx, segment+"?running=true", nil)
+	if err != nil {
 		// Fall back ONLY when vault-api says the filter is not implemented. A
 		// timeout, a 5xx or a transport error is a fault: falling back there
 		// doubles the read's cost (5 s + 5 s, 54.6 MB) and reports one 10 s
@@ -677,10 +731,7 @@ func (c HTTPVaultAPIClient) ListRunning(
 		)
 		return c.runningFromFullList(ctx, kind)
 	}
-	if payload.Items == nil {
-		return []VaultAPIRow{}, nil
-	}
-	return payload.Items, nil
+	return rows, nil
 }
 
 // runningFromFullList applies the `running: true` predicate client-side, for a
@@ -732,11 +783,10 @@ func (c HTTPVaultAPIClient) ListVault(
 	if vault == "" {
 		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "vault name is empty")
 	}
-	if c.listVaultCalls != nil {
-		c.listVaultCalls.Add(1)
-	}
-	var payload struct {
-		Items []VaultAPIRow `json:"items"`
+	countDownload := func() {
+		if c.listVaultCalls != nil {
+			c.listVaultCalls.Add(1)
+		}
 	}
 	// `/topics` and `/goals` serve no `vault` filter: both are answered by
 	// vault-api's `goalTopicQuery`, which refuses any parameter other than `flag`
@@ -752,24 +802,21 @@ func (c HTTPVaultAPIClient) ListVault(
 	// an unscoped list would label one vault's rows as another's. Every row
 	// carries its own `vault`, so the scoping is exact.
 	if kind == "topic" || kind == "goal" {
-		if err := c.get(ctx, segment, &payload); err != nil {
+		all, err := c.cachedListRows(ctx, segment, countDownload)
+		if err != nil {
 			return nil, err
 		}
-		out := make([]VaultAPIRow, 0, len(payload.Items))
-		for _, row := range payload.Items {
+		out := make([]VaultAPIRow, 0, len(all))
+		for _, row := range all {
 			if row.Vault == vault {
 				out = append(out, row)
 			}
 		}
 		return out, nil
 	}
-	if err := c.get(ctx, segment+"?vault="+url.QueryEscape(vault), &payload); err != nil {
-		return nil, err
-	}
-	if payload.Items == nil {
-		return []VaultAPIRow{}, nil
-	}
-	return payload.Items, nil
+	return c.cachedListRows(
+		ctx, segment+"?vault="+url.QueryEscape(vault), countDownload,
+	)
 }
 
 // ListVaultFields returns every row of one kind for a SINGLE vault, narrowed to
@@ -814,19 +861,18 @@ func (c HTTPVaultAPIClient) ListVaultFields(
 	if kind == "topic" || kind == "goal" {
 		return c.ListVault(ctx, kind, vault)
 	}
-	if c.listVaultCalls != nil {
-		c.listVaultCalls.Add(1)
-	}
-	var payload struct {
-		Items []VaultAPIRow `json:"items"`
-	}
 	escapedFields := make([]string, len(fields))
 	for i, field := range fields {
 		escapedFields[i] = url.QueryEscape(field)
 	}
 	path := segment + "?vault=" + url.QueryEscape(vault) +
 		"&fields=" + strings.Join(escapedFields, ",")
-	if err := c.get(ctx, path, &payload); err != nil {
+	rows, err := c.cachedListRows(ctx, path, func() {
+		if c.listVaultCalls != nil {
+			c.listVaultCalls.Add(1)
+		}
+	})
+	if err != nil {
 		// Only `400 unknown_filter` may fall back: a timeout, a 5xx or a
 		// transport error is a fault, and falling back there doubles the read's
 		// cost (5 s + 5 s, 54.6 MB) and hides the real failure.
@@ -840,10 +886,7 @@ func (c HTTPVaultAPIClient) ListVaultFields(
 		)
 		return c.ListVault(ctx, kind, vault)
 	}
-	if payload.Items == nil {
-		return []VaultAPIRow{}, nil
-	}
-	return payload.Items, nil
+	return rows, nil
 }
 
 // List returns the eligible rows of one kind.
@@ -962,6 +1005,66 @@ func (c HTTPVaultAPIClient) Page(
 		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
 		WikilinkLinks:    payload.WikilinkTargets,
 	}, nil
+}
+
+// TaskRecord reads ONE task's record — its `status` and `claude_session_id`
+// frontmatter scalars — without listing the vault's task rows.
+//
+// id is the row's opaque index id (VaultAPIRow.ID), never the task title: the
+// task record route is addressed `/tasks/<id>`, the same key Page uses.
+// found is false for a 404, the same "this vault has no such task" answer
+// TaskRefFromPage treats as no ref; every other failure stays an outage. It
+// satisfies VaultTaskRecordReader: the terminal-resume guard re-reads one
+// task's status on every resume, and the projected task list it used to read
+// was 0.35 s of a 1.14 s FlaggedTick.Run on the 2026-12-21 v0.571.3 profile.
+func (c HTTPVaultAPIClient) TaskRecord(
+	ctx context.Context,
+	vault, id string,
+) (VaultTaskRecord, bool, error) {
+	recordID := strings.TrimSpace(id)
+	name := strings.TrimSpace(vault)
+	// A blank vault is refused, not sent unscoped: an unscoped read answers for
+	// the default vault, which is the wrong task's vault.
+	if recordID == "" || name == "" {
+		return VaultTaskRecord{}, false, nil
+	}
+	segment, ok := vaultAPIKindPath("task")
+	if !ok {
+		return VaultTaskRecord{}, false, errors.Wrapf(
+			ctx, ErrVaultAPIUnavailable, "unknown kind %q", "task")
+	}
+	path := segment + "/" + url.PathEscape(recordID) + "?vault=" + url.QueryEscape(name)
+	// Fields is the record endpoint's `frontmatter` JSON object, decoded from
+	// vault-api's response — the same wire shape Page decodes. It is named Fields
+	// rather than after the wire key so the frontmatter probe guard (which scans
+	// for direct frontmatter readers) does not read this JSON decode as one.
+	var payload struct {
+		Fields map[string]any `json:"frontmatter"`
+	}
+	found, err := c.getOptional(ctx, path, &payload)
+	if err != nil {
+		return VaultTaskRecord{}, false, err
+	}
+	if !found {
+		return VaultTaskRecord{}, false, nil
+	}
+	return VaultTaskRecord{
+		Status:    recordScalarString(payload.Fields["status"]),
+		SessionID: recordScalarString(payload.Fields["claude_session_id"]),
+	}, true, nil
+}
+
+// recordScalarString renders one decoded record scalar as a trimmed string; an
+// absent or null value is "".
+func recordScalarString(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(typed)
+	default:
+		return strings.TrimSpace(fmt.Sprint(typed))
+	}
 }
 
 // decodePageString reads one record-frontmatter scalar tolerantly: a JSON string

@@ -24,7 +24,7 @@ var _ = ginkgo.Describe("manager wake", func() {
 				live := true
 				return sid, "goal", &live
 			},
-			ResolvePane: func(context.Context, string) (string, string) { return "pane-1", "" },
+			ResolvePane: func(context.Context, string) (string, PaneMiss) { return "pane-1", "" },
 			IsHeadless:  func(context.Context, string) bool { return false },
 			Guard:       func(context.Context, string, string) string { return "wake-ok" },
 			ReadState:   func(context.Context, string, string) string { return "OK" },
@@ -87,8 +87,8 @@ var _ = ginkgo.Describe("manager wake", func() {
 		// ⚠️ A live headless manager has no pane BY CONSTRUCTION, so this is not a lookup
 		// miss — every wake on one was lost under NO-PANE until it was named apart.
 		fx, typed := newWake()
-		fx.ResolvePane = func(context.Context, string) (string, string) {
-			return "", "no-tty"
+		fx.ResolvePane = func(context.Context, string) (string, PaneMiss) {
+			return "", PaneMissNoTTY
 		}
 		fx.IsHeadless = func(context.Context, string) bool { return true }
 		run := RunWake(ctx, "Some Goal", "auto", "15", false, fx)
@@ -98,8 +98,8 @@ var _ = ginkgo.Describe("manager wake", func() {
 
 	ginkgo.It("names the reason when the pane lookup misses a live manager", func() {
 		fx, _ := newWake()
-		fx.ResolvePane = func(context.Context, string) (string, string) {
-			return "", "wezterm-unreadable"
+		fx.ResolvePane = func(context.Context, string) (string, PaneMiss) {
+			return "", PaneMissWeztermUnreadable
 		}
 		run := RunWake(ctx, "Some Goal", "auto", "15", false, fx)
 		gomega.Expect(run.Line).To(gomega.Equal(
