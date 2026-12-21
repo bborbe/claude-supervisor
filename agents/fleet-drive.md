@@ -133,23 +133,23 @@ Optional: `"dry-run: false"` — reserved and inert; no behaviour attaches to it
    | **blocked** | a probe found a live blocker | escalate, with the probe and its result |
    | **unverifiable** | a probe could not run, no task resolved, no `CLOSERS` row, a row classed `none`, or a `parked-wait` row whose `⏰ Ends:` declaration is live or unreadable | observation only — except at streak 2 (6b): a resolving pane acts, a pane-less row is observed |
    | **finished** | from step 1, disk facts hold (1b) | reap message drafted |
-   | **closed** | a `revive` row whose previous ledger entry carries `nudge: drafted` and whose bucket, open-box count and blocker state are all unchanged this round, and `close-idle-tab.py` exited 0 (5b) | pane closed — render a `CLOSED` line |
+   | **closed** | a `revive` row whose previous ledger entry carries `nudge: drafted` and whose bucket, open-box count and blocker state are all unchanged this round, and `close-idle-tab` exited with 0 (5b) | pane closed — render a `CLOSED` line |
    | **wrote-nothing** | from step 1a — ledger row records `ended_at`, task page not modified since `spawned_at`, past the 15-minute grace window, task `execution` with open boxes | report as a failure; draft no nudge |
    | **stuck** | a `revive` row whose 5c probe returned `stuck` — transcript unchanged two rounds, no tool in flight, no declared wait | render a `RESUMES` line from `claude-wrapper stuck-heal`'s action; draft no nudge |
 
 5b. **Close a nudged row still idle — the second round.** Run this **before** drafting any nudge, for every candidate step 5 marked `revive`. Read its previous-round ledger entry (loaded in step 3): when it carries `nudge: drafted` **and** this round's bucket, open-box count and blocker state are all unchanged — the same comparison step 3 suppresses on — the nudge was ignored, and the row is closed instead of nudged again.
 
    ```bash
-   python3 $P/close-idle-tab.py <full session id>
+   claude-wrapper close-idle-tab <full session id>
    ```
 
-   ⚠️ **The two preconditions are structural, never re-checked here.** A row with an open operator card is `blocked` at step 4a; a declared wait is `parked-on-watcher` / `waiting-on-human` and is never a candidate (step 1). Neither can reach `revive`, so neither can reach this step — and a row you did not assign `revive` this round must never be closed. `close-idle-tab.py` re-runs its own guards anyway (`gate-held`, `dirty-worktree`, `held-session`, `busy-target`, `watcher-alive`, `not-idle-long-enough`); that is defence in depth, not a licence to close outside the verdict.
+   ⚠️ **The two preconditions are structural, never re-checked here.** A row with an open operator card is `blocked` at step 4a; a declared wait is `parked-on-watcher` / `waiting-on-human` and is never a candidate (step 1). Neither can reach `revive`, so neither can reach this step — and a row you did not assign `revive` this round must never be closed. `close-idle-tab` re-runs its own guards anyway (`gate-held`, `dirty-worktree`, `held-session`, `busy-target`, `watcher-alive`, `not-idle-long-enough`); that is defence in depth, not a licence to close outside the verdict.
 
    - exit 0 → verdict **`closed`**. Render a `CLOSED` line naming the session id, its pane, and that the task stays `in_progress` with its `claude_session_id` kept — the row stays resumable through `/supervisor:open --task`.
    - refusal → ⚠️ **report the token, never retry, and never fall back to a nudge.** `task-terminal` / `task-unresolved` / `gate-held` / `held-session` → verdict **`blocked`** (escalate, carrying the token); `busy-target` / `dirty-worktree` / `not-idle-long-enough` / `watcher-alive` / `unknown-session-id` / `ambiguous-pid` / `not-tab` → verdict **`unverifiable`** (retry next round).
    - `nudge: none`, no ledger entry, or any of the three changed → fall through to step 6 and draft the nudge.
 
-5c. **Restart a stuck HEADLESS row — the second unchanged round.** 5b closes a tab; a headless row has no pane, so `close-idle-tab.py` refuses it `not-tab` and the row would otherwise sit `unverifiable` for ever while its task keeps open boxes and no live owner. For every candidate step 5 marked `revive` whose row carries **no pane** (headless), probe it:
+5c. **Restart a stuck HEADLESS row — the second unchanged round.** 5b closes a tab; a headless row has no pane, so `close-idle-tab` refuses it as `not-tab` and the row would otherwise sit `unverifiable` for ever while its task keeps open boxes and no live owner. For every candidate step 5 marked `revive` whose row carries **no pane** (headless), probe it:
 
    ```bash
    claude-wrapper stuck-idle --session "<full session id>" --task "<task file>" \
