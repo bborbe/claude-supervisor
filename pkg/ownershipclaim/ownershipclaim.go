@@ -82,8 +82,7 @@ func DefaultDeps(stdout, stderr io.Writer) Deps {
 }
 
 // Run executes `ownership-claim <claim|release|list> ...` and returns the exit code.
-func Run(argv []string, deps Deps) int {
-	ctx := context.Background()
+func Run(ctx context.Context, argv []string, deps Deps) int {
 	if deps.Getenv == nil {
 		deps.Getenv = os.Getenv
 	}
@@ -95,6 +94,16 @@ func Run(argv []string, deps Deps) int {
 	}
 	if deps.Stderr == nil {
 		deps.Stderr = io.Discard
+	}
+	if deps.ClaimsPath == "" {
+		claims := deps.Getenv("SUPERVISOR_OWNERSHIP_CLAIMS")
+		if claims == "" {
+			claims = filepath.Join(homeDir(), ".claude", "state", "ownership-claims.json")
+		}
+		deps.ClaimsPath = claims
+	}
+	if deps.RegistryDir == "" {
+		deps.RegistryDir = filepath.Join(homeDir(), ".claude", "sessions")
 	}
 	if len(argv) == 0 {
 		usage(deps)
@@ -141,7 +150,7 @@ func cmdClaim(ctx context.Context, args []string, deps Deps) int {
 	}
 	defer unlock()
 	data := readStore(deps.ClaimsPath)
-	claims := data["claims"].(map[string]any)
+	claims := claimsOf(data)
 	entry, entryTruthy := claimEntry(claims[session])
 	if entryTruthy {
 		holderVal := entry["manager"]
@@ -210,7 +219,7 @@ func cmdRelease(ctx context.Context, args []string, deps Deps) int {
 	}
 	defer unlock()
 	data := readStore(deps.ClaimsPath)
-	claims := data["claims"].(map[string]any)
+	claims := claimsOf(data)
 	raw, ok := claims[session]
 	if !ok || raw == nil {
 		fmt.Fprintf(deps.Stdout, "no claim for %s\n", session)
@@ -234,7 +243,7 @@ func cmdRelease(ctx context.Context, args []string, deps Deps) int {
 // cmdList is `ownership-claim list`.
 func cmdList(deps Deps) int {
 	data := readStore(deps.ClaimsPath)
-	claims := data["claims"].(map[string]any)
+	claims := claimsOf(data)
 	if len(claims) == 0 {
 		fmt.Fprintln(deps.Stdout, "ownership-claims: no open claims")
 		return ExitOK
@@ -314,7 +323,7 @@ func liveSessions(registryDir string) (map[string]bool, bool) {
 			continue
 		}
 		var data any
-		if decodeJSON(raw, &data) != nil {
+		if !decodeJSON(raw, &data) {
 			continue
 		}
 		obj, ok := data.(map[string]any)
@@ -330,11 +339,28 @@ func liveSessions(registryDir string) (map[string]bool, bool) {
 }
 
 // decodeJSON decodes keeping numbers as json.Number, so a stored number keeps
-// its Python type (`1` stays an int, `1.0` stays a float) through pyStr.
-func decodeJSON(raw []byte, out any) error {
+// its Python type (`1` stays an int, `1.0` stays a float) through pyStr. It
+// reports false on malformed input, including trailing data after the value —
+// Python's json.load rejects that too.
+func decodeJSON(raw []byte, out any) bool {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	return dec.Decode(out)
+	if err := dec.Decode(out); err != nil {
+		return false
+	}
+	var extra any
+	return dec.Decode(&extra) == io.EOF
+}
+
+// claimsOf returns the store's claims map, repairing a missing or non-map one
+// the way the Python's `data["claims"]` would only ever see a dict.
+func claimsOf(data map[string]any) map[string]any {
+	claims, ok := data["claims"].(map[string]any)
+	if !ok {
+		claims = map[string]any{}
+		data["claims"] = claims
+	}
+	return claims
 }
 
 // firstString is the Python `data.get("sessionId") or data.get("session_id")`.
@@ -505,7 +531,7 @@ func readStore(path string) map[string]any {
 		return empty
 	}
 	var data any
-	if decodeJSON(raw, &data) != nil {
+	if !decodeJSON(raw, &data) {
 		return empty
 	}
 	obj, ok := data.(map[string]any)
@@ -535,13 +561,19 @@ func writeStore(ctx context.Context, deps Deps, data map[string]any) error {
 		return errors.Wrap(ctx, err, "create claims tmp")
 	}
 	tmpName := tmp.Name()
-	enc := json.NewEncoder(tmp)
+	var encoded bytes.Buffer
+	enc := json.NewEncoder(&encoded)
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	if err := enc.Encode(data); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(tmpName)
 		return errors.Wrap(ctx, err, "encode claims")
+	}
+	if _, err := tmp.Write(escapeNonASCII(encoded.Bytes())); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return errors.Wrap(ctx, err, "write claims tmp")
 	}
 	// fsync before the rename: without it a crash can leave the replaced file
 	// empty while the rename already happened — pkg.FileClaimStore syncs too.
@@ -559,6 +591,26 @@ func writeStore(ctx context.Context, deps Deps, data map[string]any) error {
 		return errors.Wrap(ctx, err, "replace claims store")
 	}
 	return nil
+}
+
+// escapeNonASCII renders non-ASCII runes as \uXXXX escapes, the shape Python's
+// `json.dump` (ensure_ascii=True) writes, so the store is byte-identical.
+func escapeNonASCII(encoded []byte) []byte {
+	var b strings.Builder
+	b.Grow(len(encoded))
+	for _, r := range string(encoded) {
+		if r < 0x80 {
+			b.WriteRune(r)
+			continue
+		}
+		if r <= 0xFFFF {
+			fmt.Fprintf(&b, `\u%04x`, r)
+			continue
+		}
+		r -= 0x10000
+		fmt.Fprintf(&b, `\u%04x\u%04x`, 0xD800+(r>>10), 0xDC00+(r&0x3FF))
+	}
+	return []byte(b.String())
 }
 
 // lockStore holds the store's sidecar flock across a read-modify-write.

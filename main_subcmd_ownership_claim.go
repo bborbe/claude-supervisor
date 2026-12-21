@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"os"
 
 	"github.com/bborbe/claude-supervisor/pkg/ownershipclaim"
@@ -15,6 +16,7 @@ import (
 // exit codes (0 ok, 3 held, 2 usage, 1 no manager id).
 func init() {
 	registerSubcommand("ownership-claim", func(argv []string) int {
-		return ownershipclaim.Run(argv, ownershipclaim.DefaultDeps(os.Stdout, os.Stderr))
+		return ownershipclaim.Run(
+			context.Background(), argv, ownershipclaim.DefaultDeps(os.Stdout, os.Stderr))
 	})
 }
