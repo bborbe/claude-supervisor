@@ -1830,7 +1830,13 @@ func (t *FlaggedTick) tickFromRowsWith(
 	t.publishOpenableGates(gates)
 	// LAST, on the finished result, so the state pass cannot report a verdict the
 	// tick did not act on. See flagged_row_state.go.
-	t.attachRowStatesWith(ctx, ordered, snap, &result, now, publishStates)
+	inFlight := map[string]bool{}
+	if ctx.Err() == nil && t.AsyncOpen && t.Open != nil {
+		for _, row := range pending {
+			inFlight[row.Key()] = true
+		}
+	}
+	t.attachRowStatesWith(ctx, ordered, snap, &result, now, publishStates, inFlight)
 	return result
 }
 

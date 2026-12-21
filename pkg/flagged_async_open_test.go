@@ -73,6 +73,20 @@ var _ = ginkgo.Describe("the asynchronous tick open", func() {
 		gomega.Expect(joined).To(gomega.ContainSubstring("flagged-tick opened=1"))
 	})
 
+	ginkgo.It("classifies an in-flight async row as running, not broken", func() {
+		tick := &FlaggedTick{}
+		row := FlaggedRow{Kind: "task", Vault: "v", Name: "A", Flag: true}
+		entries := tick.classifyRowStatesWithInFlight(
+			context.Background(),
+			[]FlaggedRow{row},
+			&FlaggedTickResult{},
+			time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC),
+			map[string]bool{row.Key(): true},
+		)
+		gomega.Expect(entries).To(gomega.HaveLen(1))
+		gomega.Expect(entries[0].State).To(gomega.Equal(RowStateRunning))
+	})
+
 	ginkgo.It("keeps the synchronous path by default", func() {
 		ctx := context.Background()
 		now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
