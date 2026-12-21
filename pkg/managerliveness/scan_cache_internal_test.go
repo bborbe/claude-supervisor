@@ -5,7 +5,6 @@
 package managerliveness
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"time"
@@ -22,10 +21,7 @@ func writeScanFile(path string, content string, modified time.Time) {
 }
 
 func newScanRunner(projects, gates string) *Runner {
-	return &Runner{
-		Config: Config{ProjectsDir: projects, GateLoopStateDir: gates},
-		runCtx: context.Background(),
-	}
+	return &Runner{Config: Config{ProjectsDir: projects, GateLoopStateDir: gates}}
 }
 
 var _ = ginkgo.Describe("the transcript scan", func() {

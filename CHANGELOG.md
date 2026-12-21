@@ -8,8 +8,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.574.1
 
+- perf: **the manager-liveness gate scan keeps the per-heartbeat stat instead of a bulk listing of every file in the gate state directory.** Measured 2026-12-21 on the 300 s profile of v0.573.0 (1,930 POST/min): `gateScan` with `pkg/bulkdir` cost 0.23 s over 5 ticks (46 ms/tick) over 3,900 files of which 255 are `.heartbeat`, against ~27 ms/tick for ReadDir + stat of the heartbeats only; the gate scan reverts to the per-heartbeat stat while `StateCache` keeps the bulk listing for the liveness state directory (0.07 s over 5 ticks). Change set: `pkg/managerliveness/scan_cache.go`, `pkg/managerliveness/scan_cache_internal_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
 - fix: **a tab session's re-bound record token is persisted in its local session record, and the exited post carries the session's own `session_type`.** `TabRecordWriter.rebind` and the initial bind in `ensure` persist the token and `session_type: tab` through one `store.Update` (`WithTabRecordStore`, wired in `startTabRecordWriter`), so a successor's `Adopt` → `postExitedRecord` posts with the current token instead of the stale token persisted at spawn and is no longer refused 403; `postExitedRecord` posts `record.SessionType` (falling back to the spawn mode) instead of the hardcoded `headless`. Change set: `pkg/tab_record_writer.go`, `pkg/tab_record_writer_test.go`, `pkg/session_record_writer.go`, `pkg/sessionstore.go`, `main.go`, `main_jobs.go`, `CHANGELOG.md`. Task: 2cfaff35-5bbd-45d6-bf22-26842c6ef0da
 
 ## v0.574.0
