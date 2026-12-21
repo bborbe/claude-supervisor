@@ -39,7 +39,7 @@ const DodRequiredAsOf = "2026-06-26"
 
 var (
 	boxPattern      = regexp.MustCompile(`(?m)^[ \t]*[-*+][ \t]*\[(.)\]`)
-	frontmatter     = regexp.MustCompile(`(?s)\A---\n(.*?)\n---\n`)
+	headerFence     = regexp.MustCompile(`(?s)\A---\n(.*?)\n---\n`)
 	isoDate         = regexp.MustCompile(`^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])($|[T ]\d{2}:\d{2})`)
 	listMarker      = regexp.MustCompile(`^\s*(?:[-*+]|\d+[.)])\s+`)
 	listItem        = regexp.MustCompile(`(?m)^[ \t]*(?:[-*+]|\d+\.)[ \t]+\S`)
@@ -97,7 +97,7 @@ func StripFences(text string) (string, bool) {
 }
 
 func field(text, name string) *string {
-	match := frontmatter.FindStringSubmatch(Normalise(text))
+	match := headerFence.FindStringSubmatch(Normalise(text))
 	if match == nil {
 		return nil
 	}
@@ -205,8 +205,8 @@ func DodExempt(kind string, created *string) bool {
 
 // ExemptionFor is the one entry point for the grandfathered-DoD exemption.
 func ExemptionFor(kind, text string, body *string) bool {
-	frontmatterOK := frontmatter.MatchString(Normalise(text))
-	return body != nil && frontmatterOK && !HasDodHeading(body) && DodExempt(kind, field(text, "created"))
+	hasHeaderFence := headerFence.MatchString(Normalise(text))
+	return body != nil && hasHeaderFence && !HasDodHeading(body) && DodExempt(kind, field(text, "created"))
 }
 
 // VerdictOf is the box-only verdict.

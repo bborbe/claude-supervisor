@@ -19,11 +19,10 @@ import (
 )
 
 const (
-	frontmatterReadLimit = 4096
-	stuckSeconds         = 30 * 60
-	livenessLive         = "live"
-	livenessParked       = "parked"
-	livenessNone         = "none"
+	stuckSeconds   = 30 * 60
+	livenessLive   = "live"
+	livenessParked = "parked"
+	livenessNone   = "none"
 )
 
 var (

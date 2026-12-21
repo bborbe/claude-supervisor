@@ -138,7 +138,7 @@ func buildCensusWorld(t *testing.T, row censusFixtureRow) *World {
 			t.Fatalf("write %s: %v", path, err)
 		}
 	}
-	scan := Scan(vault)
+	scan := fixtureScan(t, vault)
 	live := map[string]map[string]any{}
 	for sid, name := range row.Live {
 		live[sid] = map[string]any{"sessionId": sid, "name": name}
