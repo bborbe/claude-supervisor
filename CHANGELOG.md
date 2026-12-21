@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.571.1
 
 - perf: **a pane lookup reads the process table once and the pane listing is reused for 500 ms.** In the 2026-12-21 00:07 30 s claude-wrapper CPU profile (4.31 s = 14.4%) the pane routes were the top cost: `handlePane` 0.53 s (12.3%) ran `ps -o pid=,tty=` and `ps -axww -o pid=,ppid=,tty=,args=` back to back for one join, and `GET /api/1.0/panes` 0.37 s (8.6%) spawned `wezterm cli list` on every request while the board and the pane joiner poll it in a burst (one request per session). `PanesForPIDs` now derives the requested pids' ttys from the dtach snapshot's single `ps` read, and the listing route wraps the driver in `CachedPaneLister` (`PaneListCacheTTL` 500 ms; a concurrent burst collapses to one spawn through an in-flight signal — waiters honour their own context while waiting and re-enter List, reading the fresh result or taking over as the new leader after a failure; a failed listing is never cached; the returned slice is copied; activate/kill/text keep the raw driver). Change set: `pkg/pane_join.go`, `pkg/pane_join_test.go`, `pkg/pane_list_cache.go`, `pkg/pane_list_cache_test.go`, `pkg/handler/panes.go`, `pkg/handler/panes_test.go`, `pkg/transportreadcheck/transportreadcheck.go`, `CHANGELOG.md`. Task: f72b4082-8992-4c53-8f50-2a8fe14991b7
 
