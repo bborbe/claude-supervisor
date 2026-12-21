@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,52 +23,53 @@ import (
 func ObjectiveOf(board *RankBoard, kind, name string) map[string]bool {
 	out := map[string]bool{}
 	page := board.read(name)
-	if len(page.fm) == 0 {
+	if page.kind == "" {
 		return out
 	}
 	if kind == "goal" {
-		addObjectiveLinks(out, page.fm)
+		addObjectiveLinks(out, page.row)
 		return out
 	}
-	for _, goal := range wikilinks(page.fm["goals"]) {
+	for _, goal := range wikilinksOf(page.row.Goals) {
 		goalPage := board.read(goal)
-		if len(goalPage.fm) == 0 {
+		if goalPage.kind == "" {
 			continue
 		}
-		addObjectiveLinks(out, goalPage.fm)
+		addObjectiveLinks(out, goalPage.row)
 	}
 	return out
 }
 
-func addObjectiveLinks(out map[string]bool, fm map[string]string) {
-	for _, name := range wikilinks(fm["objective"]) {
+func addObjectiveLinks(out map[string]bool, row pkg.VaultAPIRow) {
+	for _, name := range wikilinksOf(row.Objective) {
 		out[name] = true
 	}
-	for _, name := range wikilinks(fm["objectives"]) {
+	for _, name := range wikilinksOf(row.Objectives) {
 		out[name] = true
 	}
+}
+
+// wikilinksOf extracts the `[[target]]` names from a row's raw entry list.
+func wikilinksOf(entries []string) []string {
+	out := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		out = append(out, wikilinks(entry)...)
+	}
+	return out
 }
 
 // ReadStatedShares returns the objectives carrying a parseable `stated_share`, in
 // sorted-name order. An objective with no `stated_share` is absent, not zero.
 func ReadStatedShares(board *RankBoard) []statedShare {
 	out := make([]statedShare, 0)
-	dir := filepath.Join(board.Vault, "22 Objectives")
-	for _, path := range readMarkdownDir(dir) {
-		text, reason := readTextUTF8(path)
-		if reason != "" {
-			continue
-		}
-		fm, _ := ParseFrontmatter(text)
-		value, ok := ParseShare(fm["stated_share"])
+	for _, row := range board.rows.ofKind("objective") {
+		value, ok := ParseShare(row.StatedShare)
 		if !ok {
 			continue
 		}
-		out = append(out, statedShare{
-			Name:  strings.TrimSuffix(filepath.Base(path), ".md"),
-			Value: value,
-		})
+		out = append(out, statedShare{Name: row.Title, Value: value})
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
@@ -98,39 +98,35 @@ func ObjectiveDeficits(ctx context.Context, board *RankBoard, vault string, day 
 }
 
 // DueToday returns tasks deferred or flagged for day — the highest rank there is.
-// `ok` is false when the tasks directory is missing (reported as a note, never
-// silently empty).
-func DueToday(ctx context.Context, tasksDir string, day, moment time.Time, stderr io.Writer) ([]RankCandidate, bool) {
-	info, err := os.Stat(tasksDir)
-	if err != nil || !info.IsDir() {
-		return nil, false
-	}
+func DueToday(ctx context.Context, board *RankBoard, day, moment time.Time, stderr io.Writer) []RankCandidate {
 	iso := day.Format("2006-01-02")
 	out := make([]RankCandidate, 0)
-	for _, path := range readMarkdownDir(tasksDir) {
-		row, ok := dueTodayRow(ctx, path, iso, moment, stderr)
+	for _, row := range board.rows.ofKind("task") {
+		candidate, ok := dueTodayRow(ctx, board, row, iso, moment, stderr)
 		if ok {
-			out = append(out, row)
+			out = append(out, candidate)
 		}
 	}
-	return out, true
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
-func dueTodayRow(ctx context.Context, path, iso string, moment time.Time, stderr io.Writer) (RankCandidate, bool) {
-	text, reason := readTextUTF8(path)
-	if reason != "" {
+func dueTodayRow(ctx context.Context, board *RankBoard, row pkg.VaultAPIRow, iso string, moment time.Time, stderr io.Writer) (RankCandidate, bool) {
+	if terminalStatuses[row.Status] {
 		return RankCandidate{}, false
 	}
-	fm, approved := ParseFrontmatter(text)
-	if terminalStatuses[fm["status"]] {
-		return RankCandidate{}, false
+	deferState, _, deferErr := pkg.DeferState(ctx, row.DeferDateRaw, moment)
+	if row.DeferDateInvalid {
+		deferState = pkg.DeferInvalid
 	}
-	deferState, _, deferErr := pkg.DeferState(ctx, fm["defer_date"], moment)
 	if deferState == pkg.DeferInvalid {
 		_, _ = fmt.Fprintf(stderr, "next-focus: %v — treating as deferred\n", deferErr)
 	}
-	deferDisplay := pkg.Display(ctx, fm["defer_date"])
-	dueD := fm["due_date"]
+	deferDisplay := pkg.Display(ctx, row.DeferDateRaw)
+	dueD := ""
+	if row.DueDate != nil {
+		dueD = *row.DueDate
+	}
 	if len(dueD) > 10 {
 		dueD = dueD[:10]
 	}
@@ -138,15 +134,13 @@ func dueTodayRow(ctx context.Context, path, iso string, moment time.Time, stderr
 	overdue := dueD != "" && dueD <= iso
 	active := deferState == pkg.DeferDue
 	due := !parked && (overdue || active)
-	flagged := fm["flag"] == "true" && fm["flag_set_by"] == "operator"
+	flagged := row.FlagYAML && row.FlagSetBy == "operator"
 	if !(due || flagged) {
 		return RankCandidate{}, false
 	}
 	why := dueTodayWhy(overdue, due, dueD, iso, deferDisplay)
-	return Candidate(
-		strings.TrimSuffix(filepath.Base(path), ".md"), "task", fm, approved,
-		RankSource{Period: "due-today", File: path, Line: 1}, why,
-	), true
+	return Candidate(row.Title, "task", row,
+		RankSource{Period: "due-today", File: filepath.Join(board.Vault, row.Path), Line: 1}, why), true
 }
 
 func dueTodayWhy(overdue, due bool, dueD, iso, deferDisplay string) string {
@@ -200,7 +194,7 @@ func PlanCandidates(ctx context.Context, vault string, board *RankBoard, day tim
 					*notes = append(*notes, fmt.Sprintf("%s: no page in tasks/goals/topics", name))
 					continue
 				}
-				out = append(out, Candidate(name, page.kind, page.fm, page.approved,
+				out = append(out, Candidate(name, page.kind, page.row,
 					RankSource{Period: tier.period, File: path, Line: item.Line}, item.Title))
 			}
 		}
@@ -232,7 +226,7 @@ func collectDeferred(board *RankBoard, weeklyText, weeklyKey string, deferred ma
 
 // Proposed returns the important items in NO current plan — at most PROPOSAL_CAP, one
 // card each — plus the rows withheld by the per-objective cap.
-func Proposed(ctx context.Context, vault string, board *RankBoard, tasksDir string, planned map[pageKey]bool, alertsState string, alertsLines []string, dismissedKeys map[string]bool, capPerObjective *int) ([]RankCandidate, []RankCandidate) {
+func Proposed(ctx context.Context, vault string, board *RankBoard, planned map[pageKey]bool, alertsState string, alertsLines []string, dismissedKeys map[string]bool, capPerObjective *int) ([]RankCandidate, []RankCandidate) {
 	_ = ctx
 	rows := make([]RankCandidate, 0)
 	if alertsState == "firing" {
@@ -247,8 +241,8 @@ func Proposed(ctx context.Context, vault string, board *RankBoard, tasksDir stri
 			Action: "add to this week's plan",
 		})
 	}
-	rows = append(rows, p1Rows(tasksDir, planned)...)
-	rows = append(rows, blockedGoalRows(filepath.Join(board.Vault, "24 Goals"), planned)...)
+	rows = append(rows, p1Rows(board, planned)...)
+	rows = append(rows, blockedGoalRows(board, planned)...)
 	kept := make([]RankCandidate, 0)
 	for _, row := range rows {
 		row.CardKey = CardKey(vault, row.Kind, row.Name)
@@ -269,47 +263,48 @@ func shlexQuotePayload(row RankCandidate) string {
 		row.Name, row.Why, row.Source.File, row.Source.Line))
 }
 
-func p1Rows(tasksDir string, planned map[pageKey]bool) []RankCandidate {
+func p1Rows(board *RankBoard, planned map[pageKey]bool) []RankCandidate {
 	out := make([]RankCandidate, 0)
-	for _, path := range readMarkdownDir(tasksDir) {
-		text, reason := readTextUTF8(path)
-		if reason != "" {
+	for _, row := range board.rows.ofKind("task") {
+		if row.Priority != 1 || terminalStatuses[row.Status] {
 			continue
 		}
-		fm, approved := ParseFrontmatter(text)
-		if fm["priority"] != "1" || terminalStatuses[fm["status"]] {
+		if planned[pageKey{"task", row.Title}] {
 			continue
 		}
-		stem := strings.TrimSuffix(filepath.Base(path), ".md")
-		if planned[pageKey{"task", stem}] {
-			continue
-		}
-		out = append(out, Candidate(stem, "task", fm, approved,
-			RankSource{Period: "unplanned", File: path, Line: 1}, "priority: 1, in no current plan"))
+		out = append(out, Candidate(row.Title, "task", row,
+			RankSource{Period: "unplanned", File: filepath.Join(board.Vault, row.Path), Line: 1},
+			"priority: 1, in no current plan"))
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
 }
 
-func blockedGoalRows(goalsDir string, planned map[pageKey]bool) []RankCandidate {
+func blockedGoalRows(board *RankBoard, planned map[pageKey]bool) []RankCandidate {
 	out := make([]RankCandidate, 0)
-	for _, path := range readMarkdownDir(goalsDir) {
-		text, reason := readTextUTF8(path)
-		if reason != "" {
+	for _, row := range board.rows.ofKind("goal") {
+		blocked := blockedByText(row)
+		if row.Status != "hold" || blocked == "" {
 			continue
 		}
-		fm, approved := ParseFrontmatter(text)
-		if fm["status"] != "hold" || fm["blocked_by"] == "" {
+		if planned[pageKey{"goal", row.Title}] {
 			continue
 		}
-		stem := strings.TrimSuffix(filepath.Base(path), ".md")
-		if planned[pageKey{"goal", stem}] {
-			continue
-		}
-		out = append(out, Candidate(stem, "goal", fm, approved,
-			RankSource{Period: "unplanned", File: path, Line: 1},
-			fmt.Sprintf("blocked on %s, in no current plan", fm["blocked_by"])))
+		out = append(out, Candidate(row.Title, "goal", row,
+			RankSource{Period: "unplanned", File: filepath.Join(board.Vault, row.Path), Line: 1},
+			fmt.Sprintf("blocked on %s, in no current plan", blocked)))
 	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// blockedByText is the row's `blocked_by` as the old frontmatter reader rendered it:
+// a list joined with ", ", or the scalar's raw text.
+func blockedByText(row pkg.VaultAPIRow) string {
+	if len(row.BlockedBy) > 0 {
+		return strings.Join(row.BlockedBy, ", ")
+	}
+	return row.BlockedByRaw
 }
 
 func capProposals(board *RankBoard, kept []RankCandidate, capPerObjective int) ([]RankCandidate, []RankCandidate) {
@@ -335,9 +330,15 @@ func capProposals(board *RankBoard, kept []RankCandidate, capPerObjective int) (
 }
 
 // Build runs the whole reading: capacity, alerts, dismissals, due-today, the four plan
-// tiers, the reserved slot, proposals and the render.
-func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, target *int, plugin, alertsScript string, moment time.Time, stateDir string, stderr io.Writer) (*RankResult, error) {
-	board := newRankBoard(vault, tasksDir)
+// tiers, the reserved slot, proposals and the render. Every task, goal, objective and
+// topic row comes from the vault-api client; only the plan notes, the alerts script
+// and the task-lineage script are read from the vault tree.
+func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, target *int, plugin, alertsScript string, moment time.Time, stateDir string, client pkg.VaultAPIClient, stderr io.Writer) (*RankResult, error) {
+	rows, err := newRowSource(ctx, client, vault)
+	if err != nil {
+		return nil, err
+	}
+	board := newRankBoard(vault, tasksDir, rows)
 	notes := make([]string, 0)
 	live, target, capacitySource := ReadCapacity(ctx, live, target, plugin)
 	alertsState, alertsLines := ReadAlerts(ctx, vault, alertsScript)
@@ -347,11 +348,7 @@ func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, tar
 	for _, record := range dismissals {
 		dismissedKeys[fmt.Sprint(record["card_key"])] = true
 	}
-	today, ok := DueToday(ctx, filepath.Join(vault, tasksDir), day, moment, stderr)
-	if !ok {
-		notes = append(notes, fmt.Sprintf("tasks dir %s: missing", tasksDir))
-		today = []RankCandidate{}
-	}
+	today := DueToday(ctx, board, day, moment, stderr)
 	planned, deferredKeys := PlanCandidates(ctx, vault, board, day, &notes)
 	ordered := dedupeRanked(append(today, planned...))
 	deficits, deficitState := ObjectiveDeficits(ctx, board, vault, day)
@@ -364,7 +361,7 @@ func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, tar
 		plannedKeys[key] = true
 	}
 	capPerObjective := CapPerObjective
-	proposedRows, proposedWithheld := Proposed(ctx, vault, board, filepath.Join(vault, tasksDir),
+	proposedRows, proposedWithheld := Proposed(ctx, vault, board,
 		plannedKeys, alertsState, alertsLines, dismissedKeys, &capPerObjective)
 	proposed, proposedOverflow := splitProposals(proposedRows)
 	result := &RankResult{

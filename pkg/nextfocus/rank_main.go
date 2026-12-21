@@ -100,7 +100,7 @@ func runRank(ctx context.Context, opts rankOptions, deps MainDeps) int {
 		return 2
 	}
 	result, err := Build(ctx, opts.vault, opts.tasksDir, dateOnly(moment), opts.live, opts.target,
-		opts.plugin, opts.alertsScript, moment, opts.stateDir, deps.Stderr)
+		opts.plugin, opts.alertsScript, moment, opts.stateDir, deps.VaultAPI, deps.Stderr)
 	if err != nil {
 		_, _ = fmt.Fprintf(deps.Stderr, "next-focus: FAILED — %v\n", err)
 		return 2
