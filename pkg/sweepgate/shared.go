@@ -145,6 +145,11 @@ type vaultTasks struct {
 	// keeps that and tracked reads a body only for the handful of pages one
 	// subject admits.
 	pages []taskPage
+	// byName and byGoal index pages by the task's own name and by each goal it
+	// declares, so a subject's tracked set is the union of its members' buckets
+	// instead of a scan of every page in the vault per subject.
+	byName map[string][]taskPage
+	byGoal map[string][]taskPage
 	// statuses is every parsed page's status by name — what BlockerStatuses
 	// answers, except that a page with no frontmatter is absent rather than "".
 	// ApplyBlockedUpstream reads both as "not completed".
@@ -199,6 +204,14 @@ func (s *SharedReads) scanVaultTasks(ctx context.Context, vault string) (*vaultT
 		scan.statuses[task.Name] = task.Status
 	}
 	sort.Slice(scan.pages, func(i, j int) bool { return scan.pages[i].task.Name < scan.pages[j].task.Name })
+	scan.byName = make(map[string][]taskPage, len(scan.pages))
+	scan.byGoal = make(map[string][]taskPage)
+	for _, page := range scan.pages {
+		scan.byName[page.task.Name] = append(scan.byName[page.task.Name], page)
+		for _, goal := range page.task.Goals {
+			scan.byGoal[goal] = append(scan.byGoal[goal], page)
+		}
+	}
 	return scan, nil
 }
 
@@ -218,15 +231,26 @@ func (s *SharedReads) tracked(
 	scan *vaultTasks,
 	members []string,
 ) ([]Task, error) {
-	memberSet := make(map[string]bool, len(members))
+	// Union the members' buckets (a task by its own name, or by any goal it
+	// declares) instead of scanning every page in the vault per subject, then
+	// restore the Name order the scan's pages carried so the rendered table and
+	// the digest are byte-identical to the full-scan form.
+	seen := make(map[string]bool)
+	picked := make([]taskPage, 0)
 	for _, member := range members {
-		memberSet[member] = true
-	}
-	tracked := make([]Task, 0)
-	for _, page := range scan.pages {
-		if !admits(memberSet, page.task) {
-			continue
+		for _, bucket := range [][]taskPage{scan.byName[member], scan.byGoal[member]} {
+			for _, page := range bucket {
+				if seen[page.task.Name] {
+					continue
+				}
+				seen[page.task.Name] = true
+				picked = append(picked, page)
+			}
 		}
+	}
+	sort.Slice(picked, func(i, j int) bool { return picked[i].task.Name < picked[j].task.Name })
+	tracked := make([]Task, 0, len(picked))
+	for _, page := range picked {
 		// ⚠️ A row that already carries the body-derived fields needs no fetch —
 		// the same rule ResolveTracked applies, and the one that turns a per-row
 		// request into one request per vault.

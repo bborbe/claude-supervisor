@@ -14,8 +14,6 @@ import (
 	"context"
 	"log/slog"
 	"os"
-	"os/signal"
-	"syscall"
 
 	"github.com/bborbe/claude-supervisor/pkg/hook"
 	"github.com/bborbe/claude-supervisor/pkg/regressionrepair"
@@ -26,8 +24,10 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "regression-sweep-round" {
 		os.Exit(runRegressionSweepRound(os.Args[2:]))
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer cancel()
+	// No signal handler: the stdin read below cannot be cancelled by a context, so
+	// trapping SIGINT and SIGTERM would only make a waiting hook ignore them. The
+	// default action ends the process non-zero, which still refuses the call.
+	ctx := context.Background()
 	if err := hook.Run(ctx, hook.NewDefaultRegistry(), os.Stdin, os.Stdout); err != nil {
 		slog.Error("hook failed", "error", err)
 		// Exit 2 blocks the tool call. A broken hook must fail closed: a guard
