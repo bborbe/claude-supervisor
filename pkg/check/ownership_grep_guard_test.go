@@ -24,8 +24,8 @@ import (
 //
 // It covers the canonical PF pattern only. The capstone's three Go-only
 // frontmatter probes are owned by [[CI Fails When a Non-Exempt Go File
-// Matches the Frontmatter Probes]] (pkg/check/frontmatter_probe_guard_test.go);
-// this guard adds the canonical-PF tokens those probes do not match.
+// Matches the Frontmatter Probes]]; this guard adds the canonical-PF tokens
+// those probes do not match.
 //
 // The guard lives in a *_test.go file on purpose: the canonical EX exclusion
 // set excludes *_test.go, so the guard's own pattern literals are never hits.
@@ -159,11 +159,6 @@ var ogBaselineEntries = []ogBaseline{
 		path:       "pkg/unarmedgoals/unarmedgoals.go",
 		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
 		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
-	},
-	{
-		path:       "pkg/goalcondition/goalcondition.go",
-		owner:      "goalcondition Reads Task Mode and Target Through vault-api",
-		removeWhen: "remove when the goalcondition conversion merges",
 	},
 	{
 		path:       "pkg/nextfocus/rank_board.go",
