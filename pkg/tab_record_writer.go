@@ -71,6 +71,7 @@ type TabRecordOwner interface {
 type TabRecordWriter struct {
 	registry  SessionRegistry
 	headless  HeadlessSessionLookup
+	ledger    LedgerLookup
 	writer    SessionRecordWriter
 	binder    TabRecordBinder
 	heartbeat string
@@ -95,6 +96,14 @@ type tabTracked struct {
 	// signature is the last file signature posted, so the poll re-posts only on
 	// a real change.
 	signature string
+	// role is the spawn ledger's role word for this session, empty when the
+	// ledger has no row (or the lookup has not run yet).
+	role string
+	// roleResolved reports whether the ledger lookup has settled the role — a
+	// row was read, or the store answered 404. A lookup error leaves it false so
+	// the next refresh retries rather than posting a record with no role for the
+	// session's whole life.
+	roleResolved bool
 }
 
 // NewTabRecordWriter creates the tab arm's writer.
@@ -129,6 +138,15 @@ func NewTabRecordWriter(
 
 // TabRecordWriterOption adjusts the writer at construction.
 type TabRecordWriterOption func(*TabRecordWriter)
+
+// WithTabRecordLedger supplies the spawn-ledger lookup the writer reads a
+// tab's role from. Without it the record carries no role — the pre-fix
+// behaviour — so the wiring is explicit.
+func WithTabRecordLedger(lookup LedgerLookup) TabRecordWriterOption {
+	return func(w *TabRecordWriter) {
+		w.ledger = lookup
+	}
+}
 
 // WithTabRecordIntervals overrides the three cadences.
 func WithTabRecordIntervals(poll, adopt, repost time.Duration) TabRecordWriterOption {
@@ -335,13 +353,33 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	}
 	tracked.signature = state.signature
 	token := tracked.token
+	role := tracked.role
+	roleResolved := tracked.roleResolved
 	w.mutex.Unlock()
+
+	if !roleResolved && w.ledger != nil {
+		row, err := w.ledger.Lookup(ctx, sessionID)
+		if err != nil {
+			// Logged and retried on the next refresh: a store outage must not
+			// freeze the session's role at empty for its whole life.
+			log.Printf("WARNING: tab session %s ledger role lookup failed: %v", sessionID, err)
+		} else {
+			w.mutex.Lock()
+			tracked.roleResolved = true
+			if row != nil {
+				tracked.role = row.Role
+			}
+			role = tracked.role
+			w.mutex.Unlock()
+		}
+	}
 
 	record := BuildTabObservedRecord(sessionID, TabRecordInputs{
 		Heartbeat:  state.heartbeat,
 		Open:       state.open,
 		Close:      state.close,
 		WasTracked: wasTracked,
+		Role:       role,
 	})
 	if err := w.writer.Post(ctx, token, record); err != nil {
 		if stderrors.Is(err, ErrNotSessionWriter) {
