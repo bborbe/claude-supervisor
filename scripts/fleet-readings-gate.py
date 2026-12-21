@@ -100,6 +100,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -340,7 +341,21 @@ def _flag_provenance_batch(blocks: list[str]) -> list[dict]:
     return out
 
 
-def _approval_bucket(fm: str, mp, prov: dict, now_dt: datetime, alive: set[str]) -> str:
+_FRONTMATTER_RE = re.compile(r"^---\n(.*?)\n---", re.S)
+
+
+def _split_frontmatter(text: str) -> str | None:
+    """The page's frontmatter block, or None — `split_frontmatter`'s answer.
+
+    Parsed locally: the Go `split_frontmatter` call sent the WHOLE page text over
+    the NDJSON pipe, and one 16,786-file pass shipped 249 MB of page text to the
+    Go child for the frontmatter the regex matches in its first kilobyte.
+    """
+    match = _FRONTMATTER_RE.match(text)
+    return match.group(1) if match else None
+
+
+def _approval_bucket(scalars: dict, prov: dict, now_dt: datetime, alive: set[str]) -> str:
     """`0` / `1` for an approved, non-terminal, not-live row; `-` otherwise.
 
     A row crossing the 30-min tick moves `0 -> 1`, which is exactly when
@@ -349,15 +364,18 @@ def _approval_bucket(fm: str, mp, prov: dict, now_dt: datetime, alive: set[str])
     row cannot mint a bucket. A row whose only instant is the file mtime (no
     `approved_at`, `flag_set_at` or `created_date`) is `-`: the mtime churns on every
     write, and hashing it is the defect the parent row removed.
+
+    `scalars` is the page's `frontmatter_terms` item (`status`,
+    `claude_session_id`, `created_date`), read once for the whole directory.
     """
     if not prov.get("approved"):
         return "-"
-    if mp.fm_scalar(fm, "status") in TERMINAL_STATUSES:
+    if scalars.get("status") in TERMINAL_STATUSES:
         return "-"
-    sid = mp.fm_scalar(fm, "claude_session_id").strip("'\"")
+    sid = (scalars.get("claude_session_id") or "").strip("'\"")
     if sid and sid in alive:
         return "-"
-    instant = prov.get("approval_instant") or mp.fm_scalar(fm, "created_date")
+    instant = prov.get("approval_instant") or scalars.get("created_date")
     dt = _parse_dt(instant)
     if dt is None:
         return "-"
@@ -371,18 +389,20 @@ def _task_terms(tasks_dir: str, mp, now_dt: datetime, alive: set[str]) -> list[s
         if not entry.endswith(".md"):
             continue
         text = _read(os.path.join(tasks_dir, entry))
-        rows.append((entry, mp.split_frontmatter(text)))
+        rows.append((entry, _split_frontmatter(text)))
     provs = _flag_provenance_batch([fm for _, fm in rows if fm is not None])
+    items = iter(mp.frontmatter_terms([fm for _, fm in rows if fm is not None]))
     it = iter(provs)
     terms: list[str] = []
     for entry, fm in rows:
         if fm is None:
             terms.append(f"task|{entry[:-3]}|nofm")
             continue
-        ids = ",".join(sorted(mp.session_id_set(fm)))
+        item = next(items)
+        ids = ",".join(sorted(item.get("ids") or []))
         terms.append(
             f"task|{entry[:-3]}|{_sha(_strip_churn(fm, TASK_CHURN_KEYS))}|{ids}"
-            f"|{_approval_bucket(fm, mp, next(it), now_dt, alive)}"
+            f"|{_approval_bucket(item, next(it), now_dt, alive)}"
         )
     return terms
 
@@ -396,22 +416,29 @@ def _page_terms(vault: str, mp) -> list[str]:
     on every `work-on`), yet `keeper-census` reads those ids as its join — so a new id
     must move the digest even though the raw block must not.
     """
-    terms: list[str] = []
+    pages = []
     for dirname in GOAL_DIRS + TOPIC_DIRS + OBJECTIVE_DIRS:
         directory = os.path.join(vault, dirname)
         if not os.path.isdir(directory):
-            terms.append(f"dir|{dirname}|absent")
+            pages.append((dirname, None, None, None))
             continue
         for entry in sorted(os.listdir(directory)):
             if not entry.endswith(".md"):
                 continue
             text = _read(os.path.join(directory, entry))
-            fm = mp.split_frontmatter(text) or ""
-            ids = ",".join(sorted(mp.session_id_set(fm)))
-            extra = _sha(_section(text, "Goals")) if dirname in TOPIC_DIRS else ""
-            terms.append(
-                f"page|{dirname}|{entry[:-3]}|{_sha(_strip_churn(fm))}|{ids}|{extra}"
-            )
+            pages.append((dirname, entry, text, _split_frontmatter(text) or ""))
+    items = iter(mp.frontmatter_terms([fm for _, _, _, fm in pages if fm is not None]))
+    terms: list[str] = []
+    for dirname, entry, text, fm in pages:
+        if entry is None:
+            terms.append(f"dir|{dirname}|absent")
+            continue
+        item = next(items)
+        ids = ",".join(sorted(item.get("ids") or []))
+        extra = _sha(_section(text, "Goals")) if dirname in TOPIC_DIRS else ""
+        terms.append(
+            f"page|{dirname}|{entry[:-3]}|{_sha(_strip_churn(fm))}|{ids}|{extra}"
+        )
     return terms
 
 
