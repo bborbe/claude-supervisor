@@ -13,6 +13,8 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/transportreadcheck"
 )
 
 var _ = ginkgo.Describe("SC3 stop-path Go ports", func() {
@@ -437,6 +439,17 @@ var _ = ginkgo.Describe("SC3 stop-path Go ports", func() {
 			gomega.Expect(code).To(gomega.Equal(0))
 			gomega.Expect(out.String()).To(gomega.ContainSubstring("`ps` unreadable"))
 			gomega.Expect(out.String()).NotTo(gomega.ContainSubstring("gate     NONE"))
+		})
+
+		ginkgo.It("registers the gate_processes site with the transport-read check", func() {
+			var found bool
+			for _, site := range transportreadcheck.Sites() {
+				if site.Name == "stop-probe.gateProcesses" {
+					found = true
+				}
+			}
+			gomega.Expect(found).To(gomega.BeTrue(),
+				"the stop-probe gate_processes site is not registered with transportreadcheck")
 		})
 	})
 })

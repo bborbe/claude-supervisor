@@ -225,9 +225,9 @@ const (
 	// named for the expiry rather than reported as a caps or daemon refusal —
 	// those reasons would blame a store that was never asked.
 	reasonBodyBudgetExpired = "body budget expired"
-	reasonRowBudget      = "row budget"
-	reasonCapsRefused    = "caps refused"
-	reasonRateRefused    = "rate refused"
+	reasonRowBudget         = "row budget"
+	reasonCapsRefused       = "caps refused"
+	reasonRateRefused       = "rate refused"
 	// reasonUnconsidered marks a row the tick never evaluated because an earlier
 	// row's caps or rate refusal ended the opening pass. It exists so such a row
 	// is still accounted for: the alternative is dropping it, which makes the
@@ -2095,16 +2095,22 @@ func decision(
 	// had never had a session was skipped on every tick, because only ABSENT was
 	// admitted and such a row reads `none`.
 	//
+	// The wanted-state half is `DecideReconcile`, the same function the reconcile
+	// endpoint runs for the row the operator toggled. An operator-flagged row
+	// wants running (the tick re-marks `running: true` before the open), so the
+	// tick's eligibility is the page's wanted state plus the flag.
+	//
 	// ⚠️ This used to skip only LIVE, which made `none` and `UNKNOWN` eligible
 	// too — a row the predicate could not classify would have been opened, and a
 	// row already running would have been opened a second time. The spec says
 	// "for each ABSENT row"; anything the predicate could not prove absent is
 	// left alone. `none` is what `--no-liveness` reports for every row, so the
 	// permissive form would have reopened the entire fleet.
-	if row.Liveness != "ABSENT" && !fresh {
+	if DecideReconcile(reconcileFactsForDecision(row, verdict, fresh)) != ReconcileOpen {
 		if reason, skip := skipNotAbsent(verdict); skip {
 			return reason, false, true
 		}
+		return reasonStopped, false, true
 	}
 	if row.Branch == "jump" {
 		return reasonAlreadyLive, false, true
@@ -2126,6 +2132,35 @@ func decision(
 		}
 	}
 	return "", false, false
+}
+
+// reconcileFactsForDecision projects one tick row onto the shared reconcile
+// decision's facts.
+//
+// Every row reaching this point is in the tick's eligible set, which IS the
+// wanted state: a flagged row wants running (the tick re-marks `running: true`
+// before the open), and a row the `running` union carried says `running: true`.
+// The decision's liveness half then decides open vs leave alone. `fresh` (a
+// never-opened row proven to have no session) is an absent actual state.
+func reconcileFactsForDecision(
+	row FlaggedRow, verdict livenessVerdict, fresh bool,
+) ReconcileFacts {
+	actual := RowActualUnknown
+	switch {
+	case fresh || row.Liveness == "ABSENT" || verdict == livenessAbsent:
+		// `row.Liveness == "ABSENT"` is the source's own proof of absence and
+		// outranks the tick's local classification, exactly as it did before the
+		// decision moved into DecideReconcile.
+		actual = RowActualAbsent
+	case verdict == livenessLive:
+		actual = RowActualLive
+	}
+	return ReconcileFacts{
+		Running:        true,
+		RunningSet:     true,
+		Actual:         actual,
+		HoldOrDeferred: row.Deferred,
+	}
 }
 
 // orderFlaggedRows puts Direct (`role: human`) rows first.
