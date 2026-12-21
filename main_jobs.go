@@ -938,6 +938,10 @@ func startTabRecordWriter(
 		},
 		pkg.TabHeartbeatStateDir(), pkg.TabAttentionStateDir(),
 		pkg.WithTabRecordStore(store),
+		// The tab's role is the spawn ledger's — the tab writer has no other
+		// source, and the record carries the same role vocabulary as the
+		// headless writer (`ObservedRoleFor`).
+		pkg.WithTabRecordLedger(pkg.NewLedgerLookup(attentionURL, nil, libtime.NewCurrentDateTime())),
 	)
 	go func() {
 		if err := tabWriter.Run(ctx); err != nil {

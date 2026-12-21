@@ -67,6 +67,10 @@ type Effects struct {
 	Panes func(ctx context.Context) (panes []Pane, ok bool)
 	// PIDTTYs returns pid -> tty; ok=false when `ps` could not run.
 	PIDTTYs func(ctx context.Context, pids []int) (ttys map[int]string, ok bool)
+	// DtachSnapshot returns the process table the dtach join reads; ok=false when
+	// the read failed. Nil means no dtach join — the pre-dtach behaviour, wired
+	// only by a caller with no process table to read.
+	DtachSnapshot func(ctx context.Context) (snap pkg.DtachSnapshot, ok bool)
 	// ReadPane returns the visible screen with escapes, or nil when unreadable.
 	ReadPane func(ctx context.Context, paneID string) *string
 	// OpenCard returns an open attention card id naming the session, or nil.
@@ -140,8 +144,23 @@ func Run(ctx context.Context, argv []string, out, errOut io.Writer, fx Effects) 
 		writeError(out, "ps failed")
 		return 2
 	}
-	rows := plan(ctx, opts.sessions, records, panes, pidTTYs, fx, memoReason(ctx, fx))
+	snap, ok := readDtachSnapshot(ctx, fx)
+	if !ok {
+		writeError(out, "dtach snapshot failed")
+		return 2
+	}
+	rows := plan(ctx, opts.sessions, records, panes, pidTTYs, snap, fx, memoReason(ctx, fx))
 	return applyOutcomes(ctx, fx, rows, opts, out)
+}
+
+// readDtachSnapshot reads the dtach process snapshot through the seam. A nil
+// seam is an empty snapshot, so a caller with no process table keeps the
+// plain pid → tty → pane join.
+func readDtachSnapshot(ctx context.Context, fx Effects) (pkg.DtachSnapshot, bool) {
+	if fx.DtachSnapshot == nil {
+		return nil, true
+	}
+	return fx.DtachSnapshot(ctx)
 }
 
 // parseArgs reads argv into options, returning the exit code when it refuses.
@@ -246,6 +265,7 @@ func plan(
 	records []LiveRecord,
 	panes []Pane,
 	pidTTYs map[int]string,
+	snap pkg.DtachSnapshot,
 	fx Effects,
 	reason func(sessionID string) *string,
 ) []Row {
@@ -254,7 +274,9 @@ func plan(
 		bySID[record.SessionID] = record
 	}
 	byTTY := map[string]string{}
+	panesByID := make(map[string]string, len(panes))
 	for _, pane := range panes {
+		panesByID[pane.ID] = pane.TTY
 		tty := strings.ReplaceAll(pane.TTY, "/dev/", "")
 		if tty == "" {
 			continue
@@ -263,6 +285,8 @@ func plan(
 			byTTY[tty] = pane.ID
 		}
 	}
+	resolved, paneCounts := resolvePanes(
+		sessionIDs, bySID, byTTY, panesByID, pidTTYs, snap, fx)
 	rows := make([]Row, 0, len(sessionIDs))
 	for _, sid := range sessionIDs {
 		row := Row{SessionID: sid}
@@ -281,7 +305,7 @@ func plan(
 		case !listed || !rec.Alive:
 			verdict = "skip:not-live"
 		default:
-			verdict = decideForLiveSession(ctx, &row, rec, byTTY, pidTTYs, fx, reason)
+			verdict = decideForLiveSession(ctx, &row, resolved[sid], paneCounts, fx, reason)
 		}
 		row.Verdict = &verdict
 		rows = append(rows, row)
@@ -289,31 +313,121 @@ func plan(
 	return rows
 }
 
-// decideForLiveSession resolves the pane join, the card, the subject reads and the
-// guard verdict for a session that is live and not refused by name.
+// resolvedPane is one live session's pane resolution: the pid's tty, the pane
+// the direct or dtach join found ("" on a miss), and whether the session is a
+// detached dtach session (live socket, no attach client).
+type resolvedPane struct {
+	tty      string
+	pane     string
+	detached bool
+}
+
+// resolvePanes resolves every live, unrefused requested session once, and
+// counts how many live sessions resolved to each pane so a shared pane is
+// refused.
+//
+// The count covers EVERY live session in the registry, not only the requested
+// ones: production calls pane-wake with a single `--session`, and a requested
+// session that resolves to a pane another live session also holds is an
+// unverified binding that must still be refused. Each session id counts once,
+// so a duplicate `--session` argument does not manufacture an ambiguity.
+func resolvePanes(
+	sessionIDs []string,
+	bySID map[string]LiveRecord,
+	byTTY map[string]string,
+	panesByID map[string]string,
+	pidTTYs map[int]string,
+	snap pkg.DtachSnapshot,
+	fx Effects,
+) (map[string]resolvedPane, map[string]int) {
+	resolved := make(map[string]resolvedPane, len(sessionIDs))
+	paneCounts := map[string]int{}
+	for _, rec := range bySID {
+		if !rec.Alive || rec.SessionID == "" {
+			continue
+		}
+		if entry := resolveSessionPane(rec, byTTY, panesByID, pidTTYs, snap); entry.pane != "" {
+			paneCounts[entry.pane]++
+		}
+	}
+	for _, sid := range sessionIDs {
+		rec, listed := bySID[sid]
+		if !listed || !rec.Alive || sid == fx.SelfSession ||
+			strings.TrimSpace(rec.Name) == FleetManagerName || isPusher(rec.Name) {
+			continue
+		}
+		resolved[sid] = resolveSessionPane(rec, byTTY, panesByID, pidTTYs, snap)
+	}
+	return resolved, paneCounts
+}
+
+// resolveSessionPane joins one session's pid to its pane: the direct
+// pid → tty → pane join first, then the shared dtach join (a dtach-wrapped
+// session's claude runs on the dtach server's pty while the pane carries the
+// attach client's tty). The dtach join maps a pid only when an attach client
+// sits on a pane tty, so a detached session is reported as detached, not mapped.
+func resolveSessionPane(
+	rec LiveRecord,
+	byTTY map[string]string,
+	panesByID map[string]string,
+	pidTTYs map[int]string,
+	snap pkg.DtachSnapshot,
+) resolvedPane {
+	entry := resolvedPane{}
+	if rec.PID == nil {
+		return entry
+	}
+	if tty, ok := pidTTYs[*rec.PID]; ok {
+		entry.tty = tty
+	}
+	if entry.tty != "" {
+		if pane, ok := byTTY[entry.tty]; ok {
+			entry.pane = pane
+			return entry
+		}
+	}
+	if snap == nil {
+		return entry
+	}
+	if joined := pkg.JoinDtachPanes(panesByID, snap, []int{*rec.PID}); len(joined) > 0 {
+		if pane, ok := joined[*rec.PID]; ok {
+			entry.pane = pane
+			return entry
+		}
+	}
+	if isDetachedDtach(snap, *rec.PID) {
+		entry.detached = true
+	}
+	return entry
+}
+
+// decideForLiveSession applies the pane join result, the card, the subject reads
+// and the guard verdict for a session that is live and not refused by name.
 func decideForLiveSession(
 	ctx context.Context,
 	row *Row,
-	rec LiveRecord,
-	byTTY map[string]string,
-	pidTTYs map[int]string,
+	resolved resolvedPane,
+	paneCounts map[string]int,
 	fx Effects,
 	reason func(string) *string,
 ) string {
-	if rec.PID != nil {
-		if tty, ok := pidTTYs[*rec.PID]; ok {
-			value := tty
-			row.TTY = &value
-		}
+	if resolved.tty != "" {
+		value := resolved.tty
+		row.TTY = &value
 	}
-	if row.TTY != nil && *row.TTY != "" {
-		if pane, ok := byTTY[*row.TTY]; ok {
-			value := pane
-			row.Pane = &value
-		}
+	if resolved.pane != "" {
+		value := resolved.pane
+		row.Pane = &value
 	}
 	if row.Pane == nil {
+		if resolved.detached {
+			return "skip:detached"
+		}
 		return "skip:no-pane"
+	}
+	if paneCounts[*row.Pane] > 1 {
+		// Two sessions resolving to one pane is an unverified binding: no send.
+		return "skip:ambiguous-pane"
 	}
 	if fx.SelfPane != "" && *row.Pane == fx.SelfPane {
 		return "skip:self"
@@ -331,6 +445,17 @@ func decideForLiveSession(
 	row.HasBlockedReason = true
 	text := fx.ReadPane(ctx, *row.Pane)
 	return pkg.PaneGuardVerdictWithReason(text, false, deref(state), deref(blocked))
+}
+
+// isDetachedDtach reports a live dtach-held session with no attach client: the
+// pid is dtach-wrapped (its socket resolves) and no process attaches to that
+// socket. A plain session with no dtach socket is not detached.
+func isDetachedDtach(snap pkg.DtachSnapshot, pid int) bool {
+	socket := snap.SocketForPID(pid)
+	if socket == "" {
+		return false
+	}
+	return snap.ClientTTYForSocket(socket) == ""
 }
 
 // isPusher reports a fleet-command session title.

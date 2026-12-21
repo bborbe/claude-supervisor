@@ -160,3 +160,76 @@ var _ = ginkgo.Describe("FileSubjectReader", func() {
 		gomega.Expect(baseSlug("Personal")).To(gomega.Equal("personal"))
 	})
 })
+
+// countingAllPages serves rows from memory and counts both listing shapes, so a
+// spec can prove the stand-down read takes the all-vault goal/topic path.
+type countingAllPages struct {
+	rows           map[string][]VaultAPIRow
+	listAllCalls   int
+	listVaultCalls int
+}
+
+func (p *countingAllPages) ListAll(_ context.Context, kind string) ([]VaultAPIRow, error) {
+	p.listAllCalls++
+	return p.rows[kind], nil
+}
+
+func (p *countingAllPages) ListVault(
+	_ context.Context, kind, vault string,
+) ([]VaultAPIRow, error) {
+	p.listVaultCalls++
+	out := make([]VaultAPIRow, 0, len(p.rows[kind]))
+	for _, row := range p.rows[kind] {
+		if row.Vault == vault {
+			out = append(out, row)
+		}
+	}
+	return out, nil
+}
+
+func (p *countingAllPages) Page(
+	_ context.Context, _, _, _ string,
+) (VaultAPIPage, error) {
+	return VaultAPIPage{}, nil
+}
+
+var _ = ginkgo.Describe("FileSubjectReader stand-down listing", func() {
+	ctx := context.Background()
+
+	ginkgo.It("reads a stopped goal in one all-vault call and never lists per vault", func() {
+		pages := &countingAllPages{rows: map[string][]VaultAPIRow{
+			OpenKindGoal: {{
+				Title: "Personal Work", Path: "24 Goals/Personal Work.md",
+				Vault: "v2", Running: false, RunningSet: true,
+			}},
+		}}
+		reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+			fixedVaultLister{vaults: []Vault{{Name: "v1"}, {Name: "v2"}}}, pages)
+
+		marker, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+		gomega.Expect(marker).To(gomega.HaveSuffix("Personal Work.md"))
+		gomega.Expect(pages.listAllCalls).To(gomega.Equal(1), "one goal read covers every vault")
+		gomega.Expect(pages.listVaultCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("falls back to per-vault task reads after the all-vault goal and topic reads", func() {
+		pages := &countingAllPages{rows: map[string][]VaultAPIRow{
+			OpenKindTask: {{
+				Title: "Personal Work", Path: "25 Tasks/Personal Work.md",
+				Vault: "v2", Running: false, RunningSet: true,
+			}},
+		}}
+		reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+			fixedVaultLister{vaults: []Vault{{Name: "v1"}, {Name: "v2"}}}, pages)
+
+		_, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+		gomega.Expect(pages.listAllCalls).To(gomega.Equal(2), "one goal and one topic read")
+		gomega.Expect(pages.listVaultCalls).To(gomega.Equal(2), "task is listed per vault")
+	})
+})
