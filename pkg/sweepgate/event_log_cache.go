@@ -8,6 +8,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -117,6 +119,44 @@ type eventLogFile struct {
 	// discriminator because a file that folds to zero records still folds:
 	// len(fresh) == 0 would read that as unchanged and resurrect stale indices.
 	folded bool
+	// opened and closed are the file's fold state carried across ticks so an
+	// appended log folds only the lines written since offset instead of re-reading
+	// and re-parsing the whole file from byte zero. They are rebuilt from zero on
+	// any rewrite (a smaller size, an unchanged size with a moved mtime, a changed
+	// fingerprint before offset, or a read failure).
+	opened map[string]FeedRecord
+	closed map[string]bool
+	// offset is the byte position just past the last folded newline. Bytes after
+	// it are an incomplete trailing line and stay unfolded until its newline lands.
+	offset int64
+	// fingerprint is the up-to-64 bytes ending at offset when the fold was last
+	// updated: an append keeps them, a rewrite changes them.
+	fingerprint []byte
+}
+
+// eventFoldFingerprint is how many bytes before the cached offset the append
+// check compares.
+const eventFoldFingerprint = 64
+
+// readEventFingerprint returns the bytes ending at offset, at most
+// eventFoldFingerprint of them.
+func readEventFingerprint(handle *os.File, offset int64) ([]byte, bool) {
+	n := int64(eventFoldFingerprint)
+	if offset < n {
+		n = offset
+	}
+	if n <= 0 {
+		return nil, true
+	}
+	buf := make([]byte, n)
+	read, err := handle.ReadAt(buf, offset-n)
+	if err != nil && err != io.EOF {
+		return nil, false
+	}
+	if int64(read) != n {
+		return nil, false
+	}
+	return buf, true
 }
 
 func newEventLogCache() *eventLogCache {
@@ -302,20 +342,39 @@ func (c *eventLogCache) reindex(ctx context.Context, out []FeedRecord) (map[stri
 
 // refresh brings one file's fold up to date with its current size and mtime.
 //
-// An unchanged file is served from cache without being opened. A changed file is
-// re-folded from byte zero: the fold is cheap relative to the parse, and a
-// whole-file re-fold cannot keep an item a rewrite removed.
+// An unchanged file is served from cache without being opened. A grown file
+// folds only the bytes appended since its cached offset (advanceEventFold); any
+// other change — a smaller size, the same size with a moved mtime, a changed
+// fingerprint before the offset, or an unreadable file — is re-folded from byte
+// zero, so an item a rewrite removed cannot survive.
 func (c *eventLogCache) refresh(path string, size int64, modTime time.Time) {
-	if file, ok := c.files[path]; ok && file.size == size && file.modTime.Equal(modTime) {
+	file, ok := c.files[path]
+	if ok && file.size == size && file.modTime.Equal(modTime) {
 		return
 	}
-	records := foldEventLog(path)
+	if !ok {
+		file = &eventLogFile{}
+	}
+	if ok && size > file.size {
+		if records, handled := advanceEventFold(file, path, size); handled {
+			file.size, file.modTime = size, modTime
+			if records == nil {
+				// The appended bytes held no complete line yet: the previous fold
+				// stands, and the file is not dirty.
+				return
+			}
+			file.fresh, file.folded = records, true
+			c.dirty = true
+			return
+		}
+	}
+	records := refoldEventLog(file, path)
 	if records == nil {
 		// Unreadable is treated exactly as disappeared: the entry is dropped and
 		// its records are gone from the next rebuild. It is deliberately not the
 		// zero-record fold below — a transient read error must not publish an
 		// empty file.
-		if _, ok := c.files[path]; ok {
+		if ok {
 			delete(c.files, path)
 			c.dirty = true
 		}
@@ -325,14 +384,79 @@ func (c *eventLogCache) refresh(path string, size int64, modTime time.Time) {
 	// next rebuild recomputes them against the new merged slice. The struct is
 	// mutated in place rather than replaced so a cancelled rebuild still finds
 	// the previous indices exactly as they were.
-	file, ok := c.files[path]
 	if !ok {
-		file = &eventLogFile{}
 		c.files[path] = file
 	}
 	file.size, file.modTime = size, modTime
 	file.fresh, file.folded = records, true
 	c.dirty = true
+}
+
+// refoldEventLog folds path from byte zero into file's state and returns its
+// records, or nil when the file cannot be read.
+func refoldEventLog(file *eventLogFile, path string) []FeedRecord {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	cut := bytes.LastIndexByte(raw, '\n')
+	opened := map[string]FeedRecord{}
+	closed := map[string]bool{}
+	offset := int64(0)
+	if cut >= 0 {
+		foldLines(raw[:cut+1], opened, closed)
+		offset = int64(cut + 1)
+	}
+	start := offset - eventFoldFingerprint
+	if start < 0 {
+		start = 0
+	}
+	file.opened, file.closed = opened, closed
+	file.offset = offset
+	file.fingerprint = append([]byte(nil), raw[start:offset]...)
+	return foldRecords(opened, closed)
+}
+
+// advanceEventFold folds the bytes appended since file's cached offset.
+//
+// handled=false means the cached fold cannot be extended — the bytes before the
+// offset changed (a rewrite), the file shrank, or the read failed — and the
+// caller re-folds from byte zero. A nil records with handled=true means the
+// appended bytes held no complete line yet, so the previous fold stands.
+func advanceEventFold(file *eventLogFile, path string, size int64) ([]FeedRecord, bool) {
+	if file.opened == nil || size <= file.size || size < file.offset || file.offset < 0 {
+		return nil, false
+	}
+	handle, err := os.Open(path)
+	if err != nil {
+		return nil, false
+	}
+	defer func() { _ = handle.Close() }()
+	current, fpOK := readEventFingerprint(handle, file.offset)
+	if !fpOK || !bytes.Equal(current, file.fingerprint) {
+		return nil, false
+	}
+	buf := make([]byte, size-file.offset)
+	n, readErr := handle.ReadAt(buf, file.offset)
+	if readErr != nil && readErr != io.EOF {
+		return nil, false
+	}
+	if int64(n) != size-file.offset {
+		return nil, false
+	}
+	cut := bytes.LastIndexByte(buf, '\n')
+	if cut < 0 {
+		return nil, true
+	}
+	newOffset := file.offset + int64(cut+1)
+	fingerprint, fpOK := readEventFingerprint(handle, newOffset)
+	if !fpOK {
+		return nil, false
+	}
+	foldLines(buf[:cut+1], file.opened, file.closed)
+	file.offset = newOffset
+	file.fingerprint = fingerprint
+	return foldRecords(file.opened, file.closed), true
 }
 
 // foldLines folds complete event-log lines into opened and closed. A blank or
@@ -369,7 +493,11 @@ func foldLines(raw []byte, opened map[string]FeedRecord, closed map[string]bool)
 			continue
 		}
 		if event.Type == "open" {
-			opened[event.ItemID] = FeedRecord{
+			// Compacted at insert so the opened map the incremental cache keeps
+			// across ticks retains no more Detail than the published records do;
+			// foldRecords compacts again with the item's final state, and the
+			// two compactions compose to the same record.
+			opened[event.ItemID] = compactRecord(FeedRecord{
 				SessionID: intern(event.SessionID),
 				ItemID:    event.ItemID,
 				Kind:      intern(event.Kind),
@@ -377,7 +505,7 @@ func foldLines(raw []byte, opened map[string]FeedRecord, closed map[string]bool)
 				Detail:    event.Detail,
 				TS:        event.TS,
 				Pane:      intern(string(event.Pane)),
-			}
+			})
 			continue
 		}
 		closed[event.ItemID] = true
