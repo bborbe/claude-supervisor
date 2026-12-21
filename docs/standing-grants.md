@@ -9,7 +9,7 @@ next time that call parks it is released with no new card. This page is the
 contract for the park site's half of that pair: the store it reads, the shape it
 accepts, and the rules under which it refuses.
 
-The asking half — `scripts/standing-permission.py request` — lives in
+The asking half — `claude-wrapper standing-permission request` — lives in
 `bborbe/claude-supervisor` and owns the card, the operator answer and the store
 write. This repo owns only the read.
 
@@ -63,7 +63,7 @@ For an escalating park the site:
 
 1. scans the store directory for a grant whose `tool` matches and whose `input`
    is this call's scope;
-2. re-runs `permission-tier.py` on the **live** call — the same classifier the
+2. re-runs `claude-wrapper permission-tier` on the **live** call — the same classifier the
    answer surfaces use — and refuses to release an `operator`-tier verdict;
 3. answers the park `allow` and writes a `decided_by: standing-grant` record
    carrying the grant's `card_id`.
@@ -85,7 +85,7 @@ today's path:
 - `card_id`, `tool` or `input` is empty;
 - the stored `tool` is not this call's tool, or the stored `input` is not this
   call's scope;
-- the live call classifies `operator` through `permission-tier.py`;
+- the live call classifies `operator` through `claude-wrapper permission-tier`;
 - the tier guard is not wired (an unclassifiable call is never released).
 
 A grant is **call-scoped**: a stored grant for `plan-goal` releases nothing for
@@ -117,7 +117,7 @@ time. The reader therefore accepts a live command when **all** of these hold:
   `cut`, `awk`, `tee`, `xargs`, shells and `rm` are refused.
 
 Everything else is still checked after the match: the whole live command is
-re-classified through `permission-tier.py`, so an `operator`-tier call parks even
+re-classified through `claude-wrapper permission-tier`, so an `operator`-tier call parks even
 when its shape fits the grant. A different command class or a different worktree
 is outside the scope by construction.
 

@@ -19,9 +19,6 @@ import (
 // uses, matching --flagged-rows-script.
 const (
 	DefaultManagerLauncherScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/manager-launcher.py"
-	// DefaultPermissionTierScript classifies a parked permission prompt's tier, so
-	// answer_permission can refuse an operator-tier gate instead of settling it.
-	DefaultPermissionTierScript = "~/.claude/plugins/marketplaces/claude-supervisor/scripts/permission-tier.py"
 	// DefaultAttentionAskBin posts a card to the operator's attention board — the
 	// attention-controller attention-ask binary that replaced attention-ask.
 	DefaultAttentionAskBin = "~/.local/bin/attention-ask"

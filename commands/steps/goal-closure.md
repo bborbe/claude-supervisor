@@ -37,6 +37,7 @@ allowed evidence type that you resolved this tick:
 | release tag | `owner/repo@vX.Y.Z` | `gh -R owner/repo release view vX.Y.Z` exits 0 |
 | completed task (goal tier) | `[[Task Name]]` | `vault-cli task get "<task>" status --vault "<vault>"` reads `completed` |
 | completed goal (topic tier) | `[[Goal Name]]` | `vault-cli goal get "<goal>" status --vault "<vault>"` reads `completed` |
+| recheck reading (goal tier, the recheck step only) | `recheck reading: <command> → <quoted result>` | `commands/steps/goal-recheck.md` § 3's fresh reading, run this tick, meets the criterion's operator-approved acceptance rule — write the tick with the tag `(recheck, YYYY-MM-DD)` instead of `(loop, YYYY-MM-DD)` |
 
 Write the tick as `- [x] <unchanged box text> — evidence: <citation> (loop, YYYY-MM-DD)`, an
 inline citation on the same line. Never change the box's own text.
@@ -44,6 +45,8 @@ inline citation on the same line. Never change the box's own text.
 - **Where a citation may come from.** Only from a link already on the page (the box line, its
   `# Tasks` list, its `# Progress`, `# Results` or `# Pull Requests` section) or, on the goal tier,
   from a tracked task. Never search the wider vault or GitHub for something that might fit.
+  The one exception is the recheck step's `recheck reading` (§ Step 0 table), whose
+  evidence is a fresh probe run — not a page link.
 - **The evidence must match the box's claim, not just exist.** A merged PR proves only the
   claim it implements. A `[[task]]` or `[[goal]]` proves a box only when its own Success Criteria
   restate that box's outcome. If you cannot match them, the box has no evidence.

@@ -80,7 +80,11 @@ func scrubOrphan(text string) string {
 type orphanRunner struct{ fleetStdout *string }
 
 func (r orphanRunner) Run(_ context.Context, argv []string) (int, string, string, error) {
-	if len(argv) > 0 && argv[0] == "python3" {
+	// The liveness probe is `claude-wrapper fleet-sessions` (the Go home of
+	// fleet-sessions.py); the older `python3 <script>` argv is kept for parity
+	// fixtures captured before the re-point.
+	if len(argv) > 1 && argv[1] == "fleet-sessions" ||
+		len(argv) > 0 && argv[0] == "python3" {
 		if r.fleetStdout == nil {
 			return 2, "", "boom\n", nil
 		}

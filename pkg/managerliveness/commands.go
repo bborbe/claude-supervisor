@@ -382,8 +382,10 @@ func (r *Runner) stop(ctx context.Context, subject, branch string) (int, error) 
 }
 
 // clearStanddown clears a stand-down marker WITHOUT arming anything: no cadence,
-// no arms, no session, no reset epoch. Every twin goes — the prefixed record and
-// its pre-split twin — and a subject with no marker is a success.
+// no arms, no session, no new reset epoch. Every twin goes — the prefixed record
+// and its pre-split twin — and a `.reset` stand-down record is marked cleared
+// (kept so the next arm still rebuilds the cadence ring); a subject with no
+// marker is a success.
 //
 // It also clears the page's stand-down fields. A marker-only clear leaves the page
 // saying stopped, which every running-preferring reader honours — the same defect
@@ -410,8 +412,10 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 		}
 	}
 	candidates := []string{r.path(s, "stopped")}
+	resets := []string{r.path(s, "reset")}
 	if base := legacyBase(s); base != "" {
 		candidates = append(candidates, r.path(base, "stopped"))
+		resets = append(resets, r.path(base, "reset"))
 	}
 	removed := false
 	for _, candidate := range candidates {
@@ -423,6 +427,18 @@ func (r *Runner) clearStanddown(ctx context.Context, subject, branch, vault stri
 		default:
 			return 0, errors.Wrapf(ctx, err, "remove %s failed", candidate)
 		}
+	}
+	// ⚠️ A `.reset` record is MARKED cleared, never removed: the next `--arm`
+	// consumes its presence to drop the pre-stand-down arms ring, and deleting it
+	// would let the old arms history inflate the observed period after a restart.
+	for _, reset := range resets {
+		if !exists(reset) || !r.resetIsStandDown(reset) {
+			continue
+		}
+		if err := os.WriteFile(reset, []byte(clearedResetContent), 0o644); err != nil {
+			return 0, errors.Wrapf(ctx, err, "mark %s cleared failed", reset)
+		}
+		removed = true
 	}
 	if removed {
 		fmt.Fprintf(r.Out, "cleared %s\n", s)
@@ -511,14 +527,61 @@ func (r *Runner) emitLapse(state, subject, detail string, entry *pendingEntry) {
 	fmt.Fprintf(r.Out, "%s %s %s crossing=%s%s\n", state, subject, detail, iso(entry.DetectedAt), retry)
 }
 
-// standDownAge is the age of this subject's `.stopped` marker, from its mtime.
+// standDownAge is the age of this subject's stand-down record, from its mtime.
+//
+// `--stop` records the `.reset` epoch (consumed by the next `--arm`) and no
+// longer writes a `.stopped` marker; a legacy marker is still read as a fallback.
+// The newest record present is the stand-down instant.
 func (r *Runner) standDownAge(s string, now float64) (int, bool) {
-	marker, _ := r.resolve(s, "stopped")
-	modified, ok := mtime(marker)
-	if !ok {
+	newest, found := r.standDownAt(s)
+	if !found {
 		return 0, false
 	}
-	return int(now - modified), true
+	return int(now - newest), true
+}
+
+// clearedResetContent is what `--clear-standdown` writes into a `.reset` record
+// it releases: the file stays so the next `--arm` still rebuilds the cadence
+// ring from it, but it no longer reads as a stand-down.
+const clearedResetContent = "cleared\n"
+
+// standDownAt is the mtime of the subject's newest stand-down record, or false
+// when it carries none. A legacy `.stopped` marker is one; a `.reset` epoch is
+// one until `--clear-standdown` marks it cleared.
+func (r *Runner) standDownAt(s string) (float64, bool) {
+	var newest float64
+	found := false
+	marker, _ := r.resolve(s, "stopped")
+	if modified, ok := mtime(marker); ok {
+		newest, found = modified, true
+	}
+	reset, _ := r.resolve(s, "reset")
+	if modified, ok := mtime(reset); ok && r.resetIsStandDown(reset) {
+		if !found || modified > newest {
+			newest, found = modified, true
+		}
+	}
+	return newest, found
+}
+
+// resetIsStandDown reports whether the `.reset` record still records a stop: its
+// content is the epoch `--stop` wrote. A file `--clear-standdown` rewrote holds
+// the cleared marker and is not a stand-down.
+func (r *Runner) resetIsStandDown(path string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	_, err = strconv.ParseFloat(strings.TrimSpace(string(raw)), 64)
+	return err == nil
+}
+
+// stoodDown reports whether the subject carries a stand-down record in the state
+// dir. `--check` reads no pages, so this record is the only deliberate-stop
+// signal it has — a subject stopped on its page must not read STALE/LAPSED here.
+func (r *Runner) stoodDown(s string) bool {
+	_, found := r.standDownAt(s)
+	return found
 }
 
 // check reports every subject that TURNED stale (or recovered) since the last
@@ -565,8 +628,14 @@ func (r *Runner) check(ctx context.Context, now float64) (int, error) {
 	still := map[string]bool{}
 	for _, s := range names {
 		state, detail := r.classify(ctx, s, now, nil, false)
+		// `--check` reads no pages, so the stand-down record (`.reset` epoch or
+		// legacy `.stopped` marker) is the deliberate-stop signal it honours: a
+		// stood-down manager must never read as a lapse here.
+		if state != "SLEEPING" && state != "INVALID" && r.stoodDown(s) {
+			state, detail = "STOPPED", "stand-down record present"
+		}
 		switch {
-		case state == "STALE" || state == "INVALID":
+		case state == "STALE" || state == "INVALID" || state == "LAPSED":
 			still[s] = true
 			// A pending entry recorded BEFORE the subject's last re-arm describes a
 			// lapse the manager has already come back from; the newer one supersedes.
