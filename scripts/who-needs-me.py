@@ -700,15 +700,32 @@ def live_pane_ids():
 _IDENTITY = None
 
 
+class _GoIdentity:
+    """The registry reader, delegating to `claude-wrapper session-identity --json` — the Go
+    home of `session-identity.py`'s `read_registry()`."""
+
+    def read_registry(self, registry_dir=None):
+        """`{sessionId: {pid, status, name, ..., alive}}`, or `None` when unreadable."""
+        args = [CLAUDE_WRAPPER, "session-identity", "--json"]
+        if registry_dir:
+            args += ["--dir", str(registry_dir)]
+        try:
+            proc = subprocess.run(args, capture_output=True, text=True,
+                                  timeout=_go_timeout())
+            payload = json.loads(proc.stdout or "")
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return None
+        if not isinstance(payload, dict) or not payload.get("ok"):
+            return None
+        registry = payload.get("registry")
+        return registry if isinstance(registry, dict) else {}
+
+
 def _session_identity():
-    """Import session-identity.py (hyphenated filename -> importlib) — the one registry reader."""
+    """The one registry reader — `claude-wrapper session-identity --json`."""
     global _IDENTITY
     if _IDENTITY is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "session-identity.py")
-        spec = importlib.util.spec_from_file_location("session_identity", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _IDENTITY = mod
+        _IDENTITY = _GoIdentity()
     return _IDENTITY
 
 
@@ -737,6 +754,22 @@ def _pid_ttys():
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
+class _GoFleetSessions:
+    """The age formatter, delegating to `claude-wrapper fleet-sessions --human-age` — the Go
+    home of `fleet-sessions.py`'s `human_age()`."""
+
+    def human_age(self, seconds):
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "fleet-sessions", "--human-age", str(float(seconds))],
+                capture_output=True, text=True, timeout=20)
+            if proc.returncode != 0:
+                raise ValueError("fleet-sessions --human-age exited %d" % proc.returncode)
+            return (proc.stdout or "").strip()
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return "%ds ago" % int(seconds)
+
+
 def _dtach_snapshot():
     """One `ps` snapshot for the dtach join, or `None` when the read failed.
 
@@ -750,18 +783,14 @@ def _dtach_snapshot():
 
 
 def _fleet_sessions():
-    """Import fleet-sessions.py (hyphenated filename -> importlib) — the one age formatter.
+    """The one age formatter — `claude-wrapper fleet-sessions --human-age`.
 
-    `human_age()` there is what `fleet-board.py` renders its `Inactive` column with, so a
-    second formatter here would drift the digest's age from the board's.
+    `human_age()` is what `fleet-board.py` renders its `Inactive` column with, so a second
+    formatter here would drift the digest's age from the board's.
     """
     global _FLEET_SESSIONS
     if _FLEET_SESSIONS is None:
-        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fleet-sessions.py")
-        spec = importlib.util.spec_from_file_location("fleet_sessions", path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        _FLEET_SESSIONS = mod
+        _FLEET_SESSIONS = _GoFleetSessions()
     return _FLEET_SESSIONS
 
 
@@ -1507,6 +1536,24 @@ ENDS_MARKER = "⏰ Ends:"
 CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
     "/opt/homebrew/bin/claude-wrapper"
 )
+
+
+def _go_timeout():
+    """The outer subprocess timeout for a `claude-wrapper` read, ABOVE its internal ps budget.
+
+    The Go `session-identity` read spends up to `SUPERVISOR_PS_BUDGET` seconds (default 20 s)
+    inside its own `ps` probe and answers UNKNOWN when the budget is exhausted. An outer
+    timeout equal to that budget kills the process at the same instant, before its answer is
+    printed.
+    """
+    raw = os.environ.get("SUPERVISOR_PS_BUDGET", "")
+    try:
+        budget = float(raw)
+    except ValueError:
+        budget = 20.0
+    if not (budget > 0) or budget == float("inf"):
+        budget = 20.0
+    return budget + 10.0
 
 
 def ends_text(detail):

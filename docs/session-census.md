@@ -159,7 +159,7 @@ truncated `.prom` that would replay a partial body.
 
 The fleet family is produced in-process by the Go flagged-rows source
 (`pkg.VaultAPIFlaggedRowsSource`, the same source the flagged tick reads), not by a
-`scripts/flagged-rows.py` subprocess. It reads the eligible rows through vault-api, enriches
+`claude-wrapper flagged-rows` subprocess. It reads the eligible rows through vault-api, enriches
 each with liveness, owner and branch, and wires the declared-wait park signal so a parked row
 classifies `parked` exactly as the Python classifier did with `--no-pane`. A source read that
 fails yields `claude_fleet_rows_census_ok 0` and no `claude_fleet_rows` samples. A branch

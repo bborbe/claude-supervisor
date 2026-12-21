@@ -118,22 +118,25 @@ type sectionBox struct {
 }
 
 // openBoxes returns the open boxes of the two closure sections, labelled SCn /
-// DoDn. Fences are stripped via goalclosureread; a missing or empty section is
-// an error — an unmeasurable page is never "no open criteria".
+// DoDn. Fences are stripped via goalclosureread; an absent section is skipped
+// (a goal page whose DoD was removed still has measurable SC criteria), while a
+// page with neither section or an empty one is refused — never "no open criteria".
 func openBoxes(ctx context.Context, page string) ([]openBox, error) {
 	stripped, ok := goalclosureread.StripFences(goalclosureread.Normalise(page))
 	if !ok {
 		return nil, errors.Errorf(ctx, "goal page has an unclosed code fence")
 	}
 	var boxes []openBox
+	seen := 0
 	for _, section := range []struct{ heading, prefix string }{
 		{"# Success Criteria", "SC"},
 		{"# Definition of Done", "DoD"},
 	} {
 		candidates, found := sectionBoxes(stripped, section.heading)
 		if !found {
-			return nil, errors.Errorf(ctx, "goal page has no %s section", section.heading)
+			continue
 		}
+		seen++
 		if len(candidates) == 0 {
 			return nil, errors.Errorf(ctx, "%s carries no closure box", section.heading)
 		}
@@ -145,6 +148,9 @@ func openBoxes(ctx context.Context, page string) ([]openBox, error) {
 				})
 			}
 		}
+	}
+	if seen == 0 {
+		return nil, errors.Errorf(ctx, "goal page has no # Success Criteria or # Definition of Done section")
 	}
 	return boxes, nil
 }

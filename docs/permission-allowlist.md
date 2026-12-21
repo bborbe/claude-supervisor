@@ -256,7 +256,7 @@ that admits them and for why `make` as a whole stays excluded.
 ## How a manager applies it
 
 Read the park's `permission_tier` (server workers: the request field; wrapper-backed workers:
-`scripts/gate-answer-check.py`, which runs this classifier over the wrapper's full tool input
+`claude-wrapper gate-answer-check` (`pkg/gateanswercheck`), which runs this classifier over the wrapper's full tool input
 **and** the card payload and keeps the stricter — the store card itself carries no tier). Never
 re-derive it by eye from the command text.
 
@@ -350,7 +350,7 @@ manager.
 
 The fast path: every manager tier keeps its gate feed `Monitor` armed continuously and, on each
 `hst:<item-id>` line, dispatches `supervisor:gate-answerer` in the background in that same turn
-(`commands/steps/attention-watcher.md`). The answerer runs `scripts/gate-answer-check.py`, applies
+(`commands/steps/attention-watcher.md`). The answerer runs `claude-wrapper gate-answer-check`, applies
 the rubric above to what passed, and answers the card `allow` — or leaves it. A card it leaves
 (`operator` tier, not this manager's worker, no readable brief, any clause it cannot verify) climbs
 to the tier above at its deadline; the answerer never denies.
@@ -388,7 +388,7 @@ either way; the attribution in that turn is the controller's to fix.
 
 ## A worker's closer pick — the second row the answerer takes
 
-`PICK_ANSWERING_ENABLED = True` in `scripts/gate-answer-check.py` is the kill switch. The answer
+`PicksEnabled` in `pkg/attentionanswer` (`Config`, default `true`) is the kill switch. The answer
 is posted with `answer.answerer: manager`, and every carrier that delivers a card answer reads it:
 attention-controller's pane carrier types `Manager answer, via supervisor: <label> [<id>]`
 (`pkg/pane-carrier.go`), its headless arm opens the resumed turn with the same prefix
@@ -420,8 +420,8 @@ The **`question` kind takes this same rubric — there is no second one.** A hea
 |---|---|---|
 | `answer_mechanism: message`, `interrupt_class: pick`, `producer_kind: session`, not a hook menu | its **one** recommended option (`recommended: true`, or a label carrying `(recommended`), as `Manager answer, via supervisor: <label>` | the worker is this manager's own or adopted, carries no operator hold (`session-holds.json` — the operator's durable do-not-work mark, still live and still checked for pick cards), the card is not `operator`-tier, has exactly one brief, and the recommended option is work that brief already names and does not change its scope |
 
-**Always left for the operator**, whatever the recommendation — `scripts/gate-answer-check.py`'s
-`PICK_DENY`, matched over the payload, the context and every option label: prod or a deploy, a
+**Always left for the operator**, whatever the recommendation — `pkg/gateanswercheck`'s
+`pickDeny` (the Python `PICK_DENY`), matched over the payload, the context and every option label: prod or a deploy, a
 merge or release (a tag, a publish), a delete, a force push, secrets or credentials, a live trade,
 a TDR, any `approve:`. Also left: an `approve`-class card that is not a routine `command-approval:` card (see the next section), a pick with no recommended option or
 with several, a hook menu (a **tab** `AskUserQuestion` modal in a manager's own pane — answered by keystroke, never by text; a headless worker's *park* is a different artifact and **is** answered by text, under the `question` kind), a
@@ -429,10 +429,10 @@ pick whose producer is not a worker session, and any pick whose scope the answer
 a line of the task file. *Not scope-changing* means what rubric clause (c) above means, plus: it
 does not abort, complete, hold or defer the task.
 
-The answer goes through the same store-card path — `gate-answer-check.py --answer`, which
+The answer goes through the same store-card path — `claude-wrapper gate-answer-check --answer`, which
 re-checks and then runs `claude-wrapper attention-answer answer <id> --answer-text "Manager answer, via
 supervisor: <label>" --answerer manager`. `claude-wrapper attention-answer` refuses `--answer-text` while
-`PICK_ANSWERING_ENABLED` is false, refuses any answerer other than `operator` / `manager`
+`PicksEnabled` is false, refuses any answerer other than `operator` / `manager`
 (`--answerer` has no default), and refuses the `supervisor:gate-answerer` arm unless it answers as
 `manager`. The attention-controller carries it (carrier `watcher:attention-watcher`: typed into a
 tab worker's pane, or a resumed turn into a headless one); measured 2026-11-18, of the store
@@ -443,7 +443,7 @@ none).
 
 A headless worker's parked command reaches the operator as a `command-approval:` card, and
 `attention-controller#413` targets it at `goal:<the manager's subject>` so the goal manager can
-answer it. `scripts/gate-answer-check.py` answers it only when all four mechanical clauses hold —
+answer it. `claude-wrapper gate-answer-check` answers it only when all four mechanical clauses hold —
 there is no rubric here, because the command tier is the classifier's answer, not the model's:
 
 | Clause | Enforced by | Fails as |

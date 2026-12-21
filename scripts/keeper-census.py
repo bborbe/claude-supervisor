@@ -46,11 +46,51 @@ def _load(name, filename):
 #: `scripts/owner.py` — the one place ownership is decided (see `owner()` below).
 OWNER = _load("owner", "owner.py")
 
-#: `scripts/goals-declaration.py` is the one home for the `goals:` declaration, with five
+#: `claude-wrapper goals-declaration` is the one home for the `goals:` declaration, with five
 #: live shapes and YAML's `''` escape undone. A local extractor here would be the fourth
 #: copy, and its failure direction is a silent drop — a name that matches no page reads as
 #: "this worker has no goal", which the census reports green.
-GOALS = _load("goals_declaration", "goals-declaration.py")
+class _GoGoalsDeclaration:
+    """The shared `goals:` reader, delegating to `claude-wrapper goals-declaration`."""
+
+    def goal_names(self, front):
+        return self.goal_names_batch([front])[0]
+
+    def goal_names_batch(self, fronts):
+        """`[[goal, ...], ...]` for a list of frontmatter blocks, via one `--batch` call.
+
+        ⚠️ Refuses (raises ValueError → exit 2) on a non-zero exit, spawn failure, unreadable
+        output or a short answer: an empty goal list per page reads as "no worker declares a
+        goal" and reports a green census naming the wrong keeper.
+        """
+        if not fronts:
+            return []
+        payload = "".join(json.dumps({"frontmatter": front or ""}) + "\n" for front in fronts)
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "goals-declaration", "--batch"],
+                input=payload, capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise ValueError(f"claude-wrapper goals-declaration --batch failed: {exc!r}")
+        if proc.returncode != 0:
+            raise ValueError(
+                f"claude-wrapper goals-declaration --batch exited {proc.returncode}")
+        try:
+            lines = [json.loads(line) for line in (proc.stdout or "").splitlines() if line.strip()]
+        except ValueError as exc:
+            raise ValueError(
+                f"claude-wrapper goals-declaration --batch output unreadable: {exc!r}")
+        if len(lines) < len(fronts):
+            raise ValueError(
+                f"claude-wrapper goals-declaration --batch answered {len(lines)} of {len(fronts)}")
+        out = []
+        for index in range(len(fronts)):
+            entry = lines[index] if isinstance(lines[index], dict) else {}
+            out.append([str(name) for name in (entry.get("goals") or [])])
+        return out
+
+
+GOALS = _GoGoalsDeclaration()
 
 SESSION_LIVENESS = os.path.join(HERE, "liveness-oracle.py")
 
@@ -137,10 +177,50 @@ def _fleet_session():
     return sid or None
 
 #: The wrapper's flagged tick decides what it opens with these two, and this module asks the
-#: same two rather than restating either: `flagged-rows.py`'s `eligible()` (the consumer's
-#: gate) and `flag_provenance.py`'s `flag_admits()` (the one rule for whether a SET flag opens
-#: anything). A second copy of either drifts the moment the tick's own gate changes.
-FLAGGED = _load("flagged_rows", "flagged-rows.py")
+#: same two rather than restating either: `claude-wrapper flagged-eligible` (the Go home of
+#: `flagged-rows.py`'s `eligible()`, the consumer's gate) and `flag_provenance.py`'s
+#: `flag_admits()` (the one rule for whether a SET flag opens anything). A second copy of
+#: either drifts the moment the tick's own gate changes.
+class FlaggedEligibleUnavailable(Exception):
+    """The Go `flagged-eligible` gate could not be read — cannot tell, never ineligible."""
+
+
+class _GoFlaggedEligible:
+    """`flagged-rows.py`'s `eligible()` — the consumer's gate — via `claude-wrapper
+    flagged-eligible`. Returns a reason string when ineligible, `None` when eligible.
+
+    ⚠️ **A failed read is NOT "ineligible".** A spawn failure, a non-zero exit or an
+    unreadable answer raises `FlaggedEligibleUnavailable`, which the caller reports as
+    cannot-tell — folding it into an ineligible reason turned a broken read into a red
+    census row (exit 1) instead of the documented exit-2 refusal.
+    """
+
+    def eligible(self, block, kind, now):
+        instant = now.isoformat() if hasattr(now, "isoformat") else str(now)
+        request = json.dumps({"block": block or "", "kind": kind, "now": instant}) + "\n"
+        try:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "flagged-eligible", "--batch"],
+                input=request, capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise FlaggedEligibleUnavailable(
+                f"claude-wrapper flagged-eligible --batch could not run: {exc!r}") from exc
+        if proc.returncode != 0:
+            raise FlaggedEligibleUnavailable(
+                f"claude-wrapper flagged-eligible --batch exited {proc.returncode}")
+        try:
+            result = json.loads((proc.stdout or "").splitlines()[0])
+        except (ValueError, IndexError) as exc:
+            raise FlaggedEligibleUnavailable(
+                f"claude-wrapper flagged-eligible --batch output unreadable: {exc!r}") from exc
+        if not isinstance(result, dict):
+            raise FlaggedEligibleUnavailable(
+                "claude-wrapper flagged-eligible --batch answered a non-object")
+        reason = result.get("reason") or ""
+        return None if reason == "" else reason
+
+
+FLAGGED = _GoFlaggedEligible()
 FLAG = _load("leaf_port", "leaf-port.py")
 
 PROBE_TIMEOUT = 30  # seconds; a hung probe must not wedge the round
@@ -255,7 +335,7 @@ def scan(vault):
                     "sids": ids,
                     "status": scalar(fm, "status"),
                     "phase": scalar(fm, "phase"),
-                    "goals": GOALS.goal_names(fm) if kind == "task" else [],
+                    "goals": [],
                     "topics": links(fm, "topics") if kind == "goal" else [],
                 }
                 pages.append(page)
@@ -265,6 +345,15 @@ def scan(vault):
                 if kind == "topic":
                     for goal in section_links(text, "Goals"):
                         goal_topics.setdefault(goal, []).append(page["name"])
+
+    # The task pages' `goals:` declarations come from the Go reader in one batch call: the
+    # vault holds thousands of task pages and a process start per page would cost more than
+    # the interpreter start the port removes.
+    task_pages = [page for page in pages if page["kind"] == "task"]
+    if task_pages:
+        names = GOALS.goal_names_batch([page["fm"] for page in task_pages])
+        for page, goals in zip(task_pages, names):
+            page["goals"] = goals
 
     # A goal's `topics:` frontmatter is the declaring side that survives its topic page being
     # archived, so it is unioned with the topic's own `## Goals` list rather than replacing it.
@@ -449,6 +538,8 @@ def flagged_tick_keeps(page, world):
     `flag_admits()` is the one place that decides whether a SET flag opens anything
     (operator ruling 2026-11-10). Reading only the first would report an agent-flagged goal
     as kept by a tick that skips it.
+
+    `None` means the gate could not be read at all — cannot-tell, never "not kept".
     """
     if not world["legs"]["goal"]:
         return False
@@ -458,7 +549,11 @@ def flagged_tick_keeps(page, world):
     # defer that already came due today for another full day. A bare date here would disagree
     # with the tick about whether the row is due.
     now = datetime.datetime.now().astimezone()
-    if FLAGGED.eligible(block, "goal", now) is not None:
+    try:
+        reason = FLAGGED.eligible(block, "goal", now)
+    except FlaggedEligibleUnavailable:
+        return None
+    if reason is not None:
         return False
     return FLAG.flag_admits(block, "goal")  # claude-wrapper flag-provenance
 
@@ -504,10 +599,13 @@ def keepers_of(page, world):
         #     (`flagged-rows.py` `chain_live`). A LIVE topic with a `STOPPED` loop is a
         #     definite `not-owner` here, but the tick would skip the goal — so reporting it
         #     kept would name a resumer that does not act.
-        if (not any(v["cannot"] for _, v in verdicts)
-                and not any(v["live"] for _, v in verdicts)
-                and flagged_tick_keeps(page, world)):
-            return ["wrapper flagged tick"], "", False
+        if not any(v["cannot"] for _, v in verdicts) and not any(v["live"] for _, v in verdicts):
+            flagged = flagged_tick_keeps(page, world)
+            if flagged is None:
+                return ([], "claude-wrapper flagged-eligible failed — cannot tell whether "
+                        "the wrapper's flagged tick keeps this goal", True)
+            if flagged:
+                return ["wrapper flagged tick"], "", False
         states = ", ".join(f"{t} [{v['cadence']}]" for t, v in verdicts)
         return ([], f"declaring topic(s) have no live armed manager: {states}",
                 any(v["cannot"] for _, v in verdicts))
