@@ -9,12 +9,46 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	libtime "github.com/bborbe/time"
 )
+
+// capsCheckFunc answers CheckWorker for one row. A tick or one openable pass
+// builds one capsCheckMemo so the census is read once per (mode, operatorNamed)
+// instead of once per row.
+type capsCheckFunc func(ctx context.Context, mode string, operatorNamed bool) error
+
+// capsCheckMemo memoizes CheckWorker per (mode, operatorNamed) for one tick or
+// one openable pass: gateRow asked once per eligible row and every call ran the
+// full census (registry, ledger, heartbeats, children) — measured 2026-12-21:
+// 0.25 s of a 0.43 s FlaggedTick.Run over 240 s.
+type capsCheckMemo struct {
+	caps SpawnCaps
+	errs map[string]error
+}
+
+func newCapsCheckMemo(caps SpawnCaps) *capsCheckMemo {
+	return &capsCheckMemo{caps: caps, errs: map[string]error{}}
+}
+
+// check answers CheckWorker for one row, reusing the answer for the same
+// (mode, operatorNamed) inside this memo's pass.
+func (m *capsCheckMemo) check(ctx context.Context, mode string, operatorNamed bool) error {
+	if m == nil || m.caps == nil {
+		return nil
+	}
+	key := mode + "\x00" + strconv.FormatBool(operatorNamed)
+	if err, seen := m.errs[key]; seen {
+		return err
+	}
+	err := m.caps.CheckWorker(ctx, mode, operatorNamed)
+	m.errs[key] = err
+	return err
+}
 
 const (
 	// DefaultFlaggedTickInterval is how often the reopen tick runs.
@@ -1578,6 +1612,7 @@ func (t *FlaggedTick) gateRow(
 	budgetUsed int,
 	readOnly bool,
 	taskLive taskSessionLiveness,
+	capsCheck capsCheckFunc,
 ) (reason string, action rowAction, halt string, retryNotLanded bool) {
 	if halted != "" {
 		return halted, rowRefused, "", false
@@ -1596,7 +1631,7 @@ func (t *FlaggedTick) gateRow(
 		return reason, rowSkipped, "", retry
 	}
 	if t.Caps != nil {
-		if err := t.Caps.CheckWorker(ctx, row.CapMode(), row.OperatorNamed()); err != nil {
+		if err := capsCheck(ctx, row.CapMode(), row.OperatorNamed()); err != nil {
 			return reasonCapsRefused + ": " + err.Error(), rowRefused, reasonUnconsidered, retry
 		}
 	}
@@ -1671,6 +1706,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// POST /api/1.0/open.
 	var pending []FlaggedRow
 	var pendingRetry []bool
+	// One census per (mode, operatorNamed) for the whole row loop, not one per
+	// eligible row.
+	capsCheck := newCapsCheckMemo(t.Caps).check
 	// gates records what this pass decided per row, so the read-only route can
 	// answer without running gateRow a second time.
 	gates := make(map[string]openableGate, len(ordered))
@@ -1685,7 +1723,7 @@ func (t *FlaggedTick) tickFromRowsWith(
 		}
 		reason, action, halt, retryNotLanded := t.gateRow(
 			ctx, row, recent, dead, childLive, childErr, now, halted,
-			len(pending)+len(result.Nudged), false, taskLive,
+			len(pending)+len(result.Nudged), false, taskLive, capsCheck,
 		)
 		if halt != "" {
 			halted = halt
