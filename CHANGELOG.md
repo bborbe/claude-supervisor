@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.579.0
 
 - feat: **`dtach-sessions` is a `claude-wrapper` subcommand and `scripts/dtach_sessions.py` is deleted.** The dtach join maps (`tty_by_pid`, `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`) are precomputed in Go (`DtachSnapshot.SessionMaps` in `pkg/dtach.go`) and printed as one JSON object by `main_subcmd_dtach_sessions.go`; `scripts/jump.py` and `scripts/who-needs-me.py` call `claude-wrapper dtach-sessions` and do plain map lookups instead of loading the Python module; their tests stub the maps. Deleted `scripts/dtach_sessions.py`; added `pkg/dtach_maps_test.go`. Task: 1d694ed6-d333-4ed8-a21b-32b864c0b091
 - feat: **`scripts/leaf-port.py` is deleted — its callers reach the Go leaf verbs directly.** `scripts/close-worker.py` now calls `claude-wrapper standdown-order --constants/--batch` and `claude-wrapper defer-date --batch` through a local `_LeafVerbs` (its `leaf_verbs` attribute replaces `leaf_port`, updated in `scripts/close-idle-tab.py`, `scripts/reap-idle-headless.py` and `scripts/tests/test_close_idle_tab.py`); `scripts/keeper-census.py` calls `claude-wrapper flag-provenance --batch` through `_GoFlagProvenance`. The Go home is pinned by the existing Python-captured leaf fixtures `testdata/leafport/{defer_date,flag_provenance,standdown_order}.json` replayed in `pkg/deferdate_test.go`, `pkg/flagprovenance_test.go`, `pkg/standdownorder_test.go`. Task: 1d694ed6-d333-4ed8-a21b-32b864c0b091
