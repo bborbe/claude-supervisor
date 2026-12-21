@@ -168,16 +168,19 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		}
 	}
 	oracleSources := pkg.DefaultOracleProbeSources(*endpoint, libtime.NewCurrentDateTime())
-	// The transcript tree is the same projectsDir this command ages transcripts
-	// from below, so the oracle and the age seam share one snapshot source.
-	oracleSources.Transcript = pkg.NewTranscriptSource(projectsDir, libtime.NewCurrentDateTime())
 	oracleSources = pkg.CachedOracleProbeSources(oracleSources)
 	livenessProbe := pkg.NewInProcessSessionLivenessProbe(oracleSources)
 	// One snapshot of the transcript tree serves every session id: TranscriptAgeFunc
 	// globs projectsDir/*/<sid>.jsonl per id, measured 2026-12-21 at ~20 ms CPU per
-	// glob (a 166-id invocation paid ~3.3 s).
+	// glob (a 166-id invocation paid ~3.3 s). The oracle's own transcript source is
+	// reused when it reads the same projectsDir; otherwise the age seam keeps its
+	// projectsDir source rather than changing which tree the oracle reads.
+	transcriptAgeSource := oracleSources.Transcript
+	if projectsDir != pkg.DefaultProjectsDir() {
+		transcriptAgeSource = pkg.NewTranscriptSource(projectsDir, libtime.NewCurrentDateTime())
+	}
 	transcriptAge := func(sessionID string) float64 {
-		idle := oracleSources.Transcript.Snapshot(context.Background()).Idle(sessionID)
+		idle := transcriptAgeSource.Snapshot(context.Background()).Idle(sessionID)
 		if idle == nil {
 			return math.Inf(1)
 		}

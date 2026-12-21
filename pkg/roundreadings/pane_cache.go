@@ -235,9 +235,20 @@ func savePaneCache(path string, files map[string]paneFileCache) {
 		body.WriteString(logPath)
 		body.WriteByte('\n')
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(body.String()), 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".round-readings-pane-cache-*.tmp")
+	if err != nil {
 		return
 	}
-	_ = os.Rename(tmp, path)
+	tmpPath := tmp.Name()
+	if _, err := tmp.WriteString(body.String()); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	_ = os.Chmod(tmpPath, 0o600)
+	_ = os.Rename(tmpPath, path)
 }
