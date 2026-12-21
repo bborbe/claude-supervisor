@@ -63,15 +63,8 @@ type cardsMemo struct {
 
 // readOpenCards is OpenCards without the pass memo.
 func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
-	events := map[string]FeedRecord{}
-	for _, rec := range cfg.eventLogItems() {
-		if rec.ItemID == "" {
-			continue
-		}
-		events[rec.ItemID] = rec
-	}
-	ordered := sortedEvents(events)
-	out := make([]FeedRecord, 0, len(ordered))
+	index := cfg.eventIndex()
+	events, ordered := index.byItem, index.ordered
 	covered := map[string]bool{}
 
 	items, ok := storeItems(ctx, cfg.StoreURL)
@@ -81,8 +74,26 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 			if !keep {
 				continue
 			}
-			out = append(out, rec)
 			covered[rec.SessionID] = true
+		}
+	} else {
+		for _, rec := range ordered {
+			covered[rec.SessionID] = true
+		}
+	}
+	// The legacy needs are collected BEFORE the slice is made, so the slice is
+	// sized for the records it ends up holding: appending them after a slice
+	// sized exactly to len(ordered) reallocated the whole 24 MB slice (measured
+	// 30.45 MB of a 150 s profile, 2026-12-21).
+	legacy := legacyNeedCards(cfg.FeedDir, covered)
+	out := make([]FeedRecord, 0, len(ordered)+len(legacy))
+	if ok {
+		for _, item := range items {
+			rec, keep := normalizeStoreItem(item, events)
+			if !keep {
+				continue
+			}
+			out = append(out, rec)
 		}
 		for _, rec := range ordered {
 			if rec.Kind == "idle" {
@@ -93,11 +104,9 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 		for _, rec := range ordered {
 			rec.Replayed = true
 			out = append(out, rec)
-			covered[rec.SessionID] = true
 		}
 	}
-
-	out = append(out, legacyNeedCards(cfg.FeedDir, covered)...)
+	out = append(out, legacy...)
 	gc := GateContext{TaskStatus: taskStatusFromCloser(ctx, cfg)}
 	gc.Panes = openPanes(ctx, out, gc)
 	return openGateRecords(ctx, out, gc), nil

@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package sweepgate
+
+import (
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+var _ = ginkgo.Describe("eventIndexMemo", func() {
+	records := []FeedRecord{
+		{ItemID: "b", Kind: "gate", SessionID: "s1"},
+		{ItemID: "a", Kind: "idle", SessionID: "s2"},
+		{ItemID: "", Kind: "gate", SessionID: "s3"},
+	}
+
+	ginkgo.It("builds the item map and the sorted slice once per snapshot", func() {
+		memo := &eventIndexMemo{}
+		first := memo.get(records)
+		second := memo.get(records)
+
+		gomega.Expect(second).To(gomega.BeIdenticalTo(first),
+			"the same snapshot slice must return the same index")
+		gomega.Expect(first.byItem).To(gomega.HaveKey("a"))
+		gomega.Expect(first.byItem).To(gomega.HaveKey("b"))
+		gomega.Expect(first.byItem).NotTo(gomega.HaveKey(""),
+			"a record with no item id is not indexed")
+		gomega.Expect(first.ordered).To(gomega.HaveLen(2))
+		gomega.Expect(first.ordered[0].ItemID).To(gomega.Equal("a"))
+		gomega.Expect(first.ordered[1].ItemID).To(gomega.Equal("b"))
+	})
+
+	ginkgo.It("rebuilds when the snapshot slice is replaced", func() {
+		memo := &eventIndexMemo{}
+		first := memo.get(records)
+		replaced := append([]FeedRecord(nil), records...)
+
+		second := memo.get(replaced)
+
+		gomega.Expect(second).NotTo(gomega.BeIdenticalTo(first))
+		gomega.Expect(second.byItem).To(gomega.HaveKey("a"))
+	})
+
+	ginkgo.It("returns an empty index for an empty snapshot", func() {
+		memo := &eventIndexMemo{}
+		index := memo.get(nil)
+
+		gomega.Expect(index.byItem).To(gomega.BeEmpty())
+		gomega.Expect(index.ordered).To(gomega.BeEmpty())
+		gomega.Expect(memo.get(nil)).To(gomega.BeIdenticalTo(index))
+	})
+})
