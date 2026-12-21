@@ -104,7 +104,6 @@ def _load(name, filename):
 
 
 store_tls = _load("store_tls", "store-tls.py")
-dtach_sessions = _load("dtach_sessions", "dtach_sessions.py")
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 # Short on purpose. The store is local, and this runs inside a manager's sweep:
@@ -757,15 +756,26 @@ class _GoFleetSessions:
 
 
 def _dtach_snapshot():
-    """One `ps` snapshot for the dtach join, or `None` when the read failed.
+    """One `claude-wrapper dtach-sessions` read (the dtach join maps), or `None`.
 
-    Split out so a test can stub the read: `pane_table_implausible` calls it per
-    check, and a unit test may not depend on the live process table.
+    The Go subcommand runs one `ps` and returns the join maps (`tty_by_pid`,
+    `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`). Split out so a test
+    can stub the read: `pane_table_implausible` calls it per check, and a unit test
+    may not depend on the live process table.
     """
     try:
-        return dtach_sessions.snapshot(run=subprocess.run)
-    except Exception:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "dtach-sessions"],
+            capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
         return None
+    if proc.returncode != 0:
+        return None
+    try:
+        maps = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return maps if isinstance(maps, dict) else None
 
 
 def _fleet_sessions():
@@ -2991,9 +3001,9 @@ def pane_table_implausible(pmap, registry):
         # has no client and so no pane to account for — skipped from the
         # denominator like a headless session, or a healthy detached fleet would
         # fire this check.
-        socket = snap.socket_for_pid(pid) if snap is not None else None
+        socket = (snap.get("socket_for_pid") or {}).get(str(pid)) if snap is not None else None
         if socket:
-            client_tty = snap.client_tty_for_socket(socket)
+            client_tty = (snap.get("client_tty_for_socket") or {}).get(socket)
             if not client_tty:
                 continue
             tty = client_tty

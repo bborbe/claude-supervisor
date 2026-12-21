@@ -46,11 +46,37 @@ def _load(name, filename):
 
 
 store_tls = _load("store_tls", "store-tls.py")
-dtach_sessions = _load("dtach_sessions", "dtach_sessions.py")
+
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+DTACH_TIMEOUT = 15
 
 WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
 WRAPPER_DEFAULT_BASE = "http://localhost:18090"
 WRAPPER_TIMEOUT = 20
+
+
+def _dtach_maps():
+    """One `claude-wrapper dtach-sessions` read, or `None` when the read failed.
+
+    The Go subcommand runs one `ps` and returns the join maps (`tty_by_pid`,
+    `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`). `None` means the
+    read failed — never an empty map, which would read as "no dtach sessions".
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "dtach-sessions"],
+            capture_output=True, text=True, timeout=DTACH_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        maps = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return maps if isinstance(maps, dict) else None
 
 
 def _wrapper_base():
@@ -258,14 +284,16 @@ def pane_sessions(pmap):
             continue
     if not sid_by_pid:
         return {}
-    snap = dtach_sessions.snapshot(run=subprocess.run)
-    if snap is None:
+    maps = _dtach_maps()
+    if maps is None:
         return None
-    tty_by_pid = snap.tty_by_pid()
+    tty_by_pid = maps.get("tty_by_pid") or {}
+    socket_for_pid = maps.get("socket_for_pid") or {}
+    socket_for_tty = maps.get("socket_for_tty") or {}
     sid_by_tty = {}
     for pid, sid in sid_by_pid.items():
         try:
-            tty = tty_by_pid.get(int(pid))
+            tty = tty_by_pid.get(str(int(pid)))
         except (TypeError, ValueError):
             tty = None
         if tty:
@@ -273,7 +301,7 @@ def pane_sessions(pmap):
     sid_by_socket = {}
     for pid, sid in sid_by_pid.items():
         try:
-            socket = snap.socket_for_pid(int(pid))
+            socket = socket_for_pid.get(str(int(pid)))
         except (TypeError, ValueError):
             socket = None
         if socket:
@@ -286,7 +314,7 @@ def pane_sessions(pmap):
         if tty in sid_by_tty:
             out[pane] = sid_by_tty[tty]
             continue
-        socket = snap.socket_for_tty(tty)
+        socket = socket_for_tty.get(tty)
         if socket and socket in sid_by_socket:
             out[pane] = sid_by_socket[socket]
     return out
