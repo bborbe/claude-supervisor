@@ -30,8 +30,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg/closeidletab"
@@ -244,30 +242,8 @@ func writeJSON(out, errOut io.Writer, payload any) int {
 	return 0
 }
 
-// holdStorePath is the operator's session-holds JSON: `SUPERVISOR_SESSION_HOLDS`, else
-// `~/.claude/state/session-holds.json`.
+// holdStorePath is the operator's session-holds JSON, resolved by the shared Go hold
+// reader: `SUPERVISOR_SESSION_HOLDS`, else the moved XDG store, else the pre-move store.
 func holdStorePath() string {
-	if value := os.Getenv("SUPERVISOR_SESSION_HOLDS"); value != "" {
-		return expandHome(value)
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	return filepath.Join(home, ".claude", "state", "session-holds.json")
-}
-
-// expandHome expands a leading `~` in path.
-func expandHome(path string) string {
-	if path != "~" && !strings.HasPrefix(path, "~/") {
-		return path
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return path
-	}
-	if path == "~" {
-		return home
-	}
-	return filepath.Join(home, path[2:])
+	return stalledtabs.HoldStorePath()
 }

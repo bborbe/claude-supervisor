@@ -12,9 +12,12 @@ import (
 	"time"
 )
 
-// DigestPath is the sweep-gate loop's state file for one vault and subject.
+// DigestPath is the sweep-gate loop's state file for one vault and subject, under
+// the gate-loop state directory (`MANAGER_GATE_LOOP_STATE_DIR`, default
+// `~/Library/Application Support/attention-controller/sweep-gate-loop` — the
+// controller's own root, because its notify job is the folder's writer).
 func DigestPath(stateDir, subject, vault string) string {
-	return filepath.Join(stateDir, "sweep-gate-loop", strings.ToLower(vault), Slug(subject)+".json")
+	return filepath.Join(stateDir, strings.ToLower(vault), Slug(subject)+".json")
 }
 
 // ResetDigest clears the loop's digest so the next tick renders a full sweep.

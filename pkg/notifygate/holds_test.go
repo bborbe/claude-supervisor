@@ -45,3 +45,30 @@ var _ = ginkgo.Describe("the hold store", func() {
 		}
 	})
 })
+
+var _ = ginkgo.Describe("the hold store path", func() {
+	ginkgo.It("falls back to the pre-move store when the moved store does not exist", func() {
+		home := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("HOME", home)
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", "")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_HOLDS", "")
+		legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
+		gomega.Expect(os.MkdirAll(filepath.Dir(legacy), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(legacy, []byte(`{"version":1,"holds":{}}`), 0o600)).To(gomega.Succeed())
+		gomega.Expect(notifygate.HoldsPath()).To(gomega.Equal(legacy))
+	})
+
+	ginkgo.It("prefers the moved store when both exist", func() {
+		home := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("HOME", home)
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", "")
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_HOLDS", "")
+		current := filepath.Join(home, ".local", "state", "claude-supervisor", "session-holds.json")
+		legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
+		gomega.Expect(os.MkdirAll(filepath.Dir(current), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Dir(legacy), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(current, []byte(`{"version":1,"holds":{}}`), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(legacy, []byte(`{"version":1,"holds":{}}`), 0o600)).To(gomega.Succeed())
+		gomega.Expect(notifygate.HoldsPath()).To(gomega.Equal(current))
+	})
+})

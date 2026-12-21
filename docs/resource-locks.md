@@ -45,7 +45,7 @@ A page with the section but no `## ` block declares nothing.
 
 ## The holder store
 
-`~/.claude/state/resource-locks/<vault-slug>/<topic-slug>/<resource-slug>.json`, overridable with
+`~/.local/state/claude-supervisor/resource-locks/<vault-slug>/<topic-slug>/<resource-slug>.json`, overridable with
 `RESOURCE_LOCK_DIR`. It records `holder_goal`, `holder_session` and `acquired_at`.
 
 ## Verbs

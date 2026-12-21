@@ -24,6 +24,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // DefaultSweepSharePercent is the sweep's share of the round's limit, as a percentage.
@@ -373,15 +375,21 @@ func window(slugValue string) (started any, limit float64, basis string) {
 // receiptStarted returns the receipt's `round_started_at` value, or nil when the
 // receipt is absent, unreadable, or carries no open round.
 func receiptStarted(slugValue string) any {
-	path := filepath.Join(stateDir(), slugValue+".json")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	decoder := json.NewDecoder(strings.NewReader(string(raw)))
-	decoder.UseNumber()
 	var doc map[string]any
-	if decoder.Decode(&doc) != nil {
+	for _, dir := range receiptDirs() {
+		raw, err := os.ReadFile(filepath.Join(dir, slugValue+".json"))
+		if err != nil {
+			continue
+		}
+		decoder := json.NewDecoder(strings.NewReader(string(raw)))
+		decoder.UseNumber()
+		var candidate map[string]any
+		if decoder.Decode(&candidate) == nil {
+			doc = candidate
+			break
+		}
+	}
+	if doc == nil {
 		return nil
 	}
 	started, ok := doc["round_started_at"]
@@ -464,11 +472,23 @@ func livenessSlug(s string) string {
 	}
 	for _, branch := range livenessBranchList() {
 		name := branch + "--" + s
-		if fileExists(livenessPath(name, "cadence")) || fileExists(livenessPath(name, "arms")) {
+		if livenessExists(name, "cadence") || livenessExists(name, "arms") {
 			return name
 		}
 	}
 	return s
+}
+
+// livenessExists reports whether the moved liveness file or its pre-move legacy
+// counterpart exists.
+func livenessExists(name, ext string) bool {
+	if fileExists(livenessPath(name, ext)) {
+		return true
+	}
+	if legacy := legacyLivenessStateDir(); legacy != "" {
+		return fileExists(filepath.Join(legacy, name+"."+ext))
+	}
+	return false
 }
 
 // livenessBranchList is the session-tier prefix set, in resolution order.
@@ -483,10 +503,23 @@ func livenessResolve(name, ext string) string {
 	if fileExists(prefixed) {
 		return prefixed
 	}
+	base := ""
 	if idx := strings.Index(name, "--"); idx >= 0 {
-		legacy := livenessPath(name[idx+2:], ext)
-		if fileExists(legacy) {
+		base = name[idx+2:]
+		if legacy := livenessPath(base, ext); fileExists(legacy) {
 			return legacy
+		}
+	}
+	if legacyDir := legacyLivenessStateDir(); legacyDir != "" {
+		legacyPrefixed := filepath.Join(legacyDir, name+"."+ext)
+		if fileExists(legacyPrefixed) {
+			return legacyPrefixed
+		}
+		if base != "" {
+			legacyBase := filepath.Join(legacyDir, base+"."+ext)
+			if fileExists(legacyBase) {
+				return legacyBase
+			}
 		}
 	}
 	return prefixed
@@ -530,14 +563,49 @@ func livenessJSON(slugValue string) map[string]any {
 	return view
 }
 
-// stateDir is the manager-receipt state directory.
+// stateDir is the manager-receipt state directory: MANAGER_RECEIPT_STATE_DIR, else
+// this service's own state root.
 func stateDir() string {
-	return expandHome(envOr("MANAGER_RECEIPT_STATE_DIR", "~/.claude/state/manager-receipts"))
+	if override := os.Getenv("MANAGER_RECEIPT_STATE_DIR"); override != "" {
+		return expandHome(override)
+	}
+	return statehome.ServiceStateDir("manager-receipts")
 }
 
-// livenessStateDir is the sweep-gate liveness state directory.
+// legacyStateDir is the pre-move manager-receipt directory, read only when no
+// explicit override is set.
+func legacyStateDir() string {
+	if os.Getenv("MANAGER_RECEIPT_STATE_DIR") != "" {
+		return ""
+	}
+	return expandHome("~/.claude/state/manager-receipts")
+}
+
+// receiptDirs is the receipt lookup order: moved store first, then legacy.
+func receiptDirs() []string {
+	dirs := []string{stateDir()}
+	if legacy := legacyStateDir(); legacy != "" {
+		dirs = append(dirs, legacy)
+	}
+	return dirs
+}
+
+// livenessStateDir is the sweep-gate liveness state directory: MANAGER_LIVENESS_STATE_DIR,
+// else this service's own state root.
 func livenessStateDir() string {
-	return expandHome(envOr("MANAGER_LIVENESS_STATE_DIR", "~/.claude/state/sweep-gate"))
+	if override := os.Getenv("MANAGER_LIVENESS_STATE_DIR"); override != "" {
+		return expandHome(override)
+	}
+	return statehome.ServiceStateDir("sweep-gate")
+}
+
+// legacyLivenessStateDir is the pre-move sweep-gate directory, read only when no
+// explicit override is set.
+func legacyLivenessStateDir() string {
+	if os.Getenv("MANAGER_LIVENESS_STATE_DIR") != "" {
+		return ""
+	}
+	return expandHome("~/.claude/state/sweep-gate")
 }
 
 // envOr returns the environment value for key, or fallback when unset or empty.

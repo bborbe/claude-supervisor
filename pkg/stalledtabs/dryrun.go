@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Refusal tokens the dry-run probe prints, matching `scripts/restart-worker.py`.
@@ -253,6 +254,43 @@ func recordStatus(data map[string]any) string {
 	return strings.TrimSpace(fmt.Sprint(raw))
 }
 
+// HoldStorePath is the operator's session-holds JSON, resolved like the Python
+// `read_holds` and the Go hold readers: `SUPERVISOR_SESSION_HOLDS` when set, else the
+// moved store `$XDG_STATE_HOME/claude-supervisor/session-holds.json` (default
+// `~/.local/state/...`), preferring the moved store when it exists and falling back to
+// the pre-move `~/.claude/state/session-holds.json` so an operator hold set before the
+// move is not read as "not held".
+func HoldStorePath() string {
+	if path, set := os.LookupEnv("SUPERVISOR_SESSION_HOLDS"); set && path != "" {
+		return expandHomePath(path)
+	}
+	current := statehome.ServiceStateDir("session-holds.json")
+	if current == "" {
+		return ""
+	}
+	if _, err := os.Stat(current); err == nil {
+		return current
+	}
+	if home, err := statehome.HomeDir(); err == nil && home != "" {
+		legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
+		if _, err := os.Stat(legacy); err == nil {
+			return legacy
+		}
+	}
+	return current
+}
+
+// expandHomePath expands a leading `~` the way Python's os.path.expanduser does.
+func expandHomePath(path string) string {
+	if path == "~" {
+		return homeDir()
+	}
+	if strings.HasPrefix(path, "~/") {
+		return filepath.Join(homeDir(), path[2:])
+	}
+	return path
+}
+
 // heldReason reads the hold's reason for sessionID from the holds store, or "" when the
 // session is not held. A missing or corrupt store reads as nothing held, matching the
 // script's fail-open direction.
@@ -260,17 +298,7 @@ func heldReason(sessionID string) string {
 	if sessionID == "" {
 		return ""
 	}
-	path, set := os.LookupEnv("SUPERVISOR_SESSION_HOLDS")
-	if !set {
-		path = filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
-	}
-	if strings.HasPrefix(path, "~") {
-		if path == "~" {
-			path = homeDir()
-		} else if strings.HasPrefix(path, "~/") {
-			path = filepath.Join(homeDir(), path[2:])
-		}
-	}
+	path := HoldStorePath()
 	if path == "" {
 		return ""
 	}
