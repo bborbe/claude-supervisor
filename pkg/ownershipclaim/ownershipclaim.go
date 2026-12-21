@@ -1,0 +1,506 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+// Package ownershipclaim is the Go port of `scripts/ownership-claim.py`: the
+// manager-facing CLI over the ownership-claim store — which manager has taken
+// a gated session off the fleet.
+//
+// Storage: `~/.claude/state/ownership-claims.json` (overridable with
+// `SUPERVISOR_OWNERSHIP_CLAIMS`), written under a sidecar flock with an atomic
+// tmp+rename. The store is shared with `pkg.FileClaimStore`; both write the
+// same shape (`json.dump(indent=2, sort_keys=True)` plus one newline).
+//
+// Subcommands: claim | release | list. Exit codes: 0 ok, 3 held by a live
+// manager (or an unreadable registry), 2 usage error, 1 no manager session id.
+package ownershipclaim
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+// Exit codes of the reference script. HELD is a verdict, not an error.
+const (
+	ExitOK    = 0
+	ExitError = 1
+	ExitUsage = 2
+	ExitHeld  = 3
+)
+
+// Deps carries every input the CLI reads from the process environment, so a
+// test can pin the store, the registry, the clock and the manager id.
+type Deps struct {
+	// ClaimsPath is the store; empty resolves SUPERVISOR_OWNERSHIP_CLAIMS or
+	// ~/.claude/state/ownership-claims.json.
+	ClaimsPath string
+	// RegistryDir is Claude Code's session registry; empty resolves ~/.claude/sessions.
+	RegistryDir string
+	Getenv      func(string) string
+	Now         func() time.Time
+	Pid         int
+	Stdout      io.Writer
+	Stderr      io.Writer
+}
+
+// DefaultDeps resolves the paths the Python script resolves.
+func DefaultDeps(stdout, stderr io.Writer) Deps {
+	claims := os.Getenv("SUPERVISOR_OWNERSHIP_CLAIMS")
+	if claims == "" {
+		claims = filepath.Join(homeDir(), ".claude", "state", "ownership-claims.json")
+	}
+	return Deps{
+		ClaimsPath:  claims,
+		RegistryDir: filepath.Join(homeDir(), ".claude", "sessions"),
+		Getenv:      os.Getenv,
+		Now:         time.Now,
+		Pid:         os.Getpid(),
+		Stdout:      stdout,
+		Stderr:      stderr,
+	}
+}
+
+// Run executes `ownership-claim <claim|release|list> ...` and returns the exit code.
+func Run(argv []string, deps Deps) int {
+	if len(argv) == 0 {
+		usage(deps)
+		return ExitUsage
+	}
+	switch argv[0] {
+	case "claim":
+		return cmdClaim(argv[1:], deps)
+	case "release":
+		return cmdRelease(argv[1:], deps)
+	case "list":
+		if len(argv) > 1 {
+			usage(deps)
+			return ExitUsage
+		}
+		return cmdList(deps)
+	default:
+		usage(deps)
+		return ExitUsage
+	}
+}
+
+func usage(deps Deps) {
+	fmt.Fprintln(deps.Stderr, "usage: ownership-claim {claim,release,list} [flags]")
+}
+
+// cmdClaim is `ownership-claim claim --session <id> [--manager <id>] [--note <text>]`.
+func cmdClaim(args []string, deps Deps) int {
+	flags, err := parseFlags(args, "session", "manager", "note")
+	if err != nil || flags["session"] == "" {
+		fmt.Fprintln(deps.Stderr,
+			"usage: ownership-claim claim --session <id> [--manager <id>] [--note <text>]")
+		return ExitUsage
+	}
+	session := flags["session"]
+	manager, ok := managerID(flags["manager"], deps)
+	if !ok {
+		return ExitError
+	}
+	unlock, err := lockStore(deps.ClaimsPath)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
+		return ExitError
+	}
+	defer unlock()
+	data := readStore(deps.ClaimsPath)
+	claims := data["claims"].(map[string]any)
+	entry, entryTruthy := claimEntry(claims[session])
+	if entryTruthy {
+		holderVal := entry["manager"]
+		holderStr, holderIsString := holderVal.(string)
+		if holderIsString && holderStr == manager {
+			noteVal := any(normalise(flags["note"]))
+			if s, _ := noteVal.(string); s == "" {
+				if existing, ok := entry["note"]; ok {
+					noteVal = existing
+				} else {
+					noteVal = ""
+				}
+			}
+			entry["note"] = noteVal
+			entry["claimed_at"] = nowString(deps)
+			if err := writeStore(deps, data); err != nil {
+				fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
+				return ExitError
+			}
+			fmt.Fprintf(deps.Stdout, "reclaimed %s\n", session)
+			return ExitOK
+		}
+		live, liveOK := liveSessions(deps.RegistryDir)
+		if !liveOK {
+			fmt.Fprintf(deps.Stdout,
+				"held by %s since %s (registry unreadable -- liveness unknown, not taking over)\n",
+				orQuestion(holderVal), claimSince(entry))
+			return ExitHeld
+		}
+		if holderIsString && live[holderStr] {
+			fmt.Fprintf(deps.Stdout, "held by %s since %s\n",
+				orQuestion(holderVal), claimSince(entry))
+			return ExitHeld
+		}
+		fmt.Fprintf(deps.Stdout, "took over %s (previous holder %s is gone)\n",
+			session, pyStr(holderVal))
+	}
+	claims[session] = map[string]any{
+		"session":    session,
+		"manager":    manager,
+		"note":       normalise(flags["note"]),
+		"claimed_at": nowString(deps),
+	}
+	if err := writeStore(deps, data); err != nil {
+		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
+		return ExitError
+	}
+	if !entryTruthy {
+		fmt.Fprintf(deps.Stdout, "claimed %s\n", session)
+	}
+	return ExitOK
+}
+
+// cmdRelease is `ownership-claim release --session <id>`.
+func cmdRelease(args []string, deps Deps) int {
+	flags, err := parseFlags(args, "session")
+	if err != nil || flags["session"] == "" {
+		fmt.Fprintln(deps.Stderr, "usage: ownership-claim release --session <id>")
+		return ExitUsage
+	}
+	session := flags["session"]
+	unlock, err := lockStore(deps.ClaimsPath)
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
+		return ExitError
+	}
+	defer unlock()
+	data := readStore(deps.ClaimsPath)
+	claims := data["claims"].(map[string]any)
+	raw, ok := claims[session]
+	if !ok || raw == nil {
+		fmt.Fprintf(deps.Stdout, "no claim for %s\n", session)
+		return ExitOK
+	}
+	delete(claims, session)
+	if err := writeStore(deps, data); err != nil {
+		fmt.Fprintf(deps.Stderr, "ownership-claim: %v\n", err)
+		return ExitError
+	}
+	holder := "?"
+	if entry, isDict := raw.(map[string]any); isDict {
+		if v, ok := entry["manager"]; ok {
+			holder = pyStr(v)
+		}
+	}
+	fmt.Fprintf(deps.Stdout, "released %s (was held by %s)\n", session, holder)
+	return ExitOK
+}
+
+// cmdList is `ownership-claim list`.
+func cmdList(deps Deps) int {
+	data := readStore(deps.ClaimsPath)
+	claims := data["claims"].(map[string]any)
+	if len(claims) == 0 {
+		fmt.Fprintln(deps.Stdout, "ownership-claims: no open claims")
+		return ExitOK
+	}
+	live, liveOK := liveSessions(deps.RegistryDir)
+	fmt.Fprintf(deps.Stdout, "ownership-claims: %d claim(s)\n", len(claims))
+	sessions := make([]string, 0, len(claims))
+	for sid := range claims {
+		sessions = append(sessions, sid)
+	}
+	sort.Strings(sessions)
+	for _, sid := range sessions {
+		entry, isDict := claims[sid].(map[string]any)
+		if !isDict {
+			fmt.Fprintf(deps.Stdout, "  %-36s  (malformed entry)\n", sid)
+			continue
+		}
+		holderVal := entry["manager"]
+		holder := orQuestion(holderVal)
+		state := "unknown"
+		if liveOK {
+			state = "GONE"
+			if hs, ok := holderVal.(string); ok && live[hs] {
+				state = "live"
+			}
+		}
+		since := "?"
+		if v, ok := entry["claimed_at"]; ok {
+			since = pyStr(v)
+		}
+		note := ""
+		if v, ok := entry["note"]; ok && truthy(v) {
+			note = pyStr(v)
+		}
+		short := holder
+		if r := []rune(short); len(r) > 8 {
+			short = string(r[:8])
+		}
+		fmt.Fprintf(deps.Stdout, "  %-36s  holder=%s (%s)  since=%s  %s\n",
+			sid, short, state, since, note)
+	}
+	return ExitOK
+}
+
+// managerID is the claiming manager's session id: --manager, else the env var
+// Claude Code exports into every Bash a session runs.
+func managerID(flagValue string, deps Deps) (string, bool) {
+	sid := flagValue
+	if sid == "" {
+		sid = deps.Getenv("CLAUDE_CODE_SESSION_ID")
+	}
+	if sid == "" {
+		sid = deps.Getenv("CLAUDE_SESSION_ID")
+	}
+	if sid == "" {
+		fmt.Fprint(deps.Stderr,
+			"error: no manager session id. Pass --manager <your-session-id>.\n"+
+				"note: Claude Code exports it as CLAUDE_CODE_SESSION_ID, so this default\n"+
+				"      fires for any Bash a session runs.\n")
+		return "", false
+	}
+	return sid, true
+}
+
+// liveSessions reads the session ids the registry currently holds. ok is false
+// when the registry directory is absent — unknown, not "nothing is live".
+func liveSessions(registryDir string) (map[string]bool, bool) {
+	info, err := os.Stat(registryDir)
+	if err != nil || !info.IsDir() {
+		return nil, false
+	}
+	ids := map[string]bool{}
+	paths, _ := filepath.Glob(filepath.Join(registryDir, "*.json"))
+	for _, path := range paths {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var data any
+		if json.Unmarshal(raw, &data) != nil {
+			continue
+		}
+		obj, ok := data.(map[string]any)
+		if !ok {
+			continue
+		}
+		sid := firstString(obj["sessionId"], obj["session_id"])
+		if sid != "" {
+			ids[sid] = true
+		}
+	}
+	return ids, true
+}
+
+// firstString is the Python `data.get("sessionId") or data.get("session_id")`.
+func firstString(values ...any) string {
+	for _, v := range values {
+		if s, ok := v.(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// claimEntry is `entry = claims.get(session); if not isinstance(entry, dict):
+// entry = None; if entry:` — a non-dict or an empty dict is falsy.
+func claimEntry(raw any) (map[string]any, bool) {
+	entry, ok := raw.(map[string]any)
+	if !ok || len(entry) == 0 {
+		return nil, false
+	}
+	return entry, true
+}
+
+// claimSince is `entry.get("claimed_at", "?")`.
+func claimSince(entry map[string]any) string {
+	if v, ok := entry["claimed_at"]; ok {
+		return pyStr(v)
+	}
+	return "?"
+}
+
+// orQuestion is Python's `value or "?"`.
+func orQuestion(v any) string {
+	if !truthy(v) {
+		return "?"
+	}
+	return pyStr(v)
+}
+
+// truthy is Python's truthiness for a JSON-decoded value.
+func truthy(v any) bool {
+	switch t := v.(type) {
+	case nil:
+		return false
+	case bool:
+		return t
+	case string:
+		return t != ""
+	case float64:
+		return t != 0
+	case map[string]any:
+		return len(t) > 0
+	case []any:
+		return len(t) > 0
+	default:
+		return true
+	}
+}
+
+// pyStr is Python's `"%s" % value` for the JSON-decoded shapes the store holds.
+func pyStr(v any) string {
+	switch t := v.(type) {
+	case nil:
+		return "None"
+	case string:
+		return t
+	case bool:
+		if t {
+			return "True"
+		}
+		return "False"
+	case float64:
+		if !math.IsInf(t, 0) && !math.IsNaN(t) && t == math.Trunc(t) {
+			return strconv.FormatInt(int64(t), 10)
+		}
+		return strconv.FormatFloat(t, 'g', -1, 64)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// normalise is `" ".join((text or "").split())`.
+func normalise(text string) string {
+	return strings.Join(strings.Fields(text), " ")
+}
+
+func nowString(deps Deps) string {
+	return deps.Now().UTC().Format("2006-01-02T15:04:05Z")
+}
+
+// parseFlags accepts `--name value` and `--name=value` for the allowed names.
+func parseFlags(args []string, allowed ...string) (map[string]string, error) {
+	allowedSet := map[string]bool{}
+	for _, name := range allowed {
+		allowedSet[name] = true
+	}
+	out := map[string]string{}
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "--") {
+			return nil, fmt.Errorf("unrecognized argument: %s", a)
+		}
+		name := strings.TrimPrefix(a, "--")
+		value := ""
+		if eq := strings.Index(name, "="); eq >= 0 {
+			value = name[eq+1:]
+			name = name[:eq]
+		} else {
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("argument --%s: expected one argument", name)
+			}
+			i++
+			value = args[i]
+		}
+		if !allowedSet[name] {
+			return nil, fmt.Errorf("unrecognized argument: --%s", name)
+		}
+		out[name] = value
+	}
+	return out, nil
+}
+
+// readStore is the Python `_read`: an absent or malformed file reads as the
+// empty store, and a non-dict `claims` does too.
+func readStore(path string) map[string]any {
+	empty := map[string]any{"version": float64(1), "claims": map[string]any{}}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return empty
+	}
+	var data any
+	if json.Unmarshal(raw, &data) != nil {
+		return empty
+	}
+	obj, ok := data.(map[string]any)
+	if !ok {
+		return empty
+	}
+	if _, ok := obj["claims"].(map[string]any); !ok {
+		return empty
+	}
+	return obj
+}
+
+// writeStore replaces the store atomically in the Python's own shape
+// (`json.dump(indent=2, sort_keys=True)` plus a trailing newline).
+func writeStore(deps Deps, data map[string]any) error {
+	if dir := filepath.Dir(deps.ClaimsPath); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	tmp := fmt.Sprintf("%s.tmp.%d", deps.ClaimsPath, deps.Pid)
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	enc := json.NewEncoder(f)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, deps.ClaimsPath)
+}
+
+// lockStore holds the store's sidecar flock across a read-modify-write.
+func lockStore(claimsPath string) (func(), error) {
+	lockPath := claimsPath + ".lock"
+	if dir := filepath.Dir(lockPath); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		_ = f.Close()
+	}, nil
+}
+
+// homeDir is Python's `os.path.expanduser("~")`, which honours $HOME.
+func homeDir() string {
+	if home := os.Getenv("HOME"); home != "" {
+		return home
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return home
+}

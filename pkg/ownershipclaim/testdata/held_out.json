@@ -1,0 +1,140 @@
+[
+ {
+  "argv": [
+   "claim",
+   "--session",
+   "sess-lll",
+   "--manager",
+   "manager-alpha-123",
+   "--note",
+   ""
+  ],
+  "claims_after": {
+   "claims": {
+    "sess-lll": {
+     "claimed_at": "<now>",
+     "manager": "manager-alpha-123",
+     "note": "keep me",
+     "session": "sess-lll"
+    }
+   },
+   "version": 1
+  },
+  "claims_seed": {
+   "claims": {
+    "sess-lll": {
+     "claimed_at": "2026-12-20T09:00:00Z",
+     "manager": "manager-alpha-123",
+     "note": "keep me",
+     "session": "sess-lll"
+    }
+   },
+   "version": 1
+  },
+  "env": {},
+  "exit": 0,
+  "name": "claim:reclaim-with-empty-note-keeps-existing",
+  "registry": [
+   "manager-alpha-123"
+  ],
+  "stderr": "",
+  "stdout": "reclaimed sess-lll\n"
+ },
+ {
+  "argv": [
+   "claim",
+   "--session",
+   "sess-mmm",
+   "--manager",
+   "manager-beta-456"
+  ],
+  "claims_after": {
+   "claims": {
+    "sess-mmm": {
+     "claimed_at": "<now>",
+     "manager": "manager-beta-456",
+     "note": "",
+     "session": "sess-mmm"
+    }
+   },
+   "version": 1
+  },
+  "claims_seed": {
+   "claims": {
+    "sess-mmm": {
+     "claimed_at": "2026-12-20T09:00:00Z",
+     "note": "orphan",
+     "session": "sess-mmm"
+    }
+   },
+   "version": 1
+  },
+  "env": {},
+  "exit": 0,
+  "name": "claim:takeover-entry-without-manager",
+  "registry": [
+   "manager-beta-456"
+  ],
+  "stderr": "",
+  "stdout": "took over sess-mmm (previous holder None is gone)\n"
+ },
+ {
+  "argv": [
+   "list"
+  ],
+  "claims_after": {
+   "claims": {
+    "sess-nnn": {
+     "claimed_at": null,
+     "manager": null,
+     "note": null
+    }
+   },
+   "version": 1
+  },
+  "claims_seed": {
+   "claims": {
+    "sess-nnn": {
+     "claimed_at": null,
+     "manager": null,
+     "note": null
+    }
+   },
+   "version": 1
+  },
+  "env": {},
+  "exit": 0,
+  "name": "list:null-manager-note-and-claimed-at",
+  "registry": [],
+  "stderr": "",
+  "stdout": "ownership-claims: 1 claim(s)\n  sess-nnn                              holder=? (GONE)  since=None  \n"
+ },
+ {
+  "argv": [
+   "release",
+   "--session",
+   "sess-ooo"
+  ],
+  "claims_after": {
+   "claims": {},
+   "version": 1
+  },
+  "claims_seed": {
+   "claims": {
+    "sess-ooo": [
+     "not",
+     "dict"
+    ]
+   },
+   "version": 1
+  },
+  "env": {},
+  "exit": 0,
+  "name": "release:malformed-entry",
+  "registry": [
+   "manager-alpha-123"
+  ],
+  "stderr": "",
+  "stdout": "released sess-ooo (was held by ?)\n"
+ }
+]
