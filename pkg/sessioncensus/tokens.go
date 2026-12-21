@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	libtime "github.com/bborbe/time"
@@ -125,28 +126,18 @@ func (t *TokenCounter) count(hit transcriptHit, cutoffISO string, scratch []byte
 	}
 	if cached && entry.offset > 0 && hit.size > entry.offset &&
 		hit.size-entry.offset <= tokenTailBytes {
-		byStamp, offset, buf, ok := appendStamps(entry, hit, scratch)
+		next, buf, ok := appendStamps(entry, hit, scratch)
 		if ok {
-			cache.put(hit.path, tokenCacheEntry{
-				size:    hit.size,
-				modTime: hit.modTime,
-				offset:  offset,
-				byStamp: byStamp,
-			})
-			return sumStamps(byStamp, cutoffISO), true, buf
+			cache.put(hit.path, next)
+			return sumStamps(next.byStamp, cutoffISO), true, buf
 		}
 	}
-	byStamp, offset, buf, ok := readStamps(hit, scratch)
+	next, buf, ok := readStamps(hit, scratch)
 	if !ok {
 		return 0, false, buf
 	}
-	cache.put(hit.path, tokenCacheEntry{
-		size:    hit.size,
-		modTime: hit.modTime,
-		offset:  offset,
-		byStamp: byStamp,
-	})
-	return sumStamps(byStamp, cutoffISO), true, buf
+	cache.put(hit.path, next)
+	return sumStamps(next.byStamp, cutoffISO), true, buf
 }
 
 // index is the lazily built directory-listing index.
@@ -199,18 +190,24 @@ func (t *TokenCounter) projectsDir() string {
 }
 
 // readStamps reads one transcript's tail and decodes it into per-stamp output
-// token sums. The second result is the file offset just past the last folded
-// line, so a later tick can resume from there.
+// token sums, returning the cache entry for the file as read: the offset just
+// past the last folded line, the boundary bytes ending there and the file's
+// identity, so a later tick can append from there after checking none of those
+// moved.
 //
 // ⚠️ The tail is scanned as bytes. The previous form built a `string(tail)` and
 // then `strings.Split` it, which copies the whole 4 MB window and allocates one
 // string per line — 882 MB of the daemon's allocations over 150 s on 2026-12-11.
-func readStamps(hit transcriptHit, scratch []byte) (map[string]int, int64, []byte, bool) {
+func readStamps(hit transcriptHit, scratch []byte) (tokenCacheEntry, []byte, bool) {
 	file, err := os.Open(hit.path)
 	if err != nil {
-		return nil, 0, scratch, false
+		return tokenCacheEntry{}, scratch, false
 	}
 	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return tokenCacheEntry{}, scratch, false
+	}
 
 	offset := hit.size - tokenTailBytes
 	if offset < 0 {
@@ -222,35 +219,70 @@ func readStamps(hit transcriptHit, scratch []byte) (map[string]int, int64, []byt
 	}
 	tail := scratch[:need]
 	if _, err := file.ReadAt(tail, offset); err != nil {
-		return nil, 0, scratch, false
+		return tokenCacheEntry{}, scratch, false
 	}
 	byStamp, consumed := stampsOf(tail, offset > 0)
-	return byStamp, offset + int64(consumed), scratch, true
+	dev, ino := fileIdentity(info)
+	return tokenCacheEntry{
+		size:     hit.size,
+		modTime:  hit.modTime,
+		dev:      dev,
+		ino:      ino,
+		offset:   offset + int64(consumed),
+		boundary: copyBoundary(tail[:consumed]),
+		byStamp:  byStamp,
+	}, scratch, true
 }
+
+// boundaryBytes is how many bytes ending at the cached offset are kept to
+// detect a rewrite before an incremental append.
+const boundaryBytes = 64
 
 // appendStamps folds only the bytes appended since the cached entry's offset
 // into a copy of its per-stamp sums, so a transcript that grew between two ticks
 // is not re-read from its whole 4 MB tail.
+//
+// It refuses — leaving the caller to read the tail — when the file is not the
+// same object (dev/ino moved: a replace) or the boundary bytes ending at the
+// cached offset no longer match (an in-place rewrite that grew): either would
+// make the cached prefix describe content the file no longer holds.
 func appendStamps(
 	entry tokenCacheEntry,
 	hit transcriptHit,
 	scratch []byte,
-) (map[string]int, int64, []byte, bool) {
+) (tokenCacheEntry, []byte, bool) {
 	file, err := os.Open(hit.path)
 	if err != nil {
-		return nil, 0, scratch, false
+		return tokenCacheEntry{}, scratch, false
 	}
 	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil {
+		return tokenCacheEntry{}, scratch, false
+	}
+	dev, ino := fileIdentity(info)
+	if entry.dev != 0 && (dev != entry.dev || ino != entry.ino) {
+		return tokenCacheEntry{}, scratch, false
+	}
+	if len(entry.boundary) > 0 {
+		check := make([]byte, len(entry.boundary))
+		if _, err := file.ReadAt(check, entry.offset-int64(len(entry.boundary))); err != nil {
+			return tokenCacheEntry{}, scratch, false
+		}
+		if !bytes.Equal(check, entry.boundary) {
+			return tokenCacheEntry{}, scratch, false
+		}
+	}
 	need := int(hit.size - entry.offset)
 	if need <= 0 || need > tokenTailBytes {
-		return nil, 0, scratch, false
+		return tokenCacheEntry{}, scratch, false
 	}
 	if cap(scratch) < need {
 		scratch = make([]byte, need)
 	}
 	appended := scratch[:need]
 	if _, err := file.ReadAt(appended, entry.offset); err != nil {
-		return nil, 0, scratch, false
+		return tokenCacheEntry{}, scratch, false
 	}
 	added, consumed := stampsOf(appended, false)
 	merged := make(map[string]int, len(entry.byStamp)+len(added))
@@ -260,7 +292,47 @@ func appendStamps(
 	for stamp, tokens := range added {
 		merged[stamp] += tokens
 	}
-	return merged, entry.offset + int64(consumed), scratch, true
+	return tokenCacheEntry{
+		size:     hit.size,
+		modTime:  hit.modTime,
+		dev:      dev,
+		ino:      ino,
+		offset:   entry.offset + int64(consumed),
+		boundary: nextBoundary(entry.boundary, appended[:consumed]),
+		byStamp:  merged,
+	}, scratch, true
+}
+
+// fileIdentity returns the file's device and inode numbers, or 0, 0 when the
+// platform does not expose them.
+func fileIdentity(info os.FileInfo) (uint64, uint64) {
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0
+	}
+	return uint64(stat.Dev), uint64(stat.Ino)
+}
+
+// copyBoundary copies the last boundaryBytes of prefix.
+func copyBoundary(prefix []byte) []byte {
+	if len(prefix) == 0 {
+		return nil
+	}
+	if len(prefix) > boundaryBytes {
+		prefix = prefix[len(prefix)-boundaryBytes:]
+	}
+	out := make([]byte, len(prefix))
+	copy(out, prefix)
+	return out
+}
+
+// nextBoundary extends previous with the bytes just folded, keeping the last
+// boundaryBytes.
+func nextBoundary(previous, appended []byte) []byte {
+	combined := make([]byte, 0, len(previous)+len(appended))
+	combined = append(combined, previous...)
+	combined = append(combined, appended...)
+	return copyBoundary(combined)
 }
 
 // stampsOf decodes a transcript tail into per-stamp output-token sums and

@@ -281,3 +281,55 @@ var _ = ginkgo.Describe("tokens: incremental tail reads", func() {
 		gomega.Expect(counter.Counts(ctx, []string{"torn"})["torn"]).To(gomega.Equal(35))
 	})
 })
+
+var _ = ginkgo.Describe("tokens: rewrite detection before an incremental append", func() {
+	ctx := context.Background()
+
+	newClock := func(now time.Time) libtime.CurrentDateTime {
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtm(now))
+		return clock
+	}
+
+	ginkgo.It("re-reads a transcript rewritten larger in place instead of appending to the old sums", func() {
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		projects := ginkgo.GinkgoT().TempDir()
+		path := writeTokenTranscript(projects, "rewrite",
+			assistantLine("2026-12-10T11:59:00", 10)+"\n", now.Add(-time.Minute))
+
+		counter := TokenCounter{ProjectsDir: projects, Now: newClock(now)}
+		gomega.Expect(counter.Counts(ctx, []string{"rewrite"})["rewrite"]).To(gomega.Equal(10))
+
+		body := strings.Join([]string{
+			assistantLine("2026-12-10T11:59:10", 7),
+			assistantLine("2026-12-10T11:59:20", 9),
+			assistantLine("2026-12-10T11:59:30", 11),
+		}, "\n") + "\n"
+		gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(path, now, now.Add(time.Second))).To(gomega.Succeed())
+
+		gomega.Expect(counter.Counts(ctx, []string{"rewrite"})["rewrite"]).To(gomega.Equal(27))
+	})
+
+	ginkgo.It("re-reads a transcript replaced by a larger file at the same path", func() {
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		projects := ginkgo.GinkgoT().TempDir()
+		path := writeTokenTranscript(projects, "replace",
+			assistantLine("2026-12-10T11:59:00", 10)+"\n", now.Add(-time.Minute))
+
+		counter := TokenCounter{ProjectsDir: projects, Now: newClock(now)}
+		gomega.Expect(counter.Counts(ctx, []string{"replace"})["replace"]).To(gomega.Equal(10))
+
+		body := strings.Join([]string{
+			assistantLine("2026-12-10T11:59:10", 4),
+			assistantLine("2026-12-10T11:59:20", 6),
+			assistantLine("2026-12-10T11:59:30", 8),
+		}, "\n") + "\n"
+		replacement := path + ".new"
+		gomega.Expect(os.WriteFile(replacement, []byte(body), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(replacement, now, now.Add(time.Second))).To(gomega.Succeed())
+		gomega.Expect(os.Rename(replacement, path)).To(gomega.Succeed())
+
+		gomega.Expect(counter.Counts(ctx, []string{"replace"})["replace"]).To(gomega.Equal(18))
+	})
+})

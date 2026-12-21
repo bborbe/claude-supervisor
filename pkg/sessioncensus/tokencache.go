@@ -29,12 +29,19 @@ type tokenCache struct {
 //
 // offset is the byte position just past the last complete line folded into
 // byStamp, so a transcript that grew is read from there instead of re-reading
-// the whole 4 MB tail on every 60 s tick.
+// the whole 4 MB tail on every 60 s tick. dev and ino identify the file that
+// held that prefix, and boundary is the last boundaryBytes bytes ending at
+// offset: an incremental append only runs when the file is the same object and
+// those bytes still match, so a transcript rewritten or replaced larger at the
+// same path falls back to a full tail read instead of corrupting the sums.
 type tokenCacheEntry struct {
-	size    int64
-	modTime time.Time
-	offset  int64
-	byStamp map[string]int
+	size     int64
+	modTime  time.Time
+	dev      uint64
+	ino      uint64
+	offset   int64
+	boundary []byte
+	byStamp  map[string]int
 }
 
 // newTokenCache builds an empty cache.
