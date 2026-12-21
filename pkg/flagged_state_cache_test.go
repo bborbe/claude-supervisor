@@ -42,6 +42,35 @@ var _ = ginkgo.Describe("the flagged tick's cross-tick caches", func() {
 		gomega.Expect(reads).To(gomega.Equal(2))
 	})
 
+	ginkgo.It("re-reads a closer whose mtime is not strictly older than the read", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "events.jsonl")
+		gomega.Expect(os.WriteFile(path, []byte("one\n"), 0o644)).To(gomega.Succeed())
+		old := time.Now().Add(-10 * time.Second)
+		gomega.Expect(os.Chtimes(path, old, old)).To(gomega.Succeed())
+
+		reads := 0
+		tick := &FlaggedTick{lastCloser: func(string) string {
+			reads++
+			return "closer-1"
+		}}
+		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-1"))
+		gomega.Expect(reads).To(gomega.Equal(1))
+
+		// Same size, but an mtime not strictly older than the read: a write in the
+		// same filesystem timestamp tick as the read cannot be told apart from no
+		// change, so the cache must not be trusted.
+		gomega.Expect(os.WriteFile(path, []byte("two\n"), 0o644)).To(gomega.Succeed())
+		future := time.Now().Add(time.Hour)
+		gomega.Expect(os.Chtimes(path, future, future)).To(gomega.Succeed())
+		tick.lastCloser = func(string) string {
+			reads++
+			return "closer-2"
+		}
+		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-2"))
+		gomega.Expect(reads).To(gomega.Equal(2))
+	})
+
 	ginkgo.It("answers empty for a missing session event file", func() {
 		tick := &FlaggedTick{}
 		gomega.Expect(tick.cachedLastCloser(

@@ -536,6 +536,26 @@ type VaultTaskRowsProjected interface {
 	) ([]VaultAPIRow, error)
 }
 
+// VaultTaskRecord is one task's fresh record reading: the status and the
+// recorded session id the resume guard needs.
+type VaultTaskRecord struct {
+	Title     string
+	Status    string
+	SessionID string
+}
+
+// VaultTaskRecordReader is the optional single-record half of VaultTaskRows:
+// one task's record read instead of the whole vault's task list.
+//
+// The terminal-resume guard re-reads ONE task's status on every resume, and
+// the vault-scoped list it used to read was 3.55 MB projected (measured
+// 2026-12-14) — 0.35 s of a 1.14 s FlaggedTick.Run on the 2026-12-21 v0.571.3
+// profile. HTTPVaultAPIClient satisfies it via its task record route; a fake
+// that cannot read one record falls back to taskRowByTitle.
+type VaultTaskRecordReader interface {
+	TaskRecord(ctx context.Context, vault, title string) (VaultTaskRecord, bool, error)
+}
+
 // taskRowLookupFields are the row fields every taskRowByTitle caller reads: the
 // title the lookup matches, the status the resume guard checks, the session id
 // it compares, and the launcher the headless spawn resolves. Measured
@@ -626,6 +646,16 @@ func TaskStatus(
 	rows VaultTaskRows,
 	vaultName, task string,
 ) (string, error) {
+	if reader, ok := rows.(VaultTaskRecordReader); ok {
+		record, found, err := reader.TaskRecord(ctx, vaultName, task)
+		if err != nil {
+			return "", err
+		}
+		if !found {
+			return "", nil
+		}
+		return record.Status, nil
+	}
 	row, found, err := taskRowByTitle(ctx, rows, vaultName, task)
 	if err != nil {
 		return "", err
@@ -788,7 +818,9 @@ func (i *taskIndexFromRows) Lookup(sessionID string) (TaskRef, bool) {
 // names this page: an index is a snapshot, and this check is what keeps a session
 // id that has since moved from being answered by it.
 //
-// The cost is one vault-scoped list rather than one open() per task file.
+// The cost is one record read (VaultTaskRecordReader) rather than the vault's
+// whole task list: measured 2026-12-21 on the 240 s profile of v0.571.3, the
+// projected list this used to read was 0.35 s of a 1.14 s FlaggedTick.Run.
 func TaskRefFromPage(
 	ctx context.Context,
 	rows VaultTaskRows,
@@ -798,6 +830,16 @@ func TaskRefFromPage(
 	title := strings.TrimSpace(task)
 	if id == "" || title == "" {
 		return nil, nil
+	}
+	if reader, ok := rows.(VaultTaskRecordReader); ok {
+		record, found, err := reader.TaskRecord(ctx, vaultName, title)
+		if err != nil {
+			return nil, err
+		}
+		if !found || strings.TrimSpace(record.SessionID) != id {
+			return nil, nil
+		}
+		return &TaskRef{Title: title, Status: record.Status, Vault: vaultName}, nil
 	}
 	row, found, err := taskRowByTitle(ctx, rows, vaultName, task)
 	if err != nil {

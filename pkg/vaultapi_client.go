@@ -964,6 +964,61 @@ func (c HTTPVaultAPIClient) Page(
 	}, nil
 }
 
+// TaskRecord reads ONE task's record — its `status` and `claude_session_id`
+// frontmatter scalars — without listing the vault's task rows.
+//
+// found is false for a 404, the same "this vault has no such task" answer
+// TaskRefFromPage treats as no ref; every other failure stays an outage. It
+// satisfies VaultTaskRecordReader: the terminal-resume guard re-reads one
+// task's status on every resume, and the projected task list it used to read
+// was 0.35 s of a 1.14 s FlaggedTick.Run on the 2026-12-21 v0.571.3 profile.
+func (c HTTPVaultAPIClient) TaskRecord(
+	ctx context.Context,
+	vault, title string,
+) (VaultTaskRecord, bool, error) {
+	id := strings.TrimSpace(title)
+	if id == "" {
+		return VaultTaskRecord{}, false, nil
+	}
+	segment, ok := vaultAPIKindPath("task")
+	if !ok {
+		return VaultTaskRecord{}, false, errors.Wrapf(
+			ctx, ErrVaultAPIUnavailable, "unknown kind %q", "task")
+	}
+	path := segment + "/" + url.PathEscape(id)
+	if name := strings.TrimSpace(vault); name != "" {
+		path += "?vault=" + url.QueryEscape(name)
+	}
+	var payload struct {
+		Frontmatter map[string]any `json:"frontmatter"`
+	}
+	found, err := c.getOptional(ctx, path, &payload)
+	if err != nil {
+		return VaultTaskRecord{}, false, err
+	}
+	if !found {
+		return VaultTaskRecord{}, false, nil
+	}
+	return VaultTaskRecord{
+		Title:     id,
+		Status:    frontmatterScalarString(payload.Frontmatter["status"]),
+		SessionID: frontmatterScalarString(payload.Frontmatter["claude_session_id"]),
+	}, true, nil
+}
+
+// frontmatterScalarString renders one decoded frontmatter scalar as a trimmed
+// string; an absent or null value is "".
+func frontmatterScalarString(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return strings.TrimSpace(typed)
+	default:
+		return strings.TrimSpace(fmt.Sprint(typed))
+	}
+}
+
 // decodePageString reads one record-frontmatter scalar tolerantly: a JSON string
 // is unquoted, any other non-null value keeps its literal text, and absent or
 // null is "". It exists so a page's `created:` date — written quoted or as a

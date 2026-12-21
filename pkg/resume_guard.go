@@ -55,36 +55,6 @@ func (s *RosterToolServer) refuseTerminalResume(
 	return refuseTerminalTask(ctx, session, ref)
 }
 
-// carriedTaskRef is the task ref a caller's carried row answers for this spawn,
-// or nil when the carried reading cannot settle the guard.
-//
-// It is trusted only when it names the session being resumed (a carried row that
-// does not is a stale or different task and falls back to the vault list), has a
-// non-empty status, and — when the caller named a task — names that task.
-func carriedTaskRef(body spawnAgentArgs) *TaskRef {
-	carried := body.CarriedTask
-	if carried == nil {
-		return nil
-	}
-	resume := strings.TrimSpace(body.Resume)
-	title := strings.TrimSpace(carried.Title)
-	status := strings.TrimSpace(carried.Status)
-	if resume == "" || title == "" || status == "" {
-		return nil
-	}
-	if strings.TrimSpace(carried.SessionID) != resume {
-		return nil
-	}
-	if task := strings.TrimSpace(body.Task); task != "" && task != title {
-		return nil
-	}
-	vault := strings.TrimSpace(carried.Vault)
-	if vault == "" {
-		vault = strings.TrimSpace(body.Vault)
-	}
-	return &TaskRef{Title: title, Status: status, Vault: vault}
-}
-
 // taskForResume resolves the task a resumed session belongs to, or nil.
 //
 // The session id is asked first and is authoritative: it names the conversation
@@ -101,9 +71,6 @@ func (s *RosterToolServer) taskForResume(
 	body spawnAgentArgs,
 	cwd string,
 ) (*TaskRef, error) {
-	if ref := carriedTaskRef(body); ref != nil {
-		return ref, nil
-	}
 	var vaults []Vault
 	if s.Vaults != nil {
 		listed, err := s.Vaults.List(ctx)

@@ -157,24 +157,6 @@ type OpenRow struct {
 	// flagged tick fills it from its own row so the executor does not list the
 	// vault again. Nil makes the executor read the page through vault-api.
 	Page *OpenPage `json:"-"`
-	// Task, when set, is the task row the caller already read for this row — the
-	// flagged tick fills it from its own row so the terminal-resume guard does not
-	// list the vault again. Nil makes the guard resolve the task through vault-api.
-	Task *CarriedTask `json:"-"`
-}
-
-// CarriedTask is the task-row reading a caller already holds for an OpenRow.
-//
-// It is the resume guard's input (title, status, owning session, vault), passed
-// from the flagged tick's own row set so a tick-mode headless resume does not
-// spend a vault-api list re-reading the same row. It is only ever attached by a
-// caller whose row set is fresh (see openRowFor's pageFresh), and taskForResume
-// trusts it only when it names the session being resumed.
-type CarriedTask struct {
-	Title     string
-	Status    string
-	SessionID string
-	Vault     string
 }
 
 // OpenVerdict is the one answer an open returns per row.
