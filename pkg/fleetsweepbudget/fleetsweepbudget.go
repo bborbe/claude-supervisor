@@ -12,7 +12,6 @@ package fleetsweepbudget
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -23,6 +22,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // DefaultSweepSharePercent is the sweep's share of the round's limit, as a percentage.
@@ -113,27 +114,27 @@ func Run(argv []string, stdout, stderr io.Writer) int {
 	}
 	started, err := parseStamp(opts.startedAt, "started-at")
 	if err != nil {
-		return writeRefused(stderr, err, true)
+		return writeRefused(stderr, err)
 	}
 	now, err := parseNow(opts.now)
 	if err != nil {
-		return writeRefused(stderr, err, true)
+		return writeRefused(stderr, err)
 	}
 	completed, err := nonNegative(opts.completed, "completed")
 	if err != nil {
-		return writeRefused(stderr, err, true)
+		return writeRefused(stderr, err)
 	}
 	total, err := nonNegative(opts.total, "total")
 	if err != nil {
-		return writeRefused(stderr, err, true)
+		return writeRefused(stderr, err)
 	}
 	if opts.sharePercent <= 0 || opts.sharePercent >= 100 {
 		return writeRefused(stderr, refused(
-			"--share-percent must be between 1 and 99: %d", opts.sharePercent), true)
+			"--share-percent must be between 1 and 99: %d", opts.sharePercent))
 	}
 	limit, basis, err := roundLimit(opts.subject, opts.branch)
 	if err != nil {
-		return writeRefused(stderr, err, true)
+		return writeRefused(stderr, err)
 	}
 	elapsed := now.Sub(started).Seconds()
 	if elapsed < 0 {
@@ -186,11 +187,11 @@ func parseOptions(argv []string, stderr io.Writer) (options, error) {
 	}
 	if opts.subject == "" {
 		fmt.Fprintln(stderr, "fleet-sweep-budget: error: the following arguments are required: --subject")
-		return options{}, errors.New("missing --subject")
+		return options{}, errors.New(context.Background(), "missing --subject")
 	}
 	if opts.startedAt == "" {
 		fmt.Fprintln(stderr, "fleet-sweep-budget: error: the following arguments are required: --started-at")
-		return options{}, errors.New("missing --started-at")
+		return options{}, errors.New(context.Background(), "missing --started-at")
 	}
 	return opts, nil
 }
@@ -264,13 +265,11 @@ func pyRepr(value string) string {
 	return quote + escaped + quote
 }
 
-// writeRefused prints the REFUSED line (and the hint when the refusal is an
-// argument/receipt failure) and returns the REFUSED exit code.
-func writeRefused(stderr io.Writer, err error, withHint bool) int {
+// writeRefused prints the REFUSED line and the hint (the refusal is an argument or
+// receipt failure) and returns the REFUSED exit code.
+func writeRefused(stderr io.Writer, err error) int {
 	fmt.Fprintf(stderr, "fleet-sweep-budget: REFUSED -- %s\n", err.Error())
-	if withHint {
-		fmt.Fprintln(stderr, refusedHint)
-	}
+	fmt.Fprintln(stderr, refusedHint)
 	return ExitRefused
 }
 
@@ -332,7 +331,8 @@ func roundLimit(subject, branch string) (float64, string, error) {
 // slug builds the receipt slug `<branch>--<base>` (or `<base>` for an empty branch).
 func slug(subject, branch string) (string, error) {
 	if branch != "" && branch != "fleet" {
-		return "", fmt.Errorf("branch must be one of ('', 'fleet'), got %s", pyRepr(branch))
+		return "", errors.New(context.Background(),
+			fmt.Sprintf("branch must be one of ('', 'fleet'), got %s", pyRepr(branch)))
 	}
 	base := slugBase(subject)
 	if branch != "" {
