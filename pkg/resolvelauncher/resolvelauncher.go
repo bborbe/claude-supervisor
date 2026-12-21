@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -137,6 +138,49 @@ func parseArgs(argv []string, stderr io.Writer) (string, string, int, bool) {
 		}
 	}
 	return sessionID, cwd, 0, true
+}
+
+// Resolve answers the launcher a restart of sessionID must run and the rule that
+// chose it. manager is the session's recorded role.
+//
+// It differs from the CLI in one input: only a goal or topic page whose
+// `claude_session_id` IS this session decides. A `metrics_sessions` entry is
+// history — it would turn a worker into a manager, or refuse a manager that has
+// driven two pages. A manager no page claims (the fleet manager) takes the vault's
+// manager launcher, never the worker one.
+func Resolve(ctx context.Context, sessionID, cwd string, manager bool, deps Deps) (string, string, error) {
+	pages := newPageRows(ctx, deps)
+	subject, reason := currentSubject(ctx, sessionID, cwd, deps, pages)
+	if reason != "" {
+		return "", "", errors.Errorf(ctx, "%s", reason)
+	}
+	if subject == nil && manager {
+		subject = &subjectRef{kind: "goal"}
+	}
+	launcher, source := resolveLauncher(ctx, sessionID, cwd, subject, deps, pages)
+	if launcher == "" {
+		return "", "", errors.Errorf(ctx, "%s", source)
+	}
+	if !safeLauncher.MatchString(launcher) || hasDotDot(launcher) {
+		return "", "", errors.Errorf(ctx, "launcher %s is not a plain script name or path", pythonRepr(launcher))
+	}
+	return launcher, source, nil
+}
+
+// currentSubject returns the goal or topic page whose claude_session_id is sid,
+// nil when none is, or the reason the pages could not decide.
+func currentSubject(ctx context.Context, sid, cwd string, deps Deps, pages *pageRows) (*subjectRef, string) {
+	configs, ok := deps.VaultConfigs(ctx)
+	if !ok {
+		return nil, "vault-cli config could not be read"
+	}
+	root, vault, found := vaultForCwd(cwd, configs)
+	if !found {
+		return nil, fmt.Sprintf("cwd %s is under no configured vault", cwd)
+	}
+	return subjectWhere(sid, vaultNameOf(vault, root), pages, func(row pkg.VaultAPIRow) bool {
+		return row.SessionID == sid
+	})
 }
 
 // resolve returns the four output fields, or errText on refusal.
@@ -284,6 +328,17 @@ type subjectRef struct {
 
 // sessionSubject returns the goal or topic page claiming sid, or an error text.
 func sessionSubject(sid, vaultName string, source *pageRows) (*subjectRef, string) {
+	return subjectWhere(sid, vaultName, source, func(row pkg.VaultAPIRow) bool {
+		return claimsRow(row, sid)
+	})
+}
+
+// subjectWhere returns the one goal or topic page accepts matches, or an error text.
+func subjectWhere(
+	sid, vaultName string,
+	source *pageRows,
+	accepts func(pkg.VaultAPIRow) bool,
+) (*subjectRef, string) {
 	claims := []subjectRef{}
 	for _, group := range []struct {
 		kind    string
@@ -294,7 +349,7 @@ func sessionSubject(sid, vaultName string, source *pageRows) (*subjectRef, strin
 			return nil, vaultAPIErrorText(err)
 		}
 		for _, row := range rows {
-			if !claimsRow(row, sid) {
+			if !accepts(row) {
 				continue
 			}
 			claims = append(claims, subjectRef{kind: group.kind, title: pageName(row)})

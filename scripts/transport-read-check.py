@@ -224,8 +224,9 @@ def _empty(*_a, **_k):
 
 
 # What a healthy transport holding content answers, per reader. Each accessor
-# parses a different shape — a JSON array for the wezterm reads, a whitespace
-# column layout for each `ps` read — so no single canned payload serves them all.
+# parses a different shape — a JSON array for the wezterm reads, a JSON object for
+# `pane_sessions`'s `claude-wrapper dtach-sessions` maps, a whitespace column layout
+# for each `ps` read — so no single canned payload serves them all.
 # Without this state the check cannot see a fix that returns `None` or an empty
 # container unconditionally: both would satisfy the broken and healthy-empty
 # assertions while breaking every working read.
@@ -236,6 +237,7 @@ POPULATED = {
     ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("dm", "_pane_read"): "\u276f\u00a0",
 }
+
 
 
 class _SubprocessStub:
