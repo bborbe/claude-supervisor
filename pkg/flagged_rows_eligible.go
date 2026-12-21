@@ -29,7 +29,7 @@ import (
 // is written to warn when warn is non-nil — the Python prints it to stderr.
 //
 // The golden rows in testdata/flagged_eligible_golden.jsonl were captured from the
-// Python by testdata/capture_flagged_eligible.py before this port existed.
+// Python before this port existed.
 func FlaggedEligible(ctx context.Context, block, kind string, now time.Time, warn io.Writer) string {
 	if block == "" {
 		return "unreadable page"
