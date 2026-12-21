@@ -192,8 +192,7 @@ func (r *Runner) readArmPairs(s string) []armLine {
 }
 
 func (r *Runner) declaredInterval(s string) (int, bool) {
-	target, _ := r.resolve(s, "cadence")
-	raw, err := os.ReadFile(target)
+	_, _, raw, err := r.readCadence(s)
 	if err != nil {
 		return 0, false
 	}
