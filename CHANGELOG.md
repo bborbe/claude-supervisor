@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the manager-liveness gate scan caches each vault directory's heartbeat mtimes for six minutes instead of stat'ing every heartbeat on every tick.** Measured 2026-12-21 on the 300 s CPU profiles of v0.578.0 (pid 45374, v8/v9): `ManagerLivenessJob.Run` 0.34 s over five ticks, of which `gateScan` → `buildGateScanWith` → `indexGateDirWith` → `mtime` → `os.Stat` was 0.14–0.17 s (255 `.heartbeat` files stat'ed on every 60 s tick). The heartbeat mtime is the gate age, and `GateAlive` is 1800 s and `GateSubjectFresh` 7200 s, so a six-minute cache (longer than the 60 s tick, so a tick hits it; far below either threshold, so a stale mtime cannot flip a verdict) bounds the staleness harmlessly. `GateIndex` (`pkg/managerliveness/gate_index.go`) gains `heartbeatMtimes` and caches each directory's heartbeat mtimes under the directory mtime it read them under; a fresh directory listing (a heartbeat added or removed) drops the cached mtimes, and the TTL is a var (`gateHeartbeatTTL`) so a spec can shorten it. Tests: `pkg/managerliveness/scan_cache_internal_test.go` (mtimes served from the cache within the TTL after a heartbeat rewrite that does not move the directory mtime; re-stat'ed after the TTL). Change set: `pkg/managerliveness/gate_index.go`, `pkg/managerliveness/scan_cache_internal_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+
 ## v0.579.1
 
 - fix: **A restart keeps the launcher the session's page names.** `restart_session` started every session on the vault's worker launcher, so a goal or topic manager with `manager_launcher:` came back on another model. It now asks the same rule as an open before the kill, refuses a manager whose launcher cannot be resolved (`launcher-unresolved`), and names `launcher` and `launcher_source` in its reply.

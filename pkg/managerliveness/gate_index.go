@@ -13,12 +13,29 @@ import (
 )
 
 // gateDirNames is one vault directory's heartbeat filename list plus the
-// directory mtime it was listed under.
+// directory mtime it was listed under, and the heartbeat mtimes cached for it.
 type gateDirNames struct {
 	modTime  time.Time
 	listedAt time.Time
 	names    []string
+	// mtimes is each heartbeat's modification time (Unix seconds, the unit
+	// gateScan reads), stat'ed at statAt.
+	mtimes map[string]float64
+	statAt time.Time
 }
+
+// gateHeartbeatTTL bounds how long a vault directory's heartbeat mtimes are
+// served from the GateIndex before they are stat'ed again.
+//
+// The heartbeat mtime is the gate age: GateAlive is 1800 s and
+// GateSubjectFresh 7200 s, so a few minutes of staleness cannot move a verdict.
+// It is longer than the 60 s liveness tick on purpose — a TTL below the tick
+// period never hits, and the scan runs once per tick. Measured 2026-12-21 on
+// the 300 s profiles of v0.578.0 (v8/v9, pid 45374): gateScan ->
+// buildGateScanWith -> indexGateDirWith -> mtime -> os.Stat was 0.14-0.17 s
+// over five ticks (255 heartbeats stat'ed on every tick). A var so a spec can
+// shorten it.
+var gateHeartbeatTTL = 6 * time.Minute
 
 // GateIndex caches each gate vault directory's `.heartbeat` filename list
 // across liveness invocations, keyed by the directory's mtime.
@@ -71,6 +88,8 @@ func (g *GateIndex) heartbeatNames(dir string, dirMod time.Time) ([]string, bool
 		if g.dirs == nil {
 			g.dirs = map[string]gateDirNames{}
 		}
+		// A fresh listing starts a new heartbeat set: the cached mtimes belong to
+		// the old names, so they are dropped and the next read stats them.
 		g.dirs[dir] = gateDirNames{modTime: dirMod, listedAt: wallNow(), names: names}
 		g.mu.Unlock()
 	}
@@ -118,15 +137,16 @@ func buildGateScanWith(g *GateIndex, dir string) *gateScan {
 }
 
 // indexGateDirWith records every heartbeat in one vault directory from the
-// cached filename list (or a fresh listing) and reports whether the directory
-// could be listed.
+// cached filename list and heartbeat mtimes (or a fresh read) and reports
+// whether the directory could be listed.
 func indexGateDirWith(g *GateIndex, dir string, dirMod time.Time, scan *gateScan) bool {
 	names, ok := g.heartbeatNames(dir, dirMod)
 	if !ok {
 		return false
 	}
+	mtimes := g.heartbeatMtimes(dir, dirMod, names)
 	for _, name := range names {
-		modified, readable := mtime(filepath.Join(dir, name))
+		modified, readable := mtimes[name]
 		if !readable {
 			continue
 		}
@@ -138,4 +158,47 @@ func indexGateDirWith(g *GateIndex, dir string, dirMod time.Time, scan *gateScan
 		}
 	}
 	return true
+}
+
+// heartbeatMtimes returns dir's heartbeat modification times, stat'ing each
+// heartbeat only when the directory changed or the cached mtimes are older than
+// gateHeartbeatTTL. A nil GateIndex stats every heartbeat, as before.
+func (g *GateIndex) heartbeatMtimes(
+	dir string,
+	dirMod time.Time,
+	names []string,
+) map[string]float64 {
+	now := wallNow()
+	if g != nil {
+		g.mu.Lock()
+		cached, seen := g.dirs[dir]
+		if seen && cached.modTime.Equal(dirMod) && cached.mtimes != nil &&
+			now.Sub(cached.statAt) < gateHeartbeatTTL {
+			mtimes := cached.mtimes
+			g.mu.Unlock()
+			return mtimes
+		}
+		g.mu.Unlock()
+	}
+	mtimes := make(map[string]float64, len(names))
+	for _, name := range names {
+		modified, readable := mtime(filepath.Join(dir, name))
+		if !readable {
+			continue
+		}
+		mtimes[name] = modified
+	}
+	if g != nil {
+		g.mu.Lock()
+		if g.dirs == nil {
+			g.dirs = map[string]gateDirNames{}
+		}
+		entry := g.dirs[dir]
+		entry.modTime = dirMod
+		entry.mtimes = mtimes
+		entry.statAt = now
+		g.dirs[dir] = entry
+		g.mu.Unlock()
+	}
+	return mtimes
 }
