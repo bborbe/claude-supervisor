@@ -226,3 +226,110 @@ var _ = ginkgo.Describe("tokens: the cached listing and decode answer the same a
 		gomega.Expect(counter.Counts(ctx, []string{"late"})["late"]).To(gomega.Equal(7))
 	})
 })
+
+var _ = ginkgo.Describe("tokens: incremental tail reads", func() {
+	ctx := context.Background()
+
+	ginkgo.It("folds only the appended bytes of a large transcript that grew", func() {
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtm(now))
+		projects := ginkgo.GinkgoT().TempDir()
+
+		var large strings.Builder
+		large.Grow(tokenTailBytes + 100_000)
+		for large.Len() < tokenTailBytes+50_000 {
+			large.WriteString(assistantLine("2026-12-10T09:00:00", 1))
+			large.WriteString("\n")
+		}
+		large.WriteString(assistantLine("2026-12-10T11:59:30", 1000) + "\n")
+		path := writeTokenTranscript(projects, "big", large.String(), now.Add(-time.Minute))
+
+		counter := TokenCounter{ProjectsDir: projects, Now: clock}
+		gomega.Expect(counter.Counts(ctx, []string{"big"})["big"]).To(gomega.Equal(1000))
+
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		gomega.Expect(err).To(gomega.BeNil())
+		_, err = file.WriteString(assistantLine("2026-12-10T11:59:40", 500) + "\n")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(path, now, now)).To(gomega.Succeed())
+
+		gomega.Expect(counter.Counts(ctx, []string{"big"})["big"]).To(gomega.Equal(1500))
+	})
+
+	ginkgo.It("leaves a torn trailing line unfolded until it is complete", func() {
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtm(now))
+		projects := ginkgo.GinkgoT().TempDir()
+		line := assistantLine("2026-12-10T11:59:30", 25)
+		partial := line[:len(line)-2]
+		path := writeTokenTranscript(projects, "torn",
+			assistantLine("2026-12-10T11:59:00", 10)+"\n"+partial, now.Add(-time.Minute))
+
+		counter := TokenCounter{ProjectsDir: projects, Now: clock}
+		gomega.Expect(counter.Counts(ctx, []string{"torn"})["torn"]).To(gomega.Equal(10))
+
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		gomega.Expect(err).To(gomega.BeNil())
+		_, err = file.WriteString(line[len(line)-2:] + "\n")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(path, now, now)).To(gomega.Succeed())
+
+		gomega.Expect(counter.Counts(ctx, []string{"torn"})["torn"]).To(gomega.Equal(35))
+	})
+})
+
+var _ = ginkgo.Describe("tokens: rewrite detection before an incremental append", func() {
+	ctx := context.Background()
+
+	newClock := func(now time.Time) libtime.CurrentDateTime {
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtm(now))
+		return clock
+	}
+
+	ginkgo.It("re-reads a transcript rewritten larger in place instead of appending to the old sums", func() {
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		projects := ginkgo.GinkgoT().TempDir()
+		path := writeTokenTranscript(projects, "rewrite",
+			assistantLine("2026-12-10T11:59:00", 10)+"\n", now.Add(-time.Minute))
+
+		counter := TokenCounter{ProjectsDir: projects, Now: newClock(now)}
+		gomega.Expect(counter.Counts(ctx, []string{"rewrite"})["rewrite"]).To(gomega.Equal(10))
+
+		body := strings.Join([]string{
+			assistantLine("2026-12-10T11:59:10", 7),
+			assistantLine("2026-12-10T11:59:20", 9),
+			assistantLine("2026-12-10T11:59:30", 11),
+		}, "\n") + "\n"
+		gomega.Expect(os.WriteFile(path, []byte(body), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(path, now, now.Add(time.Second))).To(gomega.Succeed())
+
+		gomega.Expect(counter.Counts(ctx, []string{"rewrite"})["rewrite"]).To(gomega.Equal(27))
+	})
+
+	ginkgo.It("re-reads a transcript replaced by a larger file at the same path", func() {
+		now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+		projects := ginkgo.GinkgoT().TempDir()
+		path := writeTokenTranscript(projects, "replace",
+			assistantLine("2026-12-10T11:59:00", 10)+"\n", now.Add(-time.Minute))
+
+		counter := TokenCounter{ProjectsDir: projects, Now: newClock(now)}
+		gomega.Expect(counter.Counts(ctx, []string{"replace"})["replace"]).To(gomega.Equal(10))
+
+		body := strings.Join([]string{
+			assistantLine("2026-12-10T11:59:10", 4),
+			assistantLine("2026-12-10T11:59:20", 6),
+			assistantLine("2026-12-10T11:59:30", 8),
+		}, "\n") + "\n"
+		replacement := path + ".new"
+		gomega.Expect(os.WriteFile(replacement, []byte(body), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(replacement, now, now.Add(time.Second))).To(gomega.Succeed())
+		gomega.Expect(os.Rename(replacement, path)).To(gomega.Succeed())
+
+		gomega.Expect(counter.Counts(ctx, []string{"replace"})["replace"]).To(gomega.Equal(18))
+	})
+})
