@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -53,8 +54,16 @@ type FlaggedRow struct {
 	// Cwd is the page's `cwd`, carried so the liveness classifier can locate the
 	// session transcript at ~/.claude/projects/<slug(cwd)>/<session-id>.jsonl.
 	// Empty when the source did not compute it.
-	Cwd       string   `json:"cwd"`
-	Branch    string   `json:"branch"`
+	Cwd    string `json:"cwd"`
+	Branch string `json:"branch"`
+	// OwnerKind and OwnerName are the resolved owning subject — `goal`, `topic`, or
+	// empty for the fleet sentinel. OwnerLive is the owner page's recorded session
+	// verdict (nil = unanswerable). Carried so the open command can read the
+	// held-owner-live fact from the Go source instead of the deleted Python
+	// predicate. Populated by VaultAPIFlaggedRowsSource; empty/nil elsewhere.
+	OwnerKind string   `json:"owner_kind"`
+	OwnerName string   `json:"owner_name"`
+	OwnerLive *bool    `json:"owner_live"`
 	BlockedBy []string `json:"blocked_by"`
 	// Refused carries the predicate's OWN provenance verdicts — `agent-set-flag`
 	// for a flag an agent set, `flag-provenance-unrecorded` for a flag nobody
@@ -153,6 +162,27 @@ type FlaggedRow struct {
 	// absent-manager admission path keeps a stopped goal out of the cap, exactly as
 	// before this change.
 	Stopped bool `json:"-"`
+	// Status, GoalLoop, Shipping, Target and Path are the page fields the open
+	// decision reads (openPageFieldsFromTaskRow / openPagePath). They are carried
+	// from the same list row the tick already read, so the flagged tick's open
+	// path renders the OpenPage from its own row instead of listing the vault
+	// again (measured 2026-12-20: RowByTitle's ListVault was 0.97 s of a 1.62 s
+	// open). Path is vault-relative; the executor makes it absolute.
+	Status   string `json:"-"`
+	GoalLoop bool   `json:"-"`
+	Shipping bool   `json:"-"`
+	Target   string `json:"-"`
+	Path     string `json:"-"`
+	// RawRole is the page's own `role` value before normaliseRole turned an
+	// unknown or empty role into `agent` (`Role` above). The open decision reads
+	// the RAW role: it refuses an invalid task role with `undecidable-role` and
+	// writes the default back, both of which a normalised value would hide.
+	RawRole string `json:"-"`
+	// PageCarried reports that the page fields above were populated from a
+	// vault-api list row (VaultAPIFlaggedRowsSource). A row from another source —
+	// the exec predicate, a fixture — carries zero values for them, so OpenPage
+	// answers nil and the executor reads the page itself.
+	PageCarried bool `json:"-"`
 }
 
 // Key is the row's identity in the log line and in the ledger join.
@@ -161,6 +191,40 @@ func (r FlaggedRow) Key() string {
 		return r.SessionID
 	}
 	return r.Vault + "/" + r.Kind + "/" + r.Name
+}
+
+// OpenPage renders the page fields the open decision reads from the row the tick
+// already holds, so the tick's open path does not list the vault again for a row
+// it just decided on. A row whose own page could not be read, or whose fields
+// were never populated (PageCarried false), answers nil, which makes the executor
+// fall back to a fresh read and refuse it the same way as before.
+func (r FlaggedRow) OpenPage() *OpenPage {
+	if r.RowError != "" || !r.PageCarried {
+		return nil
+	}
+	fields := map[string]string{"flag": strconv.FormatBool(r.Flag)}
+	setFieldIfPresent(fields, "flag_set_by", r.FlagSetBy)
+	setFieldIfPresent(fields, "claude_session_id", r.SessionID)
+	setFieldIfPresent(fields, "role", r.RawRole)
+	setFieldIfPresent(fields, "mode", r.Mode)
+	setFieldIfPresent(fields, "defer_date", r.DeferDate)
+	if r.RunningSet {
+		fields["running"] = strconv.FormatBool(r.Running)
+	}
+	if r.Stopped {
+		fields["stopped"] = "true"
+	}
+	if r.Kind == OpenKindTask {
+		setFieldIfPresent(fields, "status", r.Status)
+		if r.GoalLoop {
+			fields["goal_loop"] = "true"
+		}
+		if r.Shipping {
+			fields["shipping"] = "true"
+		}
+		setFieldIfPresent(fields, "target", r.Target)
+	}
+	return &OpenPage{Found: true, Path: r.Path, Fields: fields}
 }
 
 // OperatorNamed reports whether the operator's own flag put this row here.

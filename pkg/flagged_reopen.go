@@ -141,7 +141,7 @@ func (r *flaggedReopener) Reopen(ctx context.Context, row FlaggedRow) error {
 // page identity and the task row's readiness first step. A refused verdict is
 // returned as its reason token and message so the caller can record the token.
 func (r *flaggedReopener) reopenThroughDecision(ctx context.Context, row FlaggedRow) error {
-	verdicts := r.Executor.OpenTick(ctx, []OpenRow{openRowFor(row)})
+	verdicts := r.Executor.OpenTick(ctx, []OpenRow{openRowFor(row, false)})
 	if len(verdicts) == 0 {
 		return errors.Errorf(ctx, "open executor returned no verdict for %s", row.Key())
 	}
@@ -168,10 +168,17 @@ func (r *flaggedReopener) reopenThroughDecision(ctx context.Context, row Flagged
 // reads them from the page, and the predicate that produced the FlaggedRow read
 // the same page. The one fact the tick adds is the task row's readiness first
 // step, which the open contract does not know about.
-func openRowFor(row FlaggedRow) OpenRow {
+//
+// The row's carried page is attached only when pageFresh: the caller passes true
+// only for a row set within the served-set bound, so a persisted or stale read
+// makes the executor read the page fresh.
+func openRowFor(row FlaggedRow, pageFresh bool) OpenRow {
 	openRow := OpenRow{Kind: row.Kind, Vault: row.Vault, Name: row.Name}
 	if row.Kind == OpenKindTask {
 		openRow.FirstStep = readinessFirstStep(row)
+	}
+	if pageFresh {
+		openRow.Page = row.OpenPage()
 	}
 	return openRow
 }

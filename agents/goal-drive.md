@@ -22,7 +22,7 @@ You are the agent half of a command+agent pair, and the precedent is `supervisor
 <constraints>
 - ALWAYS reap BEFORE you drive. This is the one ordering constraint and it is load-bearing, not stylistic — see `<process>` step 1.
 - ALWAYS verify reaping against **disk this run**: `status: completed`, `phase: done`, zero open boxes. Never against the session's own claim, and never against its colour. Once all three pass, the **fourth read** (`<process>` step 1) may withhold the notice, and only when the session's last closer shows it has already closed clean. That read may remove a reap. It never adds one.
-- ALWAYS treat a **deliberately-open Self-Review box as NOT complete**. The `grep -c` is what separates the two cases, and ticking a box to pass the gate is never the fix.
+- ALWAYS count only the gating sections — `# Success Criteria` and `# Definition of Done` — for completion; an open `# Self-Review`, `# Tasks` or `# Progress` row is a tracking row and never holds a task open (operator decision 2026-12-20). The gated probe is what separates "finished" from an open gating box, and ticking a box to pass the gate is never the fix.
 - ALWAYS re-probe liveness **at the hand-off site**, immediately before emitting a `To resume` row. A probe minutes earlier is not a claim — and the caller re-probes again immediately before it spawns, because the window between your report and its spawn is not yours to close.
 - NEVER write `last_auto_resume` yourself — it is the **caller's** stamp, and it follows a spawn the caller verified (the liveness instrument reads the resumed id live). Written from here it would record an act that did not occur; a refused, errored or aborted spawn writes nothing.
 - NEVER act on a task the caller did not pass you. Membership is declared; it is not yours to widen.
@@ -73,14 +73,14 @@ Verify against disk this run, per task:
 ```bash
 grep -m1 '^status:' <task-file>                                   # → completed
 grep -m1 '^phase:'  <task-file>                                   # → done
-grep -cE '^[[:space:]]*-[[:space:]]*\[( |/)\]' <task-file>        # → 0
+jq -Rs '("/") as $d | [splits("(?m)^# ")] as $c | ([ $c[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) | scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]") ] | length) as $g | ([ $c[] | select(test("^(Success Criteria|Definition of Done|Completion Gate)[ \\t\\r]*(\\n|$)")) ] | length) as $n | if $n == 0 then ([ $c[] | scan("(?m)^[[:space:]]*-[[:space:]]*\\[[ /]\\]") ] | length) else $g end' -- <task-file>        # → 0
 ```
 
 ⚠️ **Three things this must never be taken from:**
 
 - **the session's own claim** that it is finished — it is not evidence;
 - **the session's colour** — no colour is machine-readable: `wezterm cli list --format json` carries 19 pane fields, **none of them a colour**;
-- **a count that a ticked box would fix.** Deliberately-open Self-Review boxes mean the task is **not** complete and the worker parking is correct. The `grep -c` is what separates "finished" from "deliberately still open", and ticking a box to pass the gate is never the fix.
+- **a count that a ticked box would fix.** An open gating box (`# Success Criteria` / `# Definition of Done`) means the task is **not** complete and the worker parking is correct; an open `# Self-Review`, `# Tasks` or `# Progress` row is a tracking row and does not gate completion (operator decision 2026-12-20). The gated probe is what separates "finished" from an open gating box, and ticking a box to pass the gate is never the fix.
 
 **Fourth read — has the close already run?** The three disk reads decide whether the task is finished. They cannot say whether the *session* still needs telling, and a session that has already run its close reads identically to one parked on the close gate: completed, done, zero boxes, live. Measured 2026-09-27: one Manager Layer tick reaped two such sessions. One had closed clean at 08:07:23Z and its notice was stale; the other was holding an open `pick — 1. /vault-cli:session-close` and its notice was correct. Nothing in the three reads separated them. So, **only for a task that has already passed all three**, read the session's last closer:
 
@@ -324,7 +324,7 @@ grep -cE '^# (Success Criteria|Definition of Done|Tasks)' <row file>   # → 3
 - `ticked` — the row's trace names a criterion already ticked → **hold**, reason `criterion <n> already met`; never open.
 - `covered` — a live task's row already names that same criterion → **hold**, reason `criterion <n> already covered`; never open.
 - `untraced` — the goal's row for the task carries no `— closes SC<n>` / `DoD<n>` → report `untraced — run /unblock` once this round; never open, never skip silently.
-- `criteria-met` — every SC and DoD box on the goal is ticked → never open; the row is a leftover and `commands/steps/goal-closure.md` Step 0b aborts it with a reason.
+- `criteria-met` — every SC and DoD box on the goal is ticked → never open; the row is a leftover — the goal closes on its own SC + DoD, leaving the task untouched.
 
 ⚠️ **The reason to start is the open criterion, not the approval.** Approval means a row is ALLOWED to start, not that it SHOULD start now — the operator's rule, recorded on the vault page [[Development Pipeline Throughput]] § What We Improve and How We Measure: *"a manager's job is to complete the goal — every SC and DoD ticked"* and *"criteria drive the work, not the task list."* Before this clause the criterion a row served was used only for ranking, never for opening, so an approved row that closed nothing still started. It does not now. The gate is one pure function with its own fixtures (`pkg/criteriagate`), not prose a run can narrate and then ignore.
 
@@ -518,7 +518,7 @@ Next (3):              ← the round's ONE ranked rendering, and the LAST block 
 - **Every nudged task survived both pre-nudge checks, on disk, this run** — its task file had not moved since the sweep's reading, and its session was neither inside a tool call nor inside the transcript freshness window. A nudge sent on the caller's classification alone is the false nudge this pass exists to stop.
 - **Every candidate a check dropped is reported under `Freshness / in-flight drops`, naming the check and the value that dropped it** — including a `stuck` row that arrived with no mtime and so could not be checked. A silently dropped candidate reads exactly like one the sweep never classified.
 - Every reap decision is backed by the three disk reads — `status`, `phase`, open-box count — taken **this run**, never from a session's claim or its colour.
-- **Every `Reaped` row was routed through `scripts/reap-line.py` and returned `live`; every other verdict is reported under `Reap moot` and counted as not reaped.** A reap handed over without the fifth read is the tick-86 defect — a decision recorded as taken with no recipient.
+- **Every `Reaped` row went through `claude-wrapper reap-line` and returned `live`; every other verdict is reported under `Reap moot` and counted as not reaped.** A reap handed over without the fifth read is the tick-86 defect — a decision recorded as taken with no recipient.
 - Every `Closed clean` row quotes the closer line and its timestamp. A row that passed the three reads and was neither reaped nor listed there is a bug; report it as one.
 - **Every `Closed (headless)` row was closed through `close-worker` and its own success line is quoted** — never a claim of a close that was not run, and never a headless row counted as reaped.
 - Every auto-resume names all **eleven** gate clauses, and any clause that failed is quoted with the value that failed it — including which blocker, which date, or `mode=interactive`.

@@ -205,3 +205,103 @@ var _ = ginkgo.Describe("the gate scan", func() {
 		gomega.Expect(ok).To(gomega.BeTrue())
 	})
 })
+
+var _ = ginkgo.Describe("the shared transcript index", func() {
+	var projects string
+
+	ginkgo.BeforeEach(func() {
+		projects = ginkgo.GinkgoT().TempDir()
+	})
+
+	sharedRunner := func(index *TranscriptIndex) *Runner {
+		runner := newScanRunner(projects, "")
+		runner.TranscriptIndex = index
+		return runner
+	}
+
+	ginkgo.It("reuses the listing across invocations while the directories are unchanged", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		index := NewTranscriptIndex()
+
+		age, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+
+		// A second invocation over the same unchanged directories sees the same
+		// listing: the second runner's transcriptAge answers without a rebuild.
+		age, ok = sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+	})
+
+	ginkgo.It("re-lists when a transcript is added to a project directory", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		index := NewTranscriptIndex()
+
+		_, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		writeScanFile(filepath.Join(projects, "a", "sid2.jsonl"), "{}", stamp)
+		// Set the directory's mtime explicitly rather than relying on the
+		// filesystem to advance it within the test's microsecond window: a
+		// coarse-grained filesystem can leave it unchanged.
+		gomega.Expect(os.Chtimes(filepath.Join(projects, "a"), stamp, stamp)).To(gomega.Succeed())
+		age, ok := sharedRunner(index).transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+	})
+
+	ginkgo.It("re-lists when a project directory is added", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		index := NewTranscriptIndex()
+
+		_, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		writeScanFile(filepath.Join(projects, "b", "sid2.jsonl"), "{}", stamp)
+		// The root's mtime moves when a project directory is added; set it
+		// explicitly so the spec does not depend on mtime granularity.
+		gomega.Expect(os.Chtimes(projects, stamp, stamp)).To(gomega.Succeed())
+		age, ok := sharedRunner(index).transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+	})
+
+	ginkgo.It("re-lists a directory whose recorded mtime is not older than the scan", func() {
+		// A change inside the filesystem's timestamp granularity can leave a
+		// directory's mtime equal to the recorded value; the scan start time makes
+		// that case stale rather than trusted.
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		index := NewTranscriptIndex()
+		_, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		sub := filepath.Join(projects, "a")
+		gomega.Expect(os.Chtimes(sub, index.scannedAt, index.scannedAt)).To(gomega.Succeed())
+		index.dirMtimes[sub] = index.scannedAt
+		gomega.Expect(index.stale(projects)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("reads an appended transcript's new mtime without re-listing", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		path := filepath.Join(projects, "a", "sid1.jsonl")
+		writeScanFile(path, "{}", stamp)
+		index := NewTranscriptIndex()
+
+		age, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+
+		// An append moves the file's mtime, not the directory's: the listing is
+		// reused and the mtime is stat'ed fresh by the next invocation.
+		later := stamp.Add(600 * time.Second)
+		gomega.Expect(os.Chtimes(path, later, later)).To(gomega.Succeed())
+		age, ok = sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(400))
+	})
+})

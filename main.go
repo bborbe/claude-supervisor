@@ -389,6 +389,12 @@ var preFlagCommands = map[string]func(argv []string) int{
 	},
 }
 
+// subcommandContext returns the context a one-shot subcommand runs under for
+// its lifetime.
+func subcommandContext() context.Context {
+	return context.Background()
+}
+
 func main() {
 	// A registered subcommand name is a one-shot helper, never the daemon. It runs
 	// before flag.Parse so the helper's own flags never reach the global flag set.
@@ -515,6 +521,7 @@ func main() {
 		sweepGateConfigFromFlags(f.sweepGate),
 		*f.listen, *f.mcpTurnTimeout,
 		libtime.NewCurrentDateTime(),
+		*f.attentionURL,
 	)
 
 	startFleetFaces(
@@ -693,6 +700,10 @@ func newSupervisor(
 		// entry before exec, so a resume of a held id is refused even after the
 		// interactive process has exited — the window a process scan cannot see.
 		pkg.WithResumeHold(pkg.NewResumeHold(sessionholds.DefaultDeps())),
+		// The batched form of the same hold check: one snapshot of the hold store,
+		// role map, pane list and registry names answers every id of a resume-
+		// evidence request, instead of one whole-registry read per id.
+		pkg.WithResumeHoldBatch(pkg.NewResumeHoldBatch(sessionholds.DefaultDeps())),
 		// The liveness union cannot see a process that holds the id only in the
 		// process table — a hand-resumed tab (`claude --resume <uuid>`) — so the
 		// resume guard also reads the process table for a live holder.
@@ -995,14 +1006,25 @@ func lifecycleJobs(
 	attentionURL string,
 	vaultProbeInterval time.Duration,
 ) []interface{ Run(context.Context) error } {
+	livenessJob := &pkg.ManagerLivenessJob{
+		Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
+		Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
+		MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
+		Now:           now,
+	}
+	// One card per LAPSED subject, cleared when the manager next arms. With no
+	// attention URL there is no board to write to, so carding stays disabled and
+	// the escalation publish above is the only delivery.
+	if strings.TrimSpace(attentionURL) != "" {
+		store := pkg.NewBoardStore(attentionURL, nil)
+		livenessJob.Poster = pkg.NewAttentionPoster(attentionURL, nil)
+		livenessJob.Cards = pkg.NewBoardCardLookup(store)
+		livenessJob.CardCloser = pkg.NewAttentionCloser(attentionURL, nil)
+		livenessJob.OpenCards = store
+	}
 	jobs := []interface{ Run(context.Context) error }{
 		&pkg.StateLedgerJob{Supervisor: supervisor, Now: now},
-		&pkg.ManagerLivenessJob{
-			Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
-			Publish:       pkg.NewLapsePublisher(pkg.NotificationPublishScript, pkg.NotificationPublishEndpoint),
-			MarkDelivered: pkg.NewLapseDelivered(pkg.NewInProcessManagerLiveness()),
-			Now:           now,
-		},
+		livenessJob,
 		&pkg.FleetKeeperJob{
 			Check: pkg.NewInProcessFleetCheck(inProcessRestarter(*reloadFleetConfig.daemon)),
 		},
@@ -1093,6 +1115,7 @@ func newMux(
 	listen string,
 	mcpTurnTimeout time.Duration,
 	now libtime.CurrentDateTimeGetter,
+	attentionURL string,
 ) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/healthz", handler.Healthz())
@@ -1113,6 +1136,11 @@ func newMux(
 		Transcripts: pkg.NewTranscriptReader(now),
 		Joiner:      pkg.NewWeztermPaneJoiner(""),
 		Tabs:        pkg.NewTabClient(""),
+		// The resume evidence on the batched activity route: the process table
+		// for holders and the spawn ledger for the session's origin. Both
+		// degrade to unknown on a read failure rather than to absent.
+		PS:     pkg.NewPsReader(pkg.OraclePsTimeout),
+		Ledger: pkg.NewLedgerLookup(attentionURL, nil, now),
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
 	// The batched activity read: the same definition of activity the per-session

@@ -51,7 +51,12 @@ type LedgerRow struct {
 	// SpawnerSessionID is the session that started this one — the join that makes
 	// a worker spawned by another session visible here at all.
 	SpawnerSessionID string `json:"spawner_session_id"`
-	Location         string `json:"location"`
+	// ParentSessionID is the file ledger's legacy spelling of the same edge; the
+	// adopt helper falls back to it when SpawnerSessionID is empty. `omitempty`
+	// is load-bearing: `ledgerClient.Post` marshals this struct onto the wire,
+	// and the endpoint's vocabulary is `spawner_session_id` only.
+	ParentSessionID string `json:"parent_session,omitempty"`
+	Location        string `json:"location"`
 	// PaneID is the WezTerm pane a tab worker runs in, and the only handle a
 	// follow-up message can be typed into. Empty for a headless worker.
 	PaneID string `json:"pane_id,omitempty"`
@@ -204,6 +209,55 @@ type ledgerClient struct {
 	baseURL    string
 	httpClient *http.Client
 	now        libtime.CurrentDateTimeGetter
+}
+
+// LedgerLookup reads one session's ledger row by id.
+type LedgerLookup interface {
+	// Lookup returns the row for sessionID, or nil when the store has no row
+	// for it (404). Any other failure is an error — "cannot tell", never absent.
+	Lookup(ctx context.Context, sessionID string) (*LedgerRow, error)
+}
+
+// NewLedgerLookup creates a LedgerLookup backed by attention-controller's
+// per-session ledger route.
+func NewLedgerLookup(
+	baseURL string,
+	httpClient *http.Client,
+	now libtime.CurrentDateTimeGetter,
+) LedgerLookup {
+	return NewLedgerClient(baseURL, httpClient, now).(*ledgerClient)
+}
+
+// Lookup reads one ledger row.
+func (c *ledgerClient) Lookup(ctx context.Context, sessionID string) (*LedgerRow, error) {
+	if sessionID == "" {
+		return nil, nil
+	}
+	if c.baseURL == "" {
+		return nil, errors.Errorf(ctx, "no attention-controller endpoint configured")
+	}
+	endpoint := c.baseURL + LedgerPath + "/" + url.PathEscape(sessionID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "build ledger lookup request for %q", sessionID)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "ledger lookup for %q failed", sessionID)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	log.Printf("[ledger] lookup session=%s status=%d", sessionID, resp.StatusCode)
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, errors.Errorf(ctx, "ledger lookup for %q returned HTTP %d", sessionID, resp.StatusCode)
+	}
+	var row LedgerRow
+	if err := json.NewDecoder(resp.Body).Decode(&row); err != nil {
+		return nil, errors.Wrapf(ctx, err, "decode ledger lookup for %q", sessionID)
+	}
+	return &row, nil
 }
 
 // Rows reads the whole ledger.

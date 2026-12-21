@@ -553,11 +553,11 @@ are not namespaced across vaults, so a table without a vault column opens the wr
   operator policy about a session, and a batch that skipped it would reopen the very sessions
   the operator parked. P4's task-only scoping applies here too.
 - **`owner_live`** — a flagged task whose goal (or, absent one, topic) already has a live manager
-  is **held**, never opened: two sessions on one subject. The fact is already computed by
-  `scripts/flagged-rows.py` — read it, never re-derive it:
+  is **held**, never opened: two sessions on one subject. The fact is already computed by the
+  Go flagged-row read (`pkg.VaultAPIFlaggedRowsSource`) — read it, never re-derive it:
 
   ```bash
-  python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/flagged-rows.py" --json --vault "$v"
+  claude-wrapper flagged-rows --json --vault "$v"
   ```
 
   `owner_live: true` with a `goal`/`topic` owner → `⛔ HOLD — owner <kind> "<name>" has a live

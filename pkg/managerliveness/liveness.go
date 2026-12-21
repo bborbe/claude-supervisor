@@ -140,6 +140,10 @@ type Runner struct {
 	// A nil value is a no-op, so a test Runner literal never shells `vault-cli`.
 	Pages PageClearer
 
+	// TranscriptIndex, when set, is the transcript name index shared across
+	// invocations: a tick reuses its listing while the project directories are
+	// unchanged. Nil means a fresh listing per invocation.
+	TranscriptIndex *TranscriptIndex
 	// transcripts is this invocation's index of the session transcripts the WORK
 	// SIGNAL reads. Built on first use, never per subject — see scan_cache.go.
 	transcripts     *transcriptScan
@@ -148,6 +152,14 @@ type Runner struct {
 	// on first use, never per subject — see scan_cache.go.
 	gates     *gateScan
 	gatesOnce sync.Once
+	// memoMu guards the per-invocation file memos below: classify reads one
+	// subject's session marker and cadence file more than once per tick (the
+	// marker in its EXITED check and again in workAge; the cadence in classify and
+	// again in declaredInterval), and one check is a snapshot, so the second read
+	// is served from the first.
+	memoMu         sync.Mutex
+	sessionMarkers map[string]sessionMarkerMemo
+	cadenceFiles   map[string]cadenceMemo
 }
 
 // NewRunner builds a Runner over the process environment, with the default side
@@ -168,6 +180,18 @@ func WithWorkers(lister LiveWorkerLister) RunnerOption {
 	return func(r *Runner) {
 		if lister != nil {
 			r.Workers = lister
+		}
+	}
+}
+
+// WithTranscriptIndex shares one transcript name index across Runners.
+//
+// A nil index is ignored rather than installed: the caller's intent is never
+// "remove the cache", and a nil would read as "no shared index".
+func WithTranscriptIndex(index *TranscriptIndex) RunnerOption {
+	return func(r *Runner) {
+		if index != nil {
+			r.TranscriptIndex = index
 		}
 	}
 }

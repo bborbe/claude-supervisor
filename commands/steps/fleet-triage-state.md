@@ -77,7 +77,7 @@ All three:
    so nothing downstream will stop you; the rule has to hold
    here. It is also the same distinction this release makes for subjects
    (`commands/steps/goal-closure.md` — a `hold` subject is a pause, not a closure).
-3. `grep -cE '^[[:space:]]*-[[:space:]]*\[( |/)\]' '<task file>'` prints **0**.
+3. Count open boxes only under the gating sections (`# Success Criteria` + `# Definition of Done`; the gated probe is in `agents/goal-drive.md`) and confirm it prints **0**.
 
 ⚠️ **Single-quote every board-derived value in this file, and this is the rule for all of
 them.** `task_title` and the task file path are read off the board, not authored here; inside
@@ -107,7 +107,7 @@ scope questions a manager can settle.
   four as an unreleased gate and keep the row OPERATOR. `DECLINED:` is the operator dismissing
   the card (a decline, not an acceptance), and `HIDDEN` is them closing it as handled elsewhere
   with nothing routed back; neither is an answer, and reading either as one drops a live gate
-  off the board. The canonical reading has one home, `scripts/answered-attribution.py`, and
+  off the board. The canonical reading has one home, `pkg/answeredattribution`, and
   `commands/steps/goal-gates.md` and `commands/steps/needs-input.md` state the same four.
 
 ⚠️ `ANSWERED` is not a decision — re-asking an answered question is the defect.
@@ -436,7 +436,7 @@ else:
 ⚠️ **`goals_dir` is read with `.get("goals_dir") or ""`, never indexed.** A registered vault that
 carries no `goals_dir` raises `KeyError` on a bare index and aborts the whole subject→vault loop
 before a later matching vault is reached — `claude-wrapper resolve-task-file` and
-`scripts/session-scope.py:258` both guard it the same way,
+`claude-wrapper session-scope` both guard it the same way (`pkg/vault_config_read.go` `anyString(object["goals_dir"])`),
 and `scripts/tests/test_resolve_folders.py` treats the missing key as a real shape. An empty
 value is "not this vault", so the loop continues and an unmatched subject still prints
 `UNRESOLVED` rather than a traceback.

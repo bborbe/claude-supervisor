@@ -63,6 +63,21 @@ var _ = ginkgo.Describe("wrapper-owned PTY spawn helpers", func() {
 			gomega.Expect(inner).To(gomega.ContainSubstring(`--resume '11111111-2222-3333-4444-555555555555'`))
 			gomega.Expect(inner).NotTo(gomega.ContainSubstring("--session-id"))
 		})
+
+		ginkgo.It("marks a resume so the launcher skips the operator hand-resume hold", func() {
+			inner := ptyInnerCommand("/scripts/cc-x", "11111111-2222-3333-4444-555555555555", SpawnOptions{
+				Launcher: "/scripts/cc-x",
+				Resume:   "11111111-2222-3333-4444-555555555555",
+			})
+			gomega.Expect(inner).To(gomega.HavePrefix("export CC_SUPERVISOR_RESUME=1; "))
+		})
+
+		ginkgo.It("does not mark a fresh spawn with the resume signal", func() {
+			inner := ptyInnerCommand("/scripts/cc-x", "11111111-2222-3333-4444-555555555555", SpawnOptions{
+				Launcher: "/scripts/cc-x",
+			})
+			gomega.Expect(inner).NotTo(gomega.ContainSubstring("CC_SUPERVISOR_RESUME"))
+		})
 	})
 
 	ginkgo.Describe("ptyEnv", func() {

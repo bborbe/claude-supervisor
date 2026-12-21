@@ -153,6 +153,10 @@ type OpenRow struct {
 	// refuse the both-set case itself, which a single value could never carry.
 	Interactive bool `json:"interactive,omitempty"`
 	Headless    bool `json:"headless,omitempty"`
+	// Page, when set, is the row's page as the caller already read it — the
+	// flagged tick fills it from its own row so the executor does not list the
+	// vault again. Nil makes the executor read the page through vault-api.
+	Page *OpenPage `json:"-"`
 }
 
 // OpenVerdict is the one answer an open returns per row.

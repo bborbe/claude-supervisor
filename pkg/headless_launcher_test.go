@@ -92,6 +92,19 @@ var _ = ginkgo.Describe("headless launcher exec", func() {
 			env := launcherEnv(SpawnOptions{Launcher: "/bin/cc", Model: "claude-opus-5-5"})
 			gomega.Expect(env).To(gomega.HaveKeyWithValue("CC_MODEL", "claude-opus-5-5"))
 		})
+
+		ginkgo.It("marks a launcher resume so the launcher skips the operator hand-resume hold", func() {
+			env := launcherEnv(SpawnOptions{
+				Launcher: "/bin/cc",
+				Resume:   "1b6a7c3e-0000-4000-8000-000000000000",
+			})
+			gomega.Expect(env).To(gomega.HaveKeyWithValue("CC_SUPERVISOR_RESUME", "1"))
+		})
+
+		ginkgo.It("does not mark a fresh launcher spawn with the resume signal", func() {
+			env := launcherEnv(SpawnOptions{Launcher: "/bin/cc"})
+			gomega.Expect(env).NotTo(gomega.HaveKey("CC_SUPERVISOR_RESUME"))
+		})
 	})
 
 	ginkgo.Describe("validateArgv", func() {

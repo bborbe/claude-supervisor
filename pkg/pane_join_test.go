@@ -5,6 +5,10 @@
 package pkg
 
 import (
+	"context"
+	"errors"
+	"time"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -45,15 +49,72 @@ var _ = ginkgo.Describe("PaneJoin", func() {
 		})
 	})
 
-	ginkgo.Describe("parsePIDTTYs", func() {
-		ginkgo.It("reads pid tty pairs and strips the device prefix", func() {
-			ttys := parsePIDTTYs("  4242 ttys008\n  4243 ttys023\n")
+	ginkgo.Describe("snapshotTTYs", func() {
+		ginkgo.It("reads the requested pids' ttys and strips the device prefix", func() {
+			snap := DtachSnapshot{
+				{PID: 4242, PPID: 1, TTY: "/dev/ttys008", Args: "claude"},
+				{PID: 4243, PPID: 1, TTY: "ttys023", Args: "claude"},
+				{PID: 9999, PPID: 1, TTY: "ttys099", Args: "other"},
+			}
+			ttys := snapshotTTYs(snap, []int{4242, 4243})
 			gomega.Expect(ttys).To(gomega.Equal(map[int]string{4242: "ttys008", 4243: "ttys023"}))
 		})
 
-		ginkgo.It("skips lines that are not a pid tty pair", func() {
-			ttys := parsePIDTTYs("garbage\n  4242 ttys008\n")
+		ginkgo.It("omits a requested pid the snapshot does not list", func() {
+			snap := DtachSnapshot{{PID: 4242, PPID: 1, TTY: "ttys008", Args: "claude"}}
+			ttys := snapshotTTYs(snap, []int{4242, 5555})
 			gomega.Expect(ttys).To(gomega.Equal(map[int]string{4242: "ttys008"}))
 		})
+
+		ginkgo.It("returns an empty map for no pids", func() {
+			ttys := snapshotTTYs(DtachSnapshot{{PID: 4242, TTY: "ttys008"}}, nil)
+			gomega.Expect(ttys).To(gomega.BeEmpty())
+		})
+	})
+})
+
+var _ = ginkgo.Describe("weztermPaneJoiner dtach snapshot", func() {
+	ctx := context.Background()
+
+	ginkgo.It("reuses one process-table read inside the TTL and re-reads after it", func() {
+		clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		reads := 0
+		joiner := &weztermPaneJoiner{
+			now: func() time.Time { return clock },
+			readSnapshot: func(context.Context) (DtachSnapshot, error) {
+				reads++
+				return DtachSnapshot{{PID: 1, TTY: "ttys001", Args: "claude"}}, nil
+			},
+		}
+
+		_, err := joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		_, err = joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reads).To(gomega.Equal(1), "a second lookup inside the TTL reuses the snapshot")
+
+		clock = clock.Add(dtachSnapshotTTL)
+		_, err = joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reads).To(gomega.Equal(2), "the TTL expiring re-reads the process table")
+	})
+
+	ginkgo.It("never caches a failed process-table read", func() {
+		reads := 0
+		joiner := &weztermPaneJoiner{
+			readSnapshot: func(context.Context) (DtachSnapshot, error) {
+				reads++
+				if reads == 1 {
+					return nil, errors.New("ps failed")
+				}
+				return DtachSnapshot{{PID: 1, TTY: "ttys001", Args: "claude"}}, nil
+			},
+		}
+
+		_, err := joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		_, err = joiner.dtachSnapshot(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reads).To(gomega.Equal(2))
 	})
 })

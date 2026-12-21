@@ -223,7 +223,7 @@ subject — two sessions on one subject are a double writer.
 |---|---|---|---|---|
 | **Fleet manager** | the operator | **the operator** | `claude-wrapper fleet-keepalive` reads the digest, never the heartbeat; `claude-wrapper fleet-keeper` (`pkg/fleetkeeper`) posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
 | **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | the wrapper's keep-alive tick (`main_keepalive.go` → `pkg/topic_keepalive.go`), whose two probes are `scripts/owner.py`'s ownership verdict (still Python) and the loop state, read through `claude-wrapper manager-liveness --state` — the Go subcommand, so no Python sits on that half; page selection is `pkg/keepalive_page_filter.go`, for every topic page it selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
-| **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `scripts/flagged-rows.py` emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`scripts/flag_provenance.py`: an agent-set flag opens nothing) |
+| **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `pkg/flagged_rows_vaultapi.go` (`claude-wrapper flagged-rows`) emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `scripts/keeper-census.py` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`claude-wrapper flag-provenance`: an agent-set flag opens nothing) |
 | **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is the native worker decider (`pkg/worker_keepalive_decider.go`, the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; the worker decider returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
 | **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `pkg/worker_keepalive_decider.go` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
 | **Background sub-agent** | its worker | **no keeper, by decision 2026-11-08** | — | it dies with its parent session, so a worker never parks a wait on one |
@@ -256,7 +256,7 @@ The session is read with `scripts/liveness-oracle.py --check`, the loop with
 
 ⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter
 resolves ownership through it.** The worker keep-alive, `topic-keepalive.py`,
-`gate-owner-filter.py` and `session-scope.py` each used to combine the two signals themselves,
+`gate-owner-filter.py` and the former Python session-scope (now `claude-wrapper session-scope`) each used to combine the two signals themselves,
 and they disagreed: the worker keep-alive read the session alone, so a manager stood down with
 `/supervisor:stop` (session `LIVE`, loop `STOPPED`) still counted as an owner there, its worker
 was deferred to a goal round that had stopped, and nothing kept it. The resolver returns one of
@@ -306,7 +306,7 @@ manager is the first step of a chain, not a single-step fix**: the topic page be
 armed manager reads `"declaring topic(s) have no live armed manager"`
 (`scripts/keeper-census.py` `keepers_of()`). **One keeper does reach such a goal: the
 wrapper's flagged tick.** When the goal page is operator-flagged and eligible
-(`scripts/flag_provenance.py` `flag_admits()` **and** `scripts/flagged-rows.py` `eligible()`),
+(`claude-wrapper flag-provenance` `flag_admits()` **and** `claude-wrapper flagged-eligible` `eligible()`),
 the tick emits `open-manager` for it and opens or resumes the goal's manager, so the census
 reports `wrapper flagged tick` and the row is kept. An unflagged or agent-flagged goal has no
 such resumer and stays unkept; a `cannot-tell` declaring topic, and a declaring topic whose

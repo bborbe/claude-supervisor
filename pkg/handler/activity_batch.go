@@ -40,6 +40,9 @@ const maxActivityPostBytes = 4 << 20
 // activityPostRequest is the body of POST /api/1.0/activity.
 type activityPostRequest struct {
 	Sessions []string `json:"sessions"`
+	// IncludeResumeEvidence opts into the per-session resume evidence object on
+	// each returned row. Absent or false keeps the response shape unchanged.
+	IncludeResumeEvidence bool `json:"include_resume_evidence,omitempty"`
 }
 
 // activityBatchResponse is the body of GET /api/1.0/activity.
@@ -54,6 +57,8 @@ type activityBatchResponse struct {
 type sessionActivity struct {
 	SessionID    string     `json:"session_id"`
 	LastActivity *time.Time `json:"last_activity"`
+	// Resume is present only when the request opted into resume evidence.
+	Resume *resumeEvidence `json:"resume,omitempty"`
 }
 
 // ActivityBatch serves the board's activity read for MANY sessions in one
@@ -75,6 +80,7 @@ type sessionActivity struct {
 // A registry or transcript read failure is a 500, never a short list: a partial
 // answer would read as "those sessions have no activity".
 func ActivityBatch(extras SessionExtras) http.Handler {
+	evidenceCache := newResumeEvidenceCache()
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		if extras.Registry == nil || extras.Transcripts == nil {
@@ -90,7 +96,7 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 				errors.Errorf(ctx, "method %q not allowed", req.Method))
 			return
 		}
-		ids, limit, err := batchSessionIDs(ctx, req)
+		ids, limit, includeResumeEvidence, err := batchSessionIDs(ctx, req)
 		if err != nil {
 			writeError(resp, http.StatusBadRequest, err)
 			return
@@ -107,6 +113,24 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 			return
 		}
 
+		var evidence map[string]resumeEvidence
+		if includeResumeEvidence {
+			evidence = gatherResumeEvidence(ctx, extras, ids, evidenceCache)
+		}
+
+		// One registry listing answers every id when the registry offers the
+		// batched resolve; Resolve per id re-lists whenever the registry directory
+		// mtime moved, which under a live fleet is almost every call.
+		var resolutions map[string]pkg.RegistryResolution
+		if resolver, ok := extras.Registry.(pkg.RegistryBatchResolver); ok {
+			resolved, resolveErr := resolver.ResolveMany(ctx, ids)
+			if resolveErr != nil {
+				writeError(resp, http.StatusInternalServerError, resolveErr)
+				return
+			}
+			resolutions = resolved
+		}
+
 		activities := make([]sessionActivity, 0, len(ids))
 		for _, id := range ids {
 			// Up to the batch limit of registry resolutions and transcript stats,
@@ -118,15 +142,20 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 						len(activities), len(ids)))
 				return
 			}
-			lastActivity, err := sessionLastActivity(ctx, extras, id)
+			lastActivity, err := sessionLastActivity(ctx, extras, id, resolutions)
 			if err != nil {
 				writeError(resp, http.StatusInternalServerError, err)
 				return
 			}
-			activities = append(activities, sessionActivity{
+			row := sessionActivity{
 				SessionID:    id,
 				LastActivity: lastActivity,
-			})
+			}
+			if includeResumeEvidence {
+				ev := evidence[id]
+				row.Resume = &ev
+			}
+			activities = append(activities, row)
 		}
 		// One line per batched request, and it is the only way to tell a batched
 		// read from N per-session reads from outside this process: the daemon
@@ -137,8 +166,8 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 	})
 }
 
-// batchSessionIDs reads the requested ids for the method, and the ceiling that
-// method may use.
+// batchSessionIDs reads the requested ids for the method, the ceiling that
+// method may use, and whether the caller opted into resume evidence.
 //
 // GET takes repeated `session=` parameters and keeps the lower ceiling, because
 // its ids ride in a URL. POST takes the ids in a JSON body, where the URL length
@@ -147,25 +176,26 @@ func ActivityBatch(extras SessionExtras) http.Handler {
 func batchSessionIDs(
 	ctx context.Context,
 	req *http.Request,
-) ([]string, int, error) {
+) ([]string, int, bool, error) {
 	switch req.Method {
 	case http.MethodGet:
-		return requestedSessionIDs(req), maxActivityBatchSessions, nil
+		return requestedSessionIDs(req), maxActivityBatchSessions, false, nil
 	case http.MethodPost:
-		ids, err := postedSessionIDs(ctx, req)
-		return ids, maxActivityPostSessions, err
+		ids, includeResumeEvidence, err := postedSessionIDs(ctx, req)
+		return ids, maxActivityPostSessions, includeResumeEvidence, err
 	default:
-		return nil, 0, errors.Errorf(ctx, "method %q not allowed", req.Method)
+		return nil, 0, false, errors.Errorf(ctx, "method %q not allowed", req.Method)
 	}
 }
 
-// postedSessionIDs decodes the JSON body's id list, in request order.
-func postedSessionIDs(ctx context.Context, req *http.Request) ([]string, error) {
+// postedSessionIDs decodes the JSON body's id list, in request order, and the
+// resume-evidence opt-in.
+func postedSessionIDs(ctx context.Context, req *http.Request) ([]string, bool, error) {
 	var body activityPostRequest
 	if err := json.NewDecoder(io.LimitReader(req.Body, maxActivityPostBytes)).Decode(&body); err != nil {
-		return nil, errors.Wrapf(ctx, err, "decode activity request body")
+		return nil, false, errors.Wrapf(ctx, err, "decode activity request body")
 	}
-	return dedupeIDs(body.Sessions), nil
+	return dedupeIDs(body.Sessions), body.IncludeResumeEvidence, nil
 }
 
 // requestedSessionIDs returns the distinct, non-empty `session=` values in
@@ -206,10 +236,22 @@ func sessionLastActivity(
 	ctx context.Context,
 	extras SessionExtras,
 	id string,
+	resolutions map[string]pkg.RegistryResolution,
 ) (*time.Time, error) {
-	cwd, location, err := resolveRegistry(ctx, extras.Registry, id)
-	if err != nil {
-		return nil, err
+	var cwd *string
+	var location string
+	var err error
+	if resolutions != nil {
+		// A batch resolution is present for every listed id; an absent id is
+		// unlisted, matching Resolve's nil-cwd, empty-location answer.
+		if resolution, ok := resolutions[id]; ok {
+			cwd, location = resolution.Cwd, resolution.Location
+		}
+	} else {
+		cwd, location, err = resolveRegistry(ctx, extras.Registry, id)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if cwd == nil && extras.Supervisor != nil {
 		// A headless child this daemon spawned may not be in the harness

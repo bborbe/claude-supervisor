@@ -36,6 +36,15 @@ func WithResumeHold(hold ResumeHold) SupervisorOption {
 	}
 }
 
+// WithResumeHoldBatch gives the supervisor the batched session-holds check, so a
+// caller asking about many session ids pays one hold snapshot instead of one
+// whole-registry read per id. Omitted, LaunchStates falls back to hold per id.
+func WithResumeHoldBatch(hold ResumeHoldBatch) SupervisorOption {
+	return func(s *supervisor) {
+		s.holdBatch = hold
+	}
+}
+
 // WithPsReader gives the supervisor a process-table reader, so a resume of a
 // session held by a live process outside this daemon — a hand-resumed tab that
 // neither the session registry nor the heartbeat store knows about — is refused

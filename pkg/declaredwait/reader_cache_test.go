@@ -5,6 +5,7 @@
 package declaredwait
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
 )
 
 // countingReader builds a Reader whose filesystem seams count calls, so a test
@@ -21,6 +24,7 @@ type countingReader struct {
 	reader *Reader
 	reads  int
 	stats  int
+	scans  int
 }
 
 func newCountingReader() *countingReader {
@@ -32,6 +36,10 @@ func newCountingReader() *countingReader {
 	counter.reader.stat = func(path string) (os.FileInfo, error) {
 		counter.stats++
 		return os.Stat(path)
+	}
+	counter.reader.scanDir = func(ctx context.Context, dir string) ([]bulkdir.Entry, error) {
+		counter.scans++
+		return bulkdir.ScanDir(ctx, dir)
 	}
 	return counter
 }
@@ -71,7 +79,8 @@ var _ = ginkgo.Describe("Reader cache", func() {
 		gomega.Expect(first).To(gomega.Equal([]string{"aaaa1111"}))
 		gomega.Expect(second).To(gomega.Equal(first))
 		gomega.Expect(counter.reads).To(gomega.Equal(1), "the unchanged log must not be re-read")
-		gomega.Expect(counter.stats).To(gomega.Equal(2), "each call still stats the log")
+		gomega.Expect(counter.scans).To(gomega.Equal(2), "each call lists the directory once")
+		gomega.Expect(counter.stats).To(gomega.Equal(0), "the listing carries size and mtime, no per-log stat")
 	})
 
 	ginkgo.It("re-reads a log that grew and retires a wait its new Stop ends", func() {
