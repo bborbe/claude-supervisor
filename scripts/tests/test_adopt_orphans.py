@@ -623,5 +623,21 @@ class StoodDown(Base):
         self.assertNotIn("skipped", rows[0])
 
 
+class WrapperTimeout(unittest.TestCase):
+    def test_the_wrapper_timeout_sits_above_the_go_ps_budget(self):
+        """The outer timeout must outlive the Go session-identity ps budget, never equal it."""
+        prior = os.environ.pop("SUPERVISOR_PS_BUDGET", None)
+        try:
+            self.assertGreater(ao._go_timeout(), 20.0)
+            os.environ["SUPERVISOR_PS_BUDGET"] = "35"
+            self.assertGreater(ao._go_timeout(), 35.0)
+            os.environ["SUPERVISOR_PS_BUDGET"] = "nan"
+            self.assertGreater(ao._go_timeout(), 20.0)
+        finally:
+            os.environ.pop("SUPERVISOR_PS_BUDGET", None)
+            if prior is not None:
+                os.environ["SUPERVISOR_PS_BUDGET"] = prior
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -6,7 +6,6 @@ package pkg
 
 import (
 	"context"
-	"os/exec"
 	"strconv"
 	"strings"
 
@@ -55,15 +54,14 @@ func (j *weztermPaneJoiner) PanesForPIDs(
 	if err != nil {
 		return nil, err
 	}
-	ttys, err := pidTTYs(ctx, pids)
-	if err != nil {
-		return nil, err
-	}
-	joined := JoinPanes(panes, ttys)
+	// One `ps` snapshot feeds both joins: the tty column of the requested pids
+	// comes from the same read the dtach join walks, so a lookup no longer spawns
+	// a second `ps` just for the tty column.
 	snap, err := ReadDtachSnapshot(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read process table for dtach sessions failed")
 	}
+	joined := JoinPanes(panes, snapshotTTYs(snap, pids))
 	for pid, paneID := range JoinDtachPanes(panes, snap, pids) {
 		if _, ok := joined[pid]; !ok {
 			joined[pid] = paneID
@@ -95,41 +93,23 @@ func paneRecordsToMap(rows []paneclient.Pane) map[string]string {
 	return panes
 }
 
-// pidTTYs returns {pid: tty} from `ps`, with the `/dev/` prefix removed so the
-// two halves compare on the same string.
-func pidTTYs(ctx context.Context, pids []int) (map[int]string, error) {
+// snapshotTTYs returns {pid: tty} for the requested pids out of one process-table
+// snapshot, with the `/dev/` prefix removed so the two halves compare on the same
+// string. A requested pid absent from the snapshot has no tty entry.
+func snapshotTTYs(snap DtachSnapshot, pids []int) map[int]string {
+	ttys := make(map[int]string, len(pids))
 	if len(pids) == 0 {
-		return map[int]string{}, nil
+		return ttys
 	}
-	args := make([]string, 0, len(pids)+2)
-	args = append(args, "-o", "pid=,tty=", "-p")
-	values := make([]string, 0, len(pids))
+	wanted := make(map[int]bool, len(pids))
 	for _, pid := range pids {
-		values = append(values, strconv.Itoa(pid))
+		wanted[pid] = true
 	}
-	args = append(args, strings.Join(values, ","))
-	// #nosec G204 -- the arguments are numeric pids this package read from the
-	// registry, and `ps` is a fixed binary path.
-	output, err := exec.CommandContext(ctx, "ps", args...).Output()
-	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "ps failed")
-	}
-	return parsePIDTTYs(string(output)), nil
-}
-
-// parsePIDTTYs reads `pid tty` pairs from `ps -o pid=,tty=` output.
-func parsePIDTTYs(output string) map[int]string {
-	ttys := map[int]string{}
-	for line := range strings.SplitSeq(output, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) != 2 {
+	for _, proc := range snap {
+		if !wanted[proc.PID] {
 			continue
 		}
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil {
-			continue
-		}
-		ttys[pid] = strings.TrimPrefix(fields[1], "/dev/")
+		ttys[proc.PID] = strings.TrimPrefix(proc.TTY, "/dev/")
 	}
 	return ttys
 }

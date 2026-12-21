@@ -170,6 +170,7 @@ commands/topic-spawn.md                  one TOPIC — keep the topic's declared
 commands/topic-verify.md                 topic manager — verify one topic, suggest fixes
 commands/{goal-loop,goal-status}.md      one GOAL — the loop's arm and its read-only task snapshot
 commands/goal-drive.md                   one GOAL — the loop's round, and runnable by hand
+claude-wrapper goal-stall                the goal round's stall detector (pkg/goalstall): records each round's outcome-measurement digest into ~/.claude/state/goal-stall/<slug>.json and exits 10 on a trigger (unchanged N rounds or probe-invalid); `goal-stall card` posts one dedup-keyed recheck card (commands/steps/goal-recheck.md, router row 4e)
 commands/goal-spawn.md                   one GOAL — spawn ONE worker (holds the spawn tool)
 commands/fleet-verify.md                         fleet manager — verify the fleet layer's contract, suggest fixes
 commands/goal-verify.md                          goal scope — verify one goal, suggest fixes

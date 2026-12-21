@@ -2,14 +2,14 @@
 
 Total: 2 cards · pages read: 1 · window: 2026-12-13T00:00:00Z → 2026-12-13T23:59:59Z
 
-| class | count | % | answered | median wait | p90 wait | answerers | tiers |
-|---|---|---|---|---|---|---|---|
-| manager-produced | 0 | 0.0% | 0 | - | - |  |  |
-| cron-produced | 0 | 0.0% | 0 | - | - |  |  |
-| hook-mirror | 0 | 0.0% | 0 | - | - |  |  |
-| operator-only | 0 | 0.0% | 0 | - | - |  |  |
-| scope | 0 | 0.0% | 0 | - | - |  |  |
-| routine-permission | 0 | 0.0% | 0 | - | - |  |  |
-| manager-answerable | 1 | 50.0% | 1 | 30s | 30s | operator=1 | unknown=1 |
-| noise | 1 | 50.0% | 0 | - | - | <unanswered>=1 | unknown=1 |
-| unclear | 0 | 0.0% | 0 | - | - |  |  |
+| class | count | % | answered | median wait | p90 wait | answerers | tiers | routing reasons |
+|---|---|---|---|---|---|---|---|---|
+| manager-produced | 0 | 0.0% | 0 | - | - |  |  |  |
+| cron-produced | 0 | 0.0% | 0 | - | - |  |  |  |
+| hook-mirror | 0 | 0.0% | 0 | - | - |  |  |  |
+| operator-only | 0 | 0.0% | 0 | - | - |  |  |  |
+| scope | 0 | 0.0% | 0 | - | - |  |  |  |
+| routine-permission | 0 | 0.0% | 0 | - | - |  |  |  |
+| manager-answerable | 1 | 50.0% | 1 | 30s | 30s | operator=1 | unknown=1 | <absent>=1 |
+| noise | 1 | 50.0% | 0 | - | - | <unanswered>=1 | unknown=1 | <absent>=1 |
+| unclear | 0 | 0.0% | 0 | - | - |  |  |  |
