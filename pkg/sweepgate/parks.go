@@ -173,7 +173,7 @@ func ParkThreshold(
 		return defaultParkSeconds,
 			"no cadence record for " + subject + "; fixed 1800s", false
 	}
-	path := filepath.Join(cfg.StateDir, branch+"--"+slug+".cadence")
+	path := stateReadPath(cfg, branch+"--"+slug+".cadence")
 	raw, err := os.ReadFile(path)
 	if err == nil {
 		if interval, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil &&
