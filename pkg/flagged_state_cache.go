@@ -34,15 +34,25 @@ type closerCacheEntry struct {
 	// as the read cannot be told apart from no change, so the file is re-read.
 	readAt time.Time
 	text   string
+	// state is the incremental tail parse for the daemon path; nil when the
+	// entry was written through the injected lastCloser reader.
+	state *closerTailState
+	// info is the file the entry was read from, for the same-file check.
+	info os.FileInfo
 }
 
 // cachedLastCloser returns the session's last closer text, serving an unchanged
-// event file from the tick's cache.
+// event file from the tick's cache and extending a changed one incrementally.
 //
 // Measured 2026-12-21 on the 240 s profile of v0.571.3: lastCloserText was
 // 0.14 s of the 1.14 s FlaggedTick.Run over three ticks — the same session
-// event files were tail-read on every tick. A missing or unreadable file still
-// answers "" exactly as LastCloser did.
+// event files were tail-read on every tick. Caching the text by size and mtime
+// cut unchanged files out, but an active session appends ~10-30 KB a minute, so
+// every tick re-read the whole 256 KB tail and re-parsed its ~700-830 lines
+// (measured on the 300 s profile of v0.576.1: 0.05 s of the 0.17 s
+// FlaggedTick.Run). The incremental state reads only the appended bytes.
+//
+// A missing or unreadable file still answers "" exactly as LastCloser did.
 func (t *FlaggedTick) cachedLastCloser(path string) string {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -57,30 +67,78 @@ func (t *FlaggedTick) cachedLastCloser(path string) string {
 		return text
 	}
 	t.closerMu.Unlock()
-	read := t.lastCloser
-	if read == nil {
-		read = lastCloserText
+	if t.lastCloser != nil {
+		return t.storeInjectedCloser(path, info)
 	}
-	text, readable := read(path)
+	return t.refreshCloserEntry(path, info, entry, ok)
+}
+
+// storeInjectedCloser runs the test's lastCloser reader and caches its answer.
+func (t *FlaggedTick) storeInjectedCloser(path string, info os.FileInfo) string {
+	text, readable := t.lastCloser(path)
 	if !readable {
 		// An unreadable file is not cached: a transient read error must not be
 		// served until the file's mtime moves.
 		return ""
 	}
+	t.storeCloserEntry(path, closerCacheEntry{
+		size:    info.Size(),
+		modTime: info.ModTime(),
+		readAt:  wallNow(),
+		text:    text,
+	})
+	return text
+}
+
+// refreshCloserEntry updates the closer cache for a changed event file. An
+// appended file advances the cached tail parse; anything else (a shrink, a
+// replaced inode, a window that moved past the cached offset, or an unreadable
+// file) falls back to a fresh window read and is not cached when it fails.
+func (t *FlaggedTick) refreshCloserEntry(
+	path string,
+	info os.FileInfo,
+	prev closerCacheEntry,
+	had bool,
+) string {
+	readAt := wallNow()
+	var state *closerTailState
+	var text string
+	readable := false
+	needReset := true
+	if had && prev.state != nil && prev.info != nil && os.SameFile(prev.info, info) &&
+		info.Size() > prev.size {
+		state = prev.state.clone()
+		text, readable, needReset = closerTailAdvance(path, info.Size(), state)
+	}
+	if needReset {
+		state = newCloserTailState()
+		text, readable = closerTailReset(path, info.Size(), state)
+	}
+	if !readable {
+		return ""
+	}
+	t.storeCloserEntry(path, closerCacheEntry{
+		size:    info.Size(),
+		modTime: info.ModTime(),
+		readAt:  readAt,
+		text:    text,
+		state:   state,
+		info:    info,
+	})
+	return text
+}
+
+// storeCloserEntry writes one cache entry under the cache lock, dropping a full
+// cache rather than growing it without limit.
+func (t *FlaggedTick) storeCloserEntry(path string, entry closerCacheEntry) {
 	t.closerMu.Lock()
+	defer t.closerMu.Unlock()
 	if t.closers == nil || len(t.closers) >= closerCacheLimit {
 		// Bounded: a long-lived daemon sees every session's event file; a full
 		// cache is dropped rather than grown without limit.
 		t.closers = map[string]closerCacheEntry{}
 	}
-	t.closers[path] = closerCacheEntry{
-		size:    info.Size(),
-		modTime: info.ModTime(),
-		readAt:  wallNow(),
-		text:    text,
-	}
-	t.closerMu.Unlock()
-	return text
+	t.closers[path] = entry
 }
 
 // cachedProjectTranscriptIndex returns the project transcript index, rebuilt
