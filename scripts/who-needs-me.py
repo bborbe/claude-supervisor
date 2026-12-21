@@ -38,7 +38,7 @@ store's `pkg/session-liveness-checker.go`. Pane existence alone is not liveness 
 panes are renumbered and reused, and a session killed without `SessionEnd` leaves
 its item open on a pane that outlives it, which is how orphans reached this feed.
 """
-import argparse, glob, importlib.util, json, math, os, re, socket, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, glob, importlib.util, json, math, os, re, socket, ssl, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime
 
 STATE = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser("~/.claude/state/attention")
@@ -103,8 +103,25 @@ def _load(name, filename):
     return mod
 
 
-store_tls = _load("store_tls", "store-tls.py")
-dtach_sessions = _load("dtach_sessions", "dtach_sessions.py")
+def _ssl_context():
+    """A verified TLS context from the CA bundle `claude-wrapper ca-bundle` names.
+
+    The resolver lives in Go (`pkg/cabundle`): it prints the first of `$SSL_CERT_FILE`
+    and the platform bundle paths that parses to at least one certificate, or nothing
+    when none does — then the interpreter's default context is kept.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "ca-bundle"], capture_output=True, text=True, timeout=5)
+        cafile = (proc.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        cafile = ""
+    if not cafile:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile)
+    except (OSError, ssl.SSLError):
+        return None
 
 STORE = os.environ.get("ATTENTION_STORE_URL", "http://localhost:18080").rstrip("/")
 # Short on purpose. The store is local, and this runs inside a manager's sweep:
@@ -273,7 +290,7 @@ def store_items():
         with urllib.request.urlopen(
             STORE + "/api/1.0/attention",
             timeout=STORE_TIMEOUT,
-            context=store_tls._ssl_context(),
+            context=_ssl_context(),
         ) as resp:
             return json.loads(resp.read().decode("utf-8") or "[]")
     except (urllib.error.URLError, OSError, ValueError) as e:
@@ -605,7 +622,7 @@ def _wrapper_get(path, timeout):
     """
     req = urllib.request.Request(_wrapper_base() + path, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
@@ -620,7 +637,7 @@ def _wrapper_post(path, body, timeout):
         headers["content-type"] = "application/json"
     req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
@@ -771,15 +788,26 @@ class _GoFleetSessions:
 
 
 def _dtach_snapshot():
-    """One `ps` snapshot for the dtach join, or `None` when the read failed.
+    """One `claude-wrapper dtach-sessions` read (the dtach join maps), or `None`.
 
-    Split out so a test can stub the read: `pane_table_implausible` calls it per
-    check, and a unit test may not depend on the live process table.
+    The Go subcommand runs one `ps` and returns the join maps (`tty_by_pid`,
+    `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`). Split out so a test
+    can stub the read: `pane_table_implausible` calls it per check, and a unit test
+    may not depend on the live process table.
     """
     try:
-        return dtach_sessions.snapshot(run=subprocess.run)
-    except Exception:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "dtach-sessions"],
+            capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
         return None
+    if proc.returncode != 0:
+        return None
+    try:
+        maps = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return maps if isinstance(maps, dict) else None
 
 
 def _fleet_sessions():
@@ -3022,9 +3050,9 @@ def pane_table_implausible(pmap, registry):
         # has no client and so no pane to account for — skipped from the
         # denominator like a headless session, or a healthy detached fleet would
         # fire this check.
-        socket = snap.socket_for_pid(pid) if snap is not None else None
+        socket = (snap.get("socket_for_pid") or {}).get(str(pid)) if snap is not None else None
         if socket:
-            client_tty = snap.client_tty_for_socket(socket)
+            client_tty = (snap.get("client_tty_for_socket") or {}).get(socket)
             if not client_tty:
                 continue
             tty = client_tty

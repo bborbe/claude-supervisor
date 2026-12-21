@@ -273,6 +273,18 @@ func (f *fakeReader) Body(_ context.Context, name string) (string, error) {
 	return f.bodies[name], nil
 }
 
+// mtimeReader is a Reader that stats on demand: it records which paths MTime was
+// asked for, so the spec can assert only the admitted rows were stat-ed.
+type mtimeReader struct {
+	fakeReader
+	statPaths []string
+}
+
+func (m *mtimeReader) MTime(path string) float64 {
+	m.statPaths = append(m.statPaths, path)
+	return 42.5
+}
+
 // stubGoalNames is the test's stand-in for goals-declaration.py's reader.
 //
 // ⚠️ It reads ONLY the `goals:` key's list items — the real reader's contract. A scan
@@ -1274,6 +1286,17 @@ var _ = ginkgo.Describe("round-readings", func() {
 		}
 		gomega.Expect(names).To(gomega.Equal([]string{"Goal Task", "Member Task"}))
 		gomega.Expect(matched).To(gomega.Equal([]string{"Goal A", "Member Task"}))
+	})
+	ginkgo.It("stats only the admitted rows when the reader stats on demand", func() {
+		reader := &mtimeReader{fakeReader: fakeReader{rows: []SourceRow{
+			{Name: "Goal Task", Goals: []string{"Goal A"}, Path: "25 Tasks/Goal Task.md"},
+			{Name: "Unrelated", Goals: []string{"Goal B"}, Path: "25 Tasks/Unrelated.md"},
+		}}}
+		tracked, _ := ResolveTrackedByMember(
+			context.Background(), reader, []string{"Goal A"})
+		gomega.Expect(tracked).To(gomega.HaveLen(1))
+		gomega.Expect(tracked[0].MTime).To(gomega.Equal(42.5))
+		gomega.Expect(reader.statPaths).To(gomega.Equal([]string{"25 Tasks/Goal Task.md"}))
 	})
 	ginkgo.It("refuses a readings file this tick cannot be read from", func() {
 		for _, test := range loadVerifyCases() {

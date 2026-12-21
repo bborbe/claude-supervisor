@@ -101,6 +101,7 @@ and remain the worker's own act; this script only removes a surface whose work i
 finished. A session that still has something to say is refused by `task-not-terminal`.
 """
 import argparse
+import datetime
 import glob
 import importlib.util
 import json
@@ -305,8 +306,89 @@ def load_sibling(filename):
 
 
 #: `defer_date` is an instant, not a date, and the stand-down ordering rule is shared.
-#: Both live in Go now; this reaches them through `claude-wrapper`.
-leaf_port = load_sibling("leaf-port.py")
+#: Both live in Go now; this reaches them through `claude-wrapper` — the leaf verbs
+#: (`standdown-order`, `defer-date`) replaced the former leaf-port module.
+def _leaf_now(value):
+    """The batch's reference instant: `None` is now, a tuple is a test clock, else ISO."""
+    if value is None:
+        return datetime.datetime.now().astimezone().isoformat()
+    if isinstance(value, (tuple, list)):
+        parts = [int(part) for part in value] + [1, 1, 0, 0, 0][len(value) - 1:]
+        return datetime.datetime(*parts[:6]).isoformat()
+    return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+
+def _leaf_text(value):
+    """A batch-safe form of a caller's value: a date/datetime is sent as its ISO text."""
+    if value is None or isinstance(value, str):
+        return value or ""
+    return _leaf_now(value)
+
+
+class _LeafVerbs:
+    """The `claude-wrapper` leaf verbs this script needs — the Go home of the former leaf-port module."""
+
+    def __init__(self):
+        self._truthy = None
+
+    @staticmethod
+    def _batch(verb, requests):
+        if not requests:
+            return []
+        payload = "".join(json.dumps(request) + "\n" for request in requests)
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, verb, "--batch"],
+            input=payload, capture_output=True, text=True)
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+            raise RuntimeError("%s --batch: %s" % (
+                verb, detail[-1] if detail else "exit %d" % proc.returncode))
+        return [json.loads(line) for line in proc.stdout.splitlines() if line.strip()]
+
+    def standdown_truthy(self):
+        """`standdown-order`'s truthy set, read once from the Go rule."""
+        if self._truthy is None:
+            proc = subprocess.run(
+                [CLAUDE_WRAPPER, "standdown-order", "--constants"],
+                capture_output=True, text=True)
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout or "").strip().splitlines()
+                raise RuntimeError("standdown-order --constants: %s" % (
+                    detail[-1] if detail else "exit %d" % proc.returncode))
+            self._truthy = set(json.loads(proc.stdout)["truthy"])
+        return self._truthy
+
+    def parse_instant(self, value):
+        """`standdown-order.parse_instant(value)` -> datetime|None."""
+        result = self._batch("standdown-order", [{
+            "value": _leaf_text(value), "parse_instant": True}])[0]
+        if result.get("ok"):
+            return datetime.datetime.fromisoformat(result["instant"])
+        return None
+
+    def parse_defer_date(self, value):
+        """`defer-date.parse_defer_date(value)` -> (datetime|None, reason|None)."""
+        result = self._batch("defer-date", [{
+            "value": _leaf_text(value), "parse": True}])[0]
+        if result.get("ok"):
+            return datetime.datetime.fromisoformat(result["instant"]), None
+        return None, result.get("error")
+
+    def as_now(self, value=None):
+        """`defer-date.as_now(value)` -> datetime. `None` means the current time."""
+        if value is None or value == "":
+            return datetime.datetime.now().astimezone()
+        try:
+            result = self._batch("defer-date", [{
+                "value": _leaf_text(value), "as_now": True}])[0]
+        except FileNotFoundError:
+            return datetime.datetime.fromisoformat(_leaf_text(value))
+        except RuntimeError as exc:
+            raise ValueError(str(exc))
+        return datetime.datetime.fromisoformat(result["instant"])
+
+
+leaf_verbs = _LeafVerbs()
 
 # `owner.py` and `manager-liveness` are loaded LAZILY, inside the marker write below.
 # `manager-liveness` loads THIS file at module level (it reuses `read_live_spawned_workers`
@@ -393,7 +475,7 @@ def _clear_running(kind, vault, subject):
     return None
 
 
-# The ordering rule is `claude-wrapper standdown-order`'s now; `leaf_port` carries
+# The ordering rule is `claude-wrapper standdown-order`'s now; `leaf_verbs` carries
 # `TRUTHY` and `parse_instant`, so there is no module to load lazily.
 
 
@@ -406,13 +488,13 @@ def page_stopped(fm):
     `is_stopped()` reads a raw frontmatter block through `flag-provenance`, not the flat
     dict this script holds, so the same rule is applied here on the dict.
     """
-    truthy = leaf_port.standdown_truthy()
+    truthy = leaf_verbs.standdown_truthy()
     if (fm.get("stopped") or "").strip().lower() not in truthy:
         return False
-    stopped_at = leaf_port.parse_instant(fm.get("stop_date"))
+    stopped_at = leaf_verbs.parse_instant(fm.get("stop_date"))
     flag_on = (fm.get("flag") or "").strip().lower() in truthy
     by_operator = (fm.get("flag_set_by") or "").strip() in ("operator", "legacy")
-    flagged_at = leaf_port.parse_instant(fm.get("flag_set_at"))
+    flagged_at = leaf_verbs.parse_instant(fm.get("flag_set_at"))
     if stopped_at is None or not (flag_on and by_operator) or flagged_at is None:
         return True
     return stopped_at > flagged_at
@@ -1060,13 +1142,13 @@ def is_future(value, today):
     unparseable value is *not* a deferral — it is a value this script cannot vouch for,
     so the task is judged on its status alone and the reason goes to stderr.
     """
-    parsed, reason = leaf_port.parse_defer_date(value)
+    parsed, reason = leaf_verbs.parse_defer_date(value)
     if reason:
         print(f"close-worker: {reason} — not counted as a future defer", file=sys.stderr)
         return False
     if parsed is None:
         return False
-    return parsed > leaf_port.as_now(today)
+    return parsed > leaf_verbs.as_now(today)
 
 
 def _defer_expired(value, today):
@@ -1081,8 +1163,8 @@ def _defer_expired(value, today):
     Silent on an unparseable value on purpose: `is_future` has already reported it to
     stderr on the call immediately above, and a second report reads as two defects.
     """
-    parsed, _ = leaf_port.parse_defer_date(value)
-    return parsed is not None and parsed < leaf_port.as_now(today)
+    parsed, _ = leaf_verbs.parse_defer_date(value)
+    return parsed is not None and parsed < leaf_verbs.as_now(today)
 
 
 def _body_without_frontmatter(path):
@@ -1551,7 +1633,7 @@ def main():
         # Every held task must pass. A session can be bound to a finished task and a live
         # one at once, so a first-candidate verdict closes on whichever sorts first — the
         # defect this gate exists to remove.
-        bad = held_task_gate(held_tasks, leaf_port.as_now())
+        bad = held_task_gate(held_tasks, leaf_verbs.as_now())
     else:
         # No held task. A task matched only through `metrics_sessions` (handed off) is
         # weaker evidence than a page the session still holds, so the pages are read in
@@ -1566,7 +1648,7 @@ def main():
             )
         else:
             for candidate in held:
-                bad = page_verdict(candidate, leaf_port.as_now())
+                bad = page_verdict(candidate, leaf_verbs.as_now())
                 if bad is not None:
                     break
             if bad is None:
@@ -1586,7 +1668,7 @@ def main():
                     )
                 else:
                     if task is not None:
-                        bad = task_verdict(task, leaf_port.as_now())
+                        bad = task_verdict(task, leaf_verbs.as_now())
                     else:
                         # No task, no held page, no handed page, and the search did not
                         # fail. `unanchored_verdict` decides whether that absence is

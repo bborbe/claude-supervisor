@@ -213,6 +213,55 @@ func (s DtachSnapshot) ClientTTYForSocket(socket string) string {
 	return ""
 }
 
+// DtachSessionMaps is the dtach join precomputed for every pid, tty and socket in one
+// snapshot — the JSON shape `claude-wrapper dtach-sessions` prints for its callers.
+//
+// The Python callers (`jump.py`, `who-needs-me.py`) resolve their joins with plain
+// map lookups on this object instead of loading a Python module.
+type DtachSessionMaps struct {
+	// TTYByPID is {pid: bare tty} for every process with a controlling terminal.
+	TTYByPID map[string]string `json:"tty_by_pid"`
+	// SocketForPID is {pid: dtach socket} for every dtach-wrapped process.
+	SocketForPID map[string]string `json:"socket_for_pid"`
+	// SocketForTTY is {bare tty: dtach socket} for every tty carrying an attach client.
+	SocketForTTY map[string]string `json:"socket_for_tty"`
+	// ClientTTYForSocket is {socket: pane tty with /dev/} for every attached socket.
+	ClientTTYForSocket map[string]string `json:"client_tty_for_socket"`
+}
+
+// SessionMaps precomputes the dtach join for every entry in the snapshot.
+func (s DtachSnapshot) SessionMaps() DtachSessionMaps {
+	maps := DtachSessionMaps{
+		TTYByPID:           map[string]string{},
+		SocketForPID:       map[string]string{},
+		SocketForTTY:       map[string]string{},
+		ClientTTYForSocket: map[string]string{},
+	}
+	for _, proc := range s {
+		pid := strconv.Itoa(proc.PID)
+		if proc.TTY != "" && proc.TTY != "??" {
+			maps.TTYByPID[pid] = proc.TTY
+		}
+		if socket := s.SocketForPID(proc.PID); socket != "" {
+			maps.SocketForPID[pid] = socket
+		}
+		if proc.TTY == "" || proc.TTY == "??" {
+			continue
+		}
+		if _, seen := maps.SocketForTTY[proc.TTY]; !seen {
+			if socket := s.SocketForTTY(proc.TTY); socket != "" {
+				maps.SocketForTTY[proc.TTY] = socket
+			}
+		}
+		if socket := ParseDtachSocket(proc.Args); socket != "" {
+			if _, seen := maps.ClientTTYForSocket[socket]; !seen {
+				maps.ClientTTYForSocket[socket] = "/dev/" + proc.TTY
+			}
+		}
+	}
+	return maps
+}
+
 // ServerPIDForSocket returns the pid of the dtach server (the process with no
 // controlling terminal carrying the socket argv), 0 when none is found.
 func (s DtachSnapshot) ServerPIDForSocket(socket string) int {

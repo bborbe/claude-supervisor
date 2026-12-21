@@ -95,6 +95,7 @@ Run: python3 scripts/fleet-readings-gate.py --tasks-dir <vault>/25\\ Tasks --vau
 from __future__ import annotations
 
 import argparse
+import atexit
 import glob
 import hashlib
 import importlib.util
@@ -108,7 +109,6 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_PREDISPATCH = os.path.join(_HERE, "predispatch-api.py")
 DEFAULT_PLUGIN_ROOT = os.path.dirname(_HERE)
 
 DEFAULT_STATE_DIR = os.path.expanduser(os.path.join(
@@ -179,8 +179,8 @@ TICK_SECONDS = 1800
 #: goal/topic page; the calls fan out across threads. The gate hashes live inputs, so a
 #: slow collect widens the window in which an input can move between two checks.
 #: (Threads do NOT help the task-file reads — measured 14.1 s parallel vs 6.5 s
-#: sequential on 16,683 files — and `predispatch-api.py`'s child pipe is single-threaded,
-#: so `_task_terms` stays sequential.)
+#: sequential on 16,683 files — and the `manager-predispatch --api` child pipe is
+#: single-threaded, so `_task_terms` stays sequential.)
 COLLECT_WORKERS = 16
 
 
@@ -197,8 +197,94 @@ def _load(name: str, path: str):
     return mod
 
 
+class _PredispatchAPI:
+    """The Go `claude-wrapper manager-predispatch --api` child, as the three ops this gate
+    needs: `split_frontmatter`, `fm_scalar`, `session_id_set`.
+
+    One long-lived child keeps the per-page loop at IPC cost rather than one process
+    start per page — the module API lives in `pkg/managerpredispatch`, and the former
+    Python client module is gone.
+    """
+
+    def __init__(self):
+        self._child = None
+        self._bin = None
+        atexit.register(self.close)
+
+    def close(self):
+        if self._child is not None:
+            try:
+                self._child.stdin.close()
+            except Exception:
+                pass
+            try:
+                self._child.wait(timeout=1)
+            except Exception:
+                try:
+                    self._child.kill()
+                except Exception:
+                    pass
+        self._child = None
+        self._bin = None
+
+    def _ensure_child(self):
+        binary = _claude_wrapper()
+        if self._child is not None and self._child.poll() is None and self._bin == binary:
+            return self._child
+        self.close()
+        self._child = subprocess.Popen(
+            [binary, "manager-predispatch", "--api"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, bufsize=1,
+        )
+        self._bin = binary
+        return self._child
+
+    def _call(self, op, **fields):
+        child = self._ensure_child()
+        request = {"op": op}
+        request.update(fields)
+        try:
+            child.stdin.write(json.dumps(request) + "\n")
+            child.stdin.flush()
+            line = child.stdout.readline()
+        except (OSError, ValueError) as exc:
+            self.close()
+            raise RuntimeError("manager-predispatch api: %s" % exc)
+        if not line:
+            detail = ""
+            try:
+                detail = (child.stderr.read() or "").strip()
+            except Exception:
+                pass
+            self.close()
+            raise RuntimeError("manager-predispatch api: no response%s" % (
+                ": " + detail if detail else ""))
+        return json.loads(line)
+
+    def split_frontmatter(self, text):
+        result = self._call("split_frontmatter", text=text)
+        return result.get("fm") if result.get("ok") else None
+
+    def fm_scalar(self, fm, key):
+        return self._call("fm_scalar", fm=fm or "", key=key).get("value", "")
+
+    def session_id_set(self, fm):
+        return self._call("session_id_set", fm=fm or "").get("ids", [])
+
+    def frontmatter_terms(self, fms):
+        """Batch form: one request answers every page's id set and the three scalars."""
+        return self._call("frontmatter_terms", fms=list(fms)).get("items", [])
+
+
+_PREDISPATCH_CLIENT = None
+
+
 def _predispatch():
-    return _load("predispatch_api", _PREDISPATCH)
+    global _PREDISPATCH_CLIENT
+    if _PREDISPATCH_CLIENT is None:
+        _PREDISPATCH_CLIENT = _PredispatchAPI()
+    return _PREDISPATCH_CLIENT
 
 
 def _sha(text: str) -> str:

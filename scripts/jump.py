@@ -22,7 +22,7 @@ The executor for the tab-activation lines that /fleet-status, /fleet-loop,
 
 Attention data is reused from who-needs-me.py (same hook-written state), not re-derived.
 """
-import argparse, base64, glob, importlib.util, json, os, re, subprocess, sys, time
+import argparse, base64, glob, importlib.util, json, os, re, ssl, subprocess, sys, time
 import urllib.error, urllib.parse, urllib.request
 
 # Plugin-relative when running as an installed plugin; falls back to ~/.claude so the
@@ -49,12 +49,57 @@ def _load(name, filename):
     return mod
 
 
-store_tls = _load("store_tls", "store-tls.py")
-dtach_sessions = _load("dtach_sessions", "dtach_sessions.py")
+CLAUDE_WRAPPER = os.environ.get("CLAUDE_WRAPPER_BIN") or os.path.expanduser(
+    "/opt/homebrew/bin/claude-wrapper"
+)
+DTACH_TIMEOUT = 15
+
+
+def _ssl_context():
+    """A verified TLS context from the CA bundle `claude-wrapper ca-bundle` names.
+
+    The resolver lives in Go (`pkg/cabundle`): it prints the first of `$SSL_CERT_FILE`
+    and the platform bundle paths that parses to at least one certificate, or nothing
+    when none does — then the interpreter's default context is kept.
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "ca-bundle"], capture_output=True, text=True, timeout=5)
+        cafile = (proc.stdout or "").strip()
+    except (OSError, subprocess.SubprocessError):
+        cafile = ""
+    if not cafile:
+        return None
+    try:
+        return ssl.create_default_context(cafile=cafile)
+    except (OSError, ssl.SSLError):
+        return None
 
 WRAPPER_BASE_ENV = "SUPERVISOR_WRAPPER_URL"
 WRAPPER_DEFAULT_BASE = "http://localhost:18090"
 WRAPPER_TIMEOUT = 20
+
+
+def _dtach_maps():
+    """One `claude-wrapper dtach-sessions` read, or `None` when the read failed.
+
+    The Go subcommand runs one `ps` and returns the join maps (`tty_by_pid`,
+    `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`). `None` means the
+    read failed — never an empty map, which would read as "no dtach sessions".
+    """
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "dtach-sessions"],
+            capture_output=True, text=True, timeout=DTACH_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0:
+        return None
+    try:
+        maps = json.loads(proc.stdout)
+    except ValueError:
+        return None
+    return maps if isinstance(maps, dict) else None
 
 
 def _wrapper_base():
@@ -76,7 +121,7 @@ def _wrapper_get(path, timeout=WRAPPER_TIMEOUT):
     """GET one claude-wrapper pane route, returning (status, text)."""
     req = urllib.request.Request(_wrapper_base() + path, method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
@@ -91,7 +136,7 @@ def _wrapper_post(path, body=None, timeout=WRAPPER_TIMEOUT):
         headers["content-type"] = "application/json"
     req = urllib.request.Request(_wrapper_base() + path, data=data, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=store_tls._ssl_context()) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:
             return resp.status, resp.read().decode("utf-8")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.read().decode("utf-8", "replace")
@@ -262,14 +307,16 @@ def pane_sessions(pmap):
             continue
     if not sid_by_pid:
         return {}
-    snap = dtach_sessions.snapshot(run=subprocess.run)
-    if snap is None:
+    maps = _dtach_maps()
+    if maps is None:
         return None
-    tty_by_pid = snap.tty_by_pid()
+    tty_by_pid = maps.get("tty_by_pid") or {}
+    socket_for_pid = maps.get("socket_for_pid") or {}
+    socket_for_tty = maps.get("socket_for_tty") or {}
     sid_by_tty = {}
     for pid, sid in sid_by_pid.items():
         try:
-            tty = tty_by_pid.get(int(pid))
+            tty = tty_by_pid.get(str(int(pid)))
         except (TypeError, ValueError):
             tty = None
         if tty:
@@ -277,7 +324,7 @@ def pane_sessions(pmap):
     sid_by_socket = {}
     for pid, sid in sid_by_pid.items():
         try:
-            socket = snap.socket_for_pid(int(pid))
+            socket = socket_for_pid.get(str(int(pid)))
         except (TypeError, ValueError):
             socket = None
         if socket:
@@ -290,7 +337,7 @@ def pane_sessions(pmap):
         if tty in sid_by_tty:
             out[pane] = sid_by_tty[tty]
             continue
-        socket = snap.socket_for_tty(tty)
+        socket = socket_for_tty.get(tty)
         if socket and socket in sid_by_socket:
             out[pane] = sid_by_socket[socket]
     return out
