@@ -155,4 +155,14 @@ var _ = ginkgo.Describe("writes the tick and card files", func() {
 		gomega.Expect(StripLinks("\x1b]8;;u\x1b\\visible\x1b]8;;\x1b\\")).
 			To(gomega.Equal("visible"))
 	})
+
+	ginkgo.It("StripLinks leaves text without an OSC 8 introducer unchanged", func() {
+		plain := "topic / goal / task · ⏸️ HELD — later (on card)"
+		gomega.Expect(StripLinks(plain)).To(gomega.Equal(plain))
+		// Other escape sequences are not OSC 8 links and stay as they are.
+		other := "\x1b[31mred\x1b[0m and \x1b]8;unterminated"
+		gomega.Expect(StripLinks(other)).To(gomega.Equal(other))
+		// A link mixed into plain text still strips through the regex path.
+		gomega.Expect(StripLinks("a \x1b]8;;u\x1b\\b\x1b]8;;\x1b\\ c")).To(gomega.Equal("a b c"))
+	})
 })

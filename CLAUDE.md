@@ -224,6 +224,7 @@ agents/topic-sweep-reader.md            the TOPIC sweep's read half — goal row
 agents/topic-drive-act.md               the TOPIC sweep's act leg — keep-alive and the ranked start hand-over
 agents/topic-verify.md                  the topic tier's checks + report shape (dispatched by /topic-verify)
 agents/goal-sweep-reader.md            the GOAL sweep's read half — task rows and their buckets (called by goal-loop/goal-status)
+claude-wrapper fleet-sweep-budget           the fleet sweep leg's share of the round's limit — CONTINUE (0) / REFUSED (2) / TERMINAL: (3) (`pkg/fleetsweepbudget`; the former fleet-sweep-budget script is deleted)
 claude-wrapper dtach-sessions               one `ps` read, resolved into the dtach join maps (`tty_by_pid`, `socket_for_pid`, `socket_for_tty`, `client_tty_for_socket`) as JSON — the Go home of the deleted dtach_sessions module (`pkg/dtach.go` `SessionMaps`)
 claude-wrapper ca-bundle                    the CA bundle path the Python attention-store clients pass to `ssl.create_default_context(cafile=…)` — `$SSL_CERT_FILE` then the platform bundles, first that parses (`pkg/cabundle`; the former store-tls resolver is deleted)
 agents/fleet-sweep-reader.md             the fleet sweep's read half, Steps 0b–3 (called by /fleet-loop, read-only by /fleet-drive)

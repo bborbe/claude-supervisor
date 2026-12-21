@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/golang/glog"
 )
@@ -34,13 +35,40 @@ func splitFrontmatter(text string) (string, bool) {
 	return match[1], true
 }
 
+// fmScalar returns the value of `key:` in a frontmatter block — the same answer
+// as the regex `(?m)^key:\s*(.*)$` followed by TrimSpace, scanned directly.
+//
+// It used to compile that regex on every call; the gate's per-file pass calls it
+// three times per approved row (16,786 rows), and compiling + running the regex
+// was 32% of the `manager-predispatch --api` CPU in the trace (measured
+// 2026-12-21). The scan keeps the regex's exact semantics: the key must start a
+// line, `\s*` skips whitespace including newlines, and the value runs to the end
+// of that line.
 func fmScalar(fm, key string) string {
-	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*(.*)$`)
-	match := re.FindStringSubmatch(fm)
-	if match == nil {
-		return ""
+	prefix := key + ":"
+	for i := 0; i < len(fm); i++ {
+		if i != 0 && fm[i-1] != '\n' {
+			continue
+		}
+		if !strings.HasPrefix(fm[i:], prefix) {
+			continue
+		}
+		j := i + len(prefix)
+		for j < len(fm) && isFrontmatterSpace(fm[j]) {
+			j++
+		}
+		k := j
+		for k < len(fm) && fm[k] != '\n' {
+			k++
+		}
+		return strings.TrimSpace(fm[j:k])
 	}
-	return strings.TrimSpace(match[1])
+	return ""
+}
+
+// isFrontmatterSpace reports whether b is a regexp `\s` byte: [\t\n\f\r ].
+func isFrontmatterSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\f' || b == '\r'
 }
 
 func unescapeScalar(text string) string {
@@ -48,7 +76,7 @@ func unescapeScalar(text string) string {
 }
 
 func fmListBody(fm, key string) *string {
-	re := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:(.*)$`)
+	re := cachedRegexp(`(?m)^` + regexp.QuoteMeta(key) + `:(.*)$`)
 	match := re.FindStringSubmatch(fm)
 	if match == nil {
 		return nil
@@ -57,7 +85,7 @@ func fmListBody(fm, key string) *string {
 	if trimmed := strings.TrimSpace(rest); trimmed != "" && trimmed != "[]" {
 		return &rest
 	}
-	blockRe := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:\s*\n((?:[ \t]+-.*\n?)*)`)
+	blockRe := cachedRegexp(`(?m)^` + regexp.QuoteMeta(key) + `:\s*\n((?:[ \t]+-.*\n?)*)`)
 	block := blockRe.FindStringSubmatch(fm)
 	if block == nil {
 		return nil
@@ -66,6 +94,31 @@ func fmListBody(fm, key string) *string {
 		return nil
 	}
 	return &block[1]
+}
+
+// regexpCacheMax bounds the keyed regexp cache. Keys are frontmatter keys, of
+// which a vault carries a handful; beyond the bound a new key compiles per call
+// rather than growing the map without limit.
+const regexpCacheMax = 64
+
+var (
+	regexpCacheMu sync.Mutex
+	regexpCache   = map[string]*regexp.Regexp{}
+)
+
+// cachedRegexp compiles pattern once and reuses it — fmListBody built two
+// regexps per call before.
+func cachedRegexp(pattern string) *regexp.Regexp {
+	regexpCacheMu.Lock()
+	defer regexpCacheMu.Unlock()
+	if re, ok := regexpCache[pattern]; ok {
+		return re
+	}
+	re := regexp.MustCompile(pattern)
+	if len(regexpCache) < regexpCacheMax {
+		regexpCache[pattern] = re
+	}
+	return re
 }
 
 func fmWikilinks(fm, key string) []string {
