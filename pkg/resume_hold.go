@@ -32,13 +32,43 @@ func NewResumeHold(deps sessionholds.Deps) ResumeHold {
 			return HoldNotHeld, ""
 		}
 		verdict, reason := sessionholds.State(ctx, deps, sessionID)
-		switch verdict {
-		case sessionholds.Held:
-			return HoldHeld, reason
-		case sessionholds.Unknown:
-			return HoldUnknown, reason
-		default:
-			return HoldNotHeld, ""
+		return resumeHoldState(verdict), reason
+	}
+}
+
+// ResumeHoldBatch reports the hold state of many session ids from ONE snapshot
+// of the hold store, role map, pane list and registry names.
+//
+// It is the batch sibling of ResumeHold: NewResumeHold reads the registry
+// directory per call, so a caller answering N ids paid N whole-registry reads.
+type ResumeHoldBatch func(ctx context.Context, sessionIDs []string) map[string]HoldState
+
+// NewResumeHoldBatch builds the batched resume hold check over the Go hold store.
+// The same tri-state is kept as NewResumeHold's.
+func NewResumeHoldBatch(deps sessionholds.Deps) ResumeHoldBatch {
+	return func(ctx context.Context, sessionIDs []string) map[string]HoldState {
+		snapshot := sessionholds.NewSnapshot(deps)
+		states := make(map[string]HoldState, len(sessionIDs))
+		for _, sessionID := range sessionIDs {
+			if sessionID == "" {
+				states[sessionID] = HoldNotHeld
+				continue
+			}
+			verdict, _ := snapshot.State(ctx, sessionID)
+			states[sessionID] = resumeHoldState(verdict)
 		}
+		return states
+	}
+}
+
+// resumeHoldState maps a sessionholds verdict onto the supervisor's HoldState.
+func resumeHoldState(verdict sessionholds.Verdict) HoldState {
+	switch verdict {
+	case sessionholds.Held:
+		return HoldHeld
+	case sessionholds.Unknown:
+		return HoldUnknown
+	default:
+		return HoldNotHeld
 	}
 }
