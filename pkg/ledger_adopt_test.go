@@ -231,3 +231,61 @@ var _ = ginkgo.Describe("the snapshot's adopt read", func() {
 		gomega.Expect(inner.reads).To(gomega.Equal(1))
 	})
 })
+
+// adoptPostTransport records the body of the one POST it answers.
+type adoptPostTransport struct {
+	body []byte
+}
+
+func (t *adoptPostTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	t.body, _ = io.ReadAll(request.Body)
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(bytes.NewReader(nil)),
+		Header:     make(http.Header),
+		Request:    request,
+	}, nil
+}
+
+var _ = ginkgo.Describe("the legacy parent_session key", func() {
+	ginkgo.It("is decoded from the narrow read", func() {
+		rows, err := readLedgerAdoptRows(
+			context.Background(),
+			&http.Client{Transport: &adoptBodyTransport{body: []byte(
+				`[{"session_id":"w1","role":"agent","parent_session":"m1"}]`,
+			)}},
+			"http://127.0.0.1:18080",
+			LedgerPath,
+		)
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{
+			{SessionID: "w1", Role: "agent", ParentSessionID: "m1"},
+		}))
+	})
+
+	ginkgo.It("is propagated through the full-row narrowing", func() {
+		rows := adoptRowsFromLedgerRows([]LedgerRow{
+			{SessionID: "w1", Role: "agent", ParentSessionID: "m1"},
+		})
+
+		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{
+			{SessionID: "w1", Role: "agent", ParentSessionID: "m1"},
+		}))
+	})
+
+	ginkgo.It("is not marshaled onto the POST wire when empty", func() {
+		transport := &adoptPostTransport{}
+		client := NewLedgerClient(
+			"http://127.0.0.1:18080",
+			&http.Client{Transport: transport},
+			libtime.NewCurrentDateTime(),
+		)
+
+		err := client.Post(context.Background(), "m1", LedgerRow{SessionID: "w1", Role: "agent"})
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(transport.body)).NotTo(gomega.ContainSubstring("parent_session"))
+		gomega.Expect(string(transport.body)).To(gomega.ContainSubstring(`"spawner_session_id":"m1"`))
+	})
+})
