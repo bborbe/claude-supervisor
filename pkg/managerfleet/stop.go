@@ -491,6 +491,24 @@ func (s *Stopper) CloseGuarded(ctx context.Context, kind, sessionID string) (str
 	return s.close(ctx, kind, sessionID, s.Closer)
 }
 
+// CloseStopGuarded closes one recorded session for a page that says it should
+// stop (`running: false`), through the Stop click's own closer — the same one
+// at-a-time slot and guards Stop applies, with the task gate dropped because
+// the page stays in progress.
+//
+// It writes nothing: the page already carries `running: false`. It is the
+// reconcile endpoint's close leg and the flagged tick's auto-close for a
+// `running: false` row, so the two cannot disagree about what is safe to close.
+func (s *Stopper) CloseStopGuarded(ctx context.Context, kind, sessionID string) (string, string) {
+	if s.Driver != nil {
+		if err := s.Driver.acquire(ctx); err != nil {
+			return StopRefusedCloseUnrunnable, err.Error()
+		}
+		defer s.Driver.release()
+	}
+	return s.close(ctx, kind, sessionID, s.stopCloser())
+}
+
 // runVaultCLI runs one vault-cli verb. A failed run's output carries vault-cli's
 // own stderr, so the real reason reaches the caller.
 func (s *Stopper) runVaultCLI(ctx context.Context, step string, args ...string) StopStep {

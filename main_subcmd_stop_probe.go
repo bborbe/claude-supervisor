@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/transportreadcheck"
 )
 
 // `claude-wrapper stop-probe` — read-only state probe for `/supervisor:stop`, the Go home
@@ -27,6 +29,38 @@ func init() {
 	registerSubcommand("stop-probe", func(argv []string) int {
 		return runStopProbe(argv, os.Stdout, os.Stderr)
 	})
+	transportreadcheck.RegisterSite(transportreadcheck.Site{
+		Name:  "stop-probe.gateProcesses",
+		Probe: probeStopProbeGateProcesses,
+	})
+}
+
+// probeStopProbeGateProcesses drives stopProbeGateProcesses into the three states through
+// the stopProbeExec seam: a failed `ps` must stay (nil, false), never an empty list.
+func probeStopProbeGateProcesses(
+	ctx context.Context, state transportreadcheck.State,
+) (any, bool) {
+	original := stopProbeExec
+	defer func() { stopProbeExec = original }()
+	switch state {
+	case transportreadcheck.Broken:
+		stopProbeExec = func(context.Context, time.Duration, string, ...string) (string, int, bool) {
+			return "", 0, false
+		}
+	case transportreadcheck.HealthyEmpty:
+		stopProbeExec = func(context.Context, time.Duration, string, ...string) (string, int, bool) {
+			return "", 0, true
+		}
+	default:
+		stopProbeExec = func(context.Context, time.Duration, string, ...string) (string, int, bool) {
+			return "101 00:01 python3 sweep-gate.py\n", 0, true
+		}
+	}
+	rows, ok := stopProbeGateProcesses(ctx)
+	if !ok {
+		return nil, true
+	}
+	return rows, false
 }
 
 // Stop-probe constants, mirrored from the Python script.
