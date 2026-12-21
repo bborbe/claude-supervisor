@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.572.6
 
 - fix: **the fleet sweep's collision candidates are produced by `claude-wrapper collision-candidates` and require the same concrete artifact, so a shared subject alone no longer fires a collision.** `agents/fleet-sweep-reader.md` Step 2c built candidates from shared subjects — same repo, shared parent goal, overlapping distinctive name tokens — so two sessions touching different PRs or surfaces of one repo were reported as colliding. A pair is now a candidate only when both task bodies name the same `repo:`/`owner/repo` **and** the same PR number on that repo, or the same Deployment/StatefulSet/topic/queue being mutated; a shared repo with different PRs, a shared parent goal, or overlapping name tokens yields no row. Non-zero exit renders the section UNKNOWN, never clean. Change set: `pkg/collisioncandidates/`, `main_subcmd_collision_candidates.go`, `main_subcmd_collision_candidates_test.go`, `agents/fleet-sweep-reader.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 7bbc7832-eb32-403b-bbd9-1b8d7ad5ae9d
 
