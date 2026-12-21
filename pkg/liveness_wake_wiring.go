@@ -58,11 +58,18 @@ func NewWakeFunc(w WakeWiring) func(
 					return ResolveManagerSession(
 						w.ManagerStateDir, w.SessionMarkerDir, subject, tier, liveIDs)
 				},
-				ResolvePane: func(ctx context.Context, sessionID string) (string, string) {
+				ResolvePane: func(ctx context.Context, sessionID string) (string, PaneMiss) {
 					return ResolvePane(ctx, sessionID, PaneLookupEffects{
 						PaneList:        paneList,
 						RegistryRecords: registryRecords,
 						PIDTTY:          pidTTY,
+						DtachSnapshot: func(ctx context.Context) (DtachSnapshot, bool) {
+							snap, err := ReadDtachSnapshot(ctx)
+							if err != nil {
+								return nil, false
+							}
+							return snap, true
+						},
 					})
 				},
 				IsHeadless: func(ctx context.Context, sessionID string) bool {
