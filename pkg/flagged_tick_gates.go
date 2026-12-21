@@ -21,6 +21,15 @@ func (t *FlaggedTick) parkedHold(
 	if t.Parked == nil {
 		return "", false
 	}
+	// The park gate reads the same session event tail the state classification
+	// does; routing it through this tick's closer cache keeps it from re-reading
+	// the 256 KB tail per parked row (measured 2026-12-21 on the 300 s profile
+	// of v0.577.1: parkedGate.Hold 0.03 s of the 0.19 s FlaggedTick.Run).
+	t.parkedCloserOnce.Do(func() {
+		if setter, ok := t.Parked.(parkedCloserSetter); ok {
+			setter.SetCloser(t.cachedLastCloser)
+		}
+	})
 	if readOnly {
 		return t.Parked.Evaluate(ctx, row)
 	}

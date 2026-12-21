@@ -99,6 +99,10 @@ type parkedGate struct {
 	// Defer disables the write and leaves the hold exactly as it was before it
 	// existed, which is the rollback.
 	Defer DeferWriter
+	// Closer overrides LastCloser for the session event tail; nil means
+	// LastCloser. The flagged tick sets it to its cross-tick closer cache, so a
+	// row's parked declaration and its state classification read one tail.
+	Closer func(path string) string
 
 	// pendingMutex guards pending.
 	pendingMutex sync.Mutex
@@ -107,6 +111,26 @@ type parkedGate struct {
 	// confirmed is simply dropped: the baseline keeps its old fingerprint, so the
 	// next tick sees the movement again and retries.
 	pending map[string]pendingBaseline
+}
+
+// parkedCloserSetter is implemented by the park gate so the flagged tick can
+// route its session-tail reads through the tick's cross-tick closer cache.
+type parkedCloserSetter interface {
+	SetCloser(closer func(path string) string)
+}
+
+// SetCloser routes the gate's session-tail reads through closer.
+func (g *parkedGate) SetCloser(closer func(path string) string) {
+	g.Closer = closer
+}
+
+// closerText reads the session event tail through Closer, or LastCloser when
+// no override is wired.
+func (g *parkedGate) closerText(path string) string {
+	if g.Closer != nil {
+		return g.Closer(path)
+	}
+	return LastCloser(path)
 }
 
 // pendingBaseline is one movement's uncommitted baseline.
@@ -167,7 +191,7 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	if row.SessionID == "" || !uuidPattern.MatchString(row.SessionID) {
 		return "", false
 	}
-	closer := LastCloser(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
+	closer := g.closerText(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
 	if closer == "" {
 		return "", false
 	}
@@ -203,7 +227,7 @@ func (g *parkedGate) Declaration(_ context.Context, row FlaggedRow) (ParkedDecla
 	if row.SessionID == "" || !uuidPattern.MatchString(row.SessionID) {
 		return ParkedDeclaration{}, false
 	}
-	closer := LastCloser(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
+	closer := g.closerText(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
 	if closer == "" {
 		return ParkedDeclaration{}, false
 	}
@@ -220,7 +244,7 @@ func (g *parkedGate) Evaluate(ctx context.Context, row FlaggedRow) (string, bool
 	if row.SessionID == "" || !uuidPattern.MatchString(row.SessionID) {
 		return "", false
 	}
-	closer := LastCloser(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
+	closer := g.closerText(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
 	if closer == "" {
 		return "", false
 	}
