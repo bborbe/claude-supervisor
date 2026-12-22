@@ -220,7 +220,7 @@ func DefaultDeps() Deps {
 	if wnmSessionsDir == "" {
 		wnmSessionsDir = sessionsDir
 	}
-	obsidianRoot := homeDir("Documents", "Obsidian")
+	obsidianRoot := homeDir("vaults")
 	getenv := os.Getenv
 	visitedPath := VisitedPathFromEnv(getenv, home)
 	vaultAPIURL := strings.TrimSpace(getenv("VAULT_API_URL"))

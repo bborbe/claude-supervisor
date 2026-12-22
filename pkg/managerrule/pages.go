@@ -27,7 +27,7 @@ func obsidianRoot() string {
 	if value := os.Getenv("OBSIDIAN_DIR"); value != "" {
 		return expandHome(value)
 	}
-	return expandHome("~/Documents/Obsidian")
+	return expandHome("~/vaults")
 }
 
 func vaultDirs() []string {

@@ -415,7 +415,7 @@ func obsidianRoot() string {
 	if value := os.Getenv("SUPERVISOR_VAULTS_ROOT"); value != "" {
 		return expandHome(value, homeDir())
 	}
-	return filepath.Join(homeDir(), "Documents", "Obsidian")
+	return filepath.Join(homeDir(), "vaults")
 }
 
 var claudeStampRe = regexp.MustCompile(`claude_session_id:\s*["']?([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})`)

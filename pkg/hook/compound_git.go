@@ -300,8 +300,8 @@ func DefaultGitRoots() []string {
 		return nil
 	}
 	return []string{
-		filepath.Join(home, "Documents", "workspaces"),
-		filepath.Join(home, "Documents", "Obsidian"),
+		filepath.Join(home, "code"),
+		filepath.Join(home, "vaults"),
 	}
 }
 
@@ -321,7 +321,7 @@ func DefaultMergeRoots() []string {
 		return nil
 	}
 	return []string{
-		filepath.Join(home, "Documents", "workspaces"),
+		filepath.Join(home, "code"),
 		filepath.Join(home, ".claude"),
 	}
 }
@@ -367,7 +367,7 @@ func mergeSourceOK(source string) bool {
 }
 
 // GitWriteAllows reports whether the invocation is a local, additive git write
-// under the write roots (~/Documents/workspaces and ~/.claude): `commit`, `fetch`,
+// under the write roots (~/code and ~/.claude): `commit`, `fetch`,
 // `add` or `worktree add`, always with an explicit `-C <dir>`.
 //
 // None of these leaves the machine or discards work: `fetch` moves only
@@ -475,7 +475,7 @@ func worktreePathsInRoots(args []string, dir string, roots []string) bool {
 // HEAD/<sha>/<remote-ref>/--theirs/--ours), and -b/-B/--orphan/-p/--patch/-m are
 // refused. Pathspecs may not start with `-`, be absolute, or contain a `..`
 // segment. Same roots as the sibling write guards (realpath-resolved under
-// ~/Documents/workspaces or ~/.claude; Obsidian excluded).
+// ~/code or ~/.claude; Obsidian excluded).
 func GitCheckoutAllows(values []string, roots []string) bool {
 	if len(values) < 4 || values[0] != "-C" || values[1] == "" || !UnderRoots(values[1], roots) {
 		return false

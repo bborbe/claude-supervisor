@@ -3,7 +3,7 @@
 // Split out of supervisor.mjs for the usual reason (importing supervisor.mjs starts the
 // MCP server), but it exists at all because of a measured failure. On 2026-10-03 a manager
 // session called `spawn_agent` 27 times with no `cwd`: every worker started in this
-// server's own working directory — `~/Documents/workspaces/claude-supervisor/server` — and
+// server's own working directory — `~/code/claude-supervisor/server` — and
 // every one ran Opus instead of the vault's `cc-private-deepseek`, because the launcher
 // lookup fell back to a vault named `personal` that no longer exists (renamed
 // `private-personal`) and then to the bare `claude` binary the cc-* scripts exist to

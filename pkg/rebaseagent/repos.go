@@ -60,7 +60,7 @@ func ParseRepoSet(text, source string, home string) ([]Repo, error) {
 		seen[entry] = struct{}{}
 		repos = append(repos, Repo{
 			Repo:            entry,
-			Path:            filepath.Join(home, "Documents", "workspaces", name),
+			Path:            filepath.Join(home, "code", name),
 			MaxAdditions:    MaxAdditionsDefault,
 			MaxChangedFiles: MaxChangedFilesDefault,
 		})

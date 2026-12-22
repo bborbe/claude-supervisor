@@ -20,7 +20,7 @@ var (
 	crashedManagersMode = flag.String("crashed-managers-mode", "",
 		"run the crashed-managers scan and exit: json (diagnosis) or post (one card per uncovered subject)")
 	crashedManagersVault = flag.String("crashed-managers-vault",
-		"~/Documents/Obsidian/private-personal",
+		"~/vaults/private-personal",
 		"vault root the crashed-managers scan reads")
 	crashedManagersStateDir = flag.String("crashed-managers-state-dir", "",
 		"sweep-gate state dir; defaults to MANAGER_LIVENESS_STATE_DIR or ~/.claude/state/sweep-gate")
