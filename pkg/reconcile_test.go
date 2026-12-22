@@ -39,6 +39,19 @@ func (f *reconcileFakeVaultCLI) Run(
 	return []byte(f.fields[key] + "\n"), nil
 }
 
+// failingKeyVaultCLI fails the read of one frontmatter key and answers the rest.
+type failingKeyVaultCLI struct {
+	inner *reconcileFakeVaultCLI
+	key   string
+}
+
+func (f failingKeyVaultCLI) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
+	if len(args) > 0 && args[len(args)-1] == f.key {
+		return nil, errors.New("vault-cli failed")
+	}
+	return f.inner.Run(ctx, name, args...)
+}
+
 // reconcileFakeLiveness answers one fixed actual state, or an error.
 type reconcileFakeLiveness struct {
 	actual     RowActual
@@ -246,6 +259,107 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("force=true"))
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=closed"))
 		gomega.Expect(lines[0]).NotTo(gomega.ContainSubstring("refused:busy-target"))
+	})
+
+	ginkgo.It("leaves a live operator-flagged row open although its page says running: false", func() {
+		cli.fields["running"], cli.fields["flag"], cli.fields["flag_set_by"] = "false", "true", "operator"
+		liveness.actual = RowActualLive
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("none"))
+		gomega.Expect(result.Detail).To(gomega.ContainSubstring("operator's flag"))
+		gomega.Expect(result.Running).To(gomega.BeFalse(), "running stays the page's own value")
+		gomega.Expect(closer.calls).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("closes a live agent-flagged row whose page says running: false", func() {
+		cli.fields["running"], cli.fields["flag"], cli.fields["flag_set_by"] = "false", "true", "agent"
+		liveness.actual = RowActualLive
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("close"))
+		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:sid-1"}))
+	})
+
+	ginkgo.It("closes through the guards after unflag and stop", func() {
+		cli.fields["running"], cli.fields["flag"] = "false", "false"
+		liveness.actual = RowActualLive
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("close"))
+		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:sid-1"}))
+		gomega.Expect(closer.forced).To(gomega.BeEmpty())
+	})
+
+	ginkgo.DescribeTable("opens an absent operator-flagged row the park guard lets through",
+		func(running string) {
+			cli.fields["running"], cli.fields["flag"], cli.fields["flag_set_by"] = running, "true", "legacy"
+
+			result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+			gomega.Expect(result.Action).To(gomega.Equal("open"))
+			gomega.Expect(opener.rows).To(gomega.HaveLen(1))
+			row := opener.rows[0][0]
+			park, err := NewSweepGateParkReader(
+				ginkgo.GinkgoT().TempDir(), surface.Now,
+			).Park(ctx, row, *row.Page)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(park.Kind).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("no running key", ""),
+		ginkgo.Entry("running: false", "false"),
+	)
+
+	ginkgo.It("force-closes a live operator-flagged row after the card wrote running: false", func() {
+		cli.fields["running"], cli.fields["flag"], cli.fields["flag_set_by"] = "false", "true", "operator"
+		liveness.actual = RowActualLive
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T","now":true}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("close"))
+		gomega.Expect(closer.forced).To(gomega.Equal([]string{"sid-1"}))
+		gomega.Expect(closer.calls).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not open an absent operator-flagged row on a now request", func() {
+		cli.fields["running"], cli.fields["flag"], cli.fields["flag_set_by"] = "false", "true", "operator"
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T","now":true}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("none"))
+		gomega.Expect(opener.rows).To(gomega.BeEmpty())
+	})
+
+	ginkgo.DescribeTable("a finished operator-flagged row",
+		func(status, running string, actual RowActual, wantAction string) {
+			cli.fields["status"], cli.fields["running"] = status, running
+			cli.fields["flag"], cli.fields["flag_set_by"] = "true", "operator"
+			liveness.actual = actual
+
+			result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+			gomega.Expect(result.Action).To(gomega.Equal(wantAction))
+			gomega.Expect(opener.rows).To(gomega.BeEmpty())
+			gomega.Expect(len(closer.calls) == 1).To(gomega.Equal(wantAction == "close"))
+		},
+		ginkgo.Entry("completed is not opened", "completed", "", RowActualAbsent, "none"),
+		ginkgo.Entry("aborted is not opened", "aborted", "false", RowActualAbsent, "none"),
+		ginkgo.Entry("completed with a stale running: true is not opened", "completed", "true", RowActualAbsent, "none"),
+		ginkgo.Entry("completed with running: false closes its live session", "completed", "false", RowActualLive, "close"),
+	)
+
+	ginkgo.It("closes nothing when the flag cannot be read", func() {
+		cli.fields["running"] = "false"
+		liveness.actual = RowActualLive
+		surface.VaultCLI = failingKeyVaultCLI{inner: cli, key: "flag_set_by"}
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Result).To(gomega.Equal(ReconcileRefusedPageUnreadable))
+		gomega.Expect(closer.calls).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("does not close a running row on a now request", func() {

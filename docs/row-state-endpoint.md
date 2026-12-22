@@ -17,7 +17,7 @@ The page is read through `vault-cli --vault <vault> <kind> get -- <name> <key>` 
 | `no session` | the page records no `claude_session_id`, or its recorded session is proven ended (a non-live record exists). |
 | `starting` | a launch or resume of the recorded session is in flight: the launch state is `starting` or the child row is still `StateStarting`. |
 | `live` | a live liveness verdict names the recorded session and the page wants it running. |
-| `closing` | the recorded session is live and the page wants it closed: `running: false`, `status: hold`, or a `defer_date` beyond the auto-close floor. A refused close shows as `closing` and is retried. |
+| `closing` | the recorded session is live and the page wants it closed: `running: false` without the operator's flag (`flag: true` set by `operator` or `legacy`, on an unfinished page), `status: hold`, or a `defer_date` beyond the auto-close floor. A refused close shows as `closing` and is retried. |
 | `unknown` | the state could not be measured: the registry could not be read, the launch state could not be read, or the recorded session has no claude-wrapper record at all (no registry entry, no child row, no heartbeat row). |
 
 The derivation is `DeriveRowSessionState` in `pkg/row_state.go`. The liveness verdicts are the same `LivenessVerdicts` the reconcile decision reads, so the board and the fleet cannot disagree about whether a row has a live session.
