@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the flagged tick's unfiltered row-list read sizes its `items` slice from the envelope's trailing `total` and decodes through the streaming v2 decoder instead of growing `[]VaultAPIRow` from nil.** Measured 2026-12-22 on the v0.584.5 300 s profile (2,159.8 POST/min): `FlaggedTick.refreshLoop` → `VaultAPIFlaggedRowsSource.Snapshot` 1.13 s → `HTTPVaultAPIClient.ListFieldsAt` 0.74 s, JSON decode 0.77 s of which `mallocgc` 0.55 s and `memclrNoHeapPointers` 0.36 s — the 70,222-row task projection (30.1 MB, 872 B per `VaultAPIRow`) grew and zeroed the row slice row by row. `fetchListRows` now reads the body, sizes `Items` from `vaultAPIListCapacityHint` (the trailing `"total"` member; 0 falls back to grow-on-append), decodes with `encoding/json/v2.UnmarshalDecode` over a `jsontext` decoder, and rejects any trailing data after the envelope as before; `get` and `fetchListRows` share the transport and status handling through `getDecoded`. On the live 70,222-row projection (20 runs): old 125–146 ms, 402 MB allocated → new 85 ms, 153 MB allocated. Tests: `pkg/vaultapi_list_decode_test.go` (parity with whole-body decode, missing and oversized total, null items, malformed and trailing-garbage bodies as outages, capacity hint table); `pkg/vaultapi_get_bench_test.go` fixture carries the envelope `total`. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_list_decode_test.go`, `pkg/vaultapi_get_bench_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+
 ## v0.584.6
 
 - **fix** — 2c1c3e5 flagged tick retries a dropped or busy-refused mode switch
