@@ -8,8 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.584.3
+
+- **fix** — eee1c88 a headless mode switch on a task row carries the opening turn, so non-agent rows switch too
+- **perf** — dd45327 reuse the pane joiner's process-table snapshot and pane list for 5 s
+
 ## Unreleased
 
+- chore: **`scripts/ownership-claim.py` and its Python test are deleted — `claude-wrapper ownership-claim` (`pkg/ownershipclaim`) is the only implementation.** No live caller remained: its last live caller `scripts/adopt-orphans.py` was deleted on master, and `git grep -n 'ownership-claim' -- scripts/ Makefile launchd/ commands/ agents/ hooks/` hits only the script itself and the baseline; `scripts/py-count-baseline.json` regenerated (12 production `.py`). Change set: `scripts/ownership-claim.py` (deleted), `scripts/tests/test_ownership_claim.py` (deleted), `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 - fix: **the two remaining Go-emitted `python3` command strings for deleted claude-supervisor scripts now name the Go subcommands.** `pkg/driveretained.ProbeCommand` is `claude-wrapper drive-retained reprobe` instead of `python3 scripts/drive-retained.py reprobe` (the `probe:` line a RETAINED row renders; the golden/CLI parity fixtures updated to match), and `pkg/transportreadwalk`'s help text names `claude-wrapper transport-read-walk` instead of `python3 scripts/transport-read-walk.py` (argparse `prog`/usage lines unchanged). Change set: `pkg/driveretained/driveretained.go`, `pkg/driveretained/testdata/drive_retained_cli.json`, `pkg/driveretained/testdata/drive_retained_golden.jsonl`, `pkg/transportreadwalk/cli.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
 
 ## v0.584.2
