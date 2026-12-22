@@ -4,8 +4,7 @@ A topic page declares a shared resource — a GPU, a render farm, a single host 
 use it take it **exclusively**. A goal manager checks the lock before it **starts or nudges** a
 worker that uses the resource, and a goal that is not next renders `WAITING` naming the holder.
 
-`scripts/resource-lock.py` is the one implementation of the format and the verbs. This page is the
-prose home; the code and its tests are the source of truth for behaviour.
+`claude-wrapper resource-lock` (`pkg/resourcelock`) is the one implementation of the format and the verbs.
 
 ## Why
 
@@ -52,17 +51,16 @@ A page with the section but no `## ` block declares nothing.
 
 ```bash
 # what is declared, and who holds it
-scripts/resource-lock.py --vault <root> --topic "<topic>" --show
+claude-wrapper resource-lock --vault <root> --topic "<topic>" --show
 
 # may this goal start/nudge now?  go | wait <holder> <session> | not-declared | cannot-tell
-scripts/resource-lock.py --vault <root> --topic "<topic>" --resource gpu --goal "<goal>" --check
+claude-wrapper resource-lock --vault <root> --topic "<topic>" --resource gpu --goal "<goal>" --check
 
 # take it (records the goal manager's session as the holder)
-scripts/resource-lock.py --vault <root> --topic "<topic>" --resource gpu --goal "<goal>" \
-  --session "$CLAUDE_CODE_SESSION_ID" --acquire
+claude-wrapper resource-lock --vault <root> --topic "<topic>" --resource gpu --goal "<goal>" --session "$CLAUDE_CODE_SESSION_ID" --acquire
 
 # release it when the worker finishes or exits
-scripts/resource-lock.py --vault <root> --topic "<topic>" --resource gpu --goal "<goal>" --release
+claude-wrapper resource-lock --vault <root> --topic "<topic>" --resource gpu --goal "<goal>" --release
 ```
 
 ## Verdicts
@@ -83,7 +81,7 @@ caller that spawns). A live goal manager therefore means a live lock; when the g
 dies, its workers are orphaned and the lock is reclaimable.
 
 A holder whose session is no longer `LIVE` is **stale** and reclaimable: `--check`/`--acquire` read liveness
-through `scripts/owner.py`'s `session_verdict`, the same instrument the ownership resolver uses, so
+through the in-process `pkg.NewInProcessSessionLivenessProbe`, the same instrument the ownership resolver uses, so
 the lock and the manager tree cannot disagree about whether a session is alive. A liveness read
 that **fails** is `cannot-tell` — the lock is treated as held and never stolen on a read that did
 not answer.

@@ -24,6 +24,8 @@ Print the output verbatim, then stop. Each item shows its `item_id`, its questio
    ```
    A `permission`-class item **needs** the flag and is refused without it. On a `message`-class item `allow` / `deny` is stored as the item's verdict, and any other value is stored as the chosen option's label -- so pass the card's own label when the operator picked one, and a value that is neither a verdict nor one of the card's options is refused before anything is written.
 2. Branch on the output — never on anything else:
+   - `ANSWERED:` then `DELIVERED: <session>` → do **not** send anything: the command delivered the answer to the card's producer session itself. Report the item id and the recipient.
+   - `ANSWERED:` then `DELIVERY_FAILED: <why>` → do **not** call `SendMessage`; the answer is recorded and the command's printed `RETRY: claude-wrapper deliver-message …` line re-sends it. Report the item id and the failure, and run the retry line when asked.
    - `ANSWERED:` then `TARGET: <name>` → call `SendMessage` with `to` = `<name>` exactly, and `message` = `Operator answer, via attention stack (item <ITEM_ID>): <ANSWER>`. Report the item id and the recipient.
    - `ANSWERED:` then `DELIVERY: delivered by <carrier>` → do **not** send anything. Report: the verdict was delivered and the store recorded the carrier's attempt. **There is no session to message here**, and messaging one would be a relay — a session cannot release another session's parked gate.
    - `RECORDED:` then `NOT_DELIVERED: <failed|held> by <carrier>` → do **not** send. Report: the verdict is stored but the carrier could not settle the park (`failed`) or left it for the operator (`held`) — **the asking session is still parked**, and the gate must not be reported as answered.
@@ -44,6 +46,8 @@ Print the output verbatim, then stop. Each item shows its `item_id`, its questio
 
    | Branch above | Outcome | Why |
    |---|---|---|
+   | `DELIVERED: <session>` | `delivered` | The command delivered the answer itself. |
+   | `DELIVERY_FAILED: <why>` | `failed` | The answer is recorded but the command could not deliver it; retry with the printed `RETRY:` line. |
    | `TARGET:` and `SendMessage` returned without error | `delivered` | The answer reached the session. |
    | `TARGET:` and `SendMessage` **errored** | `failed` | A carrier looked and could not deliver. |
    | `UNDELIVERABLE: <reason>` | `failed` | The attempt failed at target resolution; nothing was sent. |
