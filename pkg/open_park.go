@@ -149,11 +149,7 @@ func pageSaysNotRunning(fields map[string]string) bool {
 	if !ok {
 		return false
 	}
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "false", "no", "0":
-		return true
-	}
-	return false
+	return runningSaysStopped(raw)
 }
 
 // deferPark reports a page `defer_date` that has not yet passed.
