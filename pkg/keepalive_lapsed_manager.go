@@ -77,6 +77,11 @@ type LapsedManagerProcedure struct {
 	// place (`restart`). The verdict picks which; the caller supplies both. It
 	// receives the whole decision so the resume path has the subject it opens by.
 	Act func(ctx context.Context, verdict string, decision LapsedManagerDecision) error
+	// Fresh re-checks the ONE session's liveness immediately before the act.
+	// The per-tick snapshot only selects candidates: a resume needs the fresh
+	// verdict to still be ABSENT, a restart needs it LIVE. nil skips the
+	// re-check; the wiring MUST set it.
+	Fresh SessionLivenessProbe
 }
 
 // Name is the `action=` value this procedure writes.
@@ -136,6 +141,17 @@ func (p *LapsedManagerProcedure) performAct(
 	if held {
 		return holdEffect, nil
 	}
+	actVerdict := decision.Verdict
+	if actVerdict == "claim-taken" {
+		actVerdict = "resume"
+	}
+	wantVerdict := SessionVerdictAbsent
+	if actVerdict == "restart" {
+		wantVerdict = SessionVerdictLive
+	}
+	if ok, freshSkip := confirmFreshLiveness(ctx, p.Fresh, decision.SessionID, wantVerdict); !ok {
+		return *freshSkip, nil
+	}
 	claimed, claimErr := p.Claim(ctx, decision.VaultPath, decision.Name, decision.Branch, decision.SessionID)
 	if claimErr != nil {
 		return KeepaliveEffect{}, errors.Wrapf(ctx, claimErr, "claim %s failed", decision.SessionID)
@@ -148,10 +164,6 @@ func (p *LapsedManagerProcedure) performAct(
 			SessionID: decision.SessionID,
 			Reason:    "claimed",
 		}, nil
-	}
-	actVerdict := decision.Verdict
-	if actVerdict == "claim-taken" {
-		actVerdict = "resume"
 	}
 	if actErr := p.Act(ctx, actVerdict, decision); actErr != nil {
 		// A busy composer is a WAIT, not a failure: the keystrokes never landed, so

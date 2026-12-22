@@ -87,12 +87,139 @@ var livenessWordByState = map[LivenessState]string{
 // measured ABSENT (it can only be reached by a measurement that ran).
 func NewInProcessSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe {
 	return func(ctx context.Context, sessionID string) (string, error) {
-		verdict := InProcessOracleVerdict(ctx, s, sessionID)
-		word := livenessWordByState[verdict.State]
-		if word == "" {
+		return livenessWordOf(InProcessOracleVerdict(ctx, s, sessionID)), nil
+	}
+}
+
+// livenessWordOf maps an oracle result to the word SessionVerdict speaks. An
+// unknown state maps to UNKNOWN so a state missing from the map fails closed.
+func livenessWordOf(result OracleResult) string {
+	if word := livenessWordByState[result.State]; word != "" {
+		return word
+	}
+	return SessionVerdictUnknown
+}
+
+// OracleProbeSnapshot is the in-process oracle's inputs, read ONCE for a
+// keepalive tick.
+//
+// Candidate selection reads the snapshot so each procedure does not re-read the
+// identity registry, the process table, the transcript tree and the heartbeat
+// store for every session. ⚠️ It is NOT the authority for an act: a procedure
+// that resumes, restarts, parks, nudges or closes re-checks that one session
+// fresh through InProcessOracleVerdict immediately before acting, because a
+// session the snapshot called ABSENT may be LIVE by the time the act runs, and
+// resuming onto a live session would start a second writer.
+type OracleProbeSnapshot struct {
+	rows         []OracleRow
+	rowsReadable bool
+	storeLiveIDs []string
+	registry     OracleRegistry
+	reachable    *bool
+	table        PsTable
+	holderIndex  *HolderIndex
+	transcript   OracleTranscriptSnapshot
+	heartbeats   HeartbeatReader
+	registryDir  string
+}
+
+// SnapshotOracleProbes reads the in-process oracle's inputs once.
+//
+// ⚠️ A source that fails to read stays unreadable in the snapshot — the same
+// state InProcessOracleVerdict gives it — so a failed snapshot read answers
+// UNKNOWN, never ABSENT. ABSENT is the one verdict that authorises a resume,
+// and a read that did not run must never manufacture it.
+func SnapshotOracleProbes(ctx context.Context, s OracleProbeSources) *OracleProbeSnapshot {
+	storeRows, rowsReadable := inProcessStoreRows(ctx, s)
+	rows := OracleRows(storeRows)
+	var storeLiveIDs []string
+	for _, row := range rows {
+		if row.Live != nil && *row.Live {
+			storeLiveIDs = append(storeLiveIDs, row.SessionID)
+		}
+	}
+	var reachable *bool
+	if s.Cluster != nil {
+		reachable = s.Cluster.Reachable(ctx)
+	}
+	var table PsTable
+	if s.PS != nil {
+		if read, tableErr := s.PS.Table(ctx); tableErr == nil {
+			table = read
+		}
+	}
+	var holderIndex *HolderIndex
+	if table != nil {
+		holderIndex = NewHolderIndex(table)
+	}
+	var transcript OracleTranscriptSnapshot
+	if s.Transcript != nil {
+		transcript = s.Transcript.Snapshot(ctx)
+	}
+	return &OracleProbeSnapshot{
+		rows:         rows,
+		rowsReadable: rowsReadable,
+		storeLiveIDs: storeLiveIDs,
+		registry:     inProcessRegistry(s),
+		reachable:    reachable,
+		table:        table,
+		holderIndex:  holderIndex,
+		transcript:   transcript,
+		heartbeats:   s.Heartbeats,
+		registryDir:  s.RegistryDir,
+	}
+}
+
+// Verdict answers one session's liveness from the snapshot's inputs.
+func (p *OracleProbeSnapshot) Verdict(ctx context.Context, sessionID string) OracleResult {
+	// The list route was readable and matched nothing for this id: confirm
+	// against the per-id route before the oracle may licence ABSENT — the
+	// same second look the Python `--check` pays. Without it
+	// OracleVerdict takes its default UNKNOWN branch ("the per-id route did
+	// not answer") and never reaches absentLicensed, whose holder scan is
+	// what answers LIVE for a live process holding an id the store holds no
+	// row for.
+	var rowFound, rowMissing bool
+	var row OracleRow
+	if p.rowsReadable && IsSessionID(sessionID) && !oracleListMatches(p.rows, sessionID) {
+		row, rowFound, rowMissing = confirmHeartbeatRowByID(ctx, p.heartbeats, sessionID)
+	}
+	holder := OracleHolderUnreadable
+	detail := "the process table could not be read"
+	if p.table != nil && p.holderIndex != nil {
+		holder, detail = p.holderIndex.Lookup(p.table, sessionID)
+	}
+	var idle *time.Duration
+	if p.transcript != nil {
+		idle = p.transcript.Idle(sessionID)
+	}
+	return OracleVerdict(OracleInput{
+		SessionID:        sessionID,
+		Rows:             p.rows,
+		Readable:         p.rowsReadable,
+		Registry:         p.registry,
+		RegistryDir:      p.registryDir,
+		StoreLiveIDs:     p.storeLiveIDs,
+		StoreReadable:    p.rowsReadable,
+		ClusterReachable: p.reachable,
+		Holder:           holder,
+		HolderDetail:     detail,
+		TranscriptIdle:   idle,
+		Row:              row,
+		RowFound:         rowFound,
+		RowMissing:       rowMissing,
+	})
+}
+
+// NewInProcessSnapshotSessionLivenessProbe answers liveness words from a
+// per-tick snapshot — candidate selection only. An act must re-check the one
+// session fresh through NewInProcessSessionLivenessProbe.
+func NewInProcessSnapshotSessionLivenessProbe(snapshot *OracleProbeSnapshot) SessionLivenessProbe {
+	return func(ctx context.Context, sessionID string) (string, error) {
+		if snapshot == nil {
 			return SessionVerdictUnknown, nil
 		}
-		return word, nil
+		return livenessWordOf(snapshot.Verdict(ctx, sessionID)), nil
 	}
 }
 
@@ -106,52 +233,7 @@ func InProcessOracleVerdict(
 	s OracleProbeSources,
 	sessionID string,
 ) OracleResult {
-	storeRows, rowsReadable := inProcessStoreRows(ctx, s)
-	rows := OracleRows(storeRows)
-	// The list route was readable and matched nothing for this id: confirm
-	// against the per-id route before the oracle may licence ABSENT — the
-	// same second look the Python `--check` pays. Without it
-	// OracleVerdict takes its default UNKNOWN branch ("the per-id route did
-	// not answer") and never reaches absentLicensed, whose holder scan is
-	// what answers LIVE for a live process holding an id the store holds no
-	// row for.
-	var rowFound, rowMissing bool
-	var row OracleRow
-	if rowsReadable && IsSessionID(sessionID) && !oracleListMatches(rows, sessionID) {
-		row, rowFound, rowMissing = confirmHeartbeatRowByID(ctx, s.Heartbeats, sessionID)
-	}
-	registry := inProcessRegistry(s)
-	var storeLiveIDs []string
-	for _, row := range rows {
-		if row.Live != nil && *row.Live {
-			storeLiveIDs = append(storeLiveIDs, row.SessionID)
-		}
-	}
-	var reachable *bool
-	if s.Cluster != nil {
-		reachable = s.Cluster.Reachable(ctx)
-	}
-	holder, holderDetail := inProcessHolder(ctx, s, sessionID)
-	var idle *time.Duration
-	if s.Transcript != nil {
-		idle = s.Transcript.Snapshot(ctx).Idle(sessionID)
-	}
-	return OracleVerdict(OracleInput{
-		SessionID:        sessionID,
-		Rows:             rows,
-		Readable:         rowsReadable,
-		Registry:         registry,
-		RegistryDir:      s.RegistryDir,
-		StoreLiveIDs:     storeLiveIDs,
-		StoreReadable:    rowsReadable,
-		ClusterReachable: reachable,
-		Holder:           holder,
-		HolderDetail:     holderDetail,
-		TranscriptIdle:   idle,
-		Row:              row,
-		RowFound:         rowFound,
-		RowMissing:       rowMissing,
-	})
+	return SnapshotOracleProbes(ctx, s).Verdict(ctx, sessionID)
 }
 
 // inProcessRegistry reads the identity registry; an unwired or unreadable
@@ -178,24 +260,6 @@ func inProcessRegistry(s OracleProbeSources) OracleRegistry {
 		registry.Entries[sid] = OracleEntry{Alive: entry.Alive, PID: &pid}
 	}
 	return registry
-}
-
-// inProcessHolder scans the process table for a live holder of the id; an
-// unwired or failing table is unreadable. The detail text is the scan's own,
-// matching the Python `_live_holder`.
-func inProcessHolder(
-	ctx context.Context,
-	s OracleProbeSources,
-	sessionID string,
-) (OracleHolderState, string) {
-	holder := OracleHolderUnreadable
-	detail := "the process table could not be read"
-	if s.PS != nil {
-		if table, tableErr := s.PS.Table(ctx); tableErr == nil {
-			holder, detail = NewHolderIndex(table).Lookup(table, sessionID)
-		}
-	}
-	return holder, detail
 }
 
 // inProcessStoreRows reads the heartbeat list for the in-process oracle and
