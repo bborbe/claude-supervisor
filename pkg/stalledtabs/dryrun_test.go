@@ -224,10 +224,40 @@ var _ = ginkgo.Describe("dryRunRefusal", func() {
 		gomega.Expect(stdout).To(gomega.Equal("would-restart\n"))
 	})
 
-	ginkgo.It("reads an explicitly empty SUPERVISOR_SESSION_HOLDS as no holds store", func() {
+	ginkgo.It("falls back to the legacy holds store when the moved store is missing", func() {
+		// `scripts/tests/test_restart_worker_holds.py` case 1: the pre-move store at
+		// ~/.claude/state/session-holds.json is read when the moved XDG store does not
+		// exist yet, so an operator hold set before the move is not read as not-held.
 		home := ginkgo.GinkgoT().TempDir()
+		xdg := ginkgo.GinkgoT().TempDir()
 		ginkgo.GinkgoT().Setenv("HOME", home)
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", xdg)
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_SESSION_HOLDS", "")
+		writeDryRunRegistry(dir, "a.json", map[string]any{
+			"sessionId": dryRunTestSession, "status": "idle", "pid": 1,
+		})
+		holdsDir := filepath.Join(home, ".claude", "state")
+		gomega.Expect(os.MkdirAll(holdsDir, 0o755)).To(gomega.Succeed())
+		body, _ := json.Marshal(map[string]any{"holds": map[string]any{
+			dryRunTestSession: map[string]any{"reason": "operator pause"},
+		}})
+		gomega.Expect(os.WriteFile(
+			filepath.Join(holdsDir, "session-holds.json"), body, 0o600)).To(gomega.Succeed())
+		stdout, exit := dryRunRefusal(context.Background(), dryRunTestSession)
+		gomega.Expect(exit).To(gomega.Equal(1))
+		gomega.Expect(stdout).To(gomega.Equal(
+			"held-session\n❌ held-session: held: operator pause\n"))
+	})
+
+	ginkgo.It("never falls back to the legacy store when an explicit path is set", func() {
+		// `scripts/tests/test_restart_worker_holds.py` case 2: SUPERVISOR_SESSION_HOLDS
+		// names the one store to read; a legacy file beside it is never consulted.
+		home := ginkgo.GinkgoT().TempDir()
+		xdg := ginkgo.GinkgoT().TempDir()
+		ginkgo.GinkgoT().Setenv("HOME", home)
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", xdg)
+		ginkgo.GinkgoT().Setenv("SUPERVISOR_SESSION_HOLDS",
+			filepath.Join(home, "explicit-missing.json"))
 		writeDryRunRegistry(dir, "a.json", map[string]any{
 			"sessionId": dryRunTestSession, "status": "idle", "pid": 1,
 		})

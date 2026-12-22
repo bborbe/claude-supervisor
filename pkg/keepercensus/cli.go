@@ -98,7 +98,7 @@ func (d CLIDeps) withDefaults() CLIDeps {
 	return d
 }
 
-const cliUsage = "usage: keeper-census.py [-h] --vault VAULT [--no-card] [--leg-file LEG_FILE]\n" +
+const cliUsage = "usage: claude-wrapper keeper-census [-h] --vault VAULT [--no-card] [--leg-file LEG_FILE]\n" +
 	"                      [--now NOW]\n"
 
 const cliHelpText = cliUsage + `
@@ -124,7 +124,7 @@ type cliOptions struct {
 
 func cliError(stderr io.Writer, message string) int {
 	fmt.Fprint(stderr, cliUsage)
-	fmt.Fprintf(stderr, "keeper-census.py: error: %s\n", message)
+	fmt.Fprintf(stderr, "claude-wrapper keeper-census: error: %s\n", message)
 	return 2
 }
 
@@ -204,6 +204,11 @@ func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps CLID
 	opts, code, done := parseCLIArgs(argv, stdout, stderr)
 	if done {
 		return code
+	}
+	if !opts.noCard && deps.EpisodesPath == "" {
+		fmt.Fprintln(stderr, "keeper-census: refused — the state root could not be resolved "+
+			"(HOME unset), so the episode record has no path")
+		return 2
 	}
 	now := deps.Now()
 	if opts.nowSet {
