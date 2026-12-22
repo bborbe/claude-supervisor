@@ -832,7 +832,7 @@ func startAdoptTick(
 		Ledger:   ledger,
 		Registry: registry,
 		Claims:   pkg.NewFileClaimStore("", now),
-		Subjects: pkg.NewFileSubjectReader(
+		Subjects: pkg.NewAdoptFileSubjectReader(
 			expandHome("~/.claude/state/worker-manager"),
 			newVaultAPILister(),
 			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),

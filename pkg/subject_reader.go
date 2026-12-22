@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -43,6 +44,9 @@ type FileSubjectReader struct {
 	Vaults VaultLister
 	// Pages reads the pages through vault-api.
 	Pages VaultScopedTaskLister
+	// StanddownCache memoises the stand-down row reads across ticks. nil means
+	// every Stopped call reads fresh rows.
+	StanddownCache *StanddownReadCache
 }
 
 // NewFileSubjectReader builds the reader.
@@ -56,6 +60,19 @@ func NewFileSubjectReader(
 		Vaults:      vaults,
 		Pages:       pages,
 	}
+}
+
+// NewAdoptFileSubjectReader builds the adopt tick's reader with the shared
+// stand-down row cache wired, so consecutive ticks reuse one row read instead
+// of re-listing every vault.
+func NewAdoptFileSubjectReader(
+	subjectsDir string,
+	vaults VaultLister,
+	pages VaultScopedTaskLister,
+) *FileSubjectReader {
+	reader := NewFileSubjectReader(subjectsDir, vaults, pages)
+	reader.StanddownCache = defaultStanddownReadCache
+	return reader
 }
 
 // Subject returns the subject sessionID recorded, folded, or "" when it recorded none.
@@ -111,6 +128,20 @@ func (r *FileSubjectReader) Stopped(
 	// those kinds), so a vault-major loop paid one full download per vault for
 	// nothing; task stays per vault because its route filters server-side.
 	for _, kind := range standdownPageKinds {
+		if narrow, ok := r.Pages.(StanddownRowLister); ok {
+			rows, listErr := r.listStanddownRows(ctx, narrow, kind)
+			if listErr != nil {
+				return "", false, errors.Wrapf(
+					ctx, listErr, "read %s rows for stand-down read", kind,
+				)
+			}
+			if page, found := standdownPageFromStanddownRows(
+				vaults, subject, rows,
+			); found {
+				return page.Path, true, nil
+			}
+			continue
+		}
 		if all, ok := r.Pages.(VaultAllLister); ok && kind != OpenKindTask {
 			rows, listErr := all.ListAll(ctx, kind)
 			if listErr != nil {
@@ -160,6 +191,58 @@ func standdownPageFromRows(
 		}
 	}
 	return OpenPage{}, false
+}
+
+// listStanddownRows reads one kind's stand-down rows through the cache when one
+// is wired, and straight from the reader otherwise.
+func (r *FileSubjectReader) listStanddownRows(
+	ctx context.Context,
+	reader StanddownRowLister,
+	kind string,
+) ([]StanddownRow, error) {
+	return r.StanddownCache.Rows(
+		ctx, kind, func(ctx context.Context) ([]StanddownRow, error) {
+			return reader.ListStanddownRows(ctx, kind)
+		},
+	)
+}
+
+// standdownPageFromStanddownRows matches subject against the narrow rows from
+// every vault and returns the first page that says the subject is not running.
+func standdownPageFromStanddownRows(
+	vaults []Vault,
+	subject string,
+	rows []StanddownRow,
+) (OpenPage, bool) {
+	byName := make(map[string]Vault, len(vaults))
+	for _, vault := range vaults {
+		byName[vault.Name] = vault
+	}
+	for i := range rows {
+		if !strings.EqualFold(strings.TrimSpace(rows[i].Title), strings.TrimSpace(subject)) {
+			continue
+		}
+		page := OpenPage{
+			Found:  true,
+			Path:   openPagePath(byName[rows[i].Vault], rows[i].Path),
+			Fields: standdownFieldsFromRow(rows[i]),
+		}
+		if pageSaysNotRunning(page.Fields) {
+			return page, true
+		}
+	}
+	return OpenPage{}, false
+}
+
+// standdownFieldsFromRow renders the narrow row's running pair as the scalar
+// map the stand-down predicate reads. An unset `running` stays absent, so a
+// page that never carried the key is not read as a stand-down.
+func standdownFieldsFromRow(row StanddownRow) map[string]string {
+	fields := map[string]string{}
+	if row.RunningSet {
+		fields["running"] = strconv.FormatBool(row.Running)
+	}
+	return fields
 }
 
 // openPageFromRow renders one vault-api row as the page a stand-down read checks.
