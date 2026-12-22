@@ -133,6 +133,96 @@ var _ = ginkgo.Describe("the flagged tick's cross-tick caches", func() {
 		gomega.Expect(tick.cachedProjectTranscriptIndex(root)).To(gomega.HaveKey("s-2.jsonl"))
 	})
 
+	ginkgo.It("re-lists only the project directory whose mtime moved", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dirA := filepath.Join(root, "-a")
+		dirB := filepath.Join(root, "-b")
+		gomega.Expect(os.MkdirAll(dirA, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(dirB, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dirA, "s-a.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dirB, "s-b.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		old := time.Now().Add(-10 * time.Second)
+		gomega.Expect(os.Chtimes(dirA, old, old)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(dirB, old, old)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(root, old, old)).To(gomega.Succeed())
+
+		tick := &FlaggedTick{}
+		index := tick.cachedProjectTranscriptIndex(root)
+		gomega.Expect(index).To(gomega.HaveKey("s-a.jsonl"))
+		gomega.Expect(index).To(gomega.HaveKey("s-b.jsonl"))
+
+		// Directory B becomes unreadable; only A's mtime moves. A re-listing of
+		// every directory would fail on B and drop its entry; the per-directory
+		// refresh must leave B's entry untouched.
+		gomega.Expect(os.Chmod(dirB, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(dirB, 0o755) }()
+		gomega.Expect(os.WriteFile(filepath.Join(dirA, "s-a2.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		future := time.Now().Add(2 * time.Second)
+		gomega.Expect(os.Chtimes(dirA, future, future)).To(gomega.Succeed())
+
+		index = tick.cachedProjectTranscriptIndex(root)
+		gomega.Expect(index).To(gomega.HaveKey("s-a2.jsonl"))
+		gomega.Expect(index).To(gomega.HaveKey("s-a.jsonl"))
+		gomega.Expect(index).To(gomega.HaveKey("s-b.jsonl"))
+	})
+
+	ginkgo.It("drops a removed transcript from its directory's entries and keeps the other directories'", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dirA := filepath.Join(root, "-a")
+		dirB := filepath.Join(root, "-b")
+		gomega.Expect(os.MkdirAll(dirA, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(dirB, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dirA, "s-1.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dirA, "s-shared.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dirB, "s-shared.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		old := time.Now().Add(-10 * time.Second)
+		gomega.Expect(os.Chtimes(dirA, old, old)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(dirB, old, old)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(root, old, old)).To(gomega.Succeed())
+
+		tick := &FlaggedTick{}
+		index := tick.cachedProjectTranscriptIndex(root)
+		gomega.Expect(index["s-shared.jsonl"]).To(gomega.HaveLen(2))
+
+		// Remove A's copies and move A's mtime: A's entries go, B's stay.
+		gomega.Expect(os.Remove(filepath.Join(dirA, "s-1.jsonl"))).To(gomega.Succeed())
+		gomega.Expect(os.Remove(filepath.Join(dirA, "s-shared.jsonl"))).To(gomega.Succeed())
+		future := time.Now().Add(2 * time.Second)
+		gomega.Expect(os.Chtimes(dirA, future, future)).To(gomega.Succeed())
+
+		index = tick.cachedProjectTranscriptIndex(root)
+		gomega.Expect(index).NotTo(gomega.HaveKey("s-1.jsonl"))
+		gomega.Expect(index["s-shared.jsonl"]).To(gomega.Equal([]string{
+			filepath.Join(dirB, "s-shared.jsonl"),
+		}))
+	})
+
+	ginkgo.It("rebuilds the whole listing when the projects root moves", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dirA := filepath.Join(root, "-a")
+		gomega.Expect(os.MkdirAll(dirA, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dirA, "s-1.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		old := time.Now().Add(-10 * time.Second)
+		gomega.Expect(os.Chtimes(dirA, old, old)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(root, old, old)).To(gomega.Succeed())
+
+		tick := &FlaggedTick{}
+		gomega.Expect(tick.cachedProjectTranscriptIndex(root)).To(gomega.HaveKey("s-1.jsonl"))
+
+		// A new project directory moves the root's mtime: the rebuild must pick
+		// its transcripts up.
+		dirC := filepath.Join(root, "-c")
+		gomega.Expect(os.MkdirAll(dirC, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dirC, "s-c.jsonl"), []byte("{}\n"), 0o644)).To(gomega.Succeed())
+		future := time.Now().Add(2 * time.Second)
+		gomega.Expect(os.Chtimes(dirC, old, old)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(root, future, future)).To(gomega.Succeed())
+
+		index := tick.cachedProjectTranscriptIndex(root)
+		gomega.Expect(index).To(gomega.HaveKey("s-1.jsonl"))
+		gomega.Expect(index).To(gomega.HaveKey("s-c.jsonl"))
+	})
+
 	ginkgo.It("does not cache a failed project directory listing", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		sub := filepath.Join(root, "-proj")
