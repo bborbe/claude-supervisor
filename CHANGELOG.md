@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.586.0
+
+- **feat** — 5040293 attach and detach the WezTerm tab of a running session
+- **fix** — c9a9431 act only on the session's own claude and leave no stray tab
+
 ## Unreleased
 
 - fix: **a restart resolves the session's cwd from its live registry entry instead of the spawn-ledger row's spawn-time cwd.** `restartRowFields` (`pkg/restart.go`) started from the live registry entry's cwd and then overrode it with the spawn-ledger row's `cwd`; a session spawned before a directory move still carries the old cwd in its ledger row, so the restart resolved its launcher against a path under no configured vault and refused `launcher-unresolved` (session `0bde0732`, whose registry entry and process cwd were the new vault path while its ledger row still named the pre-move Documents path). The live registry cwd now wins; the ledger cwd is the fallback only when the registry entry carries none. No old-root mapping in code. Tests: `pkg/restart_test.go` (`restartSession cwd after a vault move`: a pre-move session with the ledger row cwd under each of the three old roots restarts at its live registry cwd; the ledger cwd is kept when the registry entry carries none). Change set: `pkg/restart.go`, `pkg/restart_test.go`, `CHANGELOG.md`. Task: eee6861a-d103-45fe-bbd7-1cf007c8e8a1
