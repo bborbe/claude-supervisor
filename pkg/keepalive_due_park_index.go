@@ -52,11 +52,23 @@ func listAllCalls(client VaultAPIClient) (int64, bool) {
 	return counter.ListAllCalls(), true
 }
 
+// dueParkTaskFields is the projection LoadDueParkIndex asks vault-api for: the
+// fields TaskStatus and Blockers read (title, status, vault, blocked_by). The
+// unfiltered full task rows cost 0.33 s of the v0.584.0 300 s profile in
+// HTTPVaultAPIClient.get (JSON decode of every field).
+//
+// ⚠️ Only the task list is projected: vault-api's goalTopicQuery refuses
+// `fields` with 400 unknown_filter (it accepts only flag and status), so a goal
+// projection would pay a refused request before falling back to the full list.
+var dueParkTaskFields = []string{"title", "status", "vault", "blocked_by"}
+
 // LoadDueParkIndex reads every kind the due-park procedure answers from, once.
 //
 // Two kinds, two downloads, whatever the due depth. The task list is read
 // unfiltered because a blocker's status is asked of rows that are not themselves
-// due, and the goal list because a blocker may name an open goal.
+// due, and the goal list because a blocker may name an open goal; the task list
+// asks for the projection the index reads, the goal list stays full rows because
+// vault-api refuses `fields` on that route.
 func LoadDueParkIndex(
 	ctx context.Context,
 	client VaultAPIClient,
@@ -65,7 +77,7 @@ func LoadDueParkIndex(
 		return DueParkIndex{}, errors.New(ctx, "due-park index has no vault-api client")
 	}
 	before, counted := listAllCalls(client)
-	tasks, err := client.ListAll(ctx, "task")
+	tasks, err := client.ListFields(ctx, "task", dueParkTaskFields)
 	if err != nil {
 		return DueParkIndex{}, errors.Wrap(ctx, err, "list tasks failed")
 	}

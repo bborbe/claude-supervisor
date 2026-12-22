@@ -255,6 +255,21 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient read cache", func() {
 		gomega.Expect(client.ListVaultCalls()).To(gomega.Equal(int64(3)))
 	})
 
+	// ListFields is an unfiltered row-set download (the same row SET, narrower):
+	// it counts as one ListAll download on a miss and not on a cache hit, so a
+	// caller measuring a window with ListAllCalls sees the projection's fetches.
+	ginkgo.It("counts ListFields downloads, not cache hits", func() {
+		serve(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		})
+		for range 3 {
+			_, err := client.ListFields(ctx, "task", []string{"title"})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		}
+		gomega.Expect(client.ListAllCalls()).To(gomega.Equal(int64(1)))
+		gomega.Expect(paths).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("caches the ListFields fallback list once the server refuses the projection", func() {
 		serve(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Query().Get("fields") != "" {
