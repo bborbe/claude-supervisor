@@ -158,6 +158,10 @@ var (
 	// malformed: not JSON, an unknown kind, an empty or unsafe vault or name.
 	// Nothing has been read or written when it is returned.
 	ErrInvalidReconcileRequest = stderrors.New("invalid reconcile request")
+	// ErrInvalidRowStateRequest is returned when a row-state request is
+	// malformed: an unknown kind, or an empty or unsafe vault or name. Nothing
+	// has been read when it is returned.
+	ErrInvalidRowStateRequest = stderrors.New("invalid row-state request")
 	// ErrInvalidTerminateRequest is returned when a terminate request is
 	// malformed: not JSON, or naming neither a session id nor a name. Nothing has
 	// been signalled when it is returned.
