@@ -52,9 +52,9 @@ const NeedsStep4 = "needs-step-4"
 // ProbeCommand is the command a RETAINED line names as the probe that produced
 // its result. A constant, not the invoking argv: the rendered line must stay
 // stable when the command is called by absolute path, so the payload records the
-// same command every round and a reader can re-run it verbatim. Kept verbatim
-// from the Python so the rendered bytes are identical.
-const ProbeCommand = "python3 scripts/drive-retained.py reprobe"
+// same command every round and a reader can re-run it verbatim. Repointed from
+// the deleted `scripts/drive-retained.py` to the Go subcommand.
+const ProbeCommand = "claude-wrapper drive-retained reprobe"
 
 const (
 	programName        = "drive-retained.py"
