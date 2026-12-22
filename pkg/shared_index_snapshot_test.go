@@ -8,6 +8,7 @@ import (
 	"context"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -99,4 +100,89 @@ var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource: shared snapshot publish", fu
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(gotAt.Equal(at)).To(gomega.BeTrue())
 	})
+
+	ginkgo.It("publishes the read START time, so a page edited during the read is caught", func() {
+		ctx := context.Background()
+		start := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC)
+		now := start
+		client := &advancingClockClient{
+			fakeVaultAPI: snapshotFixture(),
+			advance: func() {
+				// The index read finishes an hour after it started.
+				now = start.Add(time.Hour)
+			},
+		}
+		shared := NewSharedIndexSnapshot()
+		source := VaultAPIFlaggedRowsSource{
+			Client:     client,
+			Supervisor: nativeSupervisor{},
+			Shared:     shared,
+			Now: libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+				return libtime.DateTime(now)
+			}),
+		}
+		_, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, _, gotAt, ok := shared.Load(0, now)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(gotAt.Equal(start)).To(gomega.BeTrue(),
+			"the published time must be when the read started, not when it finished")
+	})
+
+	ginkgo.It("publishes the oldest fetch time when the client reports cached read instants", func() {
+		ctx := context.Background()
+		start := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC)
+		oldFetch := start.Add(-40 * time.Second)
+		client := &fetchTimeClient{
+			fakeVaultAPI: snapshotFixture(),
+			at: map[string]time.Time{
+				"task":  start.Add(-5 * time.Second),
+				"goal":  oldFetch,
+				"topic": start,
+			},
+		}
+		shared := NewSharedIndexSnapshot()
+		source := VaultAPIFlaggedRowsSource{
+			Client:     client,
+			Supervisor: nativeSupervisor{},
+			Shared:     shared,
+			Now:        fixedNow(start),
+		}
+		_, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, _, gotAt, ok := shared.Load(0, start)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(gotAt.Equal(oldFetch)).To(gomega.BeTrue(),
+			"a cached row list is only as fresh as its own fetch, so the snapshot carries the oldest")
+	})
 })
+
+// fetchTimeClient reports a fixed fetch instant per kind, the shape the real
+// client's ListFieldsAt has when it serves from VaultReadCache.
+type fetchTimeClient struct {
+	fakeVaultAPI
+	at map[string]time.Time
+}
+
+func (c *fetchTimeClient) ListFieldsAt(
+	ctx context.Context, kind string, fields []string,
+) ([]VaultAPIRow, time.Time, error) {
+	rows, err := c.ListFields(ctx, kind, fields)
+	return rows, c.at[kind], err
+}
+
+// advancingClockClient advances the clock during the index read, so a test can
+// tell a snapshot stamped at read start from one stamped at read completion.
+type advancingClockClient struct {
+	fakeVaultAPI
+	advance func()
+}
+
+func (c *advancingClockClient) ListFields(
+	ctx context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	if c.advance != nil {
+		c.advance()
+	}
+	return c.fakeVaultAPI.ListFields(ctx, kind, fields)
+}

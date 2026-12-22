@@ -44,6 +44,17 @@ func answerTierDeps(cache *fleetsessions.TaskIndexCache) answertier.MainDeps {
 				}
 				return cache.Index(ctx, fleetsessions.Config{})
 			},
+			// A single-session lookup answers from the flagged tick's shared index
+			// snapshot when it can prove the page is current and falls back to the
+			// cached walk otherwise, so the resolver no longer lists every vault
+			// page directory per question. Nil cache keeps the whole-index path.
+			TaskOf: func(ctx context.Context, sessionID string) (fleetsessions.TaskRef, bool) {
+				if cache == nil {
+					meta, ok := fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}).Meta[sessionID]
+					return fleetsessions.TaskRef{Title: meta.Title, Path: meta.Path}, ok
+				}
+				return cache.TaskOf(ctx, sessionID)
+			},
 			Roots: answertier.DefaultVaultRoots(),
 			IndexFor: func(ctx context.Context, vault string) *fleetboard.VaultIndex {
 				return fleetboard.VaultIndexFromLiveVaultAPI(ctx, []string{vault})

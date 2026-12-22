@@ -348,3 +348,29 @@ func BenchmarkVaultAPIClientListFieldsCachedHit(b *testing.B) {
 		}
 	}
 }
+
+var _ = ginkgo.Describe("VaultReadCache.RowsAt", func() {
+	ginkgo.It("stamps a fetched entry with the fetch start and serves it on a hit", func() {
+		start := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		now := start
+		cache := NewVaultReadCache(45*time.Second, 4, func() time.Time { return now })
+		rows := []VaultAPIRow{{ID: "1"}}
+		fetch := func(context.Context) ([]VaultAPIRow, error) {
+			now = now.Add(3 * time.Second)
+			return rows, nil
+		}
+		got, at, err := cache.RowsAt(context.Background(), "k", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.Equal(rows))
+		gomega.Expect(at.Equal(start)).To(gomega.BeTrue(), "the stamp is the fetch start")
+
+		now = start.Add(40 * time.Second)
+		got, at, err = cache.RowsAt(context.Background(), "k", func(context.Context) ([]VaultAPIRow, error) {
+			ginkgo.Fail("a fresh entry must be served from the cache")
+			return nil, nil
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.Equal(rows))
+		gomega.Expect(at.Equal(start)).To(gomega.BeTrue(), "a hit reports the cached fetch start")
+	})
+})

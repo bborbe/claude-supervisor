@@ -591,6 +591,18 @@ func (c HTTPVaultAPIClient) cachedListRows(
 	path string,
 	beforeFetch func(),
 ) ([]VaultAPIRow, error) {
+	rows, _, err := c.cachedListRowsAt(ctx, path, beforeFetch)
+	return rows, err
+}
+
+// cachedListRowsAt is cachedListRows plus the instant the served rows were
+// fetched: the fetch's START on a miss (so the rows are never newer than the
+// instant they name), the cached read's start on a hit.
+func (c HTTPVaultAPIClient) cachedListRowsAt(
+	ctx context.Context,
+	path string,
+	beforeFetch func(),
+) ([]VaultAPIRow, time.Time, error) {
 	fetch := func(ctx context.Context) ([]VaultAPIRow, error) {
 		if beforeFetch != nil {
 			beforeFetch()
@@ -598,9 +610,11 @@ func (c HTTPVaultAPIClient) cachedListRows(
 		return c.fetchListRows(ctx, path)
 	}
 	if c.readCache == nil {
-		return fetch(ctx)
+		started := time.Now()
+		rows, err := fetch(ctx)
+		return rows, started, err
 	}
-	return c.readCache.Rows(ctx, c.cacheKey(path), fetch)
+	return c.readCache.RowsAt(ctx, c.cacheKey(path), fetch)
 }
 
 // DefaultVaultAPIURL is the local index's API root — the value the daemon's
@@ -647,11 +661,21 @@ func (c HTTPVaultAPIClient) ListAll(
 	ctx context.Context,
 	kind string,
 ) ([]VaultAPIRow, error) {
+	rows, _, err := c.ListAllAt(ctx, kind)
+	return rows, err
+}
+
+// ListAllAt is ListAll plus the instant the served rows were fetched (the
+// fetch's start; a cache hit reports the cached read's start).
+func (c HTTPVaultAPIClient) ListAllAt(
+	ctx context.Context,
+	kind string,
+) ([]VaultAPIRow, time.Time, error) {
 	segment, ok := vaultAPIKindPath(kind)
 	if !ok {
-		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+		return nil, time.Time{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	return c.cachedListRows(ctx, segment, func() {
+	return c.cachedListRowsAt(ctx, segment, func() {
 		if c.listAllCalls != nil {
 			c.listAllCalls.Add(1)
 		}
@@ -673,14 +697,27 @@ func (c HTTPVaultAPIClient) ListFields(
 	kind string,
 	fields []string,
 ) ([]VaultAPIRow, error) {
+	rows, _, err := c.ListFieldsAt(ctx, kind, fields)
+	return rows, err
+}
+
+// ListFieldsAt is ListFields plus the instant the served rows were fetched (the
+// fetch's start; a cache hit reports the cached read's start). The shared index
+// snapshot stamps itself with the oldest of these instants, so a row list is
+// never trusted as newer than the read that produced it.
+func (c HTTPVaultAPIClient) ListFieldsAt(
+	ctx context.Context,
+	kind string,
+	fields []string,
+) ([]VaultAPIRow, time.Time, error) {
 	if len(fields) == 0 {
-		return c.ListAll(ctx, kind)
+		return c.ListAllAt(ctx, kind)
 	}
 	segment, ok := vaultAPIKindPath(kind)
 	if !ok {
-		return nil, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
+		return nil, time.Time{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	rows, err := c.cachedListRows(ctx, segment+"?fields="+strings.Join(fields, ","), nil)
+	rows, at, err := c.cachedListRowsAt(ctx, segment+"?fields="+strings.Join(fields, ","), nil)
 	if err != nil {
 		// Fall back ONLY when vault-api says the projection is not implemented. A
 		// timeout, a 5xx or a transport error is a fault: falling back there
@@ -688,16 +725,16 @@ func (c HTTPVaultAPIClient) ListFields(
 		// ceiling instead of two 5 s failures. Return the failure and let the
 		// next tick retry.
 		if !stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 		glog.V(2).Infof(
 			"vault-api projection unsupported for %s, falling back to the full list: %v",
 			kind,
 			err,
 		)
-		return c.ListAll(ctx, kind)
+		return c.ListAllAt(ctx, kind)
 	}
-	return rows, nil
+	return rows, at, nil
 }
 
 // ListRunning returns every row of one kind whose frontmatter carries
