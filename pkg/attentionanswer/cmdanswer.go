@@ -141,11 +141,13 @@ func CmdAnswer(
 		}
 	}
 	PrintFinality(itemID, out)
-	_, _ = fmt.Fprintln(out, TargetLine(item.ProducerID, registry))
-	if !delivered {
-		return 1
+	if delivered {
+		// The command delivered the answer itself; a TARGET line here would invite the
+		// caller to message the same session a second time.
+		return 0
 	}
-	return 0
+	_, _ = fmt.Fprintln(out, TargetLine(item.ProducerID, registry))
+	return 1
 }
 
 // cmdAnswerMirror answers a Stop-hook card the store never held. Nothing is POSTed — the

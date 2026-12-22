@@ -30,15 +30,28 @@ func ShellQuote(s string) string {
 
 // DeliverMessageText sends one message to a live session through the deliver-message
 // channel and returns the channel's exit code and output.
+//
+// The default route (MCP send_agent_message) hands a headless session back as `sent: false`
+// with the session name for the caller to message; the REST `--nudge` route is the wrapper's
+// own message control, which reaches a headless session, so a non-zero first attempt retries
+// through it once.
 func DeliverMessageText(ctx context.Context, sessionID, text string) (int, string) {
-	var buf bytes.Buffer
-	code := delivermessage.RunWithDeps(
-		ctx,
-		[]string{"--session-id", sessionID, "--text", text},
-		&buf,
-		&buf,
-		delivermessage.DefaultDeps(),
+	code, output := deliverMessageText(ctx, []string{"--session-id", sessionID, "--text", text})
+	if code == 0 {
+		return code, output
+	}
+	nudgeCode, nudgeOutput := deliverMessageText(
+		ctx, []string{"--session-id", sessionID, "--text", text, "--nudge"},
 	)
+	if nudgeCode == 0 {
+		return nudgeCode, nudgeOutput
+	}
+	return code, output + nudgeOutput
+}
+
+func deliverMessageText(ctx context.Context, argv []string) (int, string) {
+	var buf bytes.Buffer
+	code := delivermessage.RunWithDeps(ctx, argv, &buf, &buf, delivermessage.DefaultDeps())
 	return code, buf.String()
 }
 

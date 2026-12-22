@@ -167,7 +167,8 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(out).To(gomega.ContainSubstring("ANSWERED: i1 at 2026-12-11T00:00:00Z"))
 		gomega.Expect(out).To(gomega.ContainSubstring("RESOLVED_BY: sess-runner"))
-		gomega.Expect(out).To(gomega.HaveSuffix("TARGET: claude-a\n"))
+		gomega.Expect(out).To(gomega.ContainSubstring("DELIVERED: sess-1"))
+		gomega.Expect(out).ToNot(gomega.ContainSubstring("TARGET:"))
 	})
 
 	ginkgo.It("delivers the chosen option to the producer session after recording the answer", func() {
