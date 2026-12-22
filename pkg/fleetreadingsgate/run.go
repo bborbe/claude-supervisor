@@ -54,7 +54,7 @@ func Run(ctx context.Context, argv []string, stdout, stderr io.Writer) int {
 			readState = legacy
 		}
 	}
-	nowDT := time.Now().UTC()
+	nowDT := clock().Now().Time().UTC()
 	if args.now != "" {
 		parsed := parseDT(args.now)
 		if parsed == nil {

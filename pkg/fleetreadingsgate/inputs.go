@@ -621,16 +621,91 @@ func runtimeError(format string, args ...any) *pyError {
 }
 
 // readText reads a file whole, mirroring Python's `open(path, encoding="utf-8",
-// errors="replace")`: invalid UTF-8 is replaced, never an error.
+// errors="replace")`: invalid UTF-8 is replaced (one U+FFFD per maximal ill-formed
+// subpart), and text mode's universal newlines turn \r\n and \r into \n.
 func readText(path string) (string, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return "", pyOSError(err, path)
 	}
+	decoded := decodeUTF8Replace(raw)
+	decoded = strings.ReplaceAll(decoded, "\r\n", "\n")
+	decoded = strings.ReplaceAll(decoded, "\r", "\n")
+	return decoded, nil
+}
+
+// decodeUTF8Replace mirrors Python's UTF-8 decoder with errors="replace": each maximal
+// ill-formed subpart becomes one U+FFFD (so a truncated lead sequence is one replacement,
+// while independent stray bytes are one each).
+func decodeUTF8Replace(raw []byte) string {
 	if utf8.Valid(raw) {
-		return string(raw), nil
+		return string(raw)
 	}
-	return strings.ToValidUTF8(string(raw), "\uFFFD"), nil
+	var out strings.Builder
+	for i := 0; i < len(raw); {
+		r, size := utf8.DecodeRune(raw[i:])
+		if r != utf8.RuneError || size > 1 {
+			out.WriteRune(r)
+			i += size
+			continue
+		}
+		out.WriteRune(utf8.RuneError)
+		i += invalidSubpartLen(raw[i:])
+	}
+	return out.String()
+}
+
+func invalidSubpartLen(b []byte) int {
+	c := b[0]
+	switch {
+	case c >= 0xC2 && c <= 0xDF:
+		return 1
+	case c >= 0xE0 && c <= 0xEF:
+		if len(b) < 2 || !utf8Continuation(b[1]) || !validSecondByte3(c, b[1]) {
+			return 1
+		}
+		if len(b) < 3 || !utf8Continuation(b[2]) {
+			return 2
+		}
+		return 3
+	case c >= 0xF0 && c <= 0xF4:
+		if len(b) < 2 || !utf8Continuation(b[1]) || !validSecondByte4(c, b[1]) {
+			return 1
+		}
+		if len(b) < 3 || !utf8Continuation(b[2]) {
+			return 2
+		}
+		if len(b) < 4 || !utf8Continuation(b[3]) {
+			return 3
+		}
+		return 4
+	default:
+		return 1
+	}
+}
+
+func utf8Continuation(b byte) bool { return b >= 0x80 && b <= 0xBF }
+
+func validSecondByte3(lead, second byte) bool {
+	switch lead {
+	case 0xE0:
+		return second >= 0xA0
+	case 0xED:
+		return second <= 0x9F
+	default:
+		return true
+	}
+}
+
+func validSecondByte4(lead, second byte) bool {
+	switch lead {
+	case 0xF0:
+		return second >= 0x90
+	case 0xF4:
+		return second <= 0x8F
+	default:
+		return true
+	}
 }
 
 // fileSHAOrAbsent mirrors `_file_sha_or_absent`: `absent` when the path does not exist

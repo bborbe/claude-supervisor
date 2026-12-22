@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Capture `scripts/fleet-readings-gate.py`'s CLI behaviour into `fixtures.json`.
-
 Run before the Python is ported and deleted. Each case materialises a self-contained
 tree (a temp HOME, vault and state stores), copies the real script into a temp
 `scripts/` dir beside a fake `liveness-oracle.py` sibling, and runs it through its
@@ -10,23 +9,18 @@ the non-deterministic subcommands (`liveness-oracle`, `worker-sessions`,
 delegates the deterministic ones (`manager-predispatch --api`, `next-focus`,
 `flag-provenance --batch`, `manager-liveness --state`, `plugin-version-census`) to a
 claude-wrapper built from this tree.
-
 Every case records argv (with `<ROOT>` placeholders), the tree's files, the env it
 ran under, and each step's byte-exact stdout, stderr, exit code and the digest the
 step left in the state store.
-
 Usage (from the repo root, against a tree that still carries the Python script):
-
     python3 testdata/fleetreadingsgate/capture.py
 """
-
 import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 SCRIPT = os.path.join(REPO, "scripts", "fleet-readings-gate.py")
@@ -35,7 +29,6 @@ SOURCE_REVISION = "bda4163ae"
 TZ = "Europe/Berlin"
 NOW = "2026-12-10T12:00:00Z"
 PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
-
 SHIM = """#!/bin/sh
 case "$1" in
   liveness-oracle)
@@ -65,13 +58,11 @@ case "$1" in
 esac
 exec "$FIXTURE_REAL_WRAPPER" "$@"
 """
-
 FAKE_ORACLE = """#!/usr/bin/env python3
 import os, sys
 sys.stdout.write(os.environ.get("FIXTURE_LIVENESS_JSON", "[]") + "\\n")
 sys.exit(0)
 """
-
 TASK_A = """---
 status: in_progress
 phase: execution
@@ -79,29 +70,24 @@ claude_session_id: "sid"
 approved_at: 2026-12-10T11:50:00Z
 ---
 Tags: [[Task]]
-
 ---
 Body text.
 """
-
 TASK_B = """---
 status: in_progress
 phase: planning
 defer_date: 2026-12-20
 ---
 Tags: [[Task]]
-
 ---
 Body text.
 """
-
 GOAL_G = """---
 status: in_progress
 defer_date: 2020-01-01
 ---
 Body
 """
-
 TOPIC_T = """---
 page_type: topic
 status: in_progress
@@ -109,14 +95,11 @@ status: in_progress
 ## Goals
 [[G]]
 """
-
 OBJECTIVE_O = """---
 stated_share: "35.0%"
 ---
 """
-
 PLAN_WEEKLY = "## Plan\nA\n"
-
 RICH_FILES = {
     "vault/25 Tasks/A Row.md": TASK_A,
     "vault/25 Tasks/B Row.md": TASK_B,
@@ -139,24 +122,18 @@ RICH_FILES = {
         {"red": {"since": 1796900000.0, "item": "card-1", "day": 0}}
     ),
 }
-
 BASE_FILES = {"vault/25 Tasks/A Row.md": TASK_A}
-
 RICH_ENV = {
     "FIXTURE_LIVENESS_JSON": json.dumps(
         [{"sessionId": "sid", "pid": 99, "degraded": False}]
     ),
 }
-
-
 def write_file(root, rel, content, mode=0o644):
     path = os.path.join(root, rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(content)
     os.chmod(path, mode)
-
-
 def snapshot(root):
     tree = {}
     for directory, _subdirs, names in os.walk(root):
@@ -168,8 +145,6 @@ def snapshot(root):
             with open(path, encoding="utf-8", errors="replace") as handle:
                 tree[rel] = handle.read()
     return tree
-
-
 def state_digest(root, state_rel):
     for suffix in (".pending", ""):
         path = os.path.join(root, state_rel + suffix)
@@ -181,8 +156,6 @@ def state_digest(root, state_rel):
         if isinstance(data, dict) and isinstance(data.get("digest"), str):
             return data["digest"]
     return None
-
-
 def build_env(root, real_wrapper, extra):
     env = {
         "HOME": os.path.join(root, "home"),
@@ -194,8 +167,6 @@ def build_env(root, real_wrapper, extra):
     }
     env.update(extra)
     return env
-
-
 def recorded_env(env, root, real_wrapper):
     out = {}
     for key in sorted(env):
@@ -204,8 +175,6 @@ def recorded_env(env, root, real_wrapper):
         value = value.replace(root, "<ROOT>")
         out[key] = value
     return out
-
-
 def case(name, files, steps, env=None, state_rel="state.json", writes=None):
     root = tempfile.mkdtemp(prefix="fleet-readings-gate-")
     real_wrapper = REAL_WRAPPER
@@ -253,8 +222,6 @@ def case(name, files, steps, env=None, state_rel="state.json", writes=None):
         return recorded
     finally:
         shutil.rmtree(root, True)
-
-
 def check_argv(extra=None):
     argv = [
         "--tasks-dir", "<ROOT>/vault/25 Tasks",
@@ -263,8 +230,6 @@ def check_argv(extra=None):
         "--now", NOW,
     ]
     return argv + (extra or [])
-
-
 def main():
     global REAL_WRAPPER
     if not os.path.isfile(SCRIPT):
@@ -272,7 +237,6 @@ def main():
     build_dir = tempfile.mkdtemp(prefix="fleet-readings-gate-wrapper-")
     REAL_WRAPPER = os.path.join(build_dir, "claude-wrapper")
     subprocess.run(["go", "build", "-o", REAL_WRAPPER, "."], cwd=REPO, check=True)
-
     cases = []
     cases.append(case("first-run-change", BASE_FILES, [check_argv()]))
     cases.append(case("saved-then-nochange", BASE_FILES, [
@@ -301,14 +265,9 @@ def main():
         ],
     ], state_rel="home/.local/state/claude-supervisor/fleet-readings/fleet-abcd.json"))
     cases.append(case("legacy-digest-fallback", BASE_FILES, [
-        check_argv(),
-        [
-            "--tasks-dir", "<ROOT>/vault/25 Tasks",
-            "--vault", "<ROOT>/vault",
-            "--session", "abcd",
-            "--now", NOW,
-        ],
-    ], writes=[{
+        ["--tasks-dir", "<ROOT>/vault/25 Tasks", "--vault", "<ROOT>/vault", "--session", "abcd", "--now", NOW],
+        ["--tasks-dir", "<ROOT>/vault/25 Tasks", "--vault", "<ROOT>/vault", "--session", "abcd", "--now", NOW],
+    ], state_rel="home/.local/state/claude-supervisor/fleet-readings/fleet-abcd.json", writes=[{
         "after_step": 0,
         "path": "home/.claude/state/fleet-readings/fleet-abcd.json",
         "content": json.dumps({"digest": "<DIGEST>", "basis": "1 terms"}) + "\n",
@@ -390,7 +349,6 @@ def main():
     ]]))
     cases.append(case("argparse-missing-tasks-dir", BASE_FILES, [[]]))
     cases.append(case("help", BASE_FILES, [["--help"]]))
-
     payload = {
         "source_revision": SOURCE_REVISION,
         "script": "scripts/fleet-readings-gate.py",
@@ -410,7 +368,5 @@ def main():
     print("wrote %s (%d cases)" % (OUT, len(cases)))
     shutil.rmtree(build_dir, True)
     return 0
-
-
 if __name__ == "__main__":
     sys.exit(main())
