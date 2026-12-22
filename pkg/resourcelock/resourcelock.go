@@ -460,7 +460,19 @@ func resolveExistingClaim(vault, topic, resource, goal, session string, liveness
 		return false, "", nil
 	}
 	if stringValue(holder["holder_goal"]) == goal {
-		return true, "acquired", refreshHolderSession(vault, topic, resource, holder, session)
+		if stringValue(holder["holder_session"]) == session {
+			return true, "acquired", holder
+		}
+		refreshed := map[string]any{}
+		for key, value := range holder {
+			refreshed[key] = value
+		}
+		refreshed["holder_session"] = session
+		refreshed["acquired_at"] = utcNow()
+		if err := writeHolder(vault, topic, resource, refreshed); err != nil {
+			return true, CannotTell, map[string]any{"reason": err.Error()}
+		}
+		return true, "acquired", refreshed
 	}
 	v := heldVerdict(holder, liveness)
 	if v == Wait {
@@ -474,19 +486,6 @@ func resolveExistingClaim(vault, topic, resource, goal, session string, liveness
 	}
 	_ = os.Remove(path)
 	return false, "", nil
-}
-func refreshHolderSession(vault, topic, resource string, holder map[string]any, session string) map[string]any {
-	if stringValue(holder["holder_session"]) == session {
-		return holder
-	}
-	refreshed := map[string]any{}
-	for key, value := range holder {
-		refreshed[key] = value
-	}
-	refreshed["holder_session"] = session
-	refreshed["acquired_at"] = utcNow()
-	_ = writeHolder(vault, topic, resource, refreshed)
-	return refreshed
 }
 func holdersEqual(left, right map[string]any) bool {
 	leftJSON, leftErr := json.Marshal(left)
@@ -800,6 +799,12 @@ func runRelease(parsed args, topic string, resources []string, stdout io.Writer)
 	for _, resource := range resources {
 		verdict, holder := Release(parsed.vault, topic, resource, parsed.goal)
 		results = append(results, outcome{verdict, holder})
+	}
+	for _, result := range results {
+		if result.verdict == CannotTell {
+			fmt.Fprintf(stdout, "%s\t%s\n", CannotTell, stringValue(result.holder["reason"]))
+			return 2
+		}
 	}
 	for _, result := range results {
 		if result.verdict == "not-holder" {
