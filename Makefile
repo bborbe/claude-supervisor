@@ -201,7 +201,7 @@ check-freeable-tabs-acted: $(CHECK_BIN)
 
 # A finished headless (`sdk-cli`) worker cannot self-close: vault-cli's session-self-exit.py
 # proves a tty and always answers `SELF-EXIT: stay` for one, so the round must close it
-# through close-worker.py. Measured 2026-11-10: a finished worker sat idle 45 minutes with
+# through the close command. Measured 2026-11-10: a finished worker sat idle 45 minutes with
 # its PR merged, and the reap leg only drafted a message it could never act on.
 check-headless-reap-close: $(CHECK_BIN)
 	@$(CHECK_BIN) headless-reap-close
@@ -401,8 +401,8 @@ install:
 # It fails closed (`hook || exit 2`), so the smoke gate runs before the swap and the
 # previous binary is kept at ~/.claude/hooks/hook.prev for a one-line rollback.
 # DRY_RUN=1 stops after the smoke gate.
-# install-close-worker builds cmd/close-worker — the Go replacement for
-# scripts/close-worker.py — into ~/.local/bin/close-worker, signed like the daemon.
+# install-close-worker builds cmd/close-worker — the Go close command —
+# into ~/.local/bin/close-worker, signed like the daemon.
 # The plugin ships scripts, not binaries, so a plugin update never installs this;
 # `/supervisor:close` calls the binary and would run the OLD one until this ran.
 # ⚠️ KEEP ON PATH. `close-worker` is invoked by bare name, and no cask provides it,
