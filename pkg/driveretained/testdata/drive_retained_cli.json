@@ -1,0 +1,949 @@
+[
+ {
+  "alive": null,
+  "argv": [],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "no-args",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py [-h] {reprobe,render} ...\n\npositional arguments:\n  {reprobe,render}\n    reprobe         disposition every blocked/unverifiable ledger row\n    render          print the payload's RETAINED and PARKED blocks, one line\n                    per row\n\noptions:\n  -h, --help        show this help message and exit\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "-h"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "help",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "usage: drive-retained.py [-h] {reprobe,render} ...\n\npositional arguments:\n  {reprobe,render}\n    reprobe         disposition every blocked/unverifiable ledger row\n    render          print the payload's RETAINED and PARKED blocks, one line\n                    per row\n\noptions:\n  -h, --help        show this help message and exit\n"
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "--help"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "help-long",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "usage: drive-retained.py [-h] {reprobe,render} ...\n\npositional arguments:\n  {reprobe,render}\n    reprobe         disposition every blocked/unverifiable ledger row\n    render          print the payload's RETAINED and PARKED blocks, one line\n                    per row\n\noptions:\n  -h, --help        show this help message and exit\n"
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "reprobe",
+   "-h"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "reprobe-help",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "usage: drive-retained.py reprobe [-h] [--ledger-script LEDGER_SCRIPT]\n\noptions:\n  -h, --help            show this help message and exit\n  --ledger-script LEDGER_SCRIPT\n                        path to a Python drive-ledger (test override); default\n                        runs claude-wrapper drive-ledger read\n"
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "render",
+   "-h"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "render-help",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "usage: drive-retained.py render [-h] [--ledger-script LEDGER_SCRIPT]\n                                [--json-out JSON_OUT]\n\noptions:\n  -h, --help            show this help message and exit\n  --ledger-script LEDGER_SCRIPT\n                        path to a Python drive-ledger (test override); default\n                        runs claude-wrapper drive-ledger read\n  --json-out JSON_OUT   also write the merge payload here, from the same probe\n                        pass\n"
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "nonsense"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "unknown-subcommand",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py [-h] {reprobe,render} ...\ndrive-retained.py: error: argument command: invalid choice: 'nonsense' (choose from 'reprobe', 'render')\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "render",
+   "--bogus"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "render-unknown-flag",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py [-h] {reprobe,render} ...\ndrive-retained.py: error: unrecognized arguments: --bogus\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "reprobe",
+   "--bogus"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "reprobe-unknown-flag",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py [-h] {reprobe,render} ...\ndrive-retained.py: error: unrecognized arguments: --bogus\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "render",
+   "--json-out"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "render-missing-json-out-value",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py render [-h] [--ledger-script LEDGER_SCRIPT]\n                                [--json-out JSON_OUT]\ndrive-retained.py render: error: argument --json-out: expected one argument\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "render",
+   "--ledger-script"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "render-missing-ledger-script-value",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py render [-h] [--ledger-script LEDGER_SCRIPT]\n                                [--json-out JSON_OUT]\ndrive-retained.py render: error: argument --ledger-script: expected one argument\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "reprobe",
+   "--ledger-script"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "reprobe-missing-ledger-script-value",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py reprobe [-h] [--ledger-script LEDGER_SCRIPT]\ndrive-retained.py reprobe: error: argument --ledger-script: expected one argument\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "render",
+   "extra"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "render-positional-extra",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py [-h] {reprobe,render} ...\ndrive-retained.py: error: unrecognized arguments: extra\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "reprobe",
+   "extra"
+  ],
+  "ledger": null,
+  "ledger_error": null,
+  "name": "reprobe-positional-extra",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "usage: drive-retained.py [-h] {reprobe,render} ...\ndrive-retained.py: error: unrecognized arguments: extra\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": {
+   "aaaaaaaa": true,
+   "bbbbbbbb": true,
+   "cccccccc": true
+  },
+  "argv": [
+   "render"
+  ],
+  "ledger": {
+   "entries": [
+    {
+     "name": "Task aaaaaaaa",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "aaaaaaaa",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "blocked"
+    },
+    {
+     "name": "Task bbbbbbbb",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "orphan: task in_progress with open boxes, session absent from registry",
+     "reprobe_verdict": "blocked",
+     "session_id": "bbbbbbbb",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "Task cccccccc",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "cccccccc",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "revive"
+    }
+   ],
+   "round": "R-1"
+  },
+  "ledger_error": null,
+  "name": "render-with-retained-rows",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": [
+   {
+    "ends": "bborbe/nuke#698 MERGED",
+    "mechanism": "external",
+    "session_id": "aaaa1111-0000-0000-0000-000000000001",
+    "verdict": "declared"
+   }
+  ],
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "RETAINED — re-probed from the ledger, not the digest\n  Task aaaaaaaa [aaaaaaaa] · round R-1 · __TMP__/inprog3.md · blocked → needs-step-4\n      probe: python3 scripts/drive-retained.py reprobe → status=in_progress phase=execution open_boxes=3, session live\n      ledger: excluded\n  Task bbbbbbbb [bbbbbbbb] · round R-1 · __TMP__/inprog3.md · unverifiable → needs-step-4\n      probe: python3 scripts/drive-retained.py reprobe → status=in_progress phase=execution open_boxes=3, session live\n      ledger: excluded\nPARKED — one line per row whose parking verdict or probe changed this round\n  Task aaaaaaaa [aaaaaaaa] · needs-step-4 · status=in_progress phase=execution open_boxes=3, session live\n  Task bbbbbbbb [bbbbbbbb] · needs-step-4 · status=in_progress phase=execution open_boxes=3, session live\nREPROBED — declared waits whose observable was probed\n  [aaaa1111-000] declared · resumed · bborbe/nuke#698 MERGED → re-drive — bborbe/nuke#698 MERGED\n  1 declared: 1 resumed · 0 still blocked · 0 unprobeable · 0 expired (not waits) · 0 unknown · of 1 rows\n"
+  }
+ },
+ {
+  "alive": {},
+  "argv": [
+   "render"
+  ],
+  "ledger": {
+   "entries": [],
+   "round": "R-2"
+  },
+  "ledger_error": null,
+  "name": "render-empty-ledger",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": [],
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "RETAINED — re-probed from the ledger, not the digest\n  (none)\nPARKED — one line per row whose parking verdict or probe changed this round\n  (none)\nREPROBED — declared waits whose observable was probed\n  (none)\n"
+  }
+ },
+ {
+  "alive": {},
+  "argv": [
+   "render"
+  ],
+  "ledger": {
+   "entries": []
+  },
+  "ledger_error": null,
+  "name": "render-missing-round-is-unknown-round",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": [],
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "RETAINED — re-probed from the ledger, not the digest\n  (none)\nPARKED — one line per row whose parking verdict or probe changed this round\n  (none)\nREPROBED — declared waits whose observable was probed\n  (none)\n"
+  }
+ },
+ {
+  "alive": {
+   "aaaaaaaa": true,
+   "bbbbbbbb": true,
+   "cccccccc": true
+  },
+  "argv": [
+   "render",
+   "--json-out",
+   "__JSON_OUT__"
+  ],
+  "ledger": {
+   "entries": [
+    {
+     "name": "Task aaaaaaaa",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "aaaaaaaa",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "blocked"
+    },
+    {
+     "name": "Task bbbbbbbb",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "orphan: task in_progress with open boxes, session absent from registry",
+     "reprobe_verdict": "blocked",
+     "session_id": "bbbbbbbb",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "Task cccccccc",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "cccccccc",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "revive"
+    }
+   ],
+   "round": "R-1"
+  },
+  "ledger_error": null,
+  "name": "render-with-json-out",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": [
+   {
+    "ends": "bborbe/nuke#698 MERGED",
+    "mechanism": "external",
+    "session_id": "aaaa1111-0000-0000-0000-000000000001",
+    "verdict": "declared"
+   }
+  ],
+  "want": {
+   "exit": 0,
+   "json_out": "{\n  \"retained\": [\n    {\n      \"name\": \"Task aaaaaaaa\",\n      \"prior_verdict\": \"blocked\",\n      \"probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_verdict\": \"needs-step-4\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"signalled\",\n      \"task_file\": \"__TMP__/inprog3.md\",\n      \"verdict\": \"needs-step-4\"\n    },\n    {\n      \"name\": \"Task bbbbbbbb\",\n      \"prior_verdict\": \"unverifiable\",\n      \"probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_verdict\": \"needs-step-4\",\n      \"session_id\": \"bbbbbbbb\",\n      \"suppression\": \"signalled\",\n      \"task_file\": \"__TMP__/inprog3.md\",\n      \"verdict\": \"needs-step-4\"\n    }\n  ],\n  \"round\": \"R-1\"\n}\n",
+   "stderr": "",
+   "stdout": "RETAINED — re-probed from the ledger, not the digest\n  Task aaaaaaaa [aaaaaaaa] · round R-1 · __TMP__/inprog3.md · blocked → needs-step-4\n      probe: python3 scripts/drive-retained.py reprobe → status=in_progress phase=execution open_boxes=3, session live\n      ledger: excluded\n  Task bbbbbbbb [bbbbbbbb] · round R-1 · __TMP__/inprog3.md · unverifiable → needs-step-4\n      probe: python3 scripts/drive-retained.py reprobe → status=in_progress phase=execution open_boxes=3, session live\n      ledger: excluded\nPARKED — one line per row whose parking verdict or probe changed this round\n  Task aaaaaaaa [aaaaaaaa] · needs-step-4 · status=in_progress phase=execution open_boxes=3, session live\n  Task bbbbbbbb [bbbbbbbb] · needs-step-4 · status=in_progress phase=execution open_boxes=3, session live\nREPROBED — declared waits whose observable was probed\n  [aaaa1111-000] declared · resumed · bborbe/nuke#698 MERGED → re-drive — bborbe/nuke#698 MERGED\n  1 declared: 1 resumed · 0 still blocked · 0 unprobeable · 0 expired (not waits) · 0 unknown · of 1 rows\n"
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "render"
+  ],
+  "ledger": null,
+  "ledger_error": "ledger unreadable",
+  "name": "render-ledger-refused",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "drive-retained: ledger unreadable\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": {
+   "aaaaaaaa": true,
+   "bbbbbbbb": true,
+   "cccccccc": true
+  },
+  "argv": [
+   "reprobe"
+  ],
+  "ledger": {
+   "entries": [
+    {
+     "name": "Task aaaaaaaa",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "aaaaaaaa",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "blocked"
+    },
+    {
+     "name": "Task bbbbbbbb",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "orphan: task in_progress with open boxes, session absent from registry",
+     "reprobe_verdict": "blocked",
+     "session_id": "bbbbbbbb",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "Task cccccccc",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "cccccccc",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "revive"
+    }
+   ],
+   "round": "R-1"
+  },
+  "ledger_error": null,
+  "name": "reprobe-with-retained-rows",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": [
+   {
+    "ends": "bborbe/nuke#698 MERGED",
+    "mechanism": "external",
+    "session_id": "aaaa1111-0000-0000-0000-000000000001",
+    "verdict": "declared"
+   }
+  ],
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "{\n  \"retained\": [\n    {\n      \"name\": \"Task aaaaaaaa\",\n      \"prior_verdict\": \"blocked\",\n      \"probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_verdict\": \"needs-step-4\",\n      \"session_id\": \"aaaaaaaa\",\n      \"suppression\": \"signalled\",\n      \"task_file\": \"__TMP__/inprog3.md\",\n      \"verdict\": \"needs-step-4\"\n    },\n    {\n      \"name\": \"Task bbbbbbbb\",\n      \"prior_verdict\": \"unverifiable\",\n      \"probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_probe\": \"status=in_progress phase=execution open_boxes=3, session live\",\n      \"reprobe_verdict\": \"needs-step-4\",\n      \"session_id\": \"bbbbbbbb\",\n      \"suppression\": \"signalled\",\n      \"task_file\": \"__TMP__/inprog3.md\",\n      \"verdict\": \"needs-step-4\"\n    }\n  ],\n  \"round\": \"R-1\"\n}\n"
+  }
+ },
+ {
+  "alive": null,
+  "argv": [
+   "reprobe"
+  ],
+  "ledger": null,
+  "ledger_error": "ledger unreadable",
+  "name": "reprobe-ledger-refused",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": null,
+  "waits_records": null,
+  "want": {
+   "exit": 2,
+   "stderr": "drive-retained: ledger unreadable\n",
+   "stdout": ""
+  }
+ },
+ {
+  "alive": {
+   "aaaaaaaa": true,
+   "bbbbbbbb": true,
+   "cccccccc": true
+  },
+  "argv": [
+   "render"
+  ],
+  "ledger": {
+   "entries": [
+    {
+     "name": "Task aaaaaaaa",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "aaaaaaaa",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "blocked"
+    },
+    {
+     "name": "Task bbbbbbbb",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "orphan: task in_progress with open boxes, session absent from registry",
+     "reprobe_verdict": "blocked",
+     "session_id": "bbbbbbbb",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "unverifiable"
+    },
+    {
+     "name": "Task cccccccc",
+     "nudge": "none",
+     "open_boxes": 3,
+     "probe": "",
+     "reprobe_probe": "",
+     "reprobe_verdict": "",
+     "session_id": "cccccccc",
+     "suppression": "none",
+     "task_file": "__TMP__/inprog3.md",
+     "verdict": "revive"
+    }
+   ],
+   "round": "R-1"
+  },
+  "ledger_error": null,
+  "name": "render-reprobed-refused",
+  "probe": "merged",
+  "task_files": {
+   "A.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n\n# Progress\n\n- [ ] open progress row\n",
+   "B.md": "# Success Criteria\n\n- [ ] SC1: open\n\n# Definition of Done\n\n- [x] dod\n\n# Tasks\n\n- [ ] open task row\n",
+   "C.md": "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [ ] dod open\n",
+   "CRLF.md": "---\r\nstatus: completed\r\nphase: done\r\n---\r\n\r\n# Success Criteria\r\n\r\n- [x] sc\r\n\r\n# Definition of Done\r\n\r\n- [x] dod\r\n\r\n# Tasks\r\n\r\n- [ ] open task row\r\n",
+   "CRLF2.md": "# Success Criteria\r\n\r\n- [ ] open\r\n",
+   "D.md": "# Success Criteria\n\n- [/] SC1: in progress\n\n# Definition of Done\n\n- [x] dod\n",
+   "M.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Tasks\n\n- [ ] open task row\n",
+   "M2.md": "---\nstatus: completed\nphase: done\n---\n\n# Tasks\n\n- [x] done\n",
+   "N.md": "# Success Criteria\n\n- [x] done — the old probe was `[ ]` in prose\n- [x] done — see [/] note\n",
+   "O.md": "# Success Criteria\n\n  - [ ] indented\n",
+   "T.md": "# Success Criteria\n\n- [x] sc\n\n# Completion Gate\n\n- [ ] gate open\n\n# Tasks\n\n- [ ] open task row\n",
+   "aborted.md": "---\nstatus: aborted\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] sc\n",
+   "completed.md": "---\nstatus: completed\nphase: done\n---\n\n# Success Criteria\n\n- [x] sc\n",
+   "donephase.md": "---\nstatus: in_progress\nphase: done\n---\n\n# Success Criteria\n\n- [ ] a\n",
+   "inprog3.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [ ] a\n- [ ] b\n- [ ] c\n- [x] d\n",
+   "zero.md": "---\nstatus: in_progress\nphase: execution\n---\n\n# Success Criteria\n\n- [x] a\n\n# Tasks\n\n- [ ] tracking\n"
+  },
+  "waits_error": "store unreadable",
+  "waits_records": null,
+  "want": {
+   "exit": 0,
+   "stderr": "",
+   "stdout": "RETAINED — re-probed from the ledger, not the digest\n  Task aaaaaaaa [aaaaaaaa] · round R-1 · __TMP__/inprog3.md · blocked → needs-step-4\n      probe: python3 scripts/drive-retained.py reprobe → status=in_progress phase=execution open_boxes=3, session live\n      ledger: excluded\n  Task bbbbbbbb [bbbbbbbb] · round R-1 · __TMP__/inprog3.md · unverifiable → needs-step-4\n      probe: python3 scripts/drive-retained.py reprobe → status=in_progress phase=execution open_boxes=3, session live\n      ledger: excluded\nPARKED — one line per row whose parking verdict or probe changed this round\n  Task aaaaaaaa [aaaaaaaa] · needs-step-4 · status=in_progress phase=execution open_boxes=3, session live\n  Task bbbbbbbb [bbbbbbbb] · needs-step-4 · status=in_progress phase=execution open_boxes=3, session live\nREPROBED — declared waits whose observable was probed\n  (refused: store unreadable)\n"
+  }
+ }
+]
