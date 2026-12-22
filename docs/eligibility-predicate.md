@@ -80,7 +80,17 @@ reads; everything else is ignored.
 | `provenance` | `operator`, `agent` or `unrecorded` | Counted into `provenance=` on the tick line, so one tick names all three states |
 | `running` | "A session should be alive on this page", on the page frontmatter | The positive signal that replaced the stop mark. A row carrying it and no live session is reopened, **flagged or not**. vault-api **serves** the `running=true` list filter — measured 2026-12-14: `GET /api/v1/tasks?running=true` answers `200` in 10.9 ms with 150 items, all `running: true`, against 54.7 MB for the unfiltered list — so the source asks for it directly (`ListRunning`). The client falls back to filtering the unfiltered list (`runningFromFullList`) **only** when vault-api answers `400 unknown_filter`; a timeout, a 5xx or a transport error is a fault and is surfaced, never converted into a full download |
 
-**Every kind — task, goal and topic — is held by `running: false` alone.** The
+**An operator-flagged row counts as running, whatever its `running` key says.** The flag
+must be the operator's (`flag_set_by` `operator` or `legacy`) and the page unfinished: a
+`completed` or `aborted` page never counts as running. One rule, `FlagKeepsRunning`
+(`pkg/reconcile.go`), serves the reconcile nudge, the auto-close pass, the by-name open's
+park, the adopt tick's stand-down read, the wake guard, the sweep gate's stand-down, the
+close path's anchor and the row-state endpoint; `manager-liveness` applies the same rule
+to the page file. `status: hold`, a future `defer_date` and a `.sleeping` marker still
+hold a flagged row. `task-standdown` and `goal-standdown` still write `running: false`,
+never touch the flag, and say on stderr that it keeps the row running.
+
+**Every other row — task, goal and topic — is held by `running: false` alone.** The
 `.stopped` marker read is gone from the tick and from the by-name open:
 
 - `pkg/flagged_tick.go` runs no `standDownHolds` / `stopOutranksFlag` /
@@ -327,12 +337,18 @@ topic whose recorded session is LIVE and whose page the shared reconcile
 decision (`DecideReconcile`, `pkg/reconcile.go`) says should close: at
 `status: hold`, `in_progress` with a `defer_date` more than
 `DeferredAutoCloseFloor` (15 minutes) out, or `in_progress` carrying
-`running: false`. A row with no recorded session, or one whose session already
+`running: false` without the operator's flag. A row with no recorded session, or one whose session already
 ended, is not offered a close. A task's own `defer_date` is read from the typed
 list projection, like every other kind's, and inherits its parent goal's date
 when it has none, exactly as the reopen decision reads it. The `running` and
-`running_set` fields are part of the unfiltered index read
-(`indexFieldsByKind`) for the same reason.
+`running_set` fields, and `flag` and `flag_set_by`, are part of the unfiltered index
+read (`indexFieldsByKind`) for the same reason.
+
+That read is cached, so a `running: false` candidate is confirmed first: the tick
+re-reads the page file through `vault-cli` (`VaultCLIStoppedRowConfirmer`) and runs the
+same decision on it. A page that no longer asks for the close, because the operator
+flagged or started the row or another session owns it, is `refused:page-changed`; one
+that cannot be read is `refused:page-unreadable`. Neither closes anything.
 
 Each candidate is closed through the Stop endpoint's close step with the same
 guards and refusal tokens, and **without** the stand-down markers or the flag

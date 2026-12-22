@@ -185,13 +185,25 @@ func (s *RowStateSurface) readPage(
 	}
 	page.Running = running == "true"
 	page.RunningSet = running == "true" || running == "false"
+	if !page.RunningSet || page.Running {
+		return page, nil
+	}
+	// Only a `running: false` page can be kept running by its flag, so only that
+	// page pays for the two extra reads.
+	if page.Flag, err = get("flag"); err != nil {
+		return reconcilePage{}, err
+	}
+	if page.FlagSetBy, err = get("flag_set_by"); err != nil {
+		return reconcilePage{}, err
+	}
 	return page, nil
 }
 
-// wantsClosed reports a page that asks its session to stop: `running: false`,
+// wantsClosed reports a page that asks its session to stop: `running: false`
+// without the operator's flag,
 // `status: hold`, or a defer beyond the auto-close floor.
 func (s *RowStateSurface) wantsClosed(page reconcilePage) bool {
-	if page.RunningSet && !page.Running {
+	if page.RunningSet && !page.Running && !page.operatorFlagged() {
 		return true
 	}
 	if page.Status == "hold" {

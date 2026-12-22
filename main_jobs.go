@@ -760,6 +760,18 @@ func newFlaggedTick(
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.
 		AutoClose: autoClose,
+		// The close pass reads a cached list; the page file is re-read before a
+		// `running: false` row is closed.
+		StoppedRows: pkg.VaultCLIStoppedRowConfirmer{
+			VaultCLI: pkg.ExecCommandRunner{},
+			Now:      now,
+		},
+		// The admitted rows come from that cached list too, so each page is re-read
+		// before its session is opened.
+		WantedRows: pkg.VaultCLIStoppedRowConfirmer{
+			VaultCLI: pkg.ExecCommandRunner{},
+			Now:      now,
+		},
 		// The same restart primitive the reconcile endpoint serves, so a mode
 		// switch whose nudge was dropped — or refused busy-target mid-turn —
 		// lands on a later tick through the same guards.

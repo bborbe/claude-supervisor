@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"strconv"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -43,6 +44,7 @@ type VaultAPIRowStateSource struct {
 // derivation uses, so the list payload stays small.
 var rowStateListFields = []string{
 	"id", "title", "status", "claude_session_id", "running", "running_set", "defer_date",
+	"flag", "flag_set_by",
 }
 
 // ListRows lists the rows of one kind in one vault. A vault-api that does not
@@ -254,8 +256,8 @@ func (s *RowStateBatchSurface) fillPanes(
 	}
 }
 
-// wantsClosed reports a page that asks its session to stop: `running: false`,
-// `status: hold`, or a defer beyond the auto-close floor.
+// wantsClosed reports a page that asks its session to stop: `running: false`
+// without the operator's flag, `status: hold`, or a defer beyond the auto-close floor.
 func (s *RowStateBatchSurface) wantsClosed(row VaultAPIRow) bool {
 	page := reconcilePage{
 		Running:    row.Running,
@@ -263,6 +265,8 @@ func (s *RowStateBatchSurface) wantsClosed(row VaultAPIRow) bool {
 		Status:     row.Status,
 		DeferDate:  row.DeferDate,
 		SessionID:  row.SessionID,
+		Flag:       strconv.FormatBool(row.Flag),
+		FlagSetBy:  row.FlagSetBy,
 	}
 	single := RowStateSurface{Now: s.Now}
 	return single.wantsClosed(page)

@@ -42,12 +42,12 @@ func (j *recordingJoiner) PanesForPIDs(
 
 var _ = ginkgo.Describe("RowStateBatchSurface", func() {
 	var (
-		ctx     context.Context
-		rows    *fakeRowStateRowsSource
-		joiner  *recordingJoiner
-		entries []RegistryEntry
+		ctx      context.Context
+		rows     *fakeRowStateRowsSource
+		joiner   *recordingJoiner
+		entries  []RegistryEntry
 		children []Session
-		surface *RowStateBatchSurface
+		surface  *RowStateBatchSurface
 	)
 
 	ginkgo.BeforeEach(func() {
@@ -158,4 +158,21 @@ var _ = ginkgo.Describe("RowStateBatchSurface", func() {
 		_, err = surface.ServeBatch(ctx, RowStateBatchRequest{Rows: many})
 		gomega.Expect(err).To(gomega.MatchError(ErrInvalidRowStateRequest))
 	})
+})
+
+var _ = ginkgo.DescribeTable("RowStateBatchSurface keeps an operator-flagged row out of closing",
+	func(row VaultAPIRow, closing bool) {
+		row.RunningSet = true
+		gomega.Expect((&RowStateBatchSurface{}).wantsClosed(row)).To(gomega.Equal(closing))
+	},
+	ginkgo.Entry("operator flag", VaultAPIRow{Status: "in_progress", Flag: true, FlagSetBy: "operator"}, false),
+	ginkgo.Entry("legacy flag", VaultAPIRow{Status: "in_progress", Flag: true, FlagSetBy: "legacy"}, false),
+	ginkgo.Entry("agent flag", VaultAPIRow{Status: "in_progress", Flag: true, FlagSetBy: "agent"}, true),
+	ginkgo.Entry("no flag", VaultAPIRow{Status: "in_progress"}, true),
+	ginkgo.Entry("held", VaultAPIRow{Status: "hold", Flag: true, FlagSetBy: "operator"}, true),
+	ginkgo.Entry("finished", VaultAPIRow{Status: "completed", Flag: true, FlagSetBy: "operator"}, true),
+)
+
+var _ = ginkgo.It("projects the flag and its writer for the batch row state", func() {
+	gomega.Expect(rowStateListFields).To(gomega.ContainElements("flag", "flag_set_by"))
 })
