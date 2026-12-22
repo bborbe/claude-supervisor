@@ -49,7 +49,8 @@ const maxReconcileLogDetail = 200
 
 // ReconcileRequestBody is the body of POST /api/1.0/reconcile.
 //
-// Now is the one-shot force flag the card's Force stop sends: when true and the
+// Now is the one-shot force flag the card's Force stop sends: the page's own
+// `running` decides, without the operator flag's override, and when the
 // decision is close, the row's session is force-closed mid-turn, skipping the
 // idle/busy and gate guards. It lives only on the request and is never stored on
 // the page.
@@ -293,6 +294,13 @@ type reconcilePage struct {
 	Shipping   string
 }
 
+// operatorFlagged reports whether the operator's flag keeps this page running.
+func (p reconcilePage) operatorFlagged() bool {
+	return flagKeepsRunning(map[string]string{
+		"status": p.Status, "flag": p.Flag, "flag_set_by": p.FlagSetBy,
+	})
+}
+
 // Serve decodes one reconcile request, decides and acts, and returns the result
 // as JSON. A malformed request wraps ErrInvalidReconcileRequest before anything
 // is read or written.
@@ -401,12 +409,15 @@ func (s *ReconcileSurface) reconcile(
 	}
 	result.ActualMode = string(actualMode)
 	facts := ReconcileFacts{
-		Running:        result.Running,
-		RunningSet:     result.RunningSet,
-		Actual:         actual,
-		HoldOrDeferred: s.holdOrDeferred(page),
-		Mode:           page.Mode,
-		ActualMode:     actualMode,
+		Running:         result.Running,
+		RunningSet:      result.RunningSet,
+		OperatorFlagged: page.operatorFlagged(),
+		Terminal:        terminalTaskStatus(page.Status),
+		Force:           request.Now,
+		Actual:          actual,
+		HoldOrDeferred:  pageHoldOrDeferred(page, s.Now),
+		Mode:            page.Mode,
+		ActualMode:      actualMode,
 	}
 	decision := DecideReconcile(facts)
 	result.Action = string(decision)
@@ -583,17 +594,24 @@ func (s *ReconcileSurface) openRow(
 	}
 }
 
-// readPage reads the page's frontmatter fields through vault-cli, which reads
-// the file itself. `status` runs first and is the page-existence check: a page
-// that cannot be read refuses the whole request.
+// readPage reads the page the request names.
 func (s *ReconcileSurface) readPage(
 	ctx context.Context, vault, kind, name string,
 ) (reconcilePage, error) {
+	return readReconcilePage(ctx, s.VaultCLI, vault, kind, name)
+}
+
+// readReconcilePage reads the page's frontmatter fields through vault-cli, which reads
+// the file itself. `status` runs first and is the page-existence check: a page
+// that cannot be read refuses the whole request.
+func readReconcilePage(
+	ctx context.Context, runner CommandRunner, vault, kind, name string,
+) (reconcilePage, error) {
 	get := func(key string) (string, error) {
-		if s.VaultCLI == nil {
+		if runner == nil {
 			return "", errors.Errorf(ctx, "vault-cli runner is not configured")
 		}
-		out, err := s.VaultCLI.Run(ctx, "vault-cli", "--vault", vault, kind, "get", "--", name, key)
+		out, err := runner.Run(ctx, "vault-cli", "--vault", vault, kind, "get", "--", name, key)
 		if err != nil {
 			return "", errors.Wrapf(ctx, err, "read %s %q field %s", kind, name, key)
 		}
@@ -678,9 +696,9 @@ func (s *ReconcileSurface) openPage(
 	return &OpenPage{Found: true, Path: path, Fields: fields}
 }
 
-// holdOrDeferred reports whether the page is held or deferred beyond the
+// pageHoldOrDeferred reports whether the page is held or deferred beyond the
 // auto-close floor.
-func (s *ReconcileSurface) holdOrDeferred(page reconcilePage) bool {
+func pageHoldOrDeferred(page reconcilePage, clock libtime.CurrentDateTimeGetter) bool {
 	if page.Status == "hold" {
 		return true
 	}
@@ -688,8 +706,8 @@ func (s *ReconcileSurface) holdOrDeferred(page reconcilePage) bool {
 		return false
 	}
 	now := time.Now()
-	if s.Now != nil {
-		now = s.Now.Now().Time()
+	if clock != nil {
+		now = clock.Now().Time()
 	}
 	return sweepgate.DeferredBeyond(
 		now, sweepgate.Task{DeferDate: page.DeferDate}, DeferredAutoCloseFloor,
@@ -716,18 +734,24 @@ func (s *ReconcileSurface) vaultByName(
 
 // reconcileNoopDetail names why the decision chose nothing.
 func reconcileNoopDetail(facts ReconcileFacts, actual RowActual) string {
+	running, set := wantedRunning(facts)
 	switch {
 	case actual == RowActualUnknown:
 		return "actual state unknown: left alone"
 	case facts.HoldOrDeferred:
 		return "row is held or deferred: nothing to open"
-	case !facts.RunningSet:
+	case facts.Terminal && facts.Running:
+		return "row is finished: it never counts as running"
+	case !set:
 		return "page carries no running key"
-	case facts.Running:
+	case running:
 		if facts.Mode == SpawnModeHeadless || facts.Mode == SpawnModeInteractive {
 			if facts.ActualMode == RowModeUnknown || facts.ActualMode == "" {
 				return "live session's mode unknown: left alone"
 			}
+		}
+		if !facts.Running {
+			return "already live: the operator's flag keeps the row running"
 		}
 		return "already live"
 	default:

@@ -15,14 +15,14 @@ import (
 
 var _ = ginkgo.Describe("RowStateSurface", func() {
 	var (
-		ctx      context.Context
-		cli      *reconcileFakeVaultCLI
-		registry *fakeFleetRegistry
-		children []Session
+		ctx         context.Context
+		cli         *reconcileFakeVaultCLI
+		registry    *fakeFleetRegistry
+		children    []Session
 		childrenErr error
-		launch   func(context.Context, string) LaunchState
-		joiner   *fakeJoiner
-		surface  *RowStateSurface
+		launch      func(context.Context, string) LaunchState
+		joiner      *fakeJoiner
+		surface     *RowStateSurface
 	)
 
 	ginkgo.BeforeEach(func() {
@@ -43,7 +43,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 			Children: func(context.Context) ([]Session, error) {
 				return children, childrenErr
 			},
-			Heartbeats: func(context.Context) ([]HeartbeatRow, error) { return nil, nil },
+			Heartbeats:  func(context.Context) ([]HeartbeatRow, error) { return nil, nil },
 			LaunchState: launch,
 			Joiner:      joiner,
 			Now:         fixedNow(time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)),
@@ -97,6 +97,13 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 
 		gomega.Expect(result.State).To(gomega.Equal(RowSessionStateClosing))
 		gomega.Expect(result.SessionType).To(gomega.Equal(RowSessionTypeHeadless))
+	})
+
+	ginkgo.It("reports live for an operator-flagged row whose page says running: false", func() {
+		cli.fields["running"], cli.fields["flag"], cli.fields["flag_set_by"] = "false", "true", "operator"
+		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
+
+		gomega.Expect(serve().State).To(gomega.Equal(RowSessionStateLive))
 	})
 
 	ginkgo.It("reports starting for a child row that is still starting", func() {
