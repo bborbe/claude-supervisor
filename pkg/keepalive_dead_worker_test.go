@@ -56,7 +56,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 			Decisions: func(context.Context) ([]DeadWorkerDecision, error) {
 				return []DeadWorkerDecision{{
 					Vault:     "private-personal",
-					VaultPath: "/Users/x/Documents/Obsidian/private-personal",
+					VaultPath: "/Users/x/vaults/private-personal",
 					Task:      "Some Task",
 					SessionID: "s1",
 					Verdict:   "resume",
@@ -73,7 +73,7 @@ var _ = ginkgo.Describe("DeadWorkerProcedure", func() {
 
 		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 		gomega.Expect(got).To(gomega.Equal(claimCall{
-			vaultPath: "/Users/x/Documents/Obsidian/private-personal",
+			vaultPath: "/Users/x/vaults/private-personal",
 			subject:   "Some Task",
 			branch:    "topic",
 			sessionID: "s1",

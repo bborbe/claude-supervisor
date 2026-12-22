@@ -123,7 +123,7 @@ var _ = ginkgo.Describe("flagged reopen routes by role through the open decision
 })
 
 var _ = ginkgo.Describe("resume-no-transcript", func() {
-	cwd := "/Users/bborbe/Documents/Obsidian/private-personal"
+	cwd := "/Users/bborbe/vaults/private-personal"
 	slug := strings.NewReplacer("/", "-", ".", "-").Replace(cwd)
 
 	ginkgo.It("resumes when the stamped session has a transcript", func() {
