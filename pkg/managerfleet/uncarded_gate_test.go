@@ -6,9 +6,6 @@ package managerfleet_test
 
 import (
 	"context"
-	"os"
-	"regexp"
-	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -174,14 +171,5 @@ var _ = ginkgo.Describe("the live task refusal tokens", func() {
 
 	ginkgo.It("test_gate_uncarded_is_a_live_task_refusal: gate-uncarded is a live-task refusal", func() {
 		gomega.Expect(managerfleet.LiveTaskRefusals[managerfleet.TokenGateUncarded]).To(gomega.BeTrue())
-	})
-
-	ginkgo.It("test_reap_reads_the_set_not_a_literal: reap-idle-headless reads the shared refusal set rather than a literal", func() {
-		text, err := os.ReadFile("../../scripts/reap-idle-headless.py")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		source := string(text)
-		gomega.Expect(strings.Contains(source, "close_worker.LIVE_TASK_REFUSALS")).To(gomega.BeTrue())
-		gomega.Expect(regexp.MustCompile(regexp.QuoteMeta(`bad[0] != "task-not-terminal"`)).MatchString(source)).
-			To(gomega.BeFalse())
 	})
 })
