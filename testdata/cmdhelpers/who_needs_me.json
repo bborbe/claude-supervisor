@@ -1,0 +1,224 @@
+{
+  "cases": [
+    {
+      "argv": [
+        "--jump",
+        "5"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "<STORE>",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "held_out": false,
+      "name": "jump-ok",
+      "requests": [
+        {
+          "body": "",
+          "method": "POST",
+          "path": "/api/1.0/panes/5/activate"
+        }
+      ],
+      "stderr": "",
+      "stdout": "",
+      "store": {
+        "body": "",
+        "status": 200
+      }
+    },
+    {
+      "argv": [
+        "--jump",
+        "12"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "<STORE>",
+        "TZ": "UTC"
+      },
+      "exit": 0,
+      "held_out": false,
+      "name": "jump-ok-with-body",
+      "requests": [
+        {
+          "body": "",
+          "method": "POST",
+          "path": "/api/1.0/panes/12/activate"
+        }
+      ],
+      "stderr": "",
+      "stdout": "",
+      "store": {
+        "body": "{\"ok\":true}\n",
+        "status": 200
+      }
+    },
+    {
+      "argv": [
+        "--jump",
+        "9"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "<STORE>",
+        "TZ": "UTC"
+      },
+      "exit": 1,
+      "held_out": false,
+      "name": "jump-not-found",
+      "requests": [
+        {
+          "body": "",
+          "method": "POST",
+          "path": "/api/1.0/panes/9/activate"
+        }
+      ],
+      "stderr": "\u274c activate pane 9 answered 404: pane 9 not found\n",
+      "stdout": "",
+      "store": {
+        "body": "pane 9 not found\n",
+        "status": 404
+      }
+    },
+    {
+      "argv": [
+        "--jump",
+        "7"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "<STORE>",
+        "TZ": "UTC"
+      },
+      "exit": 1,
+      "held_out": true,
+      "name": "jump-server-error",
+      "requests": [
+        {
+          "body": "",
+          "method": "POST",
+          "path": "/api/1.0/panes/7/activate"
+        }
+      ],
+      "stderr": "\u274c activate pane 7 answered 500: mux down\n",
+      "stdout": "",
+      "store": {
+        "body": "  mux down \n",
+        "status": 500
+      }
+    },
+    {
+      "argv": [
+        "--jump",
+        "abc"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "<STORE>",
+        "TZ": "UTC"
+      },
+      "exit": 1,
+      "held_out": false,
+      "name": "jump-non-numeric",
+      "requests": [
+        {
+          "body": "",
+          "method": "POST",
+          "path": "/api/1.0/panes/abc/activate"
+        }
+      ],
+      "stderr": "\u274c activate pane abc answered 404: invalid pane id\n",
+      "stdout": "",
+      "store": {
+        "body": "invalid pane id\n",
+        "status": 404
+      }
+    },
+    {
+      "argv": [
+        "--jump",
+        "5"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "http://127.0.0.1:1",
+        "TZ": "UTC"
+      },
+      "exit": 1,
+      "held_out": false,
+      "name": "jump-unreachable",
+      "stderr": "\u274c activate pane 5 failed: <urlopen error [Errno 61] Connection refused>\n",
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--jump"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "http://127.0.0.1:1",
+        "TZ": "UTC"
+      },
+      "exit": 2,
+      "held_out": false,
+      "name": "usage-missing-value",
+      "stderr": "usage: who-needs-me [-h] [--stuck-min STUCK_MIN] [--all]\n                       [--section {needs-you,board-missing,rendered-panels,stuck,reapable,idle,last-closers}]\n                       [--resolve-owners] [--ages SESSION_ID [SESSION_ID ...]]\n                       [--jump PANE] [--pane-for SESSION_ID]\nwho-needs-me: error: argument --jump: expected one argument\n",
+      "stdout": ""
+    },
+    {
+      "argv": [
+        "--unknown"
+      ],
+      "env": {
+        "CLAUDE_WRAPPER_BIN": "<ROOT>/bin/claude-wrapper",
+        "HOME": "<ROOT>/home",
+        "LC_ALL": "C.UTF-8",
+        "PATH": "<ROOT>/bin:/usr/bin:/bin",
+        "PYTHONIOENCODING": "utf-8",
+        "SUPERVISOR_WRAPPER_URL": "http://127.0.0.1:1",
+        "TZ": "UTC"
+      },
+      "exit": 2,
+      "held_out": false,
+      "name": "usage-unknown",
+      "stderr": "usage: who-needs-me [-h] [--stuck-min STUCK_MIN] [--all]\n                       [--section {needs-you,board-missing,rendered-panels,stuck,reapable,idle,last-closers}]\n                       [--resolve-owners] [--ages SESSION_ID [SESSION_ID ...]]\n                       [--jump PANE] [--pane-for SESSION_ID]\nwho-needs-me: error: unrecognized arguments: --unknown\n",
+      "stdout": ""
+    }
+  ],
+  "reference_revisions": [
+    "bda4163ae",
+    "694d790d1"
+  ],
+  "script": "scripts/who-needs-me.py",
+  "script_blob": "2fe50491e44afccf46d684c200615ce942b5b6ed",
+  "source_revision": "d4a236884"
+}
