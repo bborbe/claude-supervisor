@@ -136,8 +136,8 @@ func CmdAnswer(
 		} else {
 			_, _ = fmt.Fprintf(out, "DELIVERY_FAILED: %s\n", deliveryWhy)
 			_, _ = fmt.Fprintf(out,
-				"RETRY: claude-wrapper deliver-message --session-id %s --text %q\n",
-				item.ProducerID, MessageDeliveryText(item, answerValue))
+				"RETRY: claude-wrapper deliver-message --session-id %s --text %s\n",
+				item.ProducerID, ShellQuote(MessageDeliveryText(item, answerValue)))
 		}
 	}
 	PrintFinality(itemID, out)

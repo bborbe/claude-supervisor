@@ -22,6 +22,12 @@ func MessageDeliveryText(item Item, answerValue string) string {
 	return fmt.Sprintf("Answer to your attention card %s: %s", item.ItemID, answerValue)
 }
 
+// ShellQuote single-quotes s for a POSIX shell: every embedded single quote becomes
+// '\'' so the text is one literal argument whatever characters it carries.
+func ShellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
 // DeliverMessageText sends one message to a live session through the deliver-message
 // channel and returns the channel's exit code and output.
 func DeliverMessageText(ctx context.Context, sessionID, text string) (int, string) {
