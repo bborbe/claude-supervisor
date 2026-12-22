@@ -14,12 +14,12 @@ import (
 )
 
 // BenchmarkListAllDecode measures one whole-vault list read: the transport read
-// plus the row decode, which is what `get` is.
+// plus the row decode, which is what fetchListRows is.
 //
 // The payload is the shape the live index serves — measured 2026-12-11, one
-// vault's task list was 15 354 items / 10.5 MB. It exists so the `io.ReadAll`
-// removal has a before/after number rather than an argument: the same body is
-// buffered once by the streaming decoder instead of twice.
+// vault's task list was 15 354 items / 10.5 MB — including the trailing `total`
+// the decode sizes its row slice from. It exists so the decode changes have a
+// before/after number rather than an argument.
 func BenchmarkListAllDecode(b *testing.B) {
 	body := vaultListFixture(15000)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -61,7 +61,7 @@ func vaultListFixture(n int) []byte {
 				`"mode":"headless","priority":1,"goals":["Goal"],"blocked_by":[]}`,
 			i, i, i, i)
 	}
-	sb.WriteString(`]}`)
+	fmt.Fprintf(&sb, `],"total":%d}`, n)
 	return []byte(sb.String())
 }
 
