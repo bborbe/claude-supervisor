@@ -8,9 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.581.1
+## Unreleased
 
 - fix: **`claude-wrapper attention-answer answer` delivers a message-class answer to the card's producer session.** After the store records the answer and the marker lands, the message branch calls the deliver-message channel (`--session-id <producer> --text "Answer to your attention card <item>: <label>"`), so one command both records the answer and reaches the session that asked; a failed delivery prints `DELIVERY_FAILED:` with a `RETRY:` deliver-message line and exits 1, and an operator bare settle (no answer to carry) records without attempting delivery; `commands/attention-next.md` stops calling `SendMessage` on `DELIVERED:` and records the attempt outcome for the new lines. Change set: `pkg/attentionanswer/messagedeliver.go`, `pkg/attentionanswer/cmdanswer.go`, `pkg/attentionanswer/attentionanswer.go`, `pkg/attentionanswer/cmdanswer_test.go`, `commands/attention-next.md`, `CHANGELOG.md`. Task: 699c2ffe-e781-40fb-a924-d8ae4d4840f6
+
+## v0.581.1
 
 
 - feat: **`GET /api/1.0/row-state` reports the actual session state of one row — `no session`, `starting`, `live`, `closing`, `unknown` — plus the session's real type as `session_type` and its `pane`.** `pkg/row_state.go` carries the vocabulary and `DeriveRowSessionState` (the registry-unreadable, launch-in-flight, live-wanting-close, no-record and ended branches); `pkg/row_state_surface.go` reads the page through vault-cli (`claude_session_id`, `running`, `status`, `defer_date`) and derives the state from the same `LivenessVerdicts` the reconcile decision reads, with the launch state and the registry-pid pane join; `pkg/handler/row_state.go` serves the GET-only loopback route and `main.go` wires it at `/api/1.0/row-state`. A measurement failure answers `state: unknown` with a detail; a malformed request is a 400. `docs/row-state-endpoint.md` documents the contract. Change set: `pkg/row_state.go`, `pkg/row_state_surface.go`, `pkg/handler/row_state.go`, `pkg/errors.go`, `main.go`, `pkg/row_state_test.go`, `pkg/row_state_surface_test.go`, `pkg/handler/row_state_test.go`, `docs/row-state-endpoint.md`, `CHANGELOG.md`. Task: a02406c2-8aec-4569-9c19-59ba2f4aa997
