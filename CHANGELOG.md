@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a restart resolves the session's cwd from its live registry entry instead of the spawn-ledger row's spawn-time cwd.** `restartRowFields` (`pkg/restart.go`) started from the live registry entry's cwd and then overrode it with the spawn-ledger row's `cwd`; a session spawned before a directory move still carries the old cwd in its ledger row, so the restart resolved its launcher against a path under no configured vault and refused `launcher-unresolved` (session `0bde0732`, whose registry entry and process cwd were the new vault path while its ledger row still named the pre-move Documents path). The live registry cwd now wins; the ledger cwd is the fallback only when the registry entry carries none. No old-root mapping in code. Tests: `pkg/restart_test.go` (`restartSession cwd after a vault move`: a pre-move session with the ledger row cwd under each of the three old roots restarts at its live registry cwd; the ledger cwd is kept when the registry entry carries none). Change set: `pkg/restart.go`, `pkg/restart_test.go`, `CHANGELOG.md`. Task: eee6861a-d103-45fe-bbd7-1cf007c8e8a1
+
 ## v0.585.0
 
 - feat: add `POST /api/1.0/row-states` — the batch row-state read. It answers many rows' actual session state in one call, reading each vault's rows once through the vault index (`ListVaultFields`, one request per vault+kind) and the liveness sources once for the whole batch, instead of spawning `vault-cli` per row. Interactive panes are resolved in one join call. Each row keeps the same five-state derivation as `GET /api/1.0/row-state` (`DeriveRowSessionState`), and the single-row route stays. Tests: `pkg/row_state_batch_test.go`, `pkg/handler/row_states_test.go`. Docs: `docs/row-state-endpoint.md`. Change set: `pkg/row_state_batch.go`, `pkg/row_state_batch_test.go`, `pkg/handler/row_states.go`, `pkg/handler/row_states_test.go`, `main.go`, `interaction_table_test.go`, `docs/row-state-endpoint.md`, `CHANGELOG.md`.
