@@ -348,6 +348,10 @@ def resolve_owned_target(sid, directory=None):
     """The entry that owns `sid`: `(path, rec, note)`, `('ambiguous', matches, None)`, or
     `(None, None, None)` when no entry claims it.
 
+    A failed read (`("unreadable", None, None)`) is NOT "no entry claims it": an
+    unreadable registry cannot prove the id is absent, so the caller refuses
+    `unknown-session-id` rather than treating the id as gone.
+
     The owning-pid rule is Go now (`pkg/closeidletab.ResolveOwnedTarget`, through
     `claude-wrapper restart-worker --resolve-owned`), so the close verbs and the restart
     guard share one implementation.
@@ -355,7 +359,7 @@ def resolve_owned_target(sid, directory=None):
     payload = _restart_worker_json(
         ["--resolve-owned", sid, "--sessions-dir", directory or SESSIONS_DIR])
     if payload is None or not payload.get("ok"):
-        return None, None, None
+        return "unreadable", None, None
     kind = payload.get("kind")
     if kind == "owned":
         return payload.get("path") or "", payload.get("record") or {}, payload.get("note") or None
@@ -368,9 +372,18 @@ def resolve_owned_target(sid, directory=None):
 
 
 def held_reason(session_id):
-    """The hold's reason for this session, or None when it is not held."""
+    """The hold's reason for this session, or None when it is not held.
+
+    A failed read is NOT "not held": `held-session` is the refusal that protects an
+    operator's park, so a wrapper that cannot answer refuses the close rather than
+    letting it proceed on an unknown hold state. A missing or corrupt store is still a
+    successful answer of "not held", matching the Python hold reader's direction for the
+    store itself.
+    """
     payload = _restart_worker_json(["--held-reason", session_id])
-    if payload is None or not payload.get("held"):
+    if payload is None or "held" not in payload:
+        return "hold state unreadable (claude-wrapper restart-worker --held-reason failed)"
+    if not payload.get("held"):
         return None
     return payload.get("reason") or "held"
 
@@ -1531,6 +1544,12 @@ def main():
             f"{sid} cannot be resolved",
         )
     path, rec, note = resolve_owned_target(sid, args.sessions_dir or SESSIONS_DIR)
+    if path == "unreadable":
+        return refuse(
+            "unknown-session-id",
+            f"the registry at {args.sessions_dir or SESSIONS_DIR} could not be read, so "
+            f"{sid} cannot be resolved",
+        )
     if note:
         # stderr: this verb's first stdout line is a machine-parsed token.
         print(f"note: {note}", file=sys.stderr)

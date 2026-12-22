@@ -260,13 +260,16 @@ def registry_entries(directory=None):
 def find_target(sid, directory=None):
     """`(path, rec)` or `('ambiguous', matches)` or `(None, None)` — the Go first-match rule.
 
+    A failed read is `('unreadable', None)`, never `(None, None)`: an unreadable registry
+    cannot prove the id is absent, and the caller refuses rather than calling it unknown.
+
     `claude-wrapper restart-worker --find-target` owns the rule now, so this script and
     the restart guard agree on which entry claims a session id.
     """
     payload = _restart_worker_json(
         ["--find-target", sid, "--sessions-dir", directory or SESSIONS_DIR])
     if payload is None or not payload.get("ok"):
-        return None, None
+        return "unreadable", None
     kind = payload.get("kind")
     if kind == "found":
         return payload.get("path") or "", payload.get("record") or {}
@@ -477,6 +480,11 @@ def main():
         return refuse("unknown-session-id", f"the registry at {SESSIONS_DIR} could not be read")
 
     path, rec = find_target(sid, args.sessions_dir or SESSIONS_DIR)
+    if path == "unreadable":
+        return refuse(
+            "unknown-session-id",
+            f"the registry at {args.sessions_dir or SESSIONS_DIR} could not be read",
+        )
     if path == "ambiguous":
         return refuse("ambiguous-pid", f"{len(rec)} registry entries claim session {sid}")
     if rec is None:

@@ -757,6 +757,12 @@ def main(argv=None):
     for session_id in session_ids:
         entries = registry_entries(session_id, args.sessions_dir)
         path, rec, note = close_worker.resolve_owned_target(session_id, args.sessions_dir)
+        if path == "unreadable":
+            exit_code = refuse(
+                "unknown-session-id",
+                f"the registry could not be read, so {session_id} cannot be resolved",
+            )
+            continue
         if note:
             # stderr: this verb's first stdout line is a machine-parsed token.
             print(f"note: {note}", file=sys.stderr)
