@@ -850,10 +850,11 @@ class TestCliRefusals(unittest.TestCase):
         """The tab arm closes, and the round reads `✅ closed pane …`, never `would close`.
 
         This line is the round's close record — the one a caller quotes to prove a tab
-        row was closed rather than messaged. `jump.py` resolves the pane join from the
-        session registry under the home directory, not the script's own registry env
-        var, so `HOME` is redirected too; the pid sits above macOS's ceiling so the
-        liveness wait is a no-op and the line always reads `dead`.
+        row was closed rather than messaged. `claude-wrapper jump --pane-join` (the Go
+        port of `jump.py`) resolves the pane join from the session registry under the
+        home directory, not the script's own registry env var, so `HOME` is redirected
+        too; the pid sits above macOS's ceiling so the liveness wait is a no-op and the
+        line always reads `dead`.
         """
         pid = 999999
         self._registry(pid=pid)
@@ -1540,28 +1541,25 @@ class TestFindPages(unittest.TestCase):
         self.assertIn("goal lookup failed", error)
 
 
-class _FakeJump:
-    """A `jump.py` stand-in whose WezTerm listing changes between calls.
+class _FakeJoin:
+    """A `claude-wrapper jump --pane-join` stand-in whose join changes between calls.
 
-    `pane_for_session` is exercised for real — only the transport is faked — so the
+    `pane_for_session` is exercised for real — only the Go call is faked — so the
     successive-listing race is driven without a `sleep` or a live mux.
     """
 
-    def __init__(self, *listings):
-        self._listings = list(listings)
-        self.list_calls = 0
+    def __init__(self, *joins):
+        self._joins = list(joins)
+        self.calls = 0
 
-    def wezterm_panes(self):
-        index = min(self.list_calls, len(self._listings) - 1)
-        self.list_calls += 1
-        return self._listings[index]
-
-    def pane_sessions(self, pmap):
-        return {pane: p["session"] for pane, p in pmap.items() if p.get("session")}
+    def __call__(self, session_id):
+        index = min(self.calls, len(self._joins) - 1)
+        self.calls += 1
+        return self._joins[index]
 
 
-def _pane(pane_id, session):
-    return {"pane_id": pane_id, "tty_name": f"/dev/ttys{pane_id}", "session": session}
+def _join(pane, ps_ok=True, wezterm_ok=True):
+    return {"wezterm_ok": wezterm_ok, "ps_ok": ps_ok, "pane": pane}
 
 
 class _Kill:
@@ -1580,38 +1578,36 @@ class _Kill:
 class TestTabKill(unittest.TestCase):
     """A pane id is a lease: the tab arm must re-resolve it before it kills."""
 
-    def _kill(self, jump, pane):
+    def _kill(self, join, pane):
         out = io.StringIO()
         runner = _Kill()
-        with contextlib.redirect_stdout(out):
-            rc = cw.tab_kill(jump, SID, pane, runner=runner)
+        with contextlib.redirect_stdout(out), mock.patch.object(cw, "_pane_join", join):
+            rc = cw.tab_kill(SID, pane, runner=runner)
         return rc, runner, out.getvalue()
 
     def test_unchanged_pane_is_killed(self):
         """`tab_kill` re-resolves; the same id means the lease still holds."""
-        rc, runner, out = self._kill(_FakeJump({"238": _pane(238, SID)}), "238")
+        rc, runner, out = self._kill(_FakeJoin(_join("238")), "238")
         self.assertEqual(rc, 0, out)
         self.assertEqual(runner.calls, [["wezterm", "cli", "kill-pane", "--pane-id", "238"]])
 
     def test_reassigned_pane_id_refuses_and_never_kills(self):
         """The race: the session moved to 301 and 238 now belongs to someone else."""
-        after = {"238": _pane(238, OTHER), "301": _pane(301, SID)}
-        rc, runner, out = self._kill(_FakeJump(after), "238")
+        rc, runner, out = self._kill(_FakeJoin(_join("301")), "238")
         self.assertEqual(rc, 1, out)
         self.assertEqual(runner.calls, [], "a reassigned id must never be killed")
         self.assertIn("changed before the kill", out)
         self.assertIn("pane 238 → 301", out)
 
     def test_pane_gone_refuses(self):
-        after = {"238": _pane(238, OTHER)}
-        rc, runner, out = self._kill(_FakeJump(after), "238")
+        rc, runner, out = self._kill(_FakeJoin(_join(None)), "238")
         self.assertEqual(rc, 1, out)
         self.assertEqual(runner.calls, [])
         self.assertIn("no single live pane maps to it", out)
 
     def test_unreadable_listing_refuses(self):
-        """A failed `wezterm cli list` is not an empty answer — it is not a clearance."""
-        rc, runner, out = self._kill(_FakeJump(None), "238")
+        """A failed pane list is not an empty answer — it is not a clearance."""
+        rc, runner, out = self._kill(_FakeJoin(_join(None, wezterm_ok=False)), "238")
         self.assertEqual(rc, 1, out)
         self.assertEqual(runner.calls, [])
         self.assertIn("wezterm cli list unavailable", out)
@@ -1619,8 +1615,8 @@ class TestTabKill(unittest.TestCase):
     def test_wezterm_refusal_is_an_error(self):
         runner = _Kill(returncode=1, stderr="no such pane")
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            rc = cw.tab_kill(_FakeJump({"238": _pane(238, SID)}), SID, "238", runner=runner)
+        with contextlib.redirect_stdout(out), mock.patch.object(cw, "_pane_join", _FakeJoin(_join("238"))):
+            rc = cw.tab_kill(SID, "238", runner=runner)
         self.assertEqual(rc, 1)
         self.assertIn("wezterm refused to close pane 238", out.getvalue())
 
