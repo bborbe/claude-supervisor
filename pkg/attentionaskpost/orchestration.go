@@ -308,7 +308,7 @@ func PostAndReport(
 	if !accept {
 		code, refused := RefuseAndRoute(ctx,
 			deliverViaGo,
-			FleetManagerSID,
+			func() string { return FleetManagerSIDLive(ctx) },
 			func(producerID, dedupKey, managerSID string, roundSeconds int) {
 				RecordAsked(producerID, dedupKey, managerSID, roundSeconds, args.Now)
 			},
