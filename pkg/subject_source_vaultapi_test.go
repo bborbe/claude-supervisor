@@ -115,6 +115,15 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 		gomega.Expect(doc.QuietCheckExempt).To(gomega.Equal("wake-counted"))
 	})
 
+	ginkgo.It("carries the operator's flag from the typed row", func() {
+		for setBy, want := range map[string]bool{"operator": true, "legacy": true, "agent": false} {
+			rowPayload = `{"status":"in_progress","running":false,"running_set":true,"flag":true,"flag_set_by":"` + setBy + `"}`
+			doc, _, err := source.Page(ctx, "/vaults/private-personal", "24 Goals/Colliding Goal.md")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(doc.OperatorFlagged).To(gomega.Equal(want), setBy)
+		}
+	})
+
 	ginkgo.It("reads a row whose fields are absent as zero values", func() {
 		rowPayload = `{}`
 

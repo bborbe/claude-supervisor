@@ -109,8 +109,8 @@ var _ = ginkgo.Describe("the tick's auto-close uses the stop closer for a stoppe
 	it := func(source FlaggedRowSource, autoClose AutoCloser, lines *[]string) *FlaggedTick {
 		return &FlaggedTick{
 			Source:    source,
-			AutoClose: autoClose,
-			OwnVault:  DaemonVault{Name: "private-personal"},
+			AutoClose: autoClose, StoppedRows: confirmedStop{},
+			OwnVault: DaemonVault{Name: "private-personal"},
 			Logf: func(format string, args ...any) {
 				*lines = append(*lines, fmt.Sprintf(format, args...))
 			},
@@ -187,3 +187,10 @@ var _ = ginkgo.Describe("the tick's auto-close uses the stop closer for a stoppe
 		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:s1"}))
 	})
 })
+
+// confirmedStop answers that every page still asks its session to stop.
+type confirmedStop struct{}
+
+func (confirmedStop) ConfirmStopped(context.Context, ClosableRow) (bool, error) {
+	return true, nil
+}

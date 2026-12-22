@@ -94,6 +94,12 @@ func (f fakeVault) ListFields(ctx context.Context, kind string, fields []string)
 		if _, ok := wanted["card_id"]; !ok {
 			row.CardID = ""
 		}
+		if _, ok := wanted["flag"]; !ok {
+			row.Flag = false
+		}
+		if _, ok := wanted["flag_set_by"]; !ok {
+			row.FlagSetBy = ""
+		}
 		out = append(out, row)
 	}
 	return out, nil

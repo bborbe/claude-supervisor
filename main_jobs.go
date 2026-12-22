@@ -766,6 +766,12 @@ func newFlaggedTick(
 			VaultCLI: pkg.ExecCommandRunner{},
 			Now:      now,
 		},
+		// The admitted rows come from that cached list too, so each page is re-read
+		// before its session is opened.
+		WantedRows: pkg.VaultCLIStoppedRowConfirmer{
+			VaultCLI: pkg.ExecCommandRunner{},
+			Now:      now,
+		},
 		// The same restart primitive the reconcile endpoint serves, so a mode
 		// switch whose nudge was dropped — or refused busy-target mid-turn —
 		// lands on a later tick through the same guards.

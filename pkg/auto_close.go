@@ -85,8 +85,20 @@ type StoppedRowConfirmer interface {
 	ConfirmStopped(ctx context.Context, row ClosableRow) (bool, error)
 }
 
-// VaultCLIStoppedRowConfirmer confirms a stopped row from the page file itself,
-// through the page read and the decision the reconcile endpoint uses.
+// WantedRowConfirmer re-reads one admitted row's page right before the tick opens
+// its session.
+//
+// The admitted set comes from vault-api's cached list, so a row the operator just
+// unflagged and stopped still looks wanted in it. Opening that stale row would
+// write `running: true` over the operator's stop.
+type WantedRowConfirmer interface {
+	// ConfirmWanted reports whether the page still asks for a session. An error
+	// means the page could not be read.
+	ConfirmWanted(ctx context.Context, row FlaggedRow) (bool, error)
+}
+
+// VaultCLIStoppedRowConfirmer confirms a stopped or a wanted row from the page
+// file itself, through the page read and the decision the reconcile endpoint uses.
 type VaultCLIStoppedRowConfirmer struct {
 	VaultCLI CommandRunner
 	// Now supplies the clock the defer check reads. Nil means wall clock.
@@ -112,6 +124,24 @@ func (c VaultCLIStoppedRowConfirmer) ConfirmStopped(
 		Actual:          RowActualLive,
 		HoldOrDeferred:  pageHoldOrDeferred(page, c.Now),
 	}) == ReconcileClose, nil
+}
+
+// ConfirmWanted implements WantedRowConfirmer.
+func (c VaultCLIStoppedRowConfirmer) ConfirmWanted(
+	ctx context.Context, row FlaggedRow,
+) (bool, error) {
+	page, err := readReconcilePage(ctx, c.VaultCLI, row.Vault, row.Kind, row.Name)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "confirm wanted %s %q", row.Kind, row.Name)
+	}
+	return DecideReconcile(ReconcileFacts{
+		Running:         page.Running,
+		RunningSet:      page.RunningSet,
+		OperatorFlagged: page.operatorFlagged(),
+		Terminal:        terminalTaskStatus(page.Status),
+		Actual:          RowActualAbsent,
+		HoldOrDeferred:  pageHoldOrDeferred(page, c.Now),
+	}) == ReconcileOpen, nil
 }
 
 // closeHeldAndDeferred closes the live session of every held or beyond-floor
@@ -187,7 +217,7 @@ func (t *FlaggedTick) closeClosableRow(ctx context.Context, row ClosableRow) (st
 // that keeps its session open, or an empty token when the close may go ahead.
 func (t *FlaggedTick) confirmStopped(ctx context.Context, row ClosableRow) (string, string) {
 	if t.StoppedRows == nil {
-		return "", ""
+		return autoCloseRefusedPageUnreadable, "no page confirmer is configured"
 	}
 	confirmed, err := t.StoppedRows.ConfirmStopped(ctx, row)
 	if err != nil {

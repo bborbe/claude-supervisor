@@ -242,6 +242,9 @@ const (
 	// is still accounted for: the alternative is dropping it, which makes the
 	// counts under-report the fleet and leaves a row with no trace at all.
 	reasonUnconsidered = "unconsidered"
+	// reasonPageChanged marks a row the list admitted but whose fresh page no
+	// longer asks for a session.
+	reasonPageChanged = "page-changed"
 	// reasonForeignVault marks a row from a vault family this daemon does not
 	// serve. It is a SELECTION-level skip, not the open endpoint's
 	// `vault-mismatch` refusal: the row is never admitted to the open batch, so
@@ -614,9 +617,11 @@ type FlaggedTick struct {
 	// a test that predates it gets and what a daemon with no Stop surface gets.
 	AutoClose AutoCloser
 	// StoppedRows re-reads a `running: false` row's page before AutoClose closes
-	// it, so a stale list row never closes a session. Nil skips the re-read, which
-	// is what a test that predates it gets.
+	// it, so a stale list row never closes a session. Nil refuses that close.
 	StoppedRows StoppedRowConfirmer
+	// WantedRows re-reads an admitted row's page before it is opened, so a stale
+	// list row never undoes the operator's stop. Nil skips the re-read.
+	WantedRows WantedRowConfirmer
 	// Restarter runs a mode switch through the restart primitive — the same
 	// guarded kill+resume the reconcile endpoint uses — so a switch whose nudge
 	// was dropped, or was refused busy-target while the session was mid-turn,
@@ -1898,6 +1903,10 @@ func (t *FlaggedTick) openPending(
 	if len(pending) == 0 {
 		return
 	}
+	pending, retry = t.confirmWanted(ctx, pending, retry, result)
+	if len(pending) == 0 {
+		return
+	}
 	// A flagged row that does not carry `running` has it set before it opens, so the
 	// flag still starts work and the page says what is true afterwards. The write is
 	// best-effort: a failure is logged and the open proceeds.
@@ -1942,6 +1951,31 @@ func (t *FlaggedTick) openPending(
 		}
 		t.recordOpenVerdict(ctx, row, retry[i], verdicts[j], ended, now, result)
 	}
+}
+
+// confirmWanted drops every admitted row whose page no longer asks for a session:
+// the admitting list is cached, and the operator may have stopped the row since.
+// A page that cannot be read is logged and kept, as before the re-read existed.
+func (t *FlaggedTick) confirmWanted(
+	ctx context.Context, pending []FlaggedRow, retry []bool, result *FlaggedTickResult,
+) ([]FlaggedRow, []bool) {
+	if t.WantedRows == nil {
+		return pending, retry
+	}
+	rows := make([]FlaggedRow, 0, len(pending))
+	kept := make([]bool, 0, len(pending))
+	for i, row := range pending {
+		wanted, err := t.WantedRows.ConfirmWanted(ctx, row)
+		if err != nil {
+			t.logf("flagged-tick: confirm wanted failed row=%s: %v", row.Key(), err)
+		} else if !wanted {
+			result.Skipped = append(result.Skipped, row.Key()+": "+reasonPageChanged)
+			continue
+		}
+		rows = append(rows, row)
+		kept = append(kept, retry[i])
+	}
+	return rows, kept
 }
 
 // ensureRunning sets `running: true` on an operator-flagged row that lacks it.
