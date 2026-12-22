@@ -22,6 +22,12 @@ var terminalAnchorStatuses = map[string]bool{
 	"aborted":   true,
 }
 
+// anchorRowFields is the projection AnchoredSessions asks vault-api for: the
+// session a row names and its status, the only two fields it reads. The unfiltered
+// full rows cost 0.41 s of the v0.584.0 300 s profile in HTTPVaultAPIClient.get
+// (JSON decode of every field).
+var anchorRowFields = []string{"claude_session_id", "status"}
+
 // AnchorReader answers which sessions a page anchors.
 //
 // The wake text says "take the next unchecked subtask on your anchored task", so
@@ -41,9 +47,13 @@ type VaultAPIAnchorReader struct {
 
 // AnchoredSessions returns every anchored session id.
 //
-// It reads ListAll, not List: an anchored goal or topic is usually not itself
-// eligible to open, so the filtered rows would answer "nothing anchors this" for
-// every manager session — the exact opposite of the truth.
+// It reads the unfiltered row set, not List: an anchored goal or topic is usually
+// not itself eligible to open, so the filtered rows would answer "nothing anchors
+// this" for every manager session — the exact opposite of the truth. The task
+// rows are read through the anchorRowFields projection; goal and topic rows are
+// read in full because vault-api's goalTopicQuery refuses `fields` with 400
+// unknown_filter (it accepts only flag and status), so projecting them would pay
+// a refused request before falling back to the full list.
 //
 // ⚠️ A nil client, an empty index and a read error all return an error or nil
 // rather than an empty set. An empty set is a legitimate answer ("nothing anchors
@@ -60,7 +70,7 @@ func (r VaultAPIAnchorReader) AnchoredSessions(
 	anchored := map[string]bool{}
 	rows := 0
 	for _, kind := range anchorKinds {
-		items, err := r.Client.ListAll(ctx, kind)
+		items, err := r.anchorRows(ctx, kind)
 		if err != nil {
 			return nil, errors.Wrapf(ctx, err, "list %s rows for the anchor check", kind)
 		}
@@ -76,4 +86,16 @@ func (r VaultAPIAnchorReader) AnchoredSessions(
 		return nil, errors.New(ctx, "the anchor index served no rows at all")
 	}
 	return anchored, nil
+}
+
+// anchorRows reads one kind's unfiltered rows: projected for tasks, full for
+// goals and topics (their route refuses `fields`).
+func (r VaultAPIAnchorReader) anchorRows(
+	ctx context.Context,
+	kind string,
+) ([]VaultAPIRow, error) {
+	if kind == "task" {
+		return r.Client.ListFields(ctx, kind, anchorRowFields)
+	}
+	return r.Client.ListAll(ctx, kind)
 }
