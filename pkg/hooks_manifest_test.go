@@ -27,12 +27,14 @@ const (
 )
 
 // hooksExpected is the mapping this file exists to pin: a turn STARTING is `busy`, a
-// turn ENDING is `idle`, an open prompt is `waiting-on-operator`, and a finished
-// session clears its own record so the directory does not grow forever.
+// turn ENDING is `idle`, a Notification passes the `notification` mode (the wrapper reads
+// `notification_type` from the payload and records `waiting-on-operator` only for a real
+// prompt — an idle reminder records nothing), and a finished session clears its own record
+// so the directory does not grow forever.
 var hooksExpected = map[string]string{
 	"UserPromptSubmit": "busy",
 	"Stop":             "idle",
-	"Notification":     "waiting-on-operator",
+	"Notification":     "notification",
 	"SessionEnd":       "clear",
 }
 
