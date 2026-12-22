@@ -8,15 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-<<<<<<< HEAD
 ## Unreleased
 
 - feat: **`claude-wrapper resource-lock` is the Go port of `scripts/resource-lock.py`, and the script and its Python test are deleted.** `pkg/resourcelock` ports the topic-page `# Resource Locks` parser and the `show` / `check` / `acquire` / `release` verbs with the per-resource flock, atomic `O_CREAT|O_EXCL` claim, legacy pre-move lock fallback and `cannot-tell` on an unreadable liveness read; liveness uses the in-process `pkg.NewInProcessSessionLivenessProbe` (the same instrument the ownership resolver uses) and `ResolveGoal` uses `pkg/ownership.DeclaringTopic`; `main_subcmd_resource_lock.go` registers `claude-wrapper resource-lock`. Parity fixtures captured from the Python before deletion pin 22 golden rows (`parse_locks`, `check`, `acquire`, `release`, `show`, `resolve_goal`, `acquire_all`) and 19 CLI cases including the argparse usage output and the `--check`/`--acquire`/`--release`/`--show` verdicts; a no-`python3` test runs with `PATH` cleared. `agents/goal-drive.md` re-points its caller line to `claude-wrapper resource-lock`; `scripts/budget-baseline.json` and `scripts/py-count-baseline.json` tightened. Change set: `pkg/resourcelock/resourcelock.go`, `pkg/resourcelock/resourcelock_test.go`, `pkg/resourcelock/testdata/resource_lock_golden.jsonl`, `pkg/resourcelock/testdata/resource_lock_cli.json`, `main_subcmd_resource_lock.go`, `agents/goal-drive.md`, `scripts/resource-lock.py` (deleted), `scripts/tests/test_resource_lock.py` (deleted), `scripts/budget-baseline.json`, `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 2fb4ccf4-ebc7-49d8-8b75-10de43c38611
-=======
+
 ## v0.581.2
 
 - fix: **Ctrl+C and SIGTERM end `claude-wrapper notify-gate` while it waits on stdin.** `pkg/notifygate.Main` ran `io.ReadAll(os.Stdin)` under the subcommand's `signal.NotifyContext`, which the blocking read never observed, so a run with stdin open ignored both signals. The read now runs in a goroutine selected against `ctx.Done()` and returns exit 1 (`notify-gate: interrupted while waiting on stdin`); once the payload is read the round runs on `context.WithoutCancel(ctx)`, so a signal between publish and commit cannot abort an in-flight publish or lose the commit the trap exists to protect. Tests: `pkg/notifygate/main_test.go` (stdin wait cancelled non-zero; a blocked publish whose context is cancelled still commits once and a re-run does not re-notify) and `main_subcmd_notify_gate_test.go` (the built binary exits non-zero within 1s on SIGINT and SIGTERM with stdin open). Change set: `pkg/notifygate/main.go`, `pkg/notifygate/main_test.go`, `main_subcmd_notify_gate_test.go`, `CHANGELOG.md`. Task: 54778b7f-da6e-413d-a4f6-3ab3e178736a
->>>>>>> origin/master
 
 ## v0.581.1
 
