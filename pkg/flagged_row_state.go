@@ -314,8 +314,8 @@ func classifyHeldRow(in RowStateInput) (RowState, string) {
 	// not broken. Measured 2026-12-20: ~25 admitted rows per tick read
 	// `unconsidered` and the default arm filed them as broken, so vault-ui showed
 	// a rotating red "broken" badge for rows that were never evaluated.
-	if in.Reason == reasonUnconsidered {
-		return RowStateWaiting, reasonUnconsidered
+	if in.Reason == reasonUnconsidered || in.Reason == reasonPageChanged {
+		return RowStateWaiting, in.Reason
 	}
 	// Everything else has no observable that can move it without an operator or a
 	// fix: `progress-stalled`, `caps refused`, `row budget`, `admission-capped`,

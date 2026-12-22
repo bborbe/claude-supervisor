@@ -94,6 +94,12 @@ func (f fakeVault) ListFields(ctx context.Context, kind string, fields []string)
 		if _, ok := wanted["card_id"]; !ok {
 			row.CardID = ""
 		}
+		if _, ok := wanted["flag"]; !ok {
+			row.Flag = false
+		}
+		if _, ok := wanted["flag_set_by"]; !ok {
+			row.FlagSetBy = ""
+		}
 		out = append(out, row)
 	}
 	return out, nil
@@ -188,6 +194,18 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		}}}
 		gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.BeFalse())
 	})
+
+	ginkgo.DescribeTable("a flagged page carrying running: false",
+		func(setBy string, wantOpen bool) {
+			anchor := &managerfleet.VaultAnchor{Client: fakeVault{rows: map[string][]pkg.VaultAPIRow{
+				"goal": {{ID: "g1", SessionID: "sid-1", Status: "in_progress", RunningSet: true,
+					Flag: true, FlagSetBy: setBy}},
+			}}}
+			gomega.Expect(anchor.Open(ctx, "sid-1")).To(gomega.Equal(wantOpen))
+		},
+		ginkgo.Entry("the operator's flag refuses the close", "operator", true),
+		ginkgo.Entry("an agent's flag permits it", "agent", false),
+	)
 
 	// The typed row wins over a disagreeing page frontmatter: the row says
 	// running: false (stand-down) while the page map says running: true.

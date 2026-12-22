@@ -474,13 +474,14 @@ func (s VaultAPIFlaggedRowsSource) closableRow(
 	)
 	// The wanted-state decision is the one the reconcile endpoint runs for a
 	// single row: a row the page says should stop (`running: false`) closes a
-	// live session exactly as a deferred row does, and nothing else in progress
-	// is closable.
+	// live session exactly as a deferred row does, unless the operator's flag keeps
+	// it running, and nothing else in progress is closable.
 	if DecideReconcile(ReconcileFacts{
-		Running:        item.Running,
-		RunningSet:     item.RunningSet,
-		Actual:         RowActualLive,
-		HoldOrDeferred: deferred,
+		Running:         item.Running,
+		RunningSet:      item.RunningSet,
+		OperatorFlagged: OperatorFlagged(item.Flag, item.FlagSetBy),
+		Actual:          RowActualLive,
+		HoldOrDeferred:  deferred,
 	}) != ReconcileClose {
 		return ClosableRow{}, false
 	}
@@ -531,17 +532,17 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 var indexFieldsByKind = map[string][]string{
 	"task": {
 		"id", "title", "status", "vault", "claude_session_id",
-		"goals", "defer_date", "flag", "role", "mode",
+		"goals", "defer_date", "flag", "flag_set_by", "role", "mode",
 		"running", "running_set", "path",
 	},
 	"goal": {
 		"title", "status", "vault", "claude_session_id",
-		"defer_date", "flag", "role", "mode",
+		"defer_date", "flag", "flag_set_by", "role", "mode",
 		"running", "running_set",
 	},
 	"topic": {
 		"title", "status", "vault", "claude_session_id",
-		"goals", "defer_date", "flag", "role", "mode",
+		"goals", "defer_date", "flag", "flag_set_by", "role", "mode",
 		"running", "running_set",
 	},
 }

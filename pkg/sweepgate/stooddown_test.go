@@ -74,3 +74,17 @@ func TestStoodDownFailsClosedOnVaultAPIOutage(t *testing.T) {
 		t.Fatal("an outage must return an error so the caller withholds")
 	}
 }
+
+func TestStoodDownOperatorFlagIsNotAStandDown(t *testing.T) {
+	cfg := Config{SubjectPages: stubSubjectSource{
+		doc:   PageDocument{Running: false, RunningSet: true, OperatorFlagged: true},
+		found: true,
+	}}
+	stopped, err := stoodDown(context.Background(), cfg, "goal", "Goal A")
+	if err != nil {
+		t.Fatalf("stoodDown error = %v", err)
+	}
+	if stopped {
+		t.Fatal("an operator-flagged page counts as running")
+	}
+}
