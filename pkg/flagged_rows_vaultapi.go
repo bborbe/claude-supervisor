@@ -90,7 +90,8 @@ type VaultAPIFlaggedRowsSource struct {
 	// Shared receives every successful full snapshot — the projected index rows
 	// and the flagged rows derived from them — so the session census can resolve
 	// its anchors and fleet rows from the flagged tick's read instead of
-	// downloading the same index every 60 s tick. nil skips the publish.
+	// downloading the same index every 60 s tick. The published time is the
+	// read's start. nil skips the publish.
 	Shared *SharedIndexSnapshot
 }
 
@@ -164,9 +165,24 @@ type FlaggedRowSnapshotter interface {
 // the close pass and the deferred count, so the three cannot disagree about what
 // the vault contained and the tick stops paying for the same download three times.
 func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnapshot, error) {
-	allByKind, err := s.allRows(ctx)
+	// readAt is when the read STARTS, not when it finishes: a consumer that
+	// guards its use of the published rows with a page's mtime (the answer-tier
+	// TaskIndexCache.TaskOf) must treat any page written after this instant as
+	// possibly newer than the rows, including one edited while the read was in
+	// flight. Publishing the completion time instead would let a page edited
+	// during the read keep an mtime before the snapshot and be answered stale.
+	started := s.now()
+	allByKind, fetchedAt, err := s.allRowsAt(ctx)
 	if err != nil {
 		return FlaggedRowSnapshot{}, err
+	}
+	// A cached row list was fetched up to the read cache's TTL before this call,
+	// so the snapshot's time is the OLDEST instant any of its rows was fetched:
+	// a page written after that instant may be newer than the cached row and
+	// must fall back to the direct read.
+	readAt := started
+	if !fetchedAt.IsZero() && fetchedAt.Before(readAt) {
+		readAt = fetchedAt
 	}
 	rows, err := s.rowsFrom(ctx, allByKind)
 	if err != nil {
@@ -196,8 +212,10 @@ func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnap
 	}
 	// Publish the whole read for the consumers that would otherwise repeat it:
 	// the session census resolves its anchors and fleet rows from this snapshot
-	// instead of downloading the same index every 60 s tick.
-	s.Shared.Publish(allByKind, rows, s.now())
+	// instead of downloading the same index every 60 s tick. The time carried is
+	// the read's START (readAt), so a page written while the read ran is older
+	// than nothing: its mtime is after readAt and the consumer falls back.
+	s.Shared.Publish(allByKind, rows, readAt)
 	return snap, nil
 }
 
@@ -514,7 +532,7 @@ var indexFieldsByKind = map[string][]string{
 	"task": {
 		"id", "title", "status", "vault", "claude_session_id",
 		"goals", "defer_date", "flag", "role", "mode",
-		"running", "running_set",
+		"running", "running_set", "path",
 	},
 	"goal": {
 		"title", "status", "vault", "claude_session_id",
@@ -550,15 +568,48 @@ func VaultIndexFields(kind string) []string {
 func (s VaultAPIFlaggedRowsSource) allRows(
 	ctx context.Context,
 ) (map[string][]VaultAPIRow, error) {
+	rows, _, err := s.allRowsAt(ctx)
+	return rows, err
+}
+
+// listFieldsAtReader is the optional half of the vault-api client that reports
+// when the served rows were fetched. A client that does not implement it (a
+// test fake) leaves the snapshot's read time to the source's own clock.
+type listFieldsAtReader interface {
+	ListFieldsAt(ctx context.Context, kind string, fields []string) ([]VaultAPIRow, time.Time, error)
+}
+
+// allRowsAt is allRows plus the oldest fetch instant among the kinds read: a
+// cached row list can be up to the read cache's TTL old, so the snapshot's
+// freshness stamp is the oldest instant a row list was fetched, never the
+// instant this call ran.
+func (s VaultAPIFlaggedRowsSource) allRowsAt(
+	ctx context.Context,
+) (map[string][]VaultAPIRow, time.Time, error) {
 	out := make(map[string][]VaultAPIRow, len(kindDirs))
+	reader, hasAt := s.Client.(listFieldsAtReader)
+	var oldest time.Time
 	for _, kind := range kindDirs {
-		items, err := s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, time.Time{}, ctxErr
+		}
+		var items []VaultAPIRow
+		var err error
+		if hasAt {
+			var at time.Time
+			items, at, err = reader.ListFieldsAt(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+			if err == nil && (oldest.IsZero() || at.Before(oldest)) {
+				oldest = at
+			}
+		} else {
+			items, err = s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+		}
 		if err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 		out[kind.Kind] = items
 	}
-	return out, nil
+	return out, oldest, nil
 }
 
 // subjectIndexFrom builds the index from lists already read, so the tick does not
