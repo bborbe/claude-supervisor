@@ -301,12 +301,13 @@ $(TEST_FLEET_BOARD_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/
 test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 	@rc=0; \
 	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" node --test server/*.test.mjs || rc=1; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so
 # the parse checks stay implied. CI runs this target, so depending on `check` alone is what
-# let a red suite report green: `node --test` and `unittest discover` had never run in CI.
+# let a red suite report green: `node --test` had never run in CI. The Python suite is
+# gone with the last `scripts/` script (`scripts/tests/` holds fixtures only; `make
+# check-py-count` reads 0), so the target runs the server suite alone.
 #
 # ⚠️ Requires `npm install --no-audit --no-fund` **inside `server/`** before the first run; CI
 # does exactly that at `.github/workflows/ci.yml:24-25` — the `run:` line and its
