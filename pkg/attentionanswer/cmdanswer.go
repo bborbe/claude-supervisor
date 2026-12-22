@@ -121,8 +121,21 @@ func CmdAnswer(
 	// answered. The party is derived from the arm, never hardcoded.
 	answererSession, answererKind := AnswererForArm(answeredBy, resolvedBy)
 	_ = WriteAnswerMarker(cfg.StateDir, item.ProducerID, answererSession, answererKind)
+	answerValue := answerDecision
+	if value, ok := answerBody["value"].(string); ok && value != "" {
+		answerValue = value
+	}
+	delivered, deliveryWhy := DeliverMessageAnswer(ctx, cfg, item, answerValue)
+	if delivered {
+		_, _ = fmt.Fprintf(out, "DELIVERED: %s\n", item.ProducerID)
+	} else {
+		_, _ = fmt.Fprintf(out, "DELIVERY_FAILED: %s\n", deliveryWhy)
+	}
 	PrintFinality(itemID, out)
 	_, _ = fmt.Fprintln(out, TargetLine(item.ProducerID, registry))
+	if !delivered {
+		return 1
+	}
 	return 0
 }
 

@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`claude-wrapper attention-answer answer` delivers a message-class answer to the card's producer session.** After the store records the answer and the marker lands, the message branch calls the deliver-message channel (`--session-id <producer> --text "Answer to your attention card <item>: <label>"`), so one command both records the answer and reaches the session that asked; a failed delivery prints `DELIVERY_FAILED:` and exits 1. Change set: `pkg/attentionanswer/messagedeliver.go`, `pkg/attentionanswer/cmdanswer.go`, `pkg/attentionanswer/attentionanswer.go`, `pkg/attentionanswer/cmdanswer_test.go`, `CHANGELOG.md`. Task: 699c2ffe-e781-40fb-a924-d8ae4d4840f6
+
 ## v0.580.0
 
 - feat: **`pkg/reapheadless` gains the process seams of `scripts/reap-idle-headless.py` — slice 2b part 2a.** `Watchers` (non-helper child pids of a pid via `pgrep -P` + `ps -o args=`, three-state: unreadable / empty / children), `ProcessStart` (`ps -o lstart=`, whitespace-normalised; empty when unreadable), `ExecRunner` (bounded by `CommandTimeout` 5 s; a non-zero exit status reads as empty output, not an error, matching `subprocess.run`) and the `CommandRunner` seam. Tests: `pkg/reapheadless/procs_test.go` (10 specs, incl. `ExecRunner` exit-status parity). Still to come: the task gate, the pre-signal re-read, the SIGTERM + deadline loop, `claude-wrapper reap-idle-headless` and the full-CLI parity fixture. Change set: `pkg/reapheadless/procs.go`, `pkg/reapheadless/procs_test.go`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c

@@ -46,7 +46,10 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 	run := func(store string, stateDir string, registry []RegistryEntry, by, decision string) (int, string) {
 		var out bytes.Buffer
 		code := CmdAnswer(context.Background(),
-			Config{StoreURL: store, Timeout: 3 * time.Second, StateDir: stateDir},
+			Config{
+				StoreURL: store, Timeout: 3 * time.Second, StateDir: stateDir,
+				Deliver: func(_ context.Context, _, _ string) (int, string) { return 0, "delivered" },
+			},
 			registry, "i1", by, "sess-runner", decision, "", "", &out)
 		return code, out.String()
 	}
@@ -165,5 +168,48 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring("ANSWERED: i1 at 2026-12-11T00:00:00Z"))
 		gomega.Expect(out).To(gomega.ContainSubstring("RESOLVED_BY: sess-runner"))
 		gomega.Expect(out).To(gomega.HaveSuffix("TARGET: claude-a\n"))
+	})
+
+	ginkgo.It("delivers the chosen option to the producer session after recording the answer", func() {
+		store := itemStore(map[string]any{
+			"item_id": "i1", "answer_mechanism": "message",
+			"producer_id": "sess-1", "options": []map[string]string{{"label": "done"}}})
+		defer store.Close()
+		var gotSession, gotText string
+		var out bytes.Buffer
+		code := CmdAnswer(context.Background(),
+			Config{
+				StoreURL: store.URL, Timeout: 3 * time.Second, StateDir: ginkgo.GinkgoT().TempDir(),
+				Deliver: func(_ context.Context, sessionID, text string) (int, string) {
+					gotSession, gotText = sessionID, text
+					return 0, "delivered"
+				},
+			},
+			[]RegistryEntry{{SessionID: "sess-1", Name: "claude-a"}},
+			"i1", "operator", "sess-runner", "done", "", "", &out)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(gotSession).To(gomega.Equal("sess-1"))
+		gomega.Expect(gotText).To(gomega.Equal("Answer to your attention card i1: done"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("DELIVERED: sess-1"))
+	})
+
+	ginkgo.It("reports a failed delivery and exits non-zero", func() {
+		store := itemStore(map[string]any{
+			"item_id": "i1", "answer_mechanism": "message",
+			"producer_id": "sess-1", "options": []map[string]string{{"label": "done"}}})
+		defer store.Close()
+		var out bytes.Buffer
+		code := CmdAnswer(context.Background(),
+			Config{
+				StoreURL: store.URL, Timeout: 3 * time.Second, StateDir: ginkgo.GinkgoT().TempDir(),
+				Deliver: func(_ context.Context, _, _ string) (int, string) {
+					return 1, "REFUSED: session exited"
+				},
+			},
+			[]RegistryEntry{{SessionID: "sess-1", Name: "claude-a"}},
+			"i1", "operator", "sess-runner", "done", "", "", &out)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(
+			"DELIVERY_FAILED: deliver-message exited 1: REFUSED: session exited"))
 	})
 })
