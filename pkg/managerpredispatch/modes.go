@@ -171,7 +171,7 @@ func runWriteBuckets(
 }
 
 func readStoredVerdicts(ctx context.Context, subject string) *jsonObject {
-	data, err := os.ReadFile(verdictsPath(subject))
+	data, err := readFileWithLegacy(verdictsPath(subject))
 	if err != nil {
 		return newJSONObject()
 	}
@@ -245,7 +245,7 @@ func runWriteVerdicts(
 }
 
 func stagedTrackedNames(subject string) []string {
-	data, err := os.ReadFile(trackedPath(subject))
+	data, err := readFileWithLegacy(trackedPath(subject))
 	if err != nil {
 		return []string{}
 	}
@@ -309,7 +309,7 @@ func runWritePayload(ctx context.Context, subject string, stdin io.Reader, stdou
 }
 
 func runBlockedVerdicts(ctx context.Context, vault, subject string, stdout, stderr io.Writer) int {
-	data, err := os.ReadFile(trackedPath(subject))
+	data, err := readFileWithLegacy(trackedPath(subject))
 	if err != nil {
 		fmt.Fprintf(stderr, "no staged tracked set to classify (%s)\n", err.Error())
 		return exitUsage
@@ -366,10 +366,10 @@ func runStagedDivergence(ctx context.Context, subject string, stdout io.Writer) 
 
 func stagedClassificationDivergence(ctx context.Context, subject string) (string, string) {
 	path := statePath(subject)
-	if !pathExists(path) {
+	if !existsWithLegacy(path) {
 		return "", "no store yet — nothing to compare against"
 	}
-	data, err := os.ReadFile(path)
+	data, err := readFileWithLegacy(path)
 	if err != nil {
 		return "", "store unreadable (" + err.Error() + ") — cannot compare"
 	}
@@ -382,10 +382,10 @@ func stagedClassificationDivergence(ctx context.Context, subject string) (string
 		return "", "store is not an object — cannot compare"
 	}
 	stagedFrom := bucketsPath(subject)
-	if !pathExists(stagedFrom) {
+	if !existsWithLegacy(stagedFrom) {
 		return "", "no staged classification this tick"
 	}
-	stagedData, err := os.ReadFile(stagedFrom)
+	stagedData, err := readFileWithLegacy(stagedFrom)
 	if err != nil {
 		return "staged classification unreadable (" + err.Error() + ")",
 			"staged: " + stagedFrom + " (unreadable)"
@@ -634,7 +634,7 @@ func runCompareTracked(
 }
 
 func loadCompareTracked(subject string, stderr io.Writer) (map[string]bool, bool) {
-	data, err := os.ReadFile(trackedPath(subject))
+	data, err := readFileWithLegacy(trackedPath(subject))
 	if err != nil {
 		fmt.Fprintf(stderr, "no staged tracked set to compare (%s)\n", err.Error())
 		return nil, false
@@ -708,6 +708,13 @@ func snapshotMembership(snapObject *jsonObject) map[string]bool {
 
 func compareScannedAt(trackedFile string) string {
 	info, err := os.Stat(trackedFile)
+	if err != nil {
+		if legacy := legacyPathFor(trackedFile); legacy != "" {
+			if legacyInfo, legacyErr := os.Stat(legacy); legacyErr == nil {
+				info, err = legacyInfo, nil
+			}
+		}
+	}
 	if err != nil {
 		return "unstated"
 	}
