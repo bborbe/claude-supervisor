@@ -123,6 +123,9 @@ func Withdraw(ctx context.Context, deps WithdrawDeps) error {
 		return errors.Wrap(ctx, err, "list open cards failed")
 	}
 	for _, card := range cards {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if !strings.HasPrefix(card.DedupKey, stuckTabDedupPrefix) {
 			continue
 		}
@@ -282,6 +285,9 @@ func DefaultTranscriptMtime(ctx context.Context, sessionPrefix string) (*time.Ti
 	}
 	var newest *time.Time
 	for _, entry := range entries {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
 		if !entry.IsDir() {
 			continue
 		}
@@ -290,6 +296,9 @@ func DefaultTranscriptMtime(ctx context.Context, sessionPrefix string) (*time.Ti
 			return nil, errors.Wrapf(ctx, readErr, "read project dir %s failed", entry.Name())
 		}
 		for _, file := range files {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			name := file.Name()
 			if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".jsonl") {
 				continue
