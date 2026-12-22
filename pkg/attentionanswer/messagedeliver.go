@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg/delivermessage"
@@ -28,16 +29,27 @@ func ShellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// headlessHandback reports whether a deliver-message output is the headless hand-back: the
+// MCP send_agent_message answered `sent: false` (it names the session for the caller to
+// message). Only this outcome is safe to retry through the REST route — an uncertain or
+// failed first attempt may already have delivered, and a retry would duplicate the answer.
+var headlessHandbackPattern = regexp.MustCompile(`"sent"\s*:\s*false`)
+
+func headlessHandback(output string) bool {
+	return headlessHandbackPattern.MatchString(output)
+}
+
 // DeliverMessageText sends one message to a live session through the deliver-message
 // channel and returns the channel's exit code and output.
 //
 // The default route (MCP send_agent_message) hands a headless session back as `sent: false`
 // with the session name for the caller to message; the REST `--nudge` route is the wrapper's
-// own message control, which reaches a headless session, so a non-zero first attempt retries
-// through it once.
+// own message control, which reaches a headless session, so that outcome retries through it
+// once. Any other failure is returned as-is: a retry after an uncertain first attempt could
+// deliver the answer twice.
 func DeliverMessageText(ctx context.Context, sessionID, text string) (int, string) {
 	code, output := deliverMessageText(ctx, []string{"--session-id", sessionID, "--text", text})
-	if code == 0 {
+	if code == 0 || !headlessHandback(output) {
 		return code, output
 	}
 	nudgeCode, nudgeOutput := deliverMessageText(

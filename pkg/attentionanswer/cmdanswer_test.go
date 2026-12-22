@@ -213,7 +213,7 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 		gomega.Expect(out.String()).To(gomega.ContainSubstring(
 			"DELIVERY_FAILED: deliver-message exited 1: REFUSED: session exited"))
 		gomega.Expect(out.String()).To(gomega.ContainSubstring(
-			"RETRY: claude-wrapper deliver-message --session-id sess-1 --text"))
+			"RETRY: claude-wrapper deliver-message --session-id 'sess-1' --text"))
 	})
 
 	ginkgo.It("shell-quotes the retry text so the printed command is safe to run", func() {
@@ -231,7 +231,7 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 			"i1", "operator", "sess-runner", "It's done", "", "", &out)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(out.String()).To(gomega.ContainSubstring(
-			"RETRY: claude-wrapper deliver-message --session-id sess-1 --text " +
+			"RETRY: claude-wrapper deliver-message --session-id 'sess-1' --text " +
 				"'Answer to your attention card i1: It'\\''s done'"))
 	})
 
