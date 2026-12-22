@@ -33,7 +33,7 @@ owns the workers of its own goal and opens none of them**; **a worker opens noth
 opens a lower one through `/supervisor:open`, never by a bare spawn.
 
 ⚠️ **Ownership and opening are different questions, and only ownership changed on 2026-11-28.**
-A goal manager IS the owner of its goal's rows — `scripts/owner.py`'s `of_subject(branch="goal")`
+A goal manager IS the owner of its goal's rows — `claude-wrapper owner`'s `of_subject(branch="goal")`
 reads the goal page's own session first, then the declaring topic, then the fleet — so a goal
 manager running with no topic manager above it keeps its workers (the partial tree). **How a goal
 manager gets opened is unchanged:** the wrapper's flagged tick, on an operator flag, exactly as
@@ -153,9 +153,9 @@ skipped — the chain is walked, not assumed:
 - a **goal** → its topic's manager; else the fleet manager;
 - a **topic** → the fleet manager.
 
-"Live" is `scripts/owner.py`'s verdict, never a page's `claude_session_id` alone: **live** means
+"Live" is `claude-wrapper owner`'s verdict, never a page's `claude_session_id` alone: **live** means
 `owner` (§ Owner below), **gone** means `not-owner`, and **`cannot-tell` hands nothing over** —
-the walk stops at that rung. `scripts/owner.py`'s `keeper_for()` is the one implementation; a
+the walk stops at that rung. `claude-wrapper owner`'s `keeper_for()` is the one implementation; a
 keeper, a filter and a round ask it rather than re-deriving the chain.
 
 **Takeover is open workers only.** When a manager goes `not-owner` the next live tier keeps its
@@ -211,7 +211,7 @@ that touches it points here and carries only its own commands, flags and thresho
 `commands/topic-drive.md`, `commands/topic-loop.md`, `commands/open.md`,
 `docs/fleet-surface.md` § Which manager owns a subject, `pkg/open_tab.go`'s topic ceiling,
 the worker decider (`pkg/worker_keepalive_decider.go`), the topic keep-alive
-(`pkg/topic_keepalive.go`) and `scripts/owner.py`.
+(`pkg/topic_keepalive.go`) and `claude-wrapper owner`.
 
 **Keeping a session alive is one act at every level: when the session dies or its loop lapses,
 its keeper resumes the same `claude_session_id`.** It never opens a second session on that
@@ -222,9 +222,9 @@ subject — two sessions on one subject are a double writer.
 | Level | Opened by | Kept alive by | Mechanism | Guard |
 |---|---|---|---|---|
 | **Fleet manager** | the operator | **the operator** | `claude-wrapper fleet-keepalive` reads the digest, never the heartbeat; `claude-wrapper fleet-keeper` (`pkg/fleetkeeper`) posts one card after 40 min `stale`, and resumes only on the operator's `resume it` answer | report-only — rule 1's one exception (§ The three tiers) |
-| **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | the wrapper's keep-alive tick (`main_keepalive.go` → `pkg/topic_keepalive.go`), whose two probes are `scripts/owner.py`'s ownership verdict (still Python) and the loop state, read through `claude-wrapper manager-liveness --state` — the Go subcommand, so no Python sits on that half; page selection is `pkg/keepalive_page_filter.go`, for every topic page it selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
+| **Topic manager** | the fleet manager, on the operator's initiative | the **wrapper's keep-alive tick** (the round's leg retired in v0.367.0, `0bfff171`) | the wrapper's keep-alive tick (`main_keepalive.go` → `pkg/topic_keepalive.go`), whose two probes are `claude-wrapper owner`'s ownership verdict (still Python) and the loop state, read through `claude-wrapper manager-liveness --state` — the Go subcommand, so no Python sits on that half; page selection is `pkg/keepalive_page_filter.go`, for every topic page it selects — every verdict but `loop-stopped`, never filtered on `claude_session_id` | 3 resumes in 30 min → `crash-loop`, escalate once |
 | **Goal** | its declaring topic's manager, or the operator through the flagged tick | its **own round**, while it reads `owner`; otherwise the **wrapper's flagged tick** (an `ABSENT` session is resumed) | `pkg/flagged_rows_vaultapi.go` (`claude-wrapper flagged-rows`) emits an `open-manager` row for an eligible operator-flagged page and the wrapper opens or resumes the goal's manager; `claude-wrapper keeper-census` reports that keeper. The topicless-goal keeper (`topicless-goal-keepalive.py`) was retired with the goal-manager tier (2026-11-24) — it had become a refusing stub | ⚠️ **`STOPPED` is a decision, never a lapse** — a stood-down goal manager is not resumed and the tier above takes its open workers; a keeper never opens a goal manager (`claude-wrapper flag-provenance`: an agent-set flag opens nothing) |
-| **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `scripts/owner.py` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is the native worker decider (`pkg/worker_keepalive_decider.go`, the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; the worker decider returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
+| **Worker** — task with a goal | its declaring topic's manager (a goal manager opens none of its own) | its **goal manager's round** while that manager reads `owner`; else its **declaring topic manager's round**; else the **fleet round** | `claude-wrapper owner` `keeper_for()` picks the tier; `agents/goal-drive.md` auto-resume gate runs inside the keeper's round, and the last resort is the native worker decider (`pkg/worker_keepalive_decider.go`, the wrapper's keep-alive tick) | `last_auto_resume` cap on the manager tier, `worker--<slug>` cap on the fleet tier; the worker decider returns `jump` for a row any live lower tier owns, so two tiers never resume one row |
 | **Worker** — task with no goal | the fleet manager, or the topic manager listing the task | the **wrapper's keep-alive tick** | `pkg/worker_keepalive_decider.go` | `worker--<slug>` cap; a task with no recorded id is reported, never opened |
 | **Background sub-agent** | its worker | **no keeper, by decision 2026-11-08** | — | it dies with its parent session, so a worker never parks a wait on one |
 
@@ -254,7 +254,7 @@ A loop reading `SLEEPING`, `UNARMED`, `INVALID` or `WRONG-BRANCH`, or a probe th
 The session is read with `scripts/liveness-oracle.py --check`, the loop with
 `claude-wrapper manager-liveness --state`.
 
-⚠️ **`scripts/owner.py` is this definition's one implementation, and every keeper and filter
+⚠️ **`claude-wrapper owner` is this definition's one implementation, and every keeper and filter
 resolves ownership through it.** The worker keep-alive, `topic-keepalive.py`,
 `gate-owner-filter.py` and the former Python session-scope (now `claude-wrapper session-scope`) each used to combine the two signals themselves,
 and they disagreed: the worker keep-alive read the session alone, so a manager stood down with
@@ -284,7 +284,7 @@ both are definite facts, not failed probes, so handing the row up cannot land a 
 a live manager. `SLEEPING` is deliberately not running and re-arms at its instant, so its
 workers are **reported as deliberately not running and are not handed up** — a row waiting on
 its own clock is not an orphan, and handing it up would risk a second writer when the goal
-wakes. The bucket list lives in `scripts/owner.py` as `HANDS_UP`; the census's
+wakes. The bucket list lives in `pkg/ownership_resolve.go` as `handsUpReasons`; the census's
 `goal-rung-cannot` count is the number of `in_progress` goal pages this affects.
 
 ### Adopt or close
@@ -314,7 +314,7 @@ session is live, are never handed on — the first is the second-writer guard, t
 tick's own `open-manager` condition.
 
 ⚠️ **The handover no longer strands the page — the `STOPPED` rule is what keeps the chain
-open.** § 1 selects on `scripts/owner.py`'s verdict through the keep-alive tick's page filter
+open.** § 1 selects on `claude-wrapper owner`'s verdict through the keep-alive tick's page filter
 (`pkg/keepalive_page_filter.go`) and
 refuses only `loop-stopped`, so a page this leg has handed over **stays in the population**
 unless it still carries its `.stopped` marker, and a re-manageable topic gets a replacement

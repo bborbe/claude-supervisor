@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`scripts/adopt-orphans.py`, `scripts/session-ownership.py` and `scripts/owner.py` and their Python tests are deleted — the Go homes are the only implementations.** `pkg/adopt_tick.go` (in the wrapper's tick), `pkg/session_ownership.go` and `claude-wrapper owner` replace the three scripts; `commands/stop.md`, `commands/defer.md`, `commands/topic-loop.md`, `hooks/hooks.json` and the docs re-point at `claude-wrapper owner` / the Go packages; `pkg/standdown_auto_reopen_test.go` drops the deleted-consumer assertion, the ownership-grep exemption for `scripts/owner.py` is removed, and `scripts/py-count-baseline.json` is tightened 24 → 18.
+
 ## v0.583.4
 
 - perf: **the flagged tick's minute ledger read asks for the attention-controller tick projection (`?fields=session_id,label,status,spawned_at,ended_at`) instead of downloading and scanning the whole ~8.6 MB ledger array, falling back to the whole array when the controller refuses the projection.** The endpoint serves the five fields `isLedgerTickField` decodes as a closed projection; measured on the 2026-12-22 08:55 300 s profile of v0.583.0, `FlaggedTick.Run` → `ledgerRows` was 0.05 s over 4 ticks (0.03 s scan + 0.02 s body read). Change set: `pkg/ledger_tick.go`, `pkg/ledger_tick_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975

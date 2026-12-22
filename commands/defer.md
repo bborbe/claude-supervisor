@@ -105,7 +105,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
      --session "${CLAUDE_CODE_SESSION_ID}" --subject "<name>" --branch "<type>" --vault "<vault-root>"
    ```
 
-   The first tab-separated field is the verdict. `owner` → continue. **`not-owner` / `cannot-tell` refuse**, each printing its own first line; `cannot-tell` is not `not-owner` and must never be collapsed into it. The guard is read-only, so it runs under `--dry-run` too. ⚠️ `owner.py --vault` takes the vault **root path**, never the name — the name resolves nothing and every call would refuse with a false `not-owned`.
+   The first tab-separated field is the verdict. `owner` → continue. **`not-owner` / `cannot-tell` refuse**, each printing its own first line; `cannot-tell` is not `not-owner` and must never be collapsed into it. The guard is read-only, so it runs under `--dry-run` too. ⚠️ `claude-wrapper owner --vault` takes the vault **root path**, never the name — the name resolves nothing and every call would refuse with a false `not-owned`.
 
 4. **Build the set** — real files only, deduped:
 
