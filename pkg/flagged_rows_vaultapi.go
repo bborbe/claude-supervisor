@@ -171,10 +171,18 @@ func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnap
 	// possibly newer than the rows, including one edited while the read was in
 	// flight. Publishing the completion time instead would let a page edited
 	// during the read keep an mtime before the snapshot and be answered stale.
-	readAt := s.now()
-	allByKind, err := s.allRows(ctx)
+	started := s.now()
+	allByKind, fetchedAt, err := s.allRowsAt(ctx)
 	if err != nil {
 		return FlaggedRowSnapshot{}, err
+	}
+	// A cached row list was fetched up to the read cache's TTL before this call,
+	// so the snapshot's time is the OLDEST instant any of its rows was fetched:
+	// a page written after that instant may be newer than the cached row and
+	// must fall back to the direct read.
+	readAt := started
+	if !fetchedAt.IsZero() && fetchedAt.Before(readAt) {
+		readAt = fetchedAt
 	}
 	rows, err := s.rowsFrom(ctx, allByKind)
 	if err != nil {
@@ -560,15 +568,45 @@ func VaultIndexFields(kind string) []string {
 func (s VaultAPIFlaggedRowsSource) allRows(
 	ctx context.Context,
 ) (map[string][]VaultAPIRow, error) {
+	rows, _, err := s.allRowsAt(ctx)
+	return rows, err
+}
+
+// listFieldsAtReader is the optional half of the vault-api client that reports
+// when the served rows were fetched. A client that does not implement it (a
+// test fake) leaves the snapshot's read time to the source's own clock.
+type listFieldsAtReader interface {
+	ListFieldsAt(ctx context.Context, kind string, fields []string) ([]VaultAPIRow, time.Time, error)
+}
+
+// allRowsAt is allRows plus the oldest fetch instant among the kinds read: a
+// cached row list can be up to the read cache's TTL old, so the snapshot's
+// freshness stamp is the oldest instant a row list was fetched, never the
+// instant this call ran.
+func (s VaultAPIFlaggedRowsSource) allRowsAt(
+	ctx context.Context,
+) (map[string][]VaultAPIRow, time.Time, error) {
 	out := make(map[string][]VaultAPIRow, len(kindDirs))
+	reader, hasAt := s.Client.(listFieldsAtReader)
+	var oldest time.Time
 	for _, kind := range kindDirs {
-		items, err := s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+		var items []VaultAPIRow
+		var err error
+		if hasAt {
+			var at time.Time
+			items, at, err = reader.ListFieldsAt(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+			if err == nil && (oldest.IsZero() || at.Before(oldest)) {
+				oldest = at
+			}
+		} else {
+			items, err = s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+		}
 		if err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 		out[kind.Kind] = items
 	}
-	return out, nil
+	return out, oldest, nil
 }
 
 // subjectIndexFrom builds the index from lists already read, so the tick does not
