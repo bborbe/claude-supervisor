@@ -1426,6 +1426,27 @@ func startFleetFaces(
 		Joiner: pkg.NewWeztermPaneJoiner(""),
 	}))
 
+	// The batch session-state read: many rows' actual session state in one call,
+	// reading each vault's rows once through the vault index and the liveness
+	// sources once for the whole batch. Contract: docs/row-state-endpoint.md.
+	mux.Handle("/api/1.0/row-states", handler.RowStates(&pkg.RowStateBatchSurface{
+		Vaults:   vaults,
+		OwnVault: ownVault,
+		Rows: pkg.VaultAPIRowStateSource{
+			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		},
+		Registry:   registry,
+		Children:   supervisor.List,
+		Heartbeats: heartbeats.Rows,
+		LaunchState: func(ctx context.Context, id string) pkg.LaunchState {
+			if inspector, ok := supervisor.(pkg.LaunchStateInspector); ok {
+				return inspector.LaunchState(ctx, id)
+			}
+			return pkg.LaunchStateIdle
+		},
+		Joiner: pkg.NewWeztermPaneJoiner(""),
+	}))
+
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
 	// value instead of inheriting the primary's; with no -family the list holds
