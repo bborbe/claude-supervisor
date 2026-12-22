@@ -48,6 +48,12 @@ type StalledTab struct {
 type StalledTabsProcedure struct {
 	// Rows reads the stalled rows and their verdicts.
 	Rows func(ctx context.Context) ([]StalledTab, error)
+	// Withdraw runs the withdrawal pass over this producer's own open cards. It
+	// runs on every tick, before the rows are read, because a stale card's task or
+	// session is usually NOT in the stalled set any more — a row that left the set
+	// is never visited again by the per-row leg. An error is already logged on the
+	// withdrawer's own line and never stops the row report.
+	Withdraw func(ctx context.Context) error
 }
 
 // Name is the `action=` value this procedure writes.
@@ -56,6 +62,11 @@ func (p *StalledTabsProcedure) Name() string { return "stalled-tabs" }
 // Run reports the first stalled row, so the line names a session rather than a
 // count, and maps the script's verdict onto this tick's closed effect set.
 func (p *StalledTabsProcedure) Run(ctx context.Context) (KeepaliveEffect, error) {
+	if p.Withdraw != nil {
+		// ⚠️ Best-effort and logged by the withdrawer: a failed open-card list must
+		// not hide the row report the tick also makes.
+		_ = p.Withdraw(ctx)
+	}
 	if p.Rows == nil {
 		return KeepaliveEffect{}, errors.New(ctx, "stalled-tabs has no row source")
 	}
