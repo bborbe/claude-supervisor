@@ -166,40 +166,7 @@ func (p *LapsedManagerProcedure) performAct(
 		}, nil
 	}
 	if actErr := p.Act(ctx, actVerdict, decision); actErr != nil {
-		// A busy composer is a WAIT, not a failure: the keystrokes never landed, so
-		// enqueue a store-side record a later tick re-attempts, and report `deferred`
-		// rather than the terminal `error` this branch used to produce. A log-only
-		// stub cannot satisfy SC2 because the drain emits its own `drain-pending` line.
-		if AsComposerBusy(actErr) {
-			if p.Pending != nil {
-				record := PendingRecord{
-					SessionID: decision.SessionID,
-					Vault:     decision.VaultPath,
-					Task:      decision.Name,
-					Branch:    decision.Branch,
-					Kind:      PendingKindRestartDeferral,
-					CreatedAt: p.now(),
-				}
-				if addErr := p.Pending.Add(ctx, record); addErr != nil {
-					return KeepaliveEffect{}, errors.Wrapf(ctx, addErr, "enqueue restart deferral %s failed", decision.SessionID)
-				}
-			}
-			return KeepaliveEffect{
-				Result:    KeepaliveResultDeferred,
-				SessionID: decision.SessionID,
-				Reason:    "composer-busy",
-			}, nil
-		}
-		// A refused open is a decision, not a failure: report it as a skip with the
-		// refusal's reason rather than a `resumed` line the surface never earned.
-		if reason, refused := AsOpenRefused(actErr); refused {
-			return KeepaliveEffect{
-				Result:    KeepaliveResultSkipped,
-				SessionID: decision.SessionID,
-				Reason:    "open-refused:" + reason,
-			}, nil
-		}
-		return KeepaliveEffect{}, errors.Wrapf(ctx, actErr, "act %s on %s failed", actVerdict, decision.SessionID)
+		return p.actFailed(ctx, actVerdict, decision, actErr)
 	}
 	// A `resume` enqueues a later-tick record (the session reads STARTING now); a
 	// `restart` re-drives a live session and enqueues nothing.
@@ -221,6 +188,58 @@ func (p *LapsedManagerProcedure) performAct(
 		result = KeepaliveResultRestarted
 	}
 	return KeepaliveEffect{Result: result, SessionID: decision.SessionID}, nil
+}
+
+// actFailed maps the act's error to the effect it reports.
+//
+// A busy composer is a WAIT, not a failure: the keystrokes never landed, so
+// enqueue a store-side record a later tick re-attempts, and report `deferred`
+// rather than the terminal `error` this branch used to produce. A log-only stub
+// cannot satisfy SC2 because the drain emits its own `drain-pending` line.
+func (p *LapsedManagerProcedure) actFailed(
+	ctx context.Context,
+	actVerdict string,
+	decision LapsedManagerDecision,
+	actErr error,
+) (KeepaliveEffect, error) {
+	if AsComposerBusy(actErr) {
+		return p.deferRestart(ctx, decision)
+	}
+	// A refused open is a decision, not a failure: report it as a skip with the
+	// refusal's reason rather than a `resumed` line the surface never earned.
+	if reason, refused := AsOpenRefused(actErr); refused {
+		return KeepaliveEffect{
+			Result:    KeepaliveResultSkipped,
+			SessionID: decision.SessionID,
+			Reason:    "open-refused:" + reason,
+		}, nil
+	}
+	return KeepaliveEffect{}, errors.Wrapf(ctx, actErr, "act %s on %s failed", actVerdict, decision.SessionID)
+}
+
+// deferRestart enqueues the restart deferral record and reports the deferred effect.
+func (p *LapsedManagerProcedure) deferRestart(
+	ctx context.Context,
+	decision LapsedManagerDecision,
+) (KeepaliveEffect, error) {
+	if p.Pending != nil {
+		record := PendingRecord{
+			SessionID: decision.SessionID,
+			Vault:     decision.VaultPath,
+			Task:      decision.Name,
+			Branch:    decision.Branch,
+			Kind:      PendingKindRestartDeferral,
+			CreatedAt: p.now(),
+		}
+		if addErr := p.Pending.Add(ctx, record); addErr != nil {
+			return KeepaliveEffect{}, errors.Wrapf(ctx, addErr, "enqueue restart deferral %s failed", decision.SessionID)
+		}
+	}
+	return KeepaliveEffect{
+		Result:    KeepaliveResultDeferred,
+		SessionID: decision.SessionID,
+		Reason:    "composer-busy",
+	}, nil
 }
 
 // holdSkip reports whether the session is held (or its heldness unknown), and if
