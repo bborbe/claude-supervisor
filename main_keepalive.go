@@ -947,6 +947,30 @@ func newWorkerDecisions(
 		topicOf := make(map[string]map[string]string, len(vaults))
 		topicErr := make(map[string]error, len(vaults))
 		probe := newKeepaliveDecisionProbe()
+		// One ownership probe set per tick: every decision's owner walk shares one
+		// manager-liveness transcript index and state cache instead of building a
+		// fresh one per decision, and a subject's page ownership is answered once
+		// per tick even when several tasks name the same goal or topic.
+		ownerProbes := pkg.DefaultOwnershipProbes()
+		ownerCache := map[string]pkg.Ownership{}
+		ownerContextFor := func(
+			vaultPath string, topicOf map[string]string, topicErr error,
+		) pkg.OwnerContext {
+			ownerCtx := pkg.NewWorkerOwnerContextWithProbes(
+				ctx, vaultPath, topicOf, topicErr, ownerProbes,
+			)
+			inner := ownerCtx.SubjectOwnership
+			ownerCtx.SubjectOwnership = func(kind, name string) pkg.Ownership {
+				key := vaultPath + "\x00" + kind + "\x00" + name
+				if own, ok := ownerCache[key]; ok {
+					return own
+				}
+				own := inner(kind, name)
+				ownerCache[key] = own
+				return own
+			}
+			return ownerCtx
+		}
 		// ⚠️ Resolve each vault's tasks folder ONCE per tick, not once per page:
 		// `resolve-folders.py` shells out to `vault-cli`, and the answer cannot change
 		// within one tick.
@@ -980,7 +1004,7 @@ func newWorkerDecisions(
 			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir)
 			decider := newWorkerDecide(
 				vaultPath, ref.Name, tasksDir, probe,
-				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
+				ownerContextFor(vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
 			)
 			if decider.Page != nil {
 				rows, rowsErr := workerRowsFor(ref.Vault)
