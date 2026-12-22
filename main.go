@@ -1200,6 +1200,10 @@ func newMux(
 	// change-wake, so a consumer can tell "changed since I last looked" without
 	// running a tick of its own.
 	mux.Handle("/api/1.0/sweep/verdict", handler.SweepVerdict(sweepCfg))
+	// The wake the sweep-gate-notify job calls on an actionable change: the daemon
+	// runs the same Go wake its tick runs (`sweepgate.Config.Wake`) and answers the
+	// wake's own line, which the caller records in its ledger's wake column.
+	mux.Handle("/api/1.0/sweep/wake", handler.SweepWake(sweepCfg))
 	// Every live goal and topic manager with exactly one lifecycle bucket each;
 	// contract: docs/manager-census.md. Read-only.
 	mux.Handle("/api/1.0/managers", handler.Managers(newManagerCensus(registry)))
