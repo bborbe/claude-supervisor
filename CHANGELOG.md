@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`scripts/keeper-census.py` is deleted — its only caller now runs `claude-wrapper keeper-census`.** The Go port (`pkg/keepercensus`, registered at `main_subcmd_keeper_census.go`) is wired at `origin/master`; `commands/steps/readings.md` runs `claude-wrapper keeper-census --vault "<vault>"`, `docs/session-tiers.md` and the `CLAUDE.md` script map name the Go subcommand, and `scripts/fleet-readings-gate.py`'s docstring names it; deleted `scripts/keeper-census.py` and `scripts/tests/test_keeper_census.py`; tightened `scripts/py-count-baseline.json` 61 → 59. Change set: `scripts/keeper-census.py`, `scripts/tests/test_keeper_census.py`, `commands/steps/readings.md`, `CLAUDE.md`, `docs/session-tiers.md`, `scripts/fleet-readings-gate.py`, `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 315a8654-aadc-4fa8-9dbd-9f9adf69eadc
+
 ## v0.581.0
 
 - feat: **`POST /api/1.0/reconcile` takes a one-shot `now` flag that force-closes the row's session mid-turn with no guards.** `pkg/reconcile_surface.go` `ReconcileRequestBody.Now` (never stored on the page) makes the close leg call the new `Stopper.CloseStopForced` (`pkg/managerfleet/stop.go`): the same one-at-a-time slot with every guard skipped — a wrapper-spawned child is SIGKILLed through the child table regardless of busy or gate state, any other session is SIGTERMed on the harness-registry pid — and no page write; `ReconcileResult.Forced` (`forced: true`) and the reconcile log line's `force=<true|false>` record it; `docs/reconcile-endpoint.md` documents the flag. Change set: `pkg/reconcile_surface.go`, `pkg/managerfleet/stop.go`, `pkg/handler/reconcile.go`, `pkg/reconcile_test.go`, `pkg/managerfleet/reconcile_close_test.go`, `docs/reconcile-endpoint.md`, `CHANGELOG.md`. Task: 33d553b8-987e-445c-9343-fa0899a352ea

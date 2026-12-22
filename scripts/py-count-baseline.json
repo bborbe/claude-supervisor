@@ -1,6 +1,6 @@
 {
   "_note": "Production .py files in the tree this baseline was cut from. `make precommit` fails when the production .py count rises above `count` (counted over the tracked .py files of the checked-out tree, excluding any path with a `testdata/` segment). After a landed deletion run `make update-py-baseline` to tighten; never edit by hand.",
-  "count": 61,
+  "count": 59,
   "files": [
     "scripts/adopt-orphans.py",
     "scripts/close-worker.py",
@@ -8,7 +8,6 @@
     "scripts/fleet-readings-gate.py",
     "scripts/gate-admit.py",
     "scripts/jump.py",
-    "scripts/keeper-census.py",
     "scripts/liveness-oracle.py",
     "scripts/observable-reprobe.py",
     "scripts/own-park-check.py",
@@ -34,7 +33,6 @@
     "scripts/tests/test_gate_admit.py",
     "scripts/tests/test_hooks_manifest.py",
     "scripts/tests/test_jump.py",
-    "scripts/tests/test_keeper_census.py",
     "scripts/tests/test_liveness_oracle.py",
     "scripts/tests/test_liveness_oracle_absent_licensed.py",
     "scripts/tests/test_liveness_oracle_live_holder.py",
