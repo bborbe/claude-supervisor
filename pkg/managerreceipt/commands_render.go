@@ -5,6 +5,8 @@
 package managerreceipt
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -204,21 +206,59 @@ func (r *Runner) spendTokens(
 	return 0, nil
 }
 
-// sumTranscriptFile sums output tokens in one transcript file, deduped by message id.
+// transcriptTokensMarker is the substring a line must carry before it is
+// decoded: a record without it cannot hold message.usage.output_tokens.
+var transcriptTokensMarker = []byte("output_tokens")
+
+// transcriptLineMax bounds one scanned line. The cap is only an upper bound —
+// the scanner allocates as it grows — and a line over it ends the scan as
+// unreadable, the same outcome a malformed line gets.
+const transcriptLineMax = 256 << 20
+
+// sumTranscriptFile sums output tokens in one transcript file, deduped by
+// message id.
+//
+// ⚠️ **It streams the file and decodes only the lines that can carry usage.**
+// Measured 2026-12-22 on v0.584.1: `manager-receipt --tokens` on a 94 MB
+// transcript took 5.68 s real, 6.20 s user + 1.07 s sys, because every line of
+// every file was loaded, string-copied and JSON-decoded before the window
+// check. Now:
+//   - a file whose mtime is before the window start is skipped: a record written
+//     in the window moves the file's mtime past the window start;
+//   - the file is read line by line instead of into one string;
+//   - a line without `output_tokens` is skipped before any decode.
+//
+// The checks on a decoded line, their order and the dedupe are unchanged, so
+// the total is the old code's total.
 func (r *Runner) sumTranscriptFile(
 	path string, started, ended float64, seen map[string]bool,
 ) int {
-	body, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return 0
 	}
+	if float64(info.ModTime().UnixNano())/1e9 < started {
+		return 0
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return 0
+	}
+	defer func() { _ = file.Close() }()
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), transcriptLineMax)
+	scanner.Split(splitTranscriptLines)
 	total := 0
-	for _, line := range splitLines(string(body)) {
-		trimmed := stripSpace(line)
-		if trimmed == "" {
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		if !bytes.Contains(line, transcriptTokensMarker) {
 			continue
 		}
-		decoded, decodeErr := decodeJSON(trimmed)
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		decoded, decodeErr := decodeJSON(string(trimmed))
 		if decodeErr != nil {
 			continue
 		}
@@ -251,6 +291,35 @@ func (r *Runner) sumTranscriptFile(
 		total += out
 	}
 	return total
+}
+
+// splitTranscriptLines splits a transcript the way splitLines does: on '\n',
+// '\r\n' and a lone '\r'. A trailing '\r' at the buffer edge waits for the next
+// read so a '\r\n' split across reads stays one terminator.
+func splitTranscriptLines(data []byte, atEOF bool) (advance int, token []byte, err error) {
+	if atEOF && len(data) == 0 {
+		return 0, nil, nil
+	}
+	i := bytes.IndexAny(data, "\r\n")
+	if i < 0 {
+		if atEOF {
+			return len(data), data, nil
+		}
+		return 0, nil, nil
+	}
+	if data[i] == '\n' {
+		return i + 1, data[:i], nil
+	}
+	if i+1 < len(data) {
+		if data[i+1] == '\n' {
+			return i + 2, data[:i], nil
+		}
+		return i + 1, data[:i], nil
+	}
+	if !atEOF {
+		return 0, nil, nil
+	}
+	return i + 1, data[:i], nil
 }
 
 // jsonIntStrict reports whether value is a JSON integer (not a float or bool).
