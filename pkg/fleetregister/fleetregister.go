@@ -90,6 +90,32 @@ func BareSessionID(sessionID string) bool {
 	return !strings.ContainsAny(sessionID, "/\\\x00")
 }
 
+// Lookup returns the registered subject and branch for sessionID, ok=false when
+// no readable registration exists.
+//
+// ⚠️ **This is the durable role lookup for the fleet tier.** A Fleet Manager's
+// registration is written at spawn by `fleet-register` and outlives the session,
+// so it answers "was this session the fleet-tier owner?" even after the session
+// has exited and even when it has no session-ledger row — the two cases a
+// transcript-title grep had to stand in for.
+func Lookup(sessionID string) (subject, branch string, ok bool) {
+	if !BareSessionID(sessionID) {
+		return "", "", false
+	}
+	data, err := os.ReadFile(filepath.Join(Dir(), sessionID+".json"))
+	if err != nil {
+		return "", "", false
+	}
+	var record registration
+	if err := json.Unmarshal(data, &record); err != nil {
+		return "", "", false
+	}
+	if record.Subject == "" || record.Branch == "" {
+		return "", "", false
+	}
+	return record.Subject, record.Branch, true
+}
+
 // Write writes the registration and returns its path.
 //
 // The write is atomic (temp file + rename) and the temp file is created `O_EXCL` /

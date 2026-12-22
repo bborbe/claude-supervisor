@@ -63,6 +63,47 @@ class Verdict(unittest.TestCase):
         self.assertFalse(own)
         self.assertEqual(reason, "ledger row names no spawner")
 
+    def test_refuse_spawner_less_row_with_its_own_reason(self):
+        # A row explicitly marked spawner_less (the flagged tick has no caller
+        # session) must read as spawner-less, not as spawner-unknown: the two
+        # are different facts and the ownership check must tell them apart.
+        own, reason = opc.verdict(
+            SELF, WORKER, {WORKER: {"spawner_session_id": "", "spawner_less": True}}
+        )
+        self.assertFalse(own)
+        self.assertEqual(
+            reason, "spawner-less session: no spawner edge (spawner_less or flagged-tick)"
+        )
+
+    def test_pre_fix_flagged_tick_row_derives_spawner_less(self):
+        # Pre-fix producers carry mode_source flagged-tick with no marker and
+        # must classify spawner-less without a backfill.
+        own, reason = opc.verdict(
+            SELF,
+            WORKER,
+            {WORKER: {"spawner_session_id": "", "mode_source": "flagged-tick"}},
+        )
+        self.assertFalse(own)
+        self.assertEqual(
+            reason, "spawner-less session: no spawner edge (spawner_less or flagged-tick)"
+        )
+
+    def test_non_flagged_tick_empty_spawner_stays_unknown(self):
+        # Negative control: an empty spawner that is neither marked nor
+        # flagged-tick is spawner-unknown and keeps failing closed.
+        own, reason = opc.verdict(
+            SELF, WORKER, {WORKER: {"spawner_session_id": "", "mode_source": "open"}}
+        )
+        self.assertFalse(own)
+        self.assertEqual(reason, "ledger row names no spawner")
+
+    def test_unmarked_spawner_less_false_stays_unknown(self):
+        own, reason = opc.verdict(
+            SELF, WORKER, {WORKER: {"spawner_session_id": "", "spawner_less": False}}
+        )
+        self.assertFalse(own)
+        self.assertEqual(reason, "ledger row names no spawner")
+
 
 class Main(unittest.TestCase):
     def _run(self, ledger, argv):
