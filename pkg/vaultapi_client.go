@@ -615,12 +615,24 @@ func (c HTTPVaultAPIClient) fetchListRows(
 	return payload.Items, nil
 }
 
+// vaultAPIListHintBytesPerRow bounds what one hinted row may claim: the decoded
+// VaultAPIRow is 872 bytes, so allowing 1 KiB per hinted row keeps the decode's
+// pre-allocation to at most vaultAPIListHintBodyMultiple times the body it read,
+// whatever a malformed or hostile `total` says. The real 30.1 MB / 70,222-row
+// task projection is 429 bytes per row, well inside this bound, so its hint is
+// unchanged.
+const vaultAPIListHintBytesPerRow = 1024
+
+// vaultAPIListHintBodyMultiple is the most row storage a capacity hint may
+// pre-allocate relative to the body size.
+const vaultAPIListHintBodyMultiple = 4
+
 // vaultAPIListCapacityHint reads the item count from a list envelope's trailing
 // `"total"` member. It only sizes the row slice before decoding, so it is
-// clamped to what the body can hold: a row is at least two bytes (`{}`) plus
-// its separator, so a malformed or hostile total can never make the decode
-// allocate more than a small multiple of the body it read. A missing or
-// unreadable total returns 0, which leaves the ordinary grow-on-append decode.
+// clamped to a bounded multiple of the body size: a corrupt or hostile total
+// can never make the decode allocate more than a few times the body it read. A
+// missing or unreadable total returns 0, which leaves the ordinary
+// grow-on-append decode.
 func vaultAPIListCapacityHint(raw []byte) int {
 	index := bytes.LastIndex(raw, []byte(`"total"`))
 	if index < 0 {
@@ -642,7 +654,7 @@ func vaultAPIListCapacityHint(raw []byte) int {
 	if err != nil || count <= 0 {
 		return 0
 	}
-	if limit := len(raw) / 2; count > limit {
+	if limit := vaultAPIListHintBodyMultiple * len(raw) / vaultAPIListHintBytesPerRow; count > limit {
 		count = limit
 	}
 	return count

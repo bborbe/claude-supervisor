@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -88,13 +89,22 @@ var _ = ginkgo.Describe("vault-api list decode", func() {
 		gomega.Expect(cap(rows)).To(gomega.Equal(1))
 	})
 
-	ginkgo.It("clamps a hostile total to the body's size instead of allocating from it", func() {
+	ginkgo.It("clamps a hostile total to a bounded multiple of the body size", func() {
 		body = `{"items":[],"total":999999999}`
 
 		rows, err := client.ListAll(ctx, "task")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(rows).To(gomega.BeEmpty())
-		gomega.Expect(vaultAPIListCapacityHint([]byte(body))).To(gomega.Equal(len(body) / 2))
+		gomega.Expect(vaultAPIListCapacityHint([]byte(body))).To(gomega.Equal(0))
+
+		// A large body with a corrupt total pre-allocates at most
+		// vaultAPIListHintBodyMultiple times the body it read.
+		big := `{"items":[],"total":999999999,"pad":"` + strings.Repeat("x", 30000) + `"}`
+		hint := vaultAPIListCapacityHint([]byte(big))
+		gomega.Expect(hint).To(gomega.Equal(
+			vaultAPIListHintBodyMultiple * len(big) / vaultAPIListHintBytesPerRow))
+		gomega.Expect(hint * vaultAPIListHintBytesPerRow).To(
+			gomega.BeNumerically("<=", vaultAPIListHintBodyMultiple*len(big)))
 	})
 
 	ginkgo.It("accepts trailing whitespace after the envelope", func() {
@@ -138,20 +148,24 @@ var _ = ginkgo.Describe("vault-api list decode", func() {
 		ginkgo.Entry("second JSON value after the envelope", `{"items":[]} {"items":[]}`),
 	)
 
+	// pad makes a fixture large enough that the body-size clamp does not bind, so
+	// the table tests the parse rather than the clamp (which has its own spec).
+	pad := func(raw string) string { return raw + strings.Repeat(" ", 2000) }
+
 	ginkgo.DescribeTable("vaultAPIListCapacityHint reads only the trailing total",
 		func(raw string, expected int) {
 			gomega.Expect(vaultAPIListCapacityHint([]byte(raw))).To(gomega.Equal(expected))
 		},
-		ginkgo.Entry("total present", `{"items":[],"total":5}`, 5),
-		ginkgo.Entry("total with spaces around the colon", `{"items":[],"total" : 7}`, 7),
+		ginkgo.Entry("total present", pad(`{"items":[],"total":5}`), 5),
+		ginkgo.Entry("total with spaces around the colon", pad(`{"items":[],"total" : 7}`), 7),
 		ginkgo.Entry("total without a colon", `{"items":[],"total"}`, 0),
-		ginkgo.Entry("total clamped to the body's size", `{"items":[],"total":999999999}`, 15),
+		ginkgo.Entry("hostile total clamped to zero on a tiny body", `{"items":[],"total":999999999}`, 0),
 		ginkgo.Entry("no total", `{"items":[]}`, 0),
 		ginkgo.Entry("null total", `{"items":[],"total":null}`, 0),
 		ginkgo.Entry("string total", `{"items":[],"total":"12"}`, 0),
 		ginkgo.Entry("zero total", `{"items":[],"total":0}`, 0),
 		ginkgo.Entry("negative total", `{"items":[],"total":-5}`, 0),
-		ginkgo.Entry("nested total before the envelope's", `{"items":[{"total":1}],"total":3}`, 3),
+		ginkgo.Entry("nested total before the envelope's", pad(`{"items":[{"total":1}],"total":3}`), 3),
 		ginkgo.Entry("oversized number", `{"items":[],"total":1234567890}`, 0),
 	)
 })
