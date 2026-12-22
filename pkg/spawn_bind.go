@@ -125,6 +125,18 @@ func (s *RosterToolServer) bindSpawnedTask(
 	if status != "in_progress" {
 		return action, nil
 	}
+	// ⚠️ An explicit `running: false` is the page's wanted state (a pause) and
+	// outranks this bind: a resume in flight must not write `running: true` back
+	// over a pause written while the resume was in flight. The value is read fresh
+	// here (after the metrics append) rather than from the tick's cached row,
+	// because the pause can land between the tick's decision and this write.
+	running, err := s.taskRunning(ctx, vault, task)
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "read running of task %q", task)
+	}
+	if runningSaysStopped(running) {
+		return action, nil
+	}
 	if _, err := s.runVaultCLI(
 		ctx, vault, "task", "set", task, "running", "true",
 	); err != nil {
@@ -197,6 +209,33 @@ func (s *RosterToolServer) taskStatus(
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// taskRunning reads the task's current `running` value, same shell-out and trim as
+// taskStatus. An empty line means the key is absent.
+func (s *RosterToolServer) taskRunning(
+	ctx context.Context,
+	vault string,
+	task string,
+) (string, error) {
+	out, err := s.runVaultCLI(ctx, vault, "task", "get", task, "running")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// runningSaysStopped reports whether a `running` value is the explicit stand-down.
+//
+// It mirrors pageSaysNotRunning (pkg/open_park.go): `false`, `no` and `0` are a
+// stop; absent, empty or unparseable is NOT — the field is written by the
+// cutover, so reading absence as "stopped" would retire every pre-cutover row.
+func runningSaysStopped(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "false", "no", "0":
+		return true
+	}
+	return false
 }
 
 // promotableStatus reports whether a spawn may move this status to `in_progress`.
