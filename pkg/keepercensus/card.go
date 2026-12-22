@@ -22,13 +22,10 @@ import (
 
 // defaultStateDir is the moved keeper-census directory:
 // `$XDG_STATE_HOME/claude-supervisor/keeper-census`, else
-// `~/.local/state/claude-supervisor/keeper-census`.
+// `~/.local/state/claude-supervisor/keeper-census`. Empty when the home
+// directory cannot be resolved — never a cwd-relative path.
 func defaultStateDir() string {
-	if dir := statehome.ServiceStateDir("keeper-census"); dir != "" {
-		return dir
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "claude-supervisor", "keeper-census")
+	return statehome.ServiceStateDir("keeper-census")
 }
 
 // StateDir returns the keeper-census state directory: $KEEPER_CENSUS_DIR, else
@@ -65,8 +62,14 @@ func expandHome(path string) string {
 }
 
 // EpisodesPath returns the episodes record path.
+// EpisodesPath returns the episodes record path, or "" when the state root
+// cannot be resolved (the CLI refuses rather than writing a cwd-relative file).
 func EpisodesPath() string {
-	return filepath.Join(StateDir(), "episodes.json")
+	dir := StateDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "episodes.json")
 }
 
 // LoadEpisodes returns the episodes record, or an empty map on any read error
