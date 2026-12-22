@@ -4,9 +4,7 @@
 
 // Package resourcelock is the Go port of `scripts/resource-lock.py` — the
 // topic-page resource lock. A holder whose session is not `LIVE` is stale and
-// reclaimable via the in-process `pkg.NewInProcessSessionLivenessProbe`; a
-// liveness read that fails is `cannot-tell`, never a stale lock.
-// Verdicts: go · wait · not-declared · cannot-tell.
+// reclaimable; a liveness read that fails is `cannot-tell`, never a stale lock.
 package resourcelock
 
 import (
@@ -16,6 +14,7 @@ import (
 	stderrors "errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -145,15 +144,13 @@ func withLock(vault, topic, resource string, fn func() (string, map[string]any))
 	defer func() { _ = syscall.Flock(int(file.Fd()), syscall.LOCK_UN) }()
 	return fn()
 }
-
 func defaultSessionVerdict() func(ctx context.Context, sessionID string) (string, error) {
 	return pkg.NewInProcessSessionLivenessProbe(
 		pkg.DefaultOracleProbeSources("", libtime.NewCurrentDateTime()),
 	)
 }
 
-// livenessFn returns true when LIVE, false when ABSENT, and an error otherwise
-// (UNKNOWN / AMBIGUOUS / MALFORMED are errors, never false).
+// livenessFn returns true when LIVE, false when ABSENT, and an error otherwise.
 func livenessFn(deps Deps) func(sessionID string) (bool, error) {
 	verdictFn := deps.SessionVerdict
 	if verdictFn == nil {
@@ -347,7 +344,6 @@ func clearHolder(vault, topic, resource string) {
 		}
 	}
 }
-
 func heldVerdict(holder map[string]any, liveness func(string) (bool, error)) string {
 	live, err := liveness(stringValue(holder["holder_session"]))
 	if err != nil {
@@ -434,15 +430,24 @@ func acquireLocked(vault, topic, resource, goal, session string, liveness func(s
 	}
 	return "held", readHolder(vault, topic, resource)
 }
-
 func tryClaim(vault, topic, resource, goal, session string, liveness func(string) (bool, error), path string, payload []byte, fresh map[string]any) (bool, string, map[string]any) {
 	//nolint:gosec // matches the Python's os.open(path, O_CREAT|O_EXCL|O_WRONLY, 0o644).
 	file, openErr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if openErr != nil {
-		return resolveExistingClaim(vault, topic, resource, goal, session, liveness, path)
+		if stderrors.Is(openErr, fs.ErrExist) {
+			return resolveExistingClaim(vault, topic, resource, goal, session, liveness, path)
+		}
+		return true, CannotTell, map[string]any{"reason": openErr.Error()}
 	}
-	_, _ = file.Write(payload)
-	_ = file.Close()
+	if _, err := file.Write(payload); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return true, CannotTell, map[string]any{"reason": err.Error()}
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return true, CannotTell, map[string]any{"reason": err.Error()}
+	}
 	if legacy := legacyLockPath(vault, topic, resource); legacy != "" {
 		_ = os.Remove(legacy)
 	}
@@ -470,7 +475,6 @@ func resolveExistingClaim(vault, topic, resource, goal, session string, liveness
 	_ = os.Remove(path)
 	return false, "", nil
 }
-
 func refreshHolderSession(vault, topic, resource string, holder map[string]any, session string) map[string]any {
 	if stringValue(holder["holder_session"]) == session {
 		return holder
@@ -537,8 +541,7 @@ func showLock(vault, topic, key string, lock *Lock) []string {
 		lines = append(lines, "order: (none)")
 	}
 	if len(holder) > 0 && stringValue(holder["holder_goal"]) != "" {
-		lines = append(lines, fmt.Sprintf("holder: %s/%s",
-			stringValue(holder["holder_goal"]), stringValue(holder["holder_session"])))
+		lines = append(lines, fmt.Sprintf("holder: %s/%s", stringValue(holder["holder_goal"]), stringValue(holder["holder_session"])))
 	} else {
 		lines = append(lines, "holder: none")
 	}
@@ -593,7 +596,6 @@ func ResolveGoal(vault, goal string, deps Deps) (string, []string, string) {
 	}
 	return topic, resources, ""
 }
-
 func targets(vault, topic, resource, goal string, deps Deps) (string, []string, string) {
 	if topic != "" && resource != "" {
 		return topic, []string{slug(resource)}, ""
@@ -633,7 +635,6 @@ func topHelp() string {
 		"  --acquire            take the resource for --goal\n" +
 		"  --release            release the resource held by --goal\n"
 }
-
 func parseArgs(argv []string, stdout, stderr io.Writer) (args, int, bool) {
 	parsed := args{}
 	for i := 0; i < len(argv); i++ {
