@@ -64,7 +64,7 @@ Rationale: `docs/subject-resolution.md` and `commands/topic-loop.md` § Resoluti
    vault, so a subject in any other vault lands on the wrong page or nowhere.
 
    ⚠️ **This field is a lead, never a verdict.** Every reader runs
-   `liveness-oracle.py --check` on it first and takes the action that exit code
+   `claude-wrapper liveness-oracle --check` on it first and takes the action that exit code
    maps to in `docs/fleet-surface.md` § *Which manager owns a subject* — the id
    is evidence of *who*, never of *alive*.
 

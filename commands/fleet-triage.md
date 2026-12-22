@@ -149,7 +149,7 @@ the step that owns each.
 - **A signal is the last resort of the close path, never of the drive path.**
 - **Every question ends the run carded** — a session classified OPERATOR with no open card is the run's failure, named in Step 6's `uncarded` count.
 - **A card is not a ping** — it carries the question verbatim and a recommended answer; if you cannot state both, the honest output is a STUCK row naming what is missing.
-- **A `STALE` manager reading is arithmetic, not proof of a lapsed loop**, and **`liveness-oracle.py --check` returning `ABSENT` is not a death verdict** — both are `commands/steps/rules.md` rules; corroborate against a registry pid, a transcript mtime or pane text before either reaches a report or an action.
+- **A `STALE` manager reading is arithmetic, not proof of a lapsed loop**, and **`claude-wrapper liveness-oracle --check` returning `ABSENT` is not a death verdict** — both are `commands/steps/rules.md` rules; corroborate against a registry pid, a transcript mtime or pane text before either reaches a report or an action.
 - **A manager is closed only by Step 4m** — on READY-CLOSE or a park, after an unblock was tried; a WORKING manager is never touched. A result this step does not name is no action taken.
 - **Never recommend OPENING a manager** — the only subject this fleet opens is one carrying `flag: true` with no loop armed (`commands/steps/rules.md` § No manager-proposal row).
 - **Prove a card does not already exist before posting one** — `ls ~/.claude/state/attention/<session-id>*.open.json`, then **read each matched file's `item_id` and poll that** — `ls` prints paths, not ids.
