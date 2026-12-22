@@ -278,6 +278,14 @@ var _ = ginkgo.Describe("the ported leg", func() {
 				SnapshotPath:  filepath.Join(root, "fleet-snapshot.json"),
 				Run:           world.run,
 				PollCard:      world.pollCard,
+				// Hermetic: the fixture session has no transcript on the real disk
+				// and is not in the operator's live registry.
+				TranscriptMtime: func(context.Context, string) (*time.Time, error) {
+					return nil, nil
+				},
+				SessionLive: func(context.Context, string) (bool, error) {
+					return true, nil
+				},
 			}
 
 			for index, spec := range specs {
