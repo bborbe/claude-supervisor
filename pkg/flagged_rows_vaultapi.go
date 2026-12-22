@@ -87,6 +87,11 @@ type VaultAPIFlaggedRowsSource struct {
 	// rows. nil means "nobody wants it" and the publish is skipped, which is what
 	// every caller that has no resume guard in front of it gets.
 	TaskIndex *TaskIndexHolder
+	// Shared receives every successful full snapshot — the projected index rows
+	// and the flagged rows derived from them — so the session census can resolve
+	// its anchors and fleet rows from the flagged tick's read instead of
+	// downloading the same index every 60 s tick. nil skips the publish.
+	Shared *SharedIndexSnapshot
 }
 
 // subjectIndex is what one scan of a vault's subject pages yields: the goal →
@@ -189,6 +194,10 @@ func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnap
 	if closableErr == nil {
 		snap.ClosableRows = closable
 	}
+	// Publish the whole read for the consumers that would otherwise repeat it:
+	// the session census resolves its anchors and fleet rows from this snapshot
+	// instead of downloading the same index every 60 s tick.
+	s.Shared.Publish(allByKind, rows, s.now())
 	return snap, nil
 }
 
