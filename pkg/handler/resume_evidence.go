@@ -54,15 +54,24 @@ type transcriptEvidence struct {
 	Mtime  *time.Time `json:"mtime,omitempty"`
 }
 
-// resumeEvidenceCacheTTL bounds how long one complete transcript scan and one
-// process-table read are reused across requests.
+// resumeEvidenceCacheTTL bounds how long one complete transcript scan, one
+// process-table read and one launch-state answer per id are reused across
+// requests.
 //
 // The board's evidence prefetch is one ~850-id request a minute, but its lazy
 // per-row fallback sends one single-id request per session — measured 1,126 in
 // 110 s. Rebuilding the projects-directory scan and spawning `ps` for each of
 // those turned two inputs that do not depend on the id list into the largest
 // cost of the route, so both are cached for a short window.
-const resumeEvidenceCacheTTL = 2 * time.Second
+//
+// Measured 2026-12-22 on the v0.583.3 240 s profile (`/tmp/cw-cpu-post-240s-v8-try1.pb.gz`,
+// 715.5 POST/min): `gatherResumeEvidence` 3.36 s (13.77 %), rebuilt ~120 times
+// because requests arrived more than 2 s apart — `LaunchStates` →
+// `sessionholds.(*Snapshot).State` 1.60 s, `gatherProcessTable` 0.88 s,
+// `transcriptSnapshot` 0.52 s. At 12 s the same traffic rebuilds ~20 times; the
+// evidence is a board display field, and the live registry, child table and
+// process-table holders still answer `live` on every request.
+const resumeEvidenceCacheTTL = 12 * time.Second
 
 // resumeEvidenceCache holds the request-independent inputs of the resume
 // evidence: the complete project-directory transcript scan and the process
@@ -80,6 +89,17 @@ type resumeEvidenceCache struct {
 	tableAt  time.Time
 	tableSet bool
 	table    pkg.PsTable
+
+	// launchByID is the per-id launch-state answer, reused for ttl. The
+	// hold-window check reads the role map and the pane list on every call, so
+	// an uncached answer paid that read once per request.
+	launchByID map[string]cachedLaunchState
+}
+
+// cachedLaunchState is one id's launch state and when it was answered.
+type cachedLaunchState struct {
+	state pkg.LaunchState
+	at    time.Time
 }
 
 // newResumeEvidenceCache builds an empty cache.
@@ -136,6 +156,53 @@ func (c *resumeEvidenceCache) processTable(
 	return table, true
 }
 
+// launchStates answers the launch state of every id, reusing an answer taken
+// less than ttl ago and asking the inspector only for the ids it does not hold.
+// An unknown state (the hold store could not be read) is never cached, so the
+// next request retries. Expired entries are pruned on every call, so the map
+// stays bounded by the ids seen within one ttl.
+func (c *resumeEvidenceCache) launchStates(
+	ctx context.Context,
+	ids []string,
+	inspector pkg.LaunchStateBatchInspector,
+) map[string]pkg.LaunchState {
+	c.mu.Lock()
+	now := c.now()
+	for id, entry := range c.launchByID {
+		if now.Sub(entry.at) >= c.ttl {
+			delete(c.launchByID, id)
+		}
+	}
+	states := make(map[string]pkg.LaunchState, len(ids))
+	missing := make([]string, 0)
+	for _, id := range ids {
+		if entry, ok := c.launchByID[id]; ok {
+			states[id] = entry.state
+			continue
+		}
+		missing = append(missing, id)
+	}
+	c.mu.Unlock()
+	if len(missing) == 0 {
+		return states
+	}
+	fresh := inspector.LaunchStates(ctx, missing)
+	c.mu.Lock()
+	if c.launchByID == nil {
+		c.launchByID = map[string]cachedLaunchState{}
+	}
+	at := c.now()
+	for _, id := range missing {
+		state := fresh[id]
+		if state != pkg.LaunchStateUnknown {
+			c.launchByID[id] = cachedLaunchState{state: state, at: at}
+		}
+		states[id] = state
+	}
+	c.mu.Unlock()
+	return states
+}
+
 // gatherResumeEvidence builds the batch's shared inputs once and answers every
 // requested id from them. Every source that cannot be read degrades only its
 // own field to unknown, never to a confident absent.
@@ -157,7 +224,7 @@ func gatherResumeEvidence(
 	batch.gatherChildren(ctx, extras.Supervisor)
 	batch.gatherProcessTable(ctx, extras.PS, cache)
 	if inspector, ok := extras.Supervisor.(pkg.LaunchStateBatchInspector); ok {
-		batch.launchStates = inspector.LaunchStates(ctx, ids)
+		batch.launchStates = cache.launchStates(ctx, ids, inspector)
 		batch.launchBatch = true
 	} else if inspector, ok := extras.Supervisor.(pkg.LaunchStateInspector); ok {
 		batch.inspector = inspector
