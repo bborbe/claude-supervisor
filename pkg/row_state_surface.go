@@ -45,17 +45,17 @@ type RowStateResult struct {
 // RowStateSurface serves the per-row session-state read: one row's recorded
 // session against the wrapper's own liveness sources, launch state and pane.
 //
-// It reads the page through vault-cli (`claude_session_id`, `running`,
-// `status`, `defer_date`) and derives the state from the same liveness verdicts
-// the reconcile decision reads, so the board and the fleet cannot disagree
-// about whether a row has a live session. The state vocabulary and the
-// derivation are in row_state.go.
+// It reads the page's frontmatter fields (`claude_session_id`, `running`,
+// `status`, `defer_date`) from the vault index through Rows and derives the
+// state from the same liveness verdicts the reconcile decision reads, so the
+// board and the fleet cannot disagree about whether a row has a live session.
+// The state vocabulary and the derivation are in row_state.go.
 type RowStateSurface struct {
 	Vaults   VaultLister
 	OwnVault DaemonVault
-	// VaultCLI reads the page's frontmatter fields directly (`vault-cli <kind>
-	// get`), never through vault-api's cached list.
-	VaultCLI CommandRunner
+	// Rows lists a vault's rows of one kind from the vault index. The page is
+	// matched by title; no vault-cli process is spawned per read.
+	Rows RowStateRowsSource
 	// Registry reads Claude Code's session registry.
 	Registry SessionRegistry
 	// Children lists the daemon's own child table. Nil skips it.
@@ -146,46 +146,29 @@ func (s *RowStateSurface) Serve(
 	return result, nil
 }
 
-// readPage reads the page's frontmatter fields through vault-cli, which reads
-// the file itself. `status` runs first and is the page-existence check.
+// readPage reads the page's frontmatter fields from the vault index through
+// Rows. A page absent from the vault list is the page-existence error.
 func (s *RowStateSurface) readPage(
 	ctx context.Context, vault, kind, name string,
 ) (reconcilePage, error) {
-	get := func(key string) (string, error) {
-		if s.VaultCLI == nil {
-			return "", errors.Errorf(ctx, "vault-cli runner is not configured")
-		}
-		out, err := s.VaultCLI.Run(ctx, "vault-cli", "--vault", vault, kind, "get", "--", name, key)
-		if err != nil {
-			return "", errors.Wrapf(ctx, err, "read %s %q field %s", kind, name, key)
-		}
-		return strings.TrimSpace(string(out)), nil
+	if s.Rows == nil {
+		return reconcilePage{}, errors.Errorf(ctx, "no row source is configured")
 	}
-	status, err := get("status")
+	rows, err := s.Rows.ListRows(ctx, kind, vault)
 	if err != nil {
-		return reconcilePage{}, err
+		return reconcilePage{}, errors.Wrapf(ctx, err, "list %s rows of vault %s", kind, vault)
 	}
-	page := reconcilePage{Status: status}
-	for _, field := range []struct {
-		key  string
-		dest *string
-	}{
-		{"claude_session_id", &page.SessionID},
-		{"defer_date", &page.DeferDate},
-	} {
-		got, getErr := get(field.key)
-		if getErr != nil {
-			return reconcilePage{}, getErr
-		}
-		*field.dest = got
+	row, ok := rowByTitle(rows, name)
+	if !ok {
+		return reconcilePage{}, errors.Errorf(ctx, "page %s not found in vault %s", name, vault)
 	}
-	running, err := get("running")
-	if err != nil {
-		return reconcilePage{}, err
-	}
-	page.Running = running == "true"
-	page.RunningSet = running == "true" || running == "false"
-	return page, nil
+	return reconcilePage{
+		Status:     row.Status,
+		SessionID:  row.SessionID,
+		DeferDate:  row.DeferDate,
+		Running:    row.Running,
+		RunningSet: row.RunningSet,
+	}, nil
 }
 
 // wantsClosed reports a page that asks its session to stop: `running: false`,
