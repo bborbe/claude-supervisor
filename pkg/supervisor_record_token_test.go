@@ -109,6 +109,30 @@ var _ = ginkgo.Describe("postExitedRecord", func() {
 		gomega.Expect(writer.tokens).To(gomega.ConsistOf("tok"))
 	})
 
+	// The exited post is the last record a session writes; it must carry the
+	// same role the live posts did, or the comparison counts it as a
+	// `ledger.role` disagreement for the freshness window on every daemon
+	// restart (one burst per dead session in the store).
+	ginkgo.It("carries the role the spawn ran under", func() {
+		writer := &recordingSessionRecordWriter{}
+		s := &supervisor{recordWriter: writer}
+
+		s.postExitedRecord(ctx, SessionRecord{
+			ID: "abc", RecordToken: "tok", Options: SpawnOptions{Role: RoleManager},
+		})
+
+		gomega.Expect(writer.snapshot()[0].Role).To(gomega.Equal("manager"))
+	})
+
+	ginkgo.It("defaults an omitted role to agent on the exited record", func() {
+		writer := &recordingSessionRecordWriter{}
+		s := &supervisor{recordWriter: writer}
+
+		s.postExitedRecord(ctx, SessionRecord{ID: "abc", RecordToken: "tok"})
+
+		gomega.Expect(writer.snapshot()[0].Role).To(gomega.Equal("worker"))
+	})
+
 	ginkgo.It("does nothing when the record carries no token", func() {
 		writer := &recordingSessionRecordWriter{}
 		s := &supervisor{recordWriter: writer}

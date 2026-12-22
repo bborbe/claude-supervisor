@@ -75,3 +75,46 @@ var _ = ginkgo.Describe("FleetManagerSID", func() {
 		gomega.Expect(attentionaskpost.FleetManagerSID()).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("FleetManagerSIDLiveWith", func() {
+	writeRegs := func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		write := func(name, body string) {
+			gomega.Expect(os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600)).To(gomega.Succeed())
+		}
+		write("aaa.json", `{"branch":"fleet","resolved_at":"2026-01-01T00:00:00Z"}`)
+		write("bbb.json", `{"branch":"fleet","resolved_at":"2026-02-01T00:00:00Z"}`)
+		write("ccc.json", `{"branch":"other","resolved_at":"2026-03-01T00:00:00Z"}`)
+		gomega.Expect(os.Setenv("SUPERVISOR_WORKER_MANAGER_DIR", dir)).To(gomega.Succeed())
+	}
+
+	ginkgo.It("skips a registration the oracle reports absent", func() {
+		writeRegs()
+		defer func() { _ = os.Unsetenv("SUPERVISOR_WORKER_MANAGER_DIR") }()
+		live := func(_ context.Context, sid string) *bool {
+			alive := sid == "aaa"
+			return &alive
+		}
+		gomega.Expect(attentionaskpost.FleetManagerSIDLiveWith(
+			context.Background(), live)).To(gomega.Equal("aaa"))
+	})
+
+	ginkgo.It("keeps the newest candidate when liveness is unknown", func() {
+		writeRegs()
+		defer func() { _ = os.Unsetenv("SUPERVISOR_WORKER_MANAGER_DIR") }()
+		live := func(_ context.Context, _ string) *bool { return nil }
+		gomega.Expect(attentionaskpost.FleetManagerSIDLiveWith(
+			context.Background(), live)).To(gomega.Equal("bbb"))
+	})
+
+	ginkgo.It("returns empty when every candidate is absent", func() {
+		writeRegs()
+		defer func() { _ = os.Unsetenv("SUPERVISOR_WORKER_MANAGER_DIR") }()
+		live := func(_ context.Context, _ string) *bool {
+			alive := false
+			return &alive
+		}
+		gomega.Expect(attentionaskpost.FleetManagerSIDLiveWith(
+			context.Background(), live)).To(gomega.BeEmpty())
+	})
+})

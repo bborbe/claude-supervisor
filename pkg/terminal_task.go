@@ -397,6 +397,7 @@ func (c *child) stopHeadlessTurnEndLocked() {
 	// Commit: from here `send` refuses a new turn, so the kill cannot lose one.
 	c.ending = true
 	turns := c.zeroTurns.turns()
+	exempt := c.zeroTurns.closedExempt()
 	killErr := c.killLocked("headless-turn-end")
 	if killErr != nil {
 		c.ending = false
@@ -417,7 +418,10 @@ func (c *child) stopHeadlessTurnEndLocked() {
 	// ⚠️ The zero-turn close gets its own line. "nothing pending" is true of both
 	// cases and reads as a normal end, which is exactly how a worker that produced
 	// nothing stayed invisible: the operator saw a clean stop and an empty result.
-	if turns == 0 {
+	//
+	// A slash-command turn is exempt (`closedExempt`): its zero is by design, not
+	// a failed turn, so it takes the normal line.
+	if turns == 0 && !exempt {
 		log.Printf(
 			"agent %s: turn closed with ZERO assistant turns — stopping the session; "+
 				"it produced no output (retry budget spent)",
