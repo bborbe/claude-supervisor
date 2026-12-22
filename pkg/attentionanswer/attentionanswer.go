@@ -6,9 +6,10 @@
 // routes back to. A port of `scripts/attention-answer.py`, slice (a): the store client, the
 // session-registry target resolution, and the `next` and `dismiss` verbs.
 //
-// The store records the answer; this package never delivers it. Delivery is a cross-session
-// SendMessage, which only a Claude session can send, so the caller does it from the TARGET
-// line printed here.
+// The store records the answer; the message branch then delivers it to the card's producer
+// session through the deliver-message channel (`pkg/delivermessage`). The mirror and
+// permission branches leave delivery to the caller's SendMessage / the store's carrier, named
+// by the TARGET line printed here.
 //
 // `answer` carries the Stop-hook mirror branch, the permission branch and the
 // `--answer-text` content branch; `attempt` records a delivery observation.

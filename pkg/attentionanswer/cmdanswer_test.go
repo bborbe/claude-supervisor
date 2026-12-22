@@ -211,5 +211,29 @@ var _ = ginkgo.Describe("CmdAnswer", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(out.String()).To(gomega.ContainSubstring(
 			"DELIVERY_FAILED: deliver-message exited 1: REFUSED: session exited"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(
+			"RETRY: claude-wrapper deliver-message --session-id sess-1 --text"))
+	})
+
+	ginkgo.It("records an operator bare settle without attempting delivery", func() {
+		store := itemStore(map[string]any{
+			"item_id": "i1", "answer_mechanism": "message", "producer_id": "sess-1"})
+		defer store.Close()
+		var deliveredCalled bool
+		var out bytes.Buffer
+		code := CmdAnswer(context.Background(),
+			Config{
+				StoreURL: store.URL, Timeout: 3 * time.Second, StateDir: ginkgo.GinkgoT().TempDir(),
+				Deliver: func(_ context.Context, _, _ string) (int, string) {
+					deliveredCalled = true
+					return 0, "delivered"
+				},
+			},
+			[]RegistryEntry{{SessionID: "sess-1", Name: "claude-a"}},
+			"i1", "operator", "sess-runner", "", "", "", &out)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(deliveredCalled).To(gomega.BeFalse())
+		gomega.Expect(out.String()).ToNot(gomega.ContainSubstring("DELIVERY_FAILED"))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring("ANSWERED: i1"))
 	})
 })

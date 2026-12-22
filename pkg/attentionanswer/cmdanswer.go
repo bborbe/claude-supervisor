@@ -125,11 +125,20 @@ func CmdAnswer(
 	if value, ok := answerBody["value"].(string); ok && value != "" {
 		answerValue = value
 	}
-	delivered, deliveryWhy := DeliverMessageAnswer(ctx, cfg, item, answerValue)
-	if delivered {
-		_, _ = fmt.Fprintf(out, "DELIVERED: %s\n", item.ProducerID)
-	} else {
-		_, _ = fmt.Fprintf(out, "DELIVERY_FAILED: %s\n", deliveryWhy)
+	// A bare settle (an operator's card with no answer to carry) records the settle and has
+	// nothing to deliver: an empty text is not a delivery failure.
+	delivered := true
+	if answerValue != "" {
+		var deliveryWhy string
+		delivered, deliveryWhy = DeliverMessageAnswer(ctx, cfg, item, answerValue)
+		if delivered {
+			_, _ = fmt.Fprintf(out, "DELIVERED: %s\n", item.ProducerID)
+		} else {
+			_, _ = fmt.Fprintf(out, "DELIVERY_FAILED: %s\n", deliveryWhy)
+			_, _ = fmt.Fprintf(out,
+				"RETRY: claude-wrapper deliver-message --session-id %s --text %q\n",
+				item.ProducerID, MessageDeliveryText(item, answerValue))
+		}
 	}
 	PrintFinality(itemID, out)
 	_, _ = fmt.Fprintln(out, TargetLine(item.ProducerID, registry))
