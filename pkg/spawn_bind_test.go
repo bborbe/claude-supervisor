@@ -83,14 +83,15 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		gomega.Expect(bind["session_id"]).To(gomega.Equal("s1"))
 
 		// Exact ORDERED calls: read status, read owner, stamp, mark active, append,
-		// set running. This proves each read and write runs exactly once — a mutant
-		// that skips a read or writes twice cannot pass.
+		// read running, set running. This proves each read and write runs exactly
+		// once — a mutant that skips a read or writes twice cannot pass.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "status", "in_progress"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
+			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "running"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 		}))
 	})
@@ -177,6 +178,28 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 		))
 	})
 
+	// ⚠️ A pause (`running: false`) written while a resume is in flight must win:
+	// the bind must not write `running: true` back over it. Measured 2026-12-21:
+	// the topic manager wrote `running: false` at 21:31:45, the flagged tick
+	// resumed the row at 21:31:49, and this bind wrote `running: true` back by
+	// 21:32:53. The read is fresh (after the append), so a pause that landed
+	// between the tick's decision and this write is still seen.
+	ginkgo.It("does not write running: true over an explicit running: false", func() {
+		runner.owner = ""
+		runner.status = "in_progress"
+		runner.running = "false"
+		reply := spawn(`{"interactive":false,"vault":"test-vault","task":"Some Task"}`)
+
+		gomega.Expect(bindOf(reply)["action"]).To(gomega.Equal("stamped"))
+		gomega.Expect(runner.countFieldSet("running")).To(gomega.Equal(0),
+			"an explicit running: false is the page's wanted state and must not be overwritten")
+		gomega.Expect(runner.countSub("append-metrics-session")).To(gomega.Equal(1),
+			"the session is still bound and its metrics entry appended")
+		gomega.Expect(runner.calls).To(gomega.ContainElement(
+			[]string{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "running"},
+		))
+	})
+
 	ginkgo.It("writes nothing and emits no bind key when no task is named", func() {
 		reply := spawn(`{"interactive":false,"vault":"test-vault"}`)
 
@@ -238,12 +261,16 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 
 // bindRunner is a CommandRunner over a fixed current owner and optional per-
 // subcommand errors. It answers the `task get … claude_session_id` read with
-// `owner`, the `task get … status` read with `status` (default `next`), and records
-// every argv so a spec can assert exactly which vault-cli calls were made, in order.
+// `owner`, the `task get … status` read with `status` (default `next`), the
+// `task get … running` read with `running` (default empty, i.e. absent), and
+// records every argv so a spec can assert exactly which vault-cli calls were
+// made, in order.
 type bindRunner struct {
 	owner string
 	// status answers `task get … status`; empty means `next`.
 	status string
+	// running answers `task get … running`; empty means the key is absent.
+	running string
 	// errOn fails the call whose task subcommand is the key (get / set /
 	// append-metrics-session), so a spec can exercise each failure branch.
 	errOn map[string]error
@@ -263,12 +290,15 @@ func (r *bindRunner) Run(_ context.Context, name string, args ...string) ([]byte
 	if call[4] != "get" || len(call) < 7 {
 		return nil, nil
 	}
-	if call[6] == "status" {
+	switch call[6] {
+	case "status":
 		status := r.status
 		if status == "" {
 			status = "next"
 		}
 		return []byte(status + "\n"), nil
+	case "running":
+		return []byte(r.running + "\n"), nil
 	}
 	return []byte(r.owner + "\n"), nil
 }

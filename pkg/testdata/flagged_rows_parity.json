@@ -1,0 +1,198 @@
+{
+  "provenance": {
+    "python_blob_sha": "0121b41d505810d46fa390d93d750e83ea949c63",
+    "python_ref": "origin/master 1cd63e16f (scripts/flagged-rows.py)",
+    "captured_at": "2026-12-22",
+    "capture_command": "WRAPPER_LIVENESS_URL=<stub serving the liveness list below> PATH=<stub vault-cli pointing at the fixture vault> python3 scripts/flagged-rows.py --json --vault <vault> --no-pane --no-cache",
+    "projection": "per row: kind, name, owner.kind -> owner_kind, owner.name -> owner_name, owner_live, branch, refused; environment- and run-dependent fields (window_id, pane, launcher, launcher_source, window, chip, role, role_source, mode, liveness, session_id, blocked_by) are dropped"
+  },
+  "liveness": [
+    {
+      "session_id": "fleet-1",
+      "name": "Fleet Manager",
+      "liveness": "live"
+    },
+    {
+      "session_id": "goal-1",
+      "name": "Goal No Manager",
+      "liveness": "live"
+    }
+  ],
+  "cases": [
+    {
+      "name": "fixture-tasks",
+      "vault": "fixture-tasks",
+      "rows": [
+        {
+          "kind": "goal",
+          "name": "Goal No Manager",
+          "owner_kind": "goal",
+          "owner_name": "Goal No Manager",
+          "owner_live": false,
+          "branch": "skip",
+          "refused": []
+        },
+        {
+          "kind": "goal",
+          "name": "Goal Progressing",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "open-manager",
+          "refused": []
+        },
+        {
+          "kind": "goal",
+          "name": "Goal Stood Down",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "open-manager",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Admissible",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Blocked",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Dead Park",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Flagged Todo Opens",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Progressing",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "degraded",
+          "refused": []
+        }
+      ]
+    },
+    {
+      "name": "no-such-vault",
+      "vault": "no-such-vault",
+      "rows": []
+    },
+    {
+      "name": "heldout",
+      "vault": "fixture-tasks",
+      "held_out": true,
+      "heldout_page": "---\nstatus: in_progress\nphase: execution\nflag: true\nflag_set_by: agent\npriority: 3\n---\nTags: [[Task]]\n\n---\nHeld-out fixture row: flagged by an agent, so `refusals` carries `agent-set-flag`.\n",
+      "rows": [
+        {
+          "kind": "goal",
+          "name": "Goal No Manager",
+          "owner_kind": "goal",
+          "owner_name": "Goal No Manager",
+          "owner_live": false,
+          "branch": "skip",
+          "refused": []
+        },
+        {
+          "kind": "goal",
+          "name": "Goal Progressing",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "open-manager",
+          "refused": []
+        },
+        {
+          "kind": "goal",
+          "name": "Goal Stood Down",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "open-manager",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Admissible",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Blocked",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Dead Park",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Flagged Todo Opens",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": []
+        },
+        {
+          "kind": "task",
+          "name": "Task Heldout Flagged",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "create",
+          "refused": [
+            "agent-set-flag"
+          ]
+        },
+        {
+          "kind": "task",
+          "name": "Task Progressing",
+          "owner_kind": "fleet",
+          "owner_name": "Fleet Manager",
+          "owner_live": true,
+          "branch": "degraded",
+          "refused": []
+        }
+      ],
+      "heldout_path": "25 Tasks/Task Heldout Flagged.md"
+    }
+  ]
+}
