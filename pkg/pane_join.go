@@ -39,24 +39,34 @@ func NewWeztermPaneJoiner(_ string) PaneJoiner {
 	return &weztermPaneJoiner{now: time.Now, readSnapshot: ReadDtachSnapshot}
 }
 
-// dtachSnapshotTTL bounds how long one `ps` snapshot is reused across pane
-// lookups. The board resolves one session's pane per request, and each call
-// spawned `ps -axww` and parsed the whole process table (measured 2026-12-21 on
-// v0.571.3: ReadDtachSnapshot 1.08 s of a 240 s profile). A one-second window
-// keeps the join fresh for a jump while collapsing a burst of requests to one
-// process-table read.
-const dtachSnapshotTTL = time.Second
+// dtachSnapshotTTL bounds how long one `ps` snapshot and one pane-list read are
+// reused across pane lookups. The board resolves one session's pane per request,
+// and each call spawned `ps -axww` and parsed the whole process table (measured
+// 2026-12-21 on v0.571.3: ReadDtachSnapshot 1.08 s of a 240 s profile). A
+// one-second window collapsed a burst but missed every request spaced more than
+// a second apart: measured 2026-12-22 on the v0.583.3 240 s profile
+// (`/tmp/cw-cpu-post-240s-v8-try1.pb.gz`), `handlePane` 1.18 s (4.84 %) —
+// `ReadDtachSnapshot` 0.88 s (`os/exec.(*Cmd).Output` 0.48 s + `ParseDtachProcs`
+// 0.39 s) and `paneclient.(*Client).List` 0.16 s. Five seconds keeps the join
+// fresh for a jump (a session's pane does not move once attached) while
+// collapsing lookups that arrive seconds apart.
+const dtachSnapshotTTL = 5 * time.Second
 
 type weztermPaneJoiner struct {
-	// now and readSnapshot are the seams a test counts through; nil means
-	// time.Now and ReadDtachSnapshot.
+	// now, readSnapshot and listPanes are the seams a test counts through; nil
+	// means time.Now, ReadDtachSnapshot and the pane client's List.
 	now          func() time.Time
 	readSnapshot func(ctx context.Context) (DtachSnapshot, error)
+	listPanes    func(ctx context.Context) ([]paneclient.Pane, error)
 
 	mu       sync.Mutex
 	snapshot DtachSnapshot
 	loaded   bool
 	at       time.Time
+
+	paneMap     map[string]string
+	panesLoaded bool
+	panesAt     time.Time
 }
 
 // dtachSnapshot returns the process-table snapshot, reusing one taken less than
@@ -120,13 +130,38 @@ func (j *weztermPaneJoiner) PanesForPIDs(
 	return joined, nil
 }
 
-// panes returns {pane id: tty name} from the claude-wrapper pane list route.
+// panes returns {pane id: tty name} from the claude-wrapper pane list route,
+// reusing one read taken less than dtachSnapshotTTL ago. A failed read is never
+// cached. The returned map is shared and must be treated as read-only.
 func (j *weztermPaneJoiner) panes(ctx context.Context) (map[string]string, error) {
-	list, err := paneclient.FromEnv().List(ctx)
+	now := j.now
+	if now == nil {
+		now = time.Now
+	}
+	j.mu.Lock()
+	if j.panesLoaded && now().Sub(j.panesAt) < dtachSnapshotTTL {
+		panes := j.paneMap
+		j.mu.Unlock()
+		return panes, nil
+	}
+	j.mu.Unlock()
+	list := j.listPanes
+	if list == nil {
+		list = func(ctx context.Context) ([]paneclient.Pane, error) {
+			return paneclient.FromEnv().List(ctx)
+		}
+	}
+	rows, err := list(ctx)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "pane list read failed")
 	}
-	return paneRecordsToMap(list), nil
+	panes := paneRecordsToMap(rows)
+	j.mu.Lock()
+	j.paneMap = panes
+	j.panesAt = now()
+	j.panesLoaded = true
+	j.mu.Unlock()
+	return panes, nil
 }
 
 // paneRecordsToMap reads the `pane_id` / `tty_name` pairs out of the route's
