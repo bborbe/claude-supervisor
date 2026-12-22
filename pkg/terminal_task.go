@@ -104,6 +104,10 @@ const (
 	reasonRetryPending    = "a zero-turn retry is in flight"
 	reasonQuestionPending = "a question is pending"
 	reasonInboxPending    = "an inbox item is pending"
+	// reasonBackgroundTasks covers both background subagents and background
+	// shells: the CLI's snapshot lists them together, and stopping the child
+	// destroys either one's work.
+	reasonBackgroundTasks = "background tasks are running"
 )
 
 // A store error keeps the session — not orphaning a card is the right instinct —
@@ -142,6 +146,11 @@ func (c *child) keepReasonLocked() (string, bool) {
 		// The child still owes a delivery. Stopping it here would turn an accepted
 		// item into `session-ended` at the very turn boundary it was waiting for.
 		return reasonInboxPending, true
+	case c.backgroundTasksKeepLocked():
+		// The worker delegated to background agents or shells and ended its turn;
+		// stopping it now destroys their work. The keep is bounded — see
+		// backgroundTaskKeepBound — so a hung task cannot pin it forever.
+		return reasonBackgroundTasks, true
 	}
 	return "", false
 }
@@ -345,6 +354,7 @@ func (c *child) closeHeadlessTurnEnd(ctx context.Context) {
 	// Re-read under the lock: a turn may have been written while the card check
 	// ran, and that turn must not be cut off.
 	if reason, keep := c.keepReasonLocked(); keep {
+		c.noteBackgroundKeepLocked(ctx, reason)
 		c.mutex.Unlock()
 		if reason == reasonAlreadyExited {
 			log.Printf("agent %s: turn closed — session already exited", c.id)
@@ -353,6 +363,27 @@ func (c *child) closeHeadlessTurnEnd(ctx context.Context) {
 		log.Printf("agent %s: keeping worker — %s", c.id, reason)
 		return
 	}
+	c.stopHeadlessTurnEnd()
+}
+
+// noteBackgroundKeepLocked arms the bound re-evaluation when the keep is the
+// background-task one. A hung background task emits no turn end of its own, and
+// a task that keeps emitting progress events resets the idle reaper's silence
+// clock, so without this timer nothing would ever re-check the keep. The caller
+// must hold c.mutex.
+func (c *child) noteBackgroundKeepLocked(ctx context.Context, reason string) {
+	if reason == reasonBackgroundTasks {
+		c.armBackgroundBoundLocked(ctx)
+	}
+}
+
+// stopHeadlessTurnEnd commits the headless stop: kills the child and logs
+// the outcome. The caller must hold c.mutex; this function releases it.
+func (c *child) stopHeadlessTurnEnd() {
+	// A background task that outlived the bound is the one case where the keep
+	// reason exists but is refused — name it, so the stop below does not read as
+	// an ordinary idle close.
+	backgroundBoundExpired, backgroundAge := c.backgroundBoundExpiredLocked()
 	// ⚠️ The entry gate is NOT enough. A store read sits between it and this point,
 	// and the watcher sets `procGone` before `reap` settles the record — so a child
 	// that exited during that read still reads StateIdle here, while its pid may
@@ -373,6 +404,13 @@ func (c *child) closeHeadlessTurnEnd(ctx context.Context) {
 	}
 	c.mutex.Unlock()
 
+	if backgroundBoundExpired {
+		log.Printf(
+			"WARNING: agent %s: background tasks still running after %s — stopping the session anyway",
+			c.id,
+			backgroundAge.Round(time.Minute),
+		)
+	}
 	if killErr != nil {
 		log.Printf("WARNING: could not stop %s after its turn closed: %v", c.id, killErr)
 		return
