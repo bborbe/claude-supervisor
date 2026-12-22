@@ -136,9 +136,10 @@ type Deps struct {
 	// when the session has no transcript on disk; nil means DefaultTranscriptMtime
 	// over the Claude projects directory.
 	TranscriptMtime func(ctx context.Context, sessionPrefix string) (*time.Time, error)
-	// TaskStatus reads the task page's status. ok is false when the page could not
-	// be read; nil means the default reader over the options' task page.
-	TaskStatus func(ctx context.Context, options Options) (status string, ok bool)
+	// TaskStatus reads a task page's status by title. ok is false when the read
+	// could not be made. nil disables the task-status limb — the keep-alive tick
+	// wires it from vault-api rows.
+	TaskStatus func(ctx context.Context, task string) (status string, ok bool)
 	// SessionLive reports whether sessionID is live in the Claude session
 	// registry. nil means the default reader over ~/.claude/sessions.
 	SessionLive func(ctx context.Context, sessionID string) (bool, error)
@@ -219,9 +220,6 @@ func (d Deps) resolved() Deps {
 	if d.TranscriptMtime == nil {
 		d.TranscriptMtime = DefaultTranscriptMtime
 	}
-	if d.TaskStatus == nil {
-		d.TaskStatus = defaultTaskStatus
-	}
 	if d.SessionLive == nil {
 		d.SessionLive = defaultSessionLive
 	}
@@ -247,7 +245,7 @@ const ProgressWindow = 5 * time.Minute
 // that is already gone.
 func staleBeforePost(ctx context.Context, deps Deps, options Options) string {
 	if deps.TaskStatus != nil {
-		if status, ok := deps.TaskStatus(ctx, options); ok {
+		if status, ok := deps.TaskStatus(ctx, options.Task); ok {
 			switch strings.ToLower(strings.TrimSpace(status)) {
 			case "completed", "aborted":
 				return "task-ended (" + strings.ToLower(strings.TrimSpace(status)) + ")"
@@ -279,55 +277,6 @@ func progressing(ctx context.Context, deps Deps, sessionID string) bool {
 		return false
 	}
 	return deps.Now().Sub(*mtime) < ProgressWindow
-}
-
-// taskPagePath resolves the task page's file inside the options' tasks dir, or ""
-// when it cannot be found. The dir may be absolute (the tick passes the resolved
-// page dir) or relative to the vault.
-func taskPagePath(options Options) string {
-	directory := options.Dir
-	if !filepath.IsAbs(directory) {
-		directory = filepath.Join(options.Vault, options.Dir)
-	}
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		return ""
-	}
-	want := strings.ToLower(options.Task) + ".md"
-	for _, entry := range entries {
-		if strings.ToLower(entry.Name()) != want {
-			continue
-		}
-		return filepath.Join(directory, entry.Name())
-	}
-	return ""
-}
-
-// defaultTaskStatus reads the `status:` key from the task page's frontmatter. ok
-// is false when the page cannot be read.
-func defaultTaskStatus(_ context.Context, options Options) (string, bool) {
-	path := taskPagePath(options)
-	if path == "" {
-		return "", false
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
-	}
-	lines := strings.Split(string(raw), "\n")
-	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
-		return "", true
-	}
-	for _, line := range lines[1:] {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "---" {
-			break
-		}
-		if value, ok := strings.CutPrefix(trimmed, "status:"); ok {
-			return strings.Trim(strings.TrimSpace(value), `"'`), true
-		}
-	}
-	return "", true
 }
 
 // defaultSessionLive reports whether sessionID is live in Claude Code's session

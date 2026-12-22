@@ -273,6 +273,9 @@ var _ = ginkgo.Describe("the stalled-tabs leg's progress re-check and withdrawn 
 			SessionLive: func(context.Context, string) (bool, error) {
 				return true, nil
 			},
+			TaskStatus: func(context.Context, string) (string, bool) {
+				return "in_progress", true
+			},
 			Now: func() time.Time { return time.Date(2026, 12, 22, 1, 0, 0, 0, time.UTC) },
 		}
 		return lf
@@ -309,10 +312,9 @@ var _ = ginkgo.Describe("the stalled-tabs leg's progress re-check and withdrawn 
 		lf := newLeg()
 		stale := lf.deps.Now().Add(-10 * time.Minute)
 		lf.transcript = &stale
-		gomega.Expect(os.WriteFile(
-			filepath.Join(lf.options.Dir, "Some Task.md"),
-			[]byte("---\nstatus: completed\n---\n"), 0o600,
-		)).To(gomega.Succeed())
+		lf.deps.TaskStatus = func(context.Context, string) (string, bool) {
+			return "completed", true
+		}
 		var out strings.Builder
 
 		code := Leg(ctx, lf.deps, lf.options, &out)

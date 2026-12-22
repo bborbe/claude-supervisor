@@ -487,7 +487,10 @@ func newKeepaliveProcedures(
 			Marker: newStoodDownMarker(registry, rowCache, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows:     newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), rowCache, filtered),
+			Rows: newStalledTabRows(
+				stalledtabs.NewRunner(newStalledTabDeps(rowCache, filtered)),
+				rowCache, filtered,
+			),
 			Withdraw: newStalledTabWithdrawer(attentionURL, registry, rowCache, filtered, logf),
 		},
 	}
@@ -1297,6 +1300,22 @@ func newStalledTabRows(
 		}
 		return rows, nil
 	}
+}
+
+// newStalledTabDeps is the in-process stalled-tabs leg's dependencies, with the
+// task-status probe wired from the tick's vault-api row cache so the pre-post
+// check can skip a completed or aborted task without a raw frontmatter read.
+func newStalledTabDeps(rowCache *keepaliveRowCache, filtered []pkg.Vault) stalledtabs.Deps {
+	deps := stalledtabs.DefaultDeps()
+	statusProbe := newStalledTaskStatus(rowCache, filtered)
+	deps.TaskStatus = func(ctx context.Context, task string) (string, bool) {
+		status, err := statusProbe(ctx, task)
+		if err != nil {
+			return "", false
+		}
+		return status, true
+	}
+	return deps
 }
 
 // newStalledTabWithdrawer builds the stalled-tabs withdrawal pass the keep-alive
