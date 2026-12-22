@@ -83,14 +83,15 @@ var _ = ginkgo.Describe("RosterToolServer.SpawnOpenHeadless binds the opened ses
 		gomega.Expect(bind.Error).To(gomega.BeEmpty())
 
 		// Exact ORDERED calls: read status, read owner, stamp, mark active, append,
-		// set running — the same contract spawn_agent honours, because both call
-		// bindSpawnedTask. Pre-fix this list is EMPTY, which is the bug.
+		// read running, set running — the same contract spawn_agent honours, because
+		// both call bindSpawnedTask. Pre-fix this list is EMPTY, which is the bug.
 		gomega.Expect(runner.calls).To(gomega.Equal([][]string{
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "status"},
 			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "claude_session_id"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "status", "in_progress"},
 			{"vault-cli", "--vault", "test-vault", "task", "append-metrics-session", "Some Task", "s1"},
+			{"vault-cli", "--vault", "test-vault", "task", "get", "Some Task", "running"},
 			{"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "running", "true"},
 		}))
 	})
