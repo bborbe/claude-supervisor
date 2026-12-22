@@ -26,7 +26,7 @@ A subject cards only when **all** of these hold:
 2. On the goal branch the page reads `status: in_progress`. A todo / backlog / completed goal has
    no running manager to keep, so it is reported, never carded.
 3. `claude-wrapper manager-liveness --state` reads `STALE` or `LAPSED`.
-4. The page records a `claude_session_id` and `liveness-oracle.py --check` answers `LIVE`. An
+4. The page records a `claude_session_id` and `claude-wrapper liveness-oracle --check` answers `LIVE`. An
    `ABSENT` session is an abandoned record; an undecidable probe is never a card.
 
 ## What never cards

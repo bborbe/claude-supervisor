@@ -73,7 +73,7 @@ func CloseLine(
 	if cfg.Now != nil {
 		now = cfg.Now.Now().Time()
 	}
-	line, runnable := closeline.Render(task, session, liveness, closer, now, closeline.PluginRoot(""))
+	line, runnable := closeline.Render(task, session, liveness, closer, now)
 	if runnable {
 		return line, nil
 	}

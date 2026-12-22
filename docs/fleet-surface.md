@@ -142,13 +142,13 @@ loads the installed version. A restart is also the remedy when a reloaded body s
 old version path. `/reload-plugins` is a harness slash command a manager may not pull by policy —
 `commands/steps/readings.md` reserves the `--reload` lever to the operator because it is
 production-touching on live sessions — so a manager offers it **only** when the target has no
-addressable session: no live record in `scripts/liveness-oracle.py --list --json` for the id
+addressable session: no live record in `claude-wrapper liveness-oracle --list --json` for the id
 `/supervisor:restart <sid>` would take. Such a card says so. A card offering `/reload-plugins`
 for an addressable session spends the operator's attention on a route the manager could have
 taken itself.
 
 **The fleet reading is `claude-wrapper plugin-version-census` — the probe above answers "am I
-stale", this answers "who is".** It takes the live sessions from `liveness-oracle.py --list
+stale", this answers "who is".** It takes the live sessions from `claude-wrapper liveness-oracle --list
 --json` (never from the cache — see the trap below), resolves each pid's **newest** `.in_use`
 marker, and prints one header plus one line per stale session, each carrying the jump target
 resolved through the tty join:
@@ -941,7 +941,7 @@ an answered attention card, ships as its own task. Neither is re-implemented her
 `live=yes|no|unknown` (plus `live=none` for a watch carrying no member). `live=no` is licensed
 only by a probe that positively reports the id absent — an unreadable probe is `unknown`, never
 `no`. A round that folds any of these into "the session died" records a live worker as abandoned;
-measured 2026-11-15 on `ebd76359`, recorded dead while `liveness-oracle.py --check` read LIVE.
+measured 2026-11-15 on `ebd76359`, recorded dead while `claude-wrapper liveness-oracle --check` read LIVE.
 `--json` carries the same verdicts as `{store, reason, due}` — never a bare list, which cannot say
 whether the store was read.
 
@@ -1112,7 +1112,7 @@ answer.
 
 | Instrument | Its question | May be concluded | Must not be concluded |
 |---|---|---|---|
-| `scripts/liveness-oracle.py --check <id>` | Is this session running **now**? | The liveness verdict. `LIVE` comes from the session-heartbeat endpoint — with the registry row moved aside it still answered `LIVE` (measured 2026-11-17) — and, **when that endpoint is unreadable, from the identity registry and the headless heartbeat store instead** (a union, 2026-11-18: one local process restarting used to blank the fleet for ~70 minutes). `ABSENT` is licensed by the registry and the endpoint together, which is why an expired heartbeat row or a registry entry that reads dead is required before it will say so; with the endpoint down it is licensed ONLY by a registry entry that computes death, never by a missing one. | That the session is reachable, or which task it holds. `UNKNOWN` is never `ABSENT`. |
+| `claude-wrapper liveness-oracle --check <id>` | Is this session running **now**? | The liveness verdict. `LIVE` comes from the session-heartbeat endpoint — with the registry row moved aside it still answered `LIVE` (measured 2026-11-17) — and, **when that endpoint is unreadable, from the identity registry and the headless heartbeat store instead** (a union, 2026-11-18: one local process restarting used to blank the fleet for ~70 minutes). `ABSENT` is licensed by the registry and the endpoint together, which is why an expired heartbeat row or a registry entry that reads dead is required before it will say so; with the endpoint down it is licensed ONLY by a registry entry that computes death, never by a missing one. | That the session is reachable, or which task it holds. `UNKNOWN` is never `ABSENT`. |
 | The identity registry, `~/.claude/sessions/<pid>.json` | Will `SendMessage` resolve this id? | That a `SendMessage` attempt will find the session. | Liveness, either way. Claude Code deletes the row on exit, and a live session's row can be removed: a *settled* worker answered `LIVE` with its row moved aside. |
 | The wrapper roster, `GET 127.0.0.1:18090/api/1.0/sessions` (and `ListAgents`, joined on the id) | Which channel can carry a turn? | The deliverable channel — `controls: ["message"]` — plus `state`, `cwd` and `pending_turns`. | Liveness. It can read `starting` for a session already beating, and `starting` is not a dead session. |
 | The spawn ledger, the store's `/api/1.0/session-ledger` | Who spawned this, in what mode, from where? | `label`, `spawner_session_id`, `spawned_at`, `mode`, `role` — and it still resolves an id whose registry row is gone. | Liveness. Its own `status` is not a liveness source. |
@@ -1219,13 +1219,13 @@ erroring.
 Then read the owner's `claude_session_id` off its page — a goal or topic page carries the
 session id of the manager that armed it — and treat it as a **lead only**, never as a verdict.
 ⚠️ **`claude-wrapper owner` turns the lead into the verdict, and this table is the ACTION a caller
-takes once it has one.** The resolver reads the session with `liveness-oracle.py --check` and
+takes once it has one.** The resolver reads the session with `claude-wrapper liveness-oracle --check` and
 the loop with `claude-wrapper manager-liveness --state` and answers `owner` / `not-owner` / `cannot-tell`;
 only `owner` (session `LIVE` **and** loop `OK`/`STALE`) is a manager that will keep the subject
 alive. The session verdicts below remain the caller's action guide — they say what to do about a
 session, not whether it owns anything:
 
-| `liveness-oracle.py --check` | exit | action |
+| `claude-wrapper liveness-oracle --check` | exit | action |
 |---|---|---|
 | `LIVE` | 0 | jump to it |
 | `ABSENT` | 1 | resume it by id — the conversation is what is durable, not the process. Licensed by a readable endpoint that reports the id not live **and** the identity registry not holding it non-dead: either the registry holds it dead, or it holds **no entry** (Claude Code deletes the entry when a session exits) while the endpoint serves a `live: false` record with a measured `age_seconds` — the one thing a session spawned moments ago cannot have — **or** it holds no entry **and** the endpoint holds no usable row (404, or a row with `live` and `age_seconds` null: heartbeat rows expire) **and** the session's transcript (`<config dir>/projects/*/<id>.jsonl`, newest match) has been idle for over 15 minutes. No transcript, a fresh one, or an unreadable endpoint keeps UNKNOWN |
@@ -1252,7 +1252,7 @@ is a fallback for the other. And a missing `managed_by` is **not** an error: the
 `goals:` are the documented default, tried in order, which is why a single-goal task never
 needs the field.
 
-⚠️ **A degraded liveness list is "cannot tell" — but only in the endpoint-down FALLBACK, and the signal is the WARNING, not a degraded row.** `liveness-oracle.py --list --json` exits 0 and prints `WARNING — the session-heartbeat endpoint at … is unreadable` when the endpoint is down; that list is built from the registry alone and omits cluster/a2a sessions, so a no-match in it does **not** mean "none is running now" and `commands/open.md` Steps 2B/2C stop on it. ⚠️ **The per-row `degraded: true` flag is NOT this signal and must never be used as one.** `_list_payload` sets it for every registry-live session the endpoint holds no `live: true` row for — the ordinary stale-plugin population that recurs at every plugin release — so a consumer stopping on any degraded row refuses to open managers in normal operation, which is the regression the 2026-10-18 per-row degrade was introduced to avoid.
+⚠️ **A degraded liveness list is "cannot tell" — but only in the endpoint-down FALLBACK, and the signal is the WARNING, not a degraded row.** `claude-wrapper liveness-oracle --list --json` exits 0 and prints `WARNING — the session-heartbeat endpoint at … is unreadable` when the endpoint is down; that list is built from the registry alone and omits cluster/a2a sessions, so a no-match in it does **not** mean "none is running now" and `commands/open.md` Steps 2B/2C stop on it. ⚠️ **The per-row `degraded: true` flag is NOT this signal and must never be used as one.** `_list_payload` sets it for every registry-live session the endpoint holds no `live: true` row for — the ordinary stale-plugin population that recurs at every plugin release — so a consumer stopping on any degraded row refuses to open managers in normal operation, which is the regression the 2026-10-18 per-row degrade was introduced to avoid.
 
 ## Approval provenance
 
