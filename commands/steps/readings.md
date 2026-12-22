@@ -12,7 +12,7 @@ When: every tick — the gate decides; on NOCHANGE skip all but next-focus
 
 ⚠️ **`next-focus` is NOT skippable, and that is deliberate.** Two things in its section are load-bearing beyond a render: `claude-wrapper next-focus-answer --consume` applies the operator's answers to plan-proposal cards (a WRITE, and the attention store is deliberately unhashed so a quiet round would never fire for it), and the Next focus block is declared **never omitted** by `commands/steps/output-shape.md` item 2 (a held round, an unreadable capacity and a refused read each have their own line precisely so a suppressed round cannot render as one of them). So on a `NOCHANGE` round the consume still runs and the block still renders; only the other readings skip.
 
-⚠️ **The digest now covers every input the readings render**, which is why the skip is safe where the parent's advisory gate could not skip. It hashes task pages, goal/topic/objective pages, the four current periodic plans, the manager-liveness records, the next-focus dismissals, the plugin state, the live session set and their entrypoints, each service's `OK`/`BREACH`/`UNKNOWN` state, the alert firing set, the capacity `held` state and the calendar day. **Saturation is the one excluded input, by design** — it is the registry-status churn the old gate's docstring named, and no leg acts on the ratio; a skipped round renders no saturation line and the next `CHANGE` round re-renders it. The full input table, and why the attention store is not an input to any reading, live in `scripts/fleet-readings-gate.py`'s docstring.
+⚠️ **The digest now covers every input the readings render**, which is why the skip is safe where the parent's advisory gate could not skip. It hashes task pages, goal/topic/objective pages, the four current periodic plans, the manager-liveness records, the next-focus dismissals, the plugin state, the live session set and their entrypoints, each service's `OK`/`BREACH`/`UNKNOWN` state, the alert firing set, the capacity `held` state and the calendar day. **Saturation is the one excluded input, by design** — it is the registry-status churn the old gate's docstring named, and no leg acts on the ratio; a skipped round renders no saturation line and the next `CHANGE` round re-renders it. The full input table, and why the attention store is not an input to any reading, live in `pkg/fleetreadingsgate`'s docstring.
 
 ⚠️ **`--session` is the MANAGER's id, the one the round was dispatched with — never this delegate's own `$CLAUDE_CODE_SESSION_ID`.** The store is keyed by it, so a delegate-scoped id would mint a fresh store every tick and the gate would answer `CHANGE` forever. It is also what stops two concurrent fleet managers from reading each other's digest.
 
@@ -205,7 +205,7 @@ stderr rather than reporting a fleet with no headless managers. Render `2` as
 **1. Check — at the very top of this step, before any reading below:**
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
+claude-wrapper fleet-readings-gate \
   --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
   --session "<this manager's session id>"
   # add --alerts-script "<path>" ONLY when this round overrides next-focus's alert source
@@ -218,7 +218,7 @@ gate_rc=$?
 **2. Save — after the readings have rendered:**
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT}/scripts/fleet-readings-gate.py \
+claude-wrapper fleet-readings-gate \
   --tasks-dir "<vault>/<tasks-dir>" --vault "<vault>" \
   --session "<this manager's session id>" --save
   # add --alerts-script "<path>" ONLY when this round overrides next-focus's alert source
