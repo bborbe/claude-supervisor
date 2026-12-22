@@ -277,7 +277,7 @@ func closerLineDecodable(body []byte) bool {
 		if i >= len(body) {
 			return false
 		}
-		name := string(key)
+		name := closerFieldName(key)
 		if name == "type" || name == "timestamp" || name == "result" {
 			switch body[i] {
 			case '"':
@@ -314,6 +314,22 @@ func closerLineDecodable(body []byte) bool {
 		}
 		i = skipJSONSpace(body, i+1)
 	}
+}
+
+// closerFieldName returns a top-level JSON key as encoding/json matches it
+// against a struct field: escapes decoded and the name lowercased, because
+// json.Unmarshal matches field names case-insensitively. A raw byte compare
+// would miss `{"Type":123}` or `{"\u0074ype":123}`, which the full decode
+// rejects but the fast path must reject too.
+func closerFieldName(raw []byte) string {
+	name := string(raw)
+	if bytes.IndexByte(raw, '\\') >= 0 {
+		var decoded string
+		if json.Unmarshal(append(append([]byte{'"'}, raw...), '"'), &decoded) == nil {
+			name = decoded
+		}
+	}
+	return strings.ToLower(name)
 }
 
 // skipCloserValue skips one JSON value without allocating: the context-free

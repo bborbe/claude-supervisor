@@ -239,19 +239,38 @@ var _ = ginkgo.Describe("the incremental closer tail cache", func() {
 		appendCloserLines(path, `{"type":"assistant","message":{"content":[{"type":"text","text":"first"}]}}`+"\n")
 		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("first"))
 
+		// Each bad line is tried in its own file, so the empty answer is
+		// attributable to that line rather than to an earlier one still in the
+		// window.
+		closerLine := `{"type":"assistant","message":{"content":[{"type":"text","text":"first"}]}}` + "\n"
 		badLines := []string{
 			`{"type":123}` + "\n",
 			`{"type":"assistant","timestamp":42,"message":{"content":[{"type":"text","text":"x"}]}}` + "\n",
 			`{"type":"system","result":false}` + "\n",
+			`{"TYPE":123}` + "\n",
+			`{"\u0074ype":123}` + "\n",
 			`{"type":"assistant","message":` + "\n",
 			`not json` + "\n",
 		}
 		for _, bad := range badLines {
-			appendCloserLines(path, bad)
+			fresh := filepath.Join(ginkgo.GinkgoT().TempDir(), "events.jsonl")
+			gomega.Expect(os.WriteFile(fresh, nil, 0o644)).To(gomega.Succeed())
+			freshTick := &FlaggedTick{}
+			appendCloserLines(fresh, closerLine, bad)
 			// Both reads treat an undecodable line in the window as unreadable.
-			gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.BeEmpty())
+			gomega.Expect(expectCloserMatchesFullRead(freshTick, fresh)).To(gomega.BeEmpty())
 		}
 
+		// A valid line with a differently cased field name is accepted by both.
+		goodPath := filepath.Join(ginkgo.GinkgoT().TempDir(), "events.jsonl")
+		gomega.Expect(os.WriteFile(goodPath, nil, 0o644)).To(gomega.Succeed())
+		goodTick := &FlaggedTick{}
+		appendCloserLines(goodPath, closerLine, `{"Type":"system","Timestamp":"x"}`+"\n")
+		gomega.Expect(expectCloserMatchesFullRead(goodTick, goodPath)).To(gomega.Equal("first"))
+
+		// Push the bad lines out of the 256 KB window; a closer inside the
+		// window is read again and matches the full-window read.
+		appendCloserLines(path, badLines...)
 		// Push the bad lines out of the 256 KB window; a closer inside the
 		// window is read again and matches the full-window read.
 		filler := `{"type":"stream_event","event":{"text":"` + strings.Repeat("q", 20000) + `"}}` + "\n"
