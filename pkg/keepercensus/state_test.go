@@ -41,8 +41,8 @@ func TestStateDirHonoursOverride(t *testing.T) {
 	if got := StateDir(); got != "/override/keeper" {
 		t.Fatalf("StateDir = %q", got)
 	}
-	if got := LegacyEpisodesPath(); got != "" {
-		t.Fatalf("LegacyEpisodesPath with explicit override = %q, want empty", got)
+	if got := legacyEpisodesPath(); got != "" {
+		t.Fatalf("legacyEpisodesPath with explicit override = %q, want empty", got)
 	}
 }
 
@@ -52,8 +52,8 @@ func TestLegacyEpisodesPathUnderHome(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("KEEPER_CENSUS_DIR", "")
 	want := filepath.Join(home, ".claude", "state", "keeper-census", "episodes.json")
-	if got := LegacyEpisodesPath(); got != want {
-		t.Fatalf("LegacyEpisodesPath = %q, want %q", got, want)
+	if got := legacyEpisodesPath(); got != want {
+		t.Fatalf("legacyEpisodesPath = %q, want %q", got, want)
 	}
 }
 
@@ -62,7 +62,7 @@ func TestLoadEpisodesFallsBackToLegacy(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("KEEPER_CENSUS_DIR", "")
-	legacy := LegacyEpisodesPath()
+	legacy := legacyEpisodesPath()
 	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
 		t.Fatalf("mkdir legacy: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestLoadEpisodesPrefersMovedOverLegacy(t *testing.T) {
 	if err := os.WriteFile(moved, []byte(`{"red":{"since":2,"item":"m","day":1}}`), 0o600); err != nil {
 		t.Fatalf("write moved: %v", err)
 	}
-	legacy := LegacyEpisodesPath()
+	legacy := legacyEpisodesPath()
 	if err := os.MkdirAll(filepath.Dir(legacy), 0o700); err != nil {
 		t.Fatalf("mkdir legacy: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestSaveEpisodesEmptyRemovesLegacyToo(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("KEEPER_CENSUS_DIR", "")
 	moved := EpisodesPath()
-	legacy := LegacyEpisodesPath()
+	legacy := legacyEpisodesPath()
 	for _, path := range []string{moved, legacy} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatalf("mkdir %s: %v", path, err)

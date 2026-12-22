@@ -20,61 +20,68 @@ import (
 // `raise_card`). The parity rows in testdata/card_golden.jsonl were captured
 // from the Python by testdata/capture_card.py before the port existed.
 
+// defaultStateDir is the moved keeper-census directory:
+// `$XDG_STATE_HOME/claude-supervisor/keeper-census`, else
+// `~/.local/state/claude-supervisor/keeper-census`.
+func defaultStateDir() string {
+	if dir := statehome.ServiceStateDir("keeper-census"); dir != "" {
+		return dir
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "keeper-census")
+}
+
 // StateDir returns the keeper-census state directory: $KEEPER_CENSUS_DIR, else
-// $XDG_STATE_HOME/claude-supervisor/keeper-census (default
-// ~/.local/state/claude-supervisor/keeper-census).
+// the moved service state root.
 func StateDir() string {
 	if dir := strings.TrimSpace(os.Getenv("KEEPER_CENSUS_DIR")); dir != "" {
-		return statehome.ExpandHome(dir)
+		return expandHome(dir)
 	}
-	return statehome.ServiceStateDir("keeper-census")
+	return defaultStateDir()
 }
 
-// EpisodesPath returns the episodes record path, or "" when the state root
-// cannot be resolved (the CLI refuses rather than writing a cwd-relative file).
-func EpisodesPath() string {
-	dir := StateDir()
-	if dir == "" {
+// legacyEpisodesPath is the pre-move episodes file, read as a fallback only
+// while the default moved dir is in use (an explicit KEEPER_CENSUS_DIR has no
+// legacy twin), mirroring `keeper-census.py`'s `_legacy_episodes()`.
+func legacyEpisodesPath() string {
+	if strings.TrimSpace(os.Getenv("KEEPER_CENSUS_DIR")) != "" || StateDir() != defaultStateDir() {
 		return ""
 	}
-	return filepath.Join(dir, "episodes.json")
-}
-
-// LegacyEpisodesPath is the pre-move episodes file
-// (~/.claude/state/keeper-census/episodes.json), read as a fallback only while
-// the default moved dir is in use — an explicit KEEPER_CENSUS_DIR has no
-// legacy twin.
-func LegacyEpisodesPath() string {
-	if strings.TrimSpace(os.Getenv("KEEPER_CENSUS_DIR")) != "" {
-		return ""
-	}
-	home, err := statehome.HomeDir()
+	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		return ""
 	}
 	return filepath.Join(home, ".claude", "state", "keeper-census", "episodes.json")
 }
 
-// episodePaths returns the files an episode read walks, in order: the record
-// at path, then the pre-move legacy file when path is the default moved path.
-func episodePaths(path string) []string {
-	paths := make([]string, 0, 2)
-	if path == "" {
-		return paths
+func expandHome(path string) string {
+	if path == "~" || strings.HasPrefix(path, "~/") {
+		home, err := os.UserHomeDir()
+		if err == nil {
+			return filepath.Join(home, strings.TrimPrefix(path, "~"))
+		}
 	}
-	paths = append(paths, path)
-	if legacy := LegacyEpisodesPath(); legacy != "" && path == EpisodesPath() {
-		paths = append(paths, legacy)
-	}
-	return paths
+	return path
+}
+
+// EpisodesPath returns the episodes record path.
+func EpisodesPath() string {
+	return filepath.Join(StateDir(), "episodes.json")
 }
 
 // LoadEpisodes returns the episodes record, or an empty map on any read error
 // or a body that is not a JSON object — the port of `keeper-census.py`'s
-// `_load_episodes()`. The pre-move legacy file is tried when the moved record
-// is missing or unreadable.
+// `_load_episodes()`. The pre-move episodes file is read as a fallback when the
+// moved file is absent or unreadable.
 func LoadEpisodes(path string) map[string]any {
-	for _, candidate := range episodePaths(path) {
+	paths := []string{path}
+	if path == EpisodesPath() {
+		if legacy := legacyEpisodesPath(); legacy != "" && legacy != path {
+			paths = append(paths, legacy)
+		}
+	}
+	var record map[string]any
+	for _, candidate := range paths {
 		raw, err := os.ReadFile(candidate)
 		if err != nil {
 			continue
@@ -83,21 +90,31 @@ func LoadEpisodes(path string) map[string]any {
 		if err := json.Unmarshal(raw, &decoded); err != nil {
 			continue
 		}
-		record, ok := decoded.(map[string]any)
-		if !ok {
-			return map[string]any{}
+		if typed, ok := decoded.(map[string]any); ok {
+			record = typed
+		} else {
+			record = map[string]any{}
 		}
-		return record
+		break
 	}
-	return map[string]any{}
+	if record == nil {
+		return map[string]any{}
+	}
+	return record
 }
 
 // SaveEpisodes persists the record — or deletes it when empty, so a green fleet
-// leaves no stale file (and clears the pre-move legacy file when it applies) —
-// the port of `keeper-census.py`'s `_save_episodes()`.
+// leaves no stale file — the port of `keeper-census.py`'s `_save_episodes()`.
+// The pre-move episodes file is removed alongside the moved one when empty.
 func SaveEpisodes(path string, record map[string]any) bool {
 	if len(record) == 0 {
-		for _, candidate := range episodePaths(path) {
+		paths := []string{path}
+		if path == EpisodesPath() {
+			if legacy := legacyEpisodesPath(); legacy != "" && legacy != path {
+				paths = append(paths, legacy)
+			}
+		}
+		for _, candidate := range paths {
 			if err := os.Remove(candidate); err != nil && !os.IsNotExist(err) {
 				return false
 			}

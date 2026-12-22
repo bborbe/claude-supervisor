@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/managerrule"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // The decision and reason vocabulary.
@@ -110,11 +111,14 @@ func defaultStateDir() string {
 	if value := os.Getenv(stateDirEnv); value != "" {
 		return value
 	}
+	if dir := statehome.ServiceStateDir(stateSubdir); dir != "" {
+		return dir
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return filepath.Join(".claude", "state", stateSubdir)
+		return filepath.Join(".local", "state", "claude-supervisor", stateSubdir)
 	}
-	return filepath.Join(home, ".claude", "state", stateSubdir)
+	return filepath.Join(home, ".local", "state", "claude-supervisor", stateSubdir)
 }
 
 // StoreReachable probes the attention store's health endpoint.

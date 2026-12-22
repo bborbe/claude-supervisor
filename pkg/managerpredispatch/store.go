@@ -167,7 +167,7 @@ func jsonFloat(value any) float64 {
 }
 
 func (e *gateEnv) loadState(subject string) *jsonObject {
-	data, err := os.ReadFile(e.statePath(subject))
+	data, err := readFileWithLegacy(e.statePath(subject))
 	if err != nil {
 		return newJSONObject()
 	}
@@ -184,11 +184,11 @@ func (e *gateEnv) loadState(subject string) *jsonObject {
 
 func (e *gateEnv) loadStored(subject string) (*string, string, *string) {
 	path := e.statePath(subject)
-	if !pathExists(path) {
+	if !existsWithLegacy(path) {
 		reason := "first run — no state file"
 		return nil, "", &reason
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readFileWithLegacy(path)
 	if err != nil {
 		reason := "state unreadable (" + err.Error() + ")"
 		return nil, "", &reason
