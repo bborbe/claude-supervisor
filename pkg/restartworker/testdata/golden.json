@@ -1,0 +1,230 @@
+[
+  {
+    "name": "would-restart",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999999,
+          "status": "idle",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "would-restart\n",
+      "exit_code": 0
+    }
+  },
+  {
+    "name": "would-restart-reason-before-dry-run",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "--reason",
+      "lapse",
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999999,
+          "status": "idle",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "would-restart\n",
+      "exit_code": 0
+    }
+  },
+  {
+    "name": "unknown-session-id",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "bbbb2222-0000-0000-0000-000000000002",
+          "pid": 999999999,
+          "status": "idle",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "unknown-session-id\n\u274c unknown-session-id: the registry does not list the id\n",
+      "exit_code": 1
+    }
+  },
+  {
+    "name": "ambiguous-pid",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999999,
+          "status": "idle",
+          "kind": "interactive"
+        },
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999998,
+          "status": "idle",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "ambiguous-pid\n\u274c ambiguous-pid: two live records claim the id\n",
+      "exit_code": 1
+    }
+  },
+  {
+    "name": "busy-target",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999999,
+          "status": "busy",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "busy-target\n\u274c busy-target: the target is mid-turn (status busy)\n",
+      "exit_code": 1
+    }
+  },
+  {
+    "name": "held-session",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999999,
+          "status": "idle",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {
+        "aaaa1111-0000-0000-0000-000000000001": {
+          "reason": "operator parked"
+        }
+      }
+    },
+    "expect": {
+      "stdout": "held-session\n\u274c held-session: held: operator parked\n",
+      "exit_code": 1
+    }
+  },
+  {
+    "name": "cannot-tell",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001",
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": false,
+      "records": []
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "cannot-tell\n\u274c cannot-tell: the registry is unreadable\n",
+      "exit_code": 1
+    }
+  },
+  {
+    "name": "restart-not-here",
+    "argv": [
+      "aaaa1111-0000-0000-0000-000000000001"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999999,
+          "status": "idle",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "restart-not-here\n\u274c restart-not-here: this script is the guard library \u2014 a restart goes through `claude-wrapper --restart-session`. Only `--dry-run` is served here.\n",
+      "exit_code": 1
+    }
+  },
+  {
+    "name": "missing-session-id",
+    "argv": [
+      "--dry-run"
+    ],
+    "registry": {
+      "readable": true,
+      "records": [
+        {
+          "sessionId": "aaaa1111-0000-0000-0000-000000000001",
+          "pid": 999999999,
+          "status": "idle",
+          "kind": "interactive"
+        }
+      ]
+    },
+    "holds": {
+      "holds": {}
+    },
+    "expect": {
+      "stdout": "missing-session-id\n\u274c missing-session-id: a session id is required\n",
+      "exit_code": 1
+    }
+  }
+]

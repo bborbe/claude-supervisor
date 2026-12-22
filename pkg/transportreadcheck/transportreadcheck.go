@@ -29,9 +29,12 @@
 //     driven through the `stopProbeExec` seam.
 //
 // The Python check's remaining sites are Python accessors with no Go accessor
-// yet (`who-needs-me.py` live_pane_ids, `jump.py`, `restart-worker.py` panes /
-// parent_pid, `reap-idle-headless.py` watchers / process_start, `who-needs-me.py`
-// pane_for). They join this table as their ports land.
+// yet (`who-needs-me.py` live_pane_ids, `jump.py`, `reap-idle-headless.py`
+// watchers / process_start, `who-needs-me.py` pane_for). They join this table as
+// their ports land. `restart-worker.py`'s `panes` and `parent_pid` retired with the
+// script: its guard half is `pkg/restartworker` / `claude-wrapper restart-worker`,
+// and the pane readers above plus `pkg/closeidletab`'s owning-pid rule own those
+// reads now.
 //
 // The rule the check enforces: docs/pane-reads.md.
 package transportreadcheck
