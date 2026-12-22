@@ -364,7 +364,7 @@ var _ = Describe("Review regressions", func() {
 
 	It("unwraps a shell wrapper split on any whitespace run", func() {
 		guard := hook.NewCdGitChainGuard()
-		Expect(guard.Evaluate(bashInput("bash  -c 'cd /x && git status'")).Deny).To(BeTrue())
+		Expect(guard.Evaluate(bashInput("bash  -c 'cd /x && git commit'")).Deny).To(BeTrue())
 	})
 
 	It("refuses a revision expression as a branch switch", func() {

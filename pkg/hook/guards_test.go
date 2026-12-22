@@ -627,31 +627,76 @@ var _ = Describe("PushGateGuard", func() {
 var _ = Describe("CdGitChainGuard", func() {
 	guard := hook.NewCdGitChainGuard()
 
-	DescribeTable("denies a cd followed by a git segment",
-		func(command string, denied bool) {
-			Expect(guard.Evaluate(bashInput(command)).Deny).To(Equal(denied))
+	DescribeTable("denies a cd followed by a git segment that may mutate",
+		func(command string) {
+			Expect(guard.Evaluate(bashInput(command)).Deny).To(BeTrue())
 		},
-		Entry("cd then git", "cd /tmp && git status", true),
-		Entry("cd then git with a semicolon", "cd /tmp; git status", true),
-		Entry("cd then git on the next line", "cd /tmp\ngit status", true),
-		Entry("git then cd", "git status && cd /tmp", false),
-		Entry("cd then a non-git command", "cd /tmp && ls -la", false),
-		Entry("a git with no cd", "ls && git status", false),
-		Entry("a parenthesised loop body", "(cd /tmp && git status)", true),
-		Entry("a do-prefixed loop body", "do cd /tmp && git status", true),
-		Entry("a bash -c payload", `bash -c 'cd /tmp && git status'`, true),
-		Entry("a heredoc body that mentions the chain",
-			"cat <<'EOF'\ncd /x && git status\nEOF", false),
-		Entry("a real chain followed by a heredoc", "cd /x && git status <<EOF\nbody\nEOF", true),
-		Entry("an unbalanced quote is left to the normal flow",
-			`cd /x && git status "`, false),
-		Entry("an unrelated command", "ls -la", false),
+		Entry("commit", "cd /tmp && git commit -m x"),
+		Entry("push after a semicolon", "cd /tmp; git push origin feat/x"),
+		Entry("reset on the next line", "cd /tmp\ngit reset --hard"),
+		Entry("checkout", "cd /tmp && git checkout -- ."),
+		Entry("fetch", "cd /tmp && git fetch"),
+		Entry("a bare git", "cd /tmp && git"),
+		Entry("a mutation after a read", "cd /tmp; git status; git commit -m x"),
+		Entry("a mutation backgrounded behind a read", "cd /tmp; git status & git push"),
+		Entry("a mutation under -C", "cd /tmp; git -C /x reset --hard"),
+		Entry("a config override", "cd /tmp; git -c core.pager=x log"),
+		Entry("a parenthesised body", "(cd /tmp && git clean -fd)"),
+		Entry("a do-prefixed loop body", "do cd /tmp && git add ."),
+		Entry("a bash -c payload", `bash -c 'cd /tmp && git commit -m x'`),
+		Entry("a chain followed by a heredoc", "cd /x && git commit -F - <<EOF\nbody\nEOF"),
+		Entry("creating a tag", "cd /tmp; git tag v1.0.0"),
+		Entry("adding a worktree", "cd /tmp; git worktree add ../x"),
+		Entry("a read writing a file", "cd /tmp; git diff --output=x"),
+		Entry("a quoted output option", `cd /tmp; git diff "--output=x"`),
+		Entry("an output option behind a quoted terminator", `cd /tmp; git log "-- " --output=x`),
+		Entry("a short output option", "cd /tmp; git log -po x"),
+		Entry("a read redirected to a file", "cd /tmp; git log > x"),
+		Entry("an expansion", "cd /tmp; git log $X"),
+		Entry("a command substitution", "cd /tmp; git log $(git commit -m x)"),
+		Entry("ls-remote", "cd /tmp; git ls-remote ext::x"),
 	)
 
-	It("keeps the denial text byte-identical", func() {
-		Expect(guard.Evaluate(bashInput("cd /tmp && git status")).Reason).To(HavePrefix(
-			"Refused: this command chains `cd <dir>` with `git`, which the rules forbid " +
-				"(~/.claude/CLAUDE.md § Git — No Git -C Flag)."))
+	DescribeTable("gives no decision",
+		func(command string) {
+			decision := guard.Evaluate(bashInput(command))
+			Expect(decision.Deny).To(BeFalse())
+			Expect(decision.Allow).To(BeFalse())
+		},
+		Entry("status", "cd /tmp && git status"),
+		Entry("diff --stat", "cd /tmp; git diff --stat"),
+		Entry("a quoted format", "cd /tmp; git log -1 --format='%h %cd'"),
+		Entry("a read under -C", "cd /tmp; git -C /x log --oneline | head -3"),
+		Entry("a harmless stderr redirection", "cd /tmp; git status 2>&1 | head"),
+		Entry("a pathspec", "cd /tmp; git diff -- pkg/hook"),
+		Entry("a parenthesised read", "(cd /tmp && git status)"),
+		Entry("a bash -c read", `bash -c 'cd /tmp && git status'`),
+		Entry("a tag listing", "cd /tmp; git tag --contains abc"),
+		Entry("a mixed read-only compound",
+			`cd /tmp/engine; ls; M=$(find target -name mlx-src | head -1); echo "$M"; `+
+				`grep -rn 'x' "$M/mlx" | head; echo; git log -1 --format='%h %cd'; `+
+				`git diff --stat; git -C mlx-c log -1 --format='%h %cd'`),
+		Entry("git then cd", "git commit -m x && cd /tmp"),
+		Entry("cd then a non-git command", "cd /tmp && ls -la"),
+		Entry("a git with no cd", "ls && git commit -m x"),
+		Entry("a heredoc body that mentions the chain",
+			"cat <<'EOF'\ncd /x && git commit\nEOF"),
+		Entry("an unbalanced quote", `cd /x && git commit "`),
+		Entry("an unrelated command", "ls -la"),
+	)
+
+	It("names the current rule and the single-call form", func() {
+		reason := guard.Evaluate(bashInput("cd /tmp && git commit -m x")).Reason
+		Expect(reason).To(ContainSubstring("§ Git — No Chained `cd` + Git"))
+		Expect(reason).To(ContainSubstring("`git -C <dir> <sub>`"))
+	})
+
+	It("does not turn a read outside the roots into an allow", func() {
+		input := bashInput("cd /etc && git log")
+		input.HookEventName = hook.EventPreToolUse
+		decision := hook.NewDefaultRegistry().Evaluate(input)
+		Expect(decision.Deny).To(BeFalse())
+		Expect(decision.Allow).To(BeFalse())
 	})
 
 	It("names the script it replaces", func() {

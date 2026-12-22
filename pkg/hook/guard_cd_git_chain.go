@@ -11,14 +11,14 @@ import (
 	"unicode"
 )
 
-// cdGitChainReason is the denial text of deny-cd-git-chain.py, kept
-// byte-identical: the Git rules quote it.
-const cdGitChainReason = "Refused: this command chains `cd <dir>` with `git`, which the rules " +
-	"forbid (~/.claude/CLAUDE.md § Git — No Git -C Flag). Run `cd <dir>` in its own Bash " +
-	"call, then `git …` in the next call: the cwd persists and both halves are " +
-	"allowlisted on their own. If the target is outside this session's working " +
-	"directories the harness undoes the `cd` (it prints `Shell cwd was reset to …`), " +
-	"so use `git -C <dir> <sub>` in a single call instead."
+// cdGitChainReason is the denial text. It names the rule heading in the Git
+// section of the global CLAUDE.md, so a refused session can find the rule.
+const cdGitChainReason = "Refused: `cd <dir>` chained with a `git` call that is not provably " +
+	"read-only (~/.claude/CLAUDE.md § Git — No Chained `cd` + Git). For reads, use one " +
+	"call: `git -C <dir> <sub>`. For mutating git inside the session's working " +
+	"directories, run `cd <dir>` in its own Bash call, then `git …` in the next. Outside " +
+	"them the harness undoes the `cd` (it prints `Shell cwd was reset to …`), so use " +
+	"`git -C <dir> <sub>` in a single call."
 
 var (
 	// cdChainHeredoc matches a heredoc opener, but never a conflict marker. RE2
@@ -27,6 +27,11 @@ var (
 	cdChainHeredoc = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
 	// cdChainShells names the wrappers unwrapShellC understands.
 	cdChainShells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
+	// cdChainHarmlessRedirect matches the stderr redirections that write no file.
+	cdChainHarmlessRedirect = regexp.MustCompile(`(^|\s)2>(&1|\s*/dev/null)(\s|$)`)
+	// cdChainQuoting drops the quoting characters, so an option spelled with quotes
+	// is still read as the option git receives.
+	cdChainQuoting = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
 )
 
 // cdChainKeywordPrefixes are peeled off a segment so a one-line loop body is
@@ -36,10 +41,11 @@ var cdChainKeywordPrefixes = []string{"do ", "then ", "(", "{ "}
 // CdGitChainGuard replaces deny-cd-git-chain.py.
 //
 // It denies a command whose top-level segments include a `cd <dir>` followed by a
-// segment whose program is `git`. A command substitution, an interpreter script
-// or a heredoc body hides the chain, and that fails open — the chain still
-// reaches the normal permission flow, which is the prompt this guard exists to
-// remove.
+// segment whose program is `git`, unless every such git call is provably
+// read-only: a read in the wrong directory costs a retry, a mutation there costs
+// work. A read-only chain gets no decision, so the normal permission flow still
+// judges it. A command substitution, an interpreter script or a heredoc body hides
+// the chain, and that fails open to the same flow.
 type CdGitChainGuard struct{}
 
 // NewCdGitChainGuard returns the cd-git-chain guard.
@@ -68,7 +74,8 @@ func (g *CdGitChainGuard) Evaluate(input Input) Decision {
 	return DenyDecision(cdGitChainReason)
 }
 
-// chainOffence reports whether a `cd` segment is followed by a `git` segment.
+// chainOffence reports whether a `cd` segment is followed by a `git` segment that
+// is not provably read-only.
 func chainOffence(command string) bool {
 	segs, ok := splitTopLevel(stripAllHeredocBodies(command))
 	if !ok {
@@ -80,12 +87,58 @@ func chainOffence(command string) bool {
 		case "cd":
 			seenCd = true
 		case "git":
-			if seenCd {
+			if seenCd && !readOnlyGitSegment(seg) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// readOnlyGitSegment reports whether one git segment only reads. It is
+// conservative: an expansion, a file redirection, a background `&` or a refused
+// option makes the segment not read-only. `ls-remote` is left out because its
+// operand can name a command to run.
+func readOnlyGitSegment(segment string) bool {
+	text := cdChainHarmlessRedirect.ReplaceAllString(peelKeywords(segment), " ")
+	if strings.ContainsAny(text, "$`<>&") {
+		return false
+	}
+	args := strings.Fields(strings.TrimRight(cdChainQuoting.Replace(text), ") \t"))[1:]
+	if len(args) >= 2 && args[0] == "-C" {
+		args = args[2:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	subcommand, args := args[0], withoutTerminator(args[1:])
+	switch subcommand {
+	case "tag":
+		return gitTagList(args)
+	case "worktree":
+		return gitWorktreeList(args)
+	case "ls-remote":
+		return false
+	}
+	if !gitReadOnlySubcommands[subcommand] {
+		return false
+	}
+	if gitDiffFamily[subcommand] && gitShortOutput(args) {
+		return false
+	}
+	return gitReadOnlyArgs(args)
+}
+
+// withoutTerminator drops every `--`. With the quoting removed, a `--` may have
+// been part of a quoted word, so it must not end the option check.
+func withoutTerminator(args []string) []string {
+	var kept []string
+	for _, arg := range args {
+		if arg != "--" {
+			kept = append(kept, arg)
+		}
+	}
+	return kept
 }
 
 // splitTopLevel splits on && || |& ; | and newline, ignoring separators inside
@@ -150,6 +203,15 @@ func appendSegment(segs []string, segment string) []string {
 // program returns the command word of one segment, with a loop or block keyword
 // peeled off.
 func program(segment string) string {
+	fields := strings.Fields(peelKeywords(segment))
+	if len(fields) == 0 {
+		return ""
+	}
+	return filepath.Base(fields[0])
+}
+
+// peelKeywords strips the loop and block keywords in front of a segment's command.
+func peelKeywords(segment string) string {
 	seg := strings.TrimSpace(segment)
 	for changed := true; changed; {
 		changed = false
@@ -160,11 +222,7 @@ func program(segment string) string {
 			}
 		}
 	}
-	fields := strings.Fields(seg)
-	if len(fields) == 0 {
-		return ""
-	}
-	return filepath.Base(fields[0])
+	return seg
 }
 
 // unwrapShellC returns the inner command of a `bash -c '…'` wrapper.
