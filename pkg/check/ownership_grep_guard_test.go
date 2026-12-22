@@ -102,10 +102,6 @@ var ogExemptions = []ogExemption{
 		reason: "Python frontmatter reader owned by the Python-port goal",
 	},
 	{
-		path:   "scripts/who-needs-me.py",
-		reason: "Python frontmatter reader owned by the Python-port goal",
-	},
-	{
 		path:   "pkg/keepercensus/testdata/capture_census.py",
 		reason: "Python frontmatter reader fixture owned by the Python-port goal",
 	},
@@ -304,7 +300,6 @@ var _ = ginkgo.Describe("ownership grep guard", func() {
 			"scripts/manager-launcher.py",
 			"scripts/session-scope.py",
 			"scripts/task-decision-resolver.py",
-			"scripts/who-needs-me.py",
 			"pkg/keepercensus/testdata/capture_census.py",
 			"pkg/keepercensus/testdata/capture_cli.py",
 			"pkg/keepercensus/testdata/capture_keepers.py",

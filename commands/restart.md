@@ -9,7 +9,7 @@ allowed-tools:
   - Bash(ls:*)
   - Bash(sort:*)
   - Bash(tail:*)
-  - Bash(~/.claude/plugins/cache/claude-supervisor/supervisor/*/scripts/restart-precheck.py:*)
+  - Bash(claude-wrapper restart-precheck:*)
   - Bash(claude-wrapper --restart-session:*)
 ---
 
@@ -27,22 +27,14 @@ Collapse kill → resume → re-orient into one verb, for a **worker or a manage
 
 A session id, or a pid. A pid resolves through `~/.claude/sessions/<pid>.json` — the registry is authoritative because Claude Code deletes the entry on exit. **Never resolve a target from a process listing**: `pgrep -fl` and `ps` print command lines that carry MCP `Authorization:` headers, and they can confirm life but never death. ⚠️ That includes `ps -o comm=` — it reads like the safe column and is not: on macOS it prints the full argv (observed 2026-10-01).
 
-## Step 0 — Resolve the load path and the target
+## Step 0 — Resolve the target
 
-```bash
-LOAD_PATH=$(ls -d ~/.claude/plugins/cache/claude-supervisor/supervisor/[0-9]*/ | sort -V | tail -1)
-```
-
-The **cache** path, never the marketplace clone: the clone updates independently of what a running session loaded, and the `settings.json` allow rule is scoped to the cache. Order by version numerically — two versions installed in one operation get near-identical mtimes and an mtime sort picks the older one (measured 2026-09-24, PR #194).
-
-⚠️ **`[0-9]*` is load-bearing, not tidier.** The sibling directory `builtin/` holds no `scripts/`, and `*/` matches it; `sort -V` then orders a non-numeric name after every version, so `tail -1` selects `builtin/` and the script path below resolves to nothing. The command fails before it reaches any refusal token. This file uses the form that works.
-
-Then read the registry entry and confirm you have a session id. **A manager target is NOT refused** — the script restarts it and this command re-orients it like any other target.
+Read the registry entry and confirm you have a session id. **A manager target is NOT refused** — the script restarts it and this command re-orients it like any other target.
 
 ## Step 1 — Pre-check, read-only
 
 ```bash
-"$LOAD_PATH"scripts/restart-precheck.py <session-id>
+claude-wrapper restart-precheck <session-id>
 ```
 
 Three probes, all read-only, and **the refusal token is the first line of stdout** — branch on it, never on the prose below it:
