@@ -117,6 +117,19 @@ func (g *zeroTurnGuard) close() bool {
 	return true
 }
 
+// closedExempt reports whether the turn that just closed is exempt from the
+// zero-turn guard: a slash-command inbox turn, sent with an empty retry text
+// because a slash command produces no model message by design.
+//
+// The exemption keeps the stop line honest. Such a turn always closes with zero
+// assistant turns, so reading that zero as a worker that produced nothing
+// reports a session that just wrote a turn as empty — measured 2026-12-22: a
+// slash-command delivery at an adopted turn's end stopped the session 3 s after
+// the session's assistant text with "ZERO assistant turns".
+func (g *zeroTurnGuard) closedExempt() bool {
+	return g.closed != nil && g.closed.text == ""
+}
+
 // turns reports the assistant-message count of the most recent turn — the newest
 // open one, or the last one closed when nothing is open. That is the value the
 // exit record's `turns=` carries, and it is what separates a healthy close from a

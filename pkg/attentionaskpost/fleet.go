@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -60,17 +61,16 @@ func FleetState(ctx context.Context) string {
 	return FleetStateFromOutput(exitCode, string(out))
 }
 
-// FleetManagerSID is the registered Fleet Manager session id, or "".
-//
-// Reads the registration the fleet-register script writes. Liveness is NOT checked
-// here: a delivery failure is surfaced rather than swallowed.
-func FleetManagerSID() string {
+// fleetManagerCandidates returns the branch: fleet registration session ids,
+// newest resolved_at first.
+func fleetManagerCandidates() []string {
 	directory := WorkerManagerDir()
 	entries, err := os.ReadDir(directory)
 	if err != nil {
-		return ""
+		return nil
 	}
-	bestSID, bestAt := "", ""
+	type candidate struct{ sid, at string }
+	var list []candidate
 	for _, entry := range entries {
 		name := entry.Name()
 		if !strings.HasSuffix(name, ".json") {
@@ -83,11 +83,47 @@ func FleetManagerSID() string {
 		if stringField(rec["branch"]) != FleetBranch {
 			continue
 		}
-		at := stringField(rec["resolved_at"])
-		if at >= bestAt {
-			bestSID = strings.TrimSuffix(name, ".json")
-			bestAt = at
-		}
+		list = append(list, candidate{
+			sid: strings.TrimSuffix(name, ".json"),
+			at:  stringField(rec["resolved_at"]),
+		})
 	}
-	return bestSID
+	sort.SliceStable(list, func(i, j int) bool { return list[i].at > list[j].at })
+	out := make([]string, 0, len(list))
+	for _, c := range list {
+		out = append(out, c.sid)
+	}
+	return out
+}
+
+// FleetManagerSID is the registered Fleet Manager session id, or "".
+//
+// Reads the registration the fleet-register script writes, newest first. It does
+// NOT check liveness — use FleetManagerSIDLive for a delivery address: a
+// registration outlives the session it names.
+func FleetManagerSID() string {
+	candidates := fleetManagerCandidates()
+	if len(candidates) == 0 {
+		return ""
+	}
+	return candidates[0]
+}
+
+// FleetManagerSIDLive returns the newest branch: fleet registration whose session
+// is not ABSENT. UNKNOWN is never ABSENT, so an unreadable liveness oracle keeps
+// the newest candidate; only a candidate the oracle reports absent is skipped.
+// Returns "" when every candidate is absent.
+func FleetManagerSIDLive(ctx context.Context) string {
+	return FleetManagerSIDLiveWith(ctx, SubjectLiveFor)
+}
+
+// FleetManagerSIDLiveWith is FleetManagerSIDLive with an injected liveness probe.
+func FleetManagerSIDLiveWith(ctx context.Context, live func(context.Context, string) *bool) string {
+	for _, sid := range fleetManagerCandidates() {
+		if verdict := live(ctx, sid); verdict != nil && !*verdict {
+			continue
+		}
+		return sid
+	}
+	return ""
 }
