@@ -38,13 +38,21 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/stalledtabs"
 )
 
+// Token is one refusal token the entry point prints on its first stdout line.
+type Token string
+
 // Refusal tokens the entry point prints, spelled exactly as the Python script's are.
 const (
 	// TokenRestartNotHere is the script's answer to any invocation without `--dry-run`.
-	TokenRestartNotHere = "restart-not-here"
+	TokenRestartNotHere Token = "restart-not-here"
 	// TokenMissingSession is the answer to a `--dry-run` invocation with no session id.
-	TokenMissingSession = "missing-session-id"
+	TokenMissingSession Token = "missing-session-id"
 )
+
+// AvailableTokens is the closed set of tokens this entry point itself prints; the
+// dry-run refusal tokens (`would-restart`, `unknown-session-id`, `ambiguous-pid`,
+// `busy-target`, `held-session`, `cannot-tell`) are printed by `pkg/stalledtabs`.
+var AvailableTokens = []Token{TokenRestartNotHere, TokenMissingSession}
 
 // Run is the `claude-wrapper restart-worker` entry point.
 func Run(ctx context.Context, argv []string, out, errOut io.Writer) int {

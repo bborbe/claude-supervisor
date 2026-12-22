@@ -218,8 +218,18 @@ var _ = ginkgo.Describe("Run — consumer queries", func() {
 			{"sessionId": testSessionID, "status": "idle", "pid": 999999999},
 		}, true, map[string]any{"holds": map[string]any{}})
 		dir := os.Getenv("SUPERVISOR_SESSIONS_DIR")
-		stdout, code := run("--find-target", testSessionID, "--sessions-dir="+dir)
-		gomega.Expect(code).To(gomega.Equal(0))
-		gomega.Expect(decode(stdout)["kind"]).To(gomega.Equal("found"))
+		for _, argv := range [][]string{
+			{"--find-target", testSessionID, "--sessions-dir=" + dir},
+			{"--find-target", testSessionID, "--sessions-dir", dir},
+			{"--resolve-owned", testSessionID, "--sessions-dir", dir},
+			{"--entries", "--sessions-dir", dir},
+		} {
+			stdout, code := run(argv...)
+			gomega.Expect(code).To(gomega.Equal(0), argv)
+			payload := decode(stdout)
+			gomega.Expect(payload["ok"]).To(gomega.BeTrue(), argv)
+			gomega.Expect(payload["kind"] == "found" || payload["kind"] == "owned" ||
+				payload["entries"] != nil).To(gomega.BeTrue(), argv)
+		}
 	})
 })
