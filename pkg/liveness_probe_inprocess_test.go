@@ -6,7 +6,9 @@ package pkg
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
@@ -191,6 +193,140 @@ func TestInProcessLiveSessionNamesProbe(t *testing.T) {
 
 	if _, readable, _ := NewInProcessLiveSessionNamesProbe(fakeIdentityRegistry{ok: false})(ctx); readable {
 		t.Fatal("unreadable registry must answer readable=false, never an empty roster")
+	}
+}
+
+// countingIdentityRegistry counts the registry reads so a spec can assert a
+// snapshot reads it once for many sessions.
+type countingIdentityRegistry struct {
+	calls int
+	inner SessionIdentityReader
+}
+
+func (c *countingIdentityRegistry) Read() (map[string]sessionidentity.Entry, bool) {
+	c.calls++
+	return c.inner.Read()
+}
+
+// countingPsReader counts the process-table reads.
+type countingPsReader struct {
+	calls int
+	table PsTable
+	err   error
+}
+
+func (c *countingPsReader) Table(context.Context) (PsTable, error) {
+	c.calls++
+	return c.table, c.err
+}
+
+// countingTranscriptSource counts the transcript-tree snapshots.
+type countingTranscriptSource struct {
+	calls int
+}
+
+func (c *countingTranscriptSource) Snapshot(context.Context) OracleTranscriptSnapshot {
+	c.calls++
+	return countingTranscriptSnapshot{}
+}
+
+type countingTranscriptSnapshot struct{}
+
+func (countingTranscriptSnapshot) Idle(string) *time.Duration { return nil }
+
+// countingHeartbeatReader counts the heartbeat-list reads and can fail.
+type countingHeartbeatReader struct {
+	rowsCalls int
+	rows      []HeartbeatRow
+	rowsErr   error
+}
+
+func (c *countingHeartbeatReader) Rows(context.Context) ([]HeartbeatRow, error) {
+	c.rowsCalls++
+	return c.rows, c.rowsErr
+}
+
+func (c *countingHeartbeatReader) Row(context.Context, string) (HeartbeatRow, bool, error) {
+	return HeartbeatRow{}, false, nil
+}
+
+// One snapshot per tick: many session verdicts read the identity registry, the
+// process table, the transcript tree and the heartbeat list ONCE, not per
+// session — the per-session re-reads were the KeepaliveJob CPU root.
+func TestSnapshotOracleProbesReadsSourcesOnceForManySessions(t *testing.T) {
+	ctx := context.Background()
+	sid1 := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	sid2 := "0f8fad5b-d9cb-469f-a165-70867728950e"
+	sid3 := "3e8680ff-28b7-4a5d-a26c-58a0badfe598"
+	registry := &countingIdentityRegistry{
+		inner: fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+	}
+	ps := &countingPsReader{table: PsTable{{"17105", "claude --resume " + sid1}}}
+	transcript := &countingTranscriptSource{}
+	heartbeats := &countingHeartbeatReader{rows: []HeartbeatRow{
+		{SessionID: sid1, Live: true, Source: "mcp-timer"},
+	}}
+	snapshot := SnapshotOracleProbes(ctx, OracleProbeSources{
+		Registry:   registry,
+		Heartbeats: heartbeats,
+		PS:         ps,
+		Transcript: transcript,
+	})
+	for _, sid := range []string{sid1, sid2, sid3} {
+		_ = snapshot.Verdict(ctx, sid)
+	}
+	if registry.calls != 1 || ps.calls != 1 || transcript.calls != 1 || heartbeats.rowsCalls != 1 {
+		t.Fatalf(
+			"snapshot reads: registry=%d ps=%d transcript=%d heartbeats=%d, want 1 each",
+			registry.calls, ps.calls, transcript.calls, heartbeats.rowsCalls,
+		)
+	}
+	probe := NewInProcessSnapshotSessionLivenessProbe(snapshot)
+	if got, _ := probe(ctx, sid1); got != SessionVerdictLive {
+		t.Fatalf("snapshot verdict for live holder = %q, want %q", got, SessionVerdictLive)
+	}
+}
+
+// ⚠️ A failed snapshot read must stay UNKNOWN, never ABSENT: ABSENT is the one
+// verdict that authorises a resume, and a read that did not run cannot license it.
+func TestSnapshotOracleProbesFailedReadStaysUnknown(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	snapshot := SnapshotOracleProbes(ctx, OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: false},
+		Heartbeats: &countingHeartbeatReader{rowsErr: errors.New("heartbeat store down")},
+		PS:         &countingPsReader{err: errors.New("ps failed")},
+	})
+	probe := NewInProcessSnapshotSessionLivenessProbe(snapshot)
+	got, err := probe(ctx, sid)
+	if err != nil {
+		t.Fatalf("probe errored: %v", err)
+	}
+	if got != SessionVerdictUnknown {
+		t.Fatalf("failed snapshot read: verdict = %q, want %q (never ABSENT)", got, SessionVerdictUnknown)
+	}
+	if got, _ := NewInProcessSnapshotSessionLivenessProbe(nil)(ctx, sid); got != SessionVerdictUnknown {
+		t.Fatalf("nil snapshot: verdict = %q, want %q", got, SessionVerdictUnknown)
+	}
+}
+
+// The snapshot's verdict for a session that is absent by the oracle's own
+// measurement is ABSENT (not-live) — the candidate-selection word that an act
+// then re-checks fresh before acting.
+func TestSnapshotOracleProbesAnswersAbsentForDeadSession(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	dead := false
+	snapshot := SnapshotOracleProbes(ctx, OracleProbeSources{
+		Registry: fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{
+			sid: {Alive: &dead},
+		}},
+		Heartbeats: &countingHeartbeatReader{rows: []HeartbeatRow{}},
+		PS:         &countingPsReader{table: PsTable{}},
+	})
+	probe := NewInProcessSnapshotSessionLivenessProbe(snapshot)
+	if got, _ := probe(ctx, sid); got != SessionVerdictAbsent {
+		t.Fatalf("dead session snapshot verdict = %q, want %q", got, SessionVerdictAbsent)
 	}
 }
 
