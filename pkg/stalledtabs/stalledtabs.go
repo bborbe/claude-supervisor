@@ -132,6 +132,16 @@ type Deps struct {
 	// PollCard runs the in-process attention-ask poll for one item and returns its
 	// stdout; nil means pkg/attentionaskpoll against the configured store.
 	PollCard func(ctx context.Context, itemID string) string
+	// TranscriptMtime returns the session transcript's modification time, or nil
+	// when the session has no transcript on disk; nil means DefaultTranscriptMtime
+	// over the Claude projects directory.
+	TranscriptMtime func(ctx context.Context, sessionPrefix string) (*time.Time, error)
+	// TaskStatus reads the task page's status. ok is false when the page could not
+	// be read; nil means the default reader over the options' task page.
+	TaskStatus func(ctx context.Context, options Options) (status string, ok bool)
+	// SessionLive reports whether sessionID is live in the Claude session
+	// registry. nil means the default reader over ~/.claude/sessions.
+	SessionLive func(ctx context.Context, sessionID string) (bool, error)
 }
 
 // DefaultDeps resolves every path from the environment and the home directory,
@@ -206,7 +216,163 @@ func (d Deps) resolved() Deps {
 	if d.Run == nil {
 		d.Run = execRun
 	}
+	if d.TranscriptMtime == nil {
+		d.TranscriptMtime = DefaultTranscriptMtime
+	}
+	if d.TaskStatus == nil {
+		d.TaskStatus = defaultTaskStatus
+	}
+	if d.SessionLive == nil {
+		d.SessionLive = defaultSessionLive
+	}
 	return d
+}
+
+// ProgressWindow is the transcript-freshness window the sweep already calls
+// LIVE_WINDOW (`who-needs-me.py`: 5 min). A transcript written inside it means
+// the worker is moving, so it must not be carded for a restart.
+const ProgressWindow = 5 * time.Minute
+
+// staleBeforePost returns the skip token when the row must not be carded right
+// now: its task is completed/aborted, its session is gone from the live registry,
+// or its transcript moved inside ProgressWindow. It returns "" when the row is
+// still a card candidate, and also when a probe is unreadable — the sweep's own
+// rule leaves an unreadable signal UNKNOWN and falls through to the stall
+// classification.
+//
+// ⚠️ The task-status and liveness limbs are load-bearing together with the
+// progress limb: the withdrawal pass closes a stale card on the same tick this
+// leg runs, and without them the leg would spend the just-closed card and
+// immediately post a fresh one for a task that is already completed or a session
+// that is already gone.
+func staleBeforePost(ctx context.Context, deps Deps, options Options) string {
+	if deps.TaskStatus != nil {
+		if status, ok := deps.TaskStatus(ctx, options); ok {
+			switch strings.ToLower(strings.TrimSpace(status)) {
+			case "completed", "aborted":
+				return "task-ended (" + strings.ToLower(strings.TrimSpace(status)) + ")"
+			}
+		}
+	}
+	if deps.SessionLive != nil {
+		if live, err := deps.SessionLive(ctx, options.SessionID); err == nil && !live {
+			return "session-gone (the session is not in the live registry)"
+		}
+	}
+	if progressing(ctx, deps, options.SessionID) {
+		return "progressing (the transcript moved inside the progress window)"
+	}
+	return ""
+}
+
+// progressing reports whether the session's transcript moved inside
+// ProgressWindow. A missing transcript or a failed read answers false — the
+// sweep's own rule leaves that signal UNKNOWN and falls through to the stall
+// classification, so the pre-post check does not suppress a card on an unreadable
+// probe.
+func progressing(ctx context.Context, deps Deps, sessionID string) bool {
+	if deps.TranscriptMtime == nil {
+		return false
+	}
+	mtime, err := deps.TranscriptMtime(ctx, sessionID)
+	if err != nil || mtime == nil {
+		return false
+	}
+	return deps.Now().Sub(*mtime) < ProgressWindow
+}
+
+// taskPagePath resolves the task page's file inside the options' tasks dir, or ""
+// when it cannot be found. The dir may be absolute (the tick passes the resolved
+// page dir) or relative to the vault.
+func taskPagePath(options Options) string {
+	directory := options.Dir
+	if !filepath.IsAbs(directory) {
+		directory = filepath.Join(options.Vault, options.Dir)
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return ""
+	}
+	want := strings.ToLower(options.Task) + ".md"
+	for _, entry := range entries {
+		if strings.ToLower(entry.Name()) != want {
+			continue
+		}
+		return filepath.Join(directory, entry.Name())
+	}
+	return ""
+}
+
+// defaultTaskStatus reads the `status:` key from the task page's frontmatter. ok
+// is false when the page cannot be read.
+func defaultTaskStatus(_ context.Context, options Options) (string, bool) {
+	path := taskPagePath(options)
+	if path == "" {
+		return "", false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	lines := strings.Split(string(raw), "\n")
+	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "---" {
+		return "", true
+	}
+	for _, line := range lines[1:] {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "---" {
+			break
+		}
+		if value, ok := strings.CutPrefix(trimmed, "status:"); ok {
+			return strings.Trim(strings.TrimSpace(value), `"'`), true
+		}
+	}
+	return "", true
+}
+
+// defaultSessionLive reports whether sessionID is live in Claude Code's session
+// registry (~/.claude/sessions/<pid>.json). An unreadable directory is an error,
+// never "gone".
+func defaultSessionLive(ctx context.Context, sessionID string) (bool, error) {
+	if sessionID == "" {
+		return false, nil
+	}
+	home, err := statehome.HomeDir()
+	if err != nil || home == "" {
+		return false, errors.Wrapf(ctx, err, "resolve home dir failed")
+	}
+	dir := filepath.Join(home, ".claude", "sessions")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "read session registry %s failed", dir)
+	}
+	for _, entry := range entries {
+		if !strings.HasSuffix(entry.Name(), ".json") {
+			continue
+		}
+		raw, readErr := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if readErr != nil {
+			continue
+		}
+		var record struct {
+			PID       int    `json:"pid"`
+			SessionID string `json:"sessionId"`
+		}
+		if json.Unmarshal(raw, &record) != nil {
+			continue
+		}
+		if record.SessionID != sessionID {
+			continue
+		}
+		if record.PID <= 0 {
+			continue
+		}
+		killErr := unix.Kill(record.PID, 0)
+		if killErr == nil || errors.Is(killErr, unix.EPERM) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // Options is one invocation, exactly the Python's argparse surface.
@@ -813,9 +979,17 @@ func pollCard(ctx context.Context, deps Deps, itemID string) (string, string) {
 	if len(lines) > 0 {
 		head = strings.TrimSpace(lines[0])
 	}
-	for _, word := range []string{"ANSWERED", "DECLINED", "HIDDEN", "OPEN"} {
+	for _, word := range []string{
+		"ANSWERED", "DECLINED", "HIDDEN", "OPEN", "NOT_OPERATOR_ANSWERED",
+	} {
 		if !strings.HasPrefix(head, word) {
 			continue
+		}
+		if word == "NOT_OPERATOR_ANSWERED" {
+			// The card is closed without a usable answer — a producer withdrawal or an
+			// ack clear. Distinct from a probe failure, so the leg can spend the card
+			// instead of polling it forever.
+			return "NOT_OPERATOR_ANSWERED", ""
 		}
 		if word != "ANSWERED" {
 			return word, ""
@@ -984,7 +1158,57 @@ func act(ctx context.Context, deps Deps, options Options, out io.Writer) int {
 	if entry.CardItem != nil {
 		item = *entry.CardItem
 	}
-	if item == "" || contains(entry.Consumed, item) {
+	if item != "" && contains(entry.Consumed, item) {
+		item = ""
+	}
+	var verdict, answer string
+	if item != "" {
+		verdict, answer = pollCard(ctx, deps, item)
+		switch verdict {
+		case "NOT_OPERATOR_ANSWERED":
+			// The card was closed without a usable answer — the stalled-tabs
+			// withdrawal pass retired it (task ended, session gone, worker moved) or
+			// it was acked clear. Spend it so a later stall posts a fresh card; never
+			// restart on it.
+			entry.CardItem = nil
+			if !writeState(deps, options, entry) {
+				fmt.Fprintln(out, VerdictCannotTell)
+				fmt.Fprintln(out, "the withdrawn card could not be recorded")
+				return ExitOK
+			}
+			item = ""
+		case "DECLINED", "HIDDEN":
+			// ⚠️ A terminal card must be SPENT, not re-polled: leaving `card_item` set
+			// makes every later round poll this dead item and never post or restart.
+			entry.Declined = true
+			entry.DeclinedAt = stamp
+			entry.CardItem = nil
+			if !writeState(deps, options, entry) {
+				fmt.Fprintln(out, VerdictCannotTell)
+				fmt.Fprintln(out, "the closed card could not be recorded")
+				return ExitOK
+			}
+			fmt.Fprintln(out, VerdictCarded)
+			fmt.Fprintf(out, "card %s closed as %s; not re-asked this episode\n", item, verdict)
+			return ExitOK
+		case "ANSWERED":
+			// The operator's answer — acted on below.
+		default:
+			fmt.Fprintln(out, VerdictCarded)
+			fmt.Fprintf(out, "card %s is %s\n", item, verdict)
+			return ExitOK
+		}
+	}
+	if item == "" {
+		// ⚠️ Re-check the row immediately before posting: the sweep that classified
+		// it ran up to a tick ago, and a worker that moved since — or whose task
+		// ended or session exited — must not be carded for a restart the operator
+		// would click.
+		if skip := staleBeforePost(ctx, deps, options); skip != "" {
+			fmt.Fprintln(out, VerdictSkipped)
+			fmt.Fprintln(out, skip)
+			return ExitOK
+		}
 		item = postCard(ctx, deps, options, detail, entry)
 		if item == "" {
 			fmt.Fprintln(out, VerdictCannotTell)
@@ -1000,28 +1224,6 @@ func act(ctx context.Context, deps Deps, options Options, out io.Writer) int {
 		}
 		fmt.Fprintln(out, VerdictCarded)
 		fmt.Fprintf(out, "card %s posted; its answer is read next round\n", item)
-		return ExitOK
-	}
-
-	verdict, answer := pollCard(ctx, deps, item)
-	if verdict == "DECLINED" || verdict == "HIDDEN" {
-		// ⚠️ A terminal card must be SPENT, not re-polled: leaving `card_item` set
-		// makes every later round poll this dead item and never post or restart.
-		entry.Declined = true
-		entry.DeclinedAt = stamp
-		entry.CardItem = nil
-		if !writeState(deps, options, entry) {
-			fmt.Fprintln(out, VerdictCannotTell)
-			fmt.Fprintln(out, "the closed card could not be recorded")
-			return ExitOK
-		}
-		fmt.Fprintln(out, VerdictCarded)
-		fmt.Fprintf(out, "card %s closed as %s; not re-asked this episode\n", item, verdict)
-		return ExitOK
-	}
-	if verdict != "ANSWERED" {
-		fmt.Fprintln(out, VerdictCarded)
-		fmt.Fprintf(out, "card %s is %s\n", item, verdict)
 		return ExitOK
 	}
 

@@ -59,7 +59,7 @@ func startTickJobs(
 	startLifecycleJobs(
 		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
 	)
-	startKeepaliveIfEnabled(ctx, keepalive, registry, vaults, tabs, surface, stateDir, now)
+	startKeepaliveIfEnabled(ctx, keepalive, registry, vaults, tabs, surface, stateDir, now, attentionURL)
 }
 
 // keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
@@ -85,6 +85,7 @@ func startKeepaliveIfEnabled(
 	surface *pkg.OpenSurface,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
+	attentionURL string,
 ) {
 	if !enabled {
 		return
@@ -93,7 +94,7 @@ func startKeepaliveIfEnabled(
 		job := keepaliveAssemblyAttempts(
 			ctx,
 			func() (*pkg.KeepaliveJob, error) {
-				return newKeepaliveJob(ctx, registry, vaults, tabs, surface, stateDir, now)
+				return newKeepaliveJob(ctx, registry, vaults, tabs, surface, stateDir, now, attentionURL)
 			},
 			waitOrDone,
 		)
@@ -281,6 +282,7 @@ func newKeepaliveJob(
 	surface *pkg.OpenSurface,
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
+	attentionURL string,
 ) (*pkg.KeepaliveJob, error) {
 	sessionsDir, _, err := pkg.StateDirs(stateDir)
 	if err != nil {
@@ -318,7 +320,7 @@ func newKeepaliveJob(
 
 	procedures := newKeepaliveProcedures(
 		filtered, registry, base, topicLister, taskLister, act, hold, claim, store,
-		tabs, paneResolver, now, logf, keepaliveVaultAPI, rowCache,
+		tabs, paneResolver, now, logf, keepaliveVaultAPI, rowCache, attentionURL,
 	)
 
 	return &pkg.KeepaliveJob{
@@ -377,6 +379,7 @@ func newKeepaliveProcedures(
 	logf func(string),
 	keepaliveVaultAPI pkg.HTTPVaultAPIClient,
 	rowCache *keepaliveRowCache,
+	attentionURL string,
 ) []pkg.KeepaliveProcedure {
 	// parkNudgeAnchor is the `sid → anchored task` join the park-nudge anchor gate
 	// needs: without it the nudge text carries the `<your anchored task>`
@@ -484,7 +487,8 @@ func newKeepaliveProcedures(
 			Marker: newStoodDownMarker(registry, rowCache, filtered),
 		},
 		&pkg.StalledTabsProcedure{
-			Rows: newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), rowCache, filtered),
+			Rows:     newStalledTabRows(stalledtabs.NewRunner(stalledtabs.DefaultDeps()), rowCache, filtered),
+			Withdraw: newStalledTabWithdrawer(attentionURL, registry, rowCache, filtered, logf),
 		},
 	}
 }
@@ -1292,6 +1296,125 @@ func newStalledTabRows(
 			rows = append(rows, stalledRowsForSession(ctx, run, listing, vaults, sessionID, sessions[sessionID])...)
 		}
 		return rows, nil
+	}
+}
+
+// newStalledTabWithdrawer builds the stalled-tabs withdrawal pass the keep-alive
+// tick runs on every tick: it re-reads task status, session liveness and
+// transcript progress for every open `stuck-tab:*` card this producer posted and
+// closes the stale ones with the reason recorded.
+//
+// ⚠️ It runs even when no row is stalled this tick. A card goes stale precisely
+// because its task ended, its session exited or its worker moved — none of which
+// leaves the row in the stalled set the per-row leg visits.
+func newStalledTabWithdrawer(
+	attentionURL string,
+	registry pkg.SessionRegistry,
+	rowCache *keepaliveRowCache,
+	filtered []pkg.Vault,
+	logf func(string),
+) func(context.Context) error {
+	if strings.TrimSpace(attentionURL) == "" {
+		return nil
+	}
+	store := pkg.NewBoardStore(attentionURL, nil)
+	closer := pkg.NewAttentionCloser(attentionURL, nil)
+	deps := stalledtabs.WithdrawDeps{
+		OpenCards: func(ctx context.Context) ([]stalledtabs.OpenCard, error) {
+			items, err := store.Open(ctx)
+			if err != nil {
+				return nil, err
+			}
+			cards := make([]stalledtabs.OpenCard, 0, len(items))
+			for _, item := range items {
+				cards = append(cards, stalledtabs.OpenCard{
+					ItemID:     item.ItemID,
+					ProducerID: item.ProducerID,
+					DedupKey:   item.DedupKey,
+					Payload:    item.Payload,
+					State:      item.State,
+					AnsweredAt: item.AnsweredAt,
+					CreatedAt:  item.CreatedAt,
+				})
+			}
+			return cards, nil
+		},
+		Close: closer.Close,
+		RecordReason: func(ctx context.Context, itemID, reason string) error {
+			return store.RecordAttempt(
+				ctx, itemID, stalledtabs.WithdrawAttemptCarrier, "held", "", reason,
+			)
+		},
+		TaskStatus:  newStalledTaskStatus(rowCache, filtered),
+		SessionLive: newStalledSessionLive(registry),
+		Logf:        func(line string) { logf("job=keepalive " + line) },
+	}
+	return func(ctx context.Context) error {
+		return stalledtabs.Withdraw(ctx, deps)
+	}
+}
+
+// newStalledTaskStatus reads a task page's status by title across the filtered
+// vaults. A non-terminal row wins over a terminal one when two vaults carry the
+// same title, so the read fails closed. An unreadable vault list or a title no
+// vault carries is an error, never "not found = terminal".
+func newStalledTaskStatus(
+	rowCache *keepaliveRowCache,
+	filtered []pkg.Vault,
+) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, task string) (string, error) {
+		title := strings.TrimSpace(task)
+		if title == "" {
+			return "", errors.New(ctx, "task title is empty")
+		}
+		found := false
+		status := ""
+		seen := map[string]bool{}
+		for _, vault := range filtered {
+			name := vaultNameOf(vault.Name, vault.Path)
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			rows, err := rowCache.ListVault(ctx, "task", name)
+			if err != nil {
+				return "", errors.Wrapf(ctx, err, "list task rows for vault %s failed", name)
+			}
+			for _, row := range rows {
+				if strings.TrimSpace(row.Title) != title {
+					continue
+				}
+				found = true
+				if !sessionholds.IsTerminalTaskStatus(row.Status) {
+					return row.Status, nil
+				}
+				status = row.Status
+			}
+		}
+		if !found {
+			return "", errors.Errorf(ctx, "task %q not found in any vault", title)
+		}
+		return status, nil
+	}
+}
+
+// newStalledSessionLive reports whether a live registry entry's session id starts
+// with sessionPrefix. A registry read error is returned as an error, never as
+// "gone": the withdrawal pass leaves the card open on an unreadable liveness read.
+func newStalledSessionLive(
+	registry pkg.SessionRegistry,
+) func(context.Context, string) (bool, error) {
+	return func(ctx context.Context, sessionPrefix string) (bool, error) {
+		entries, err := registry.Live(ctx)
+		if err != nil {
+			return false, errors.Wrapf(ctx, err, "read live session registry failed")
+		}
+		for _, entry := range entries {
+			if strings.HasPrefix(entry.SessionID, sessionPrefix) {
+				return true, nil
+			}
+		}
+		return false, nil
 	}
 }
 
