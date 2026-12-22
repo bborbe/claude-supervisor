@@ -30,7 +30,7 @@ Run this section only when a name survives argument parsing. A bare call skips i
 - **`--task` / `--goal` / `--topic`:** force the type, skipping resolution. Use when a name matches more than one kind.
 - **`--vault <name>`:** target vault, by name. Overrides cwd detection.
 
-1. **Resolve the vault twice, because two readers want two shapes.** `vault-cli` takes the vault **name**; `owner.py --vault` takes the vault **root path** (`locate()` joins the subject folder onto it). Resolve the name first (`--vault` → the vault whose `path` contains the cwd → `default_vault` from config), then read its `path` from `vault-cli config list --output json`. If either arm fails, STOP. ⚠️ Passing the **name** to `owner.py` joins `private-personal/24 Goals`, which resolves nowhere — every by-name stop would refuse with a false `not-owned`.
+1. **Resolve the vault twice, because two readers want two shapes.** `vault-cli` takes the vault **name**; `claude-wrapper owner --vault` takes the vault **root path** (`locate()` joins the subject folder onto it). Resolve the name first (`--vault` → the vault whose `path` contains the cwd → `default_vault` from config), then read its `path` from `vault-cli config list --output json`. If either arm fails, STOP. ⚠️ Passing the **name** to `claude-wrapper owner` joins `private-personal/24 Goals`, which resolves nowhere — every by-name stop would refuse with a false `not-owned`.
 
 2. **Resolve the type — never guess.** Skip when a type flag was given. Otherwise probe all three and report which matched:
 
@@ -56,7 +56,7 @@ Run this section only when a name survives argument parsing. A bare call skips i
    cannot-tell: <name> — <the reason from field 2>        # verdict: cannot-tell
    ```
 
-   Then STOP without touching the page. ⚠️ **`cannot-tell` is not `not-owner`** — the page was unreadable, recorded no session, or its folder could not be listed, so nothing was established about ownership. `owner.py` refuses to collapse them and this command must not either: a definite "not yours" printed over an unread page is a claim the probe never made. Both refuse; only one of them is a fact about ownership.
+   Then STOP without touching the page. ⚠️ **`cannot-tell` is not `not-owner`** — the page was unreadable, recorded no session, or its folder could not be listed, so nothing was established about ownership. `claude-wrapper owner` refuses to collapse them and this command must not either: a definite "not yours" printed over an unread page is a claim the probe never made. Both refuse; only one of them is a fact about ownership.
 
 4. **Record the stop and clear `running`** — `manager-liveness --stop --subject "<name>" --branch "<resolved branch>"`. It records `<branch>--<base>.reset` (the epoch the next arm consumes to start a fresh cadence sample) and writes no `.stopped` marker. ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`: a branch-less call defaults to `goal` and marks the wrong record. Report it as `✓ stop — <slug>`.
 

@@ -181,7 +181,7 @@ code edits, no repo/PR/k8s verification, no investigation, no real debugging.
   (`phase: todo` approval, a production-touching or irreversible action, a TDR), and even
   those reach the operator as an attention-board card carrying a `--dedup-key`.
 - **Each declared goal is driven by its keeper, never started here.** The topic round asks
-  `scripts/owner.py --keeper` per goal: a goal whose manager reads `owner` is that manager's
+  `claude-wrapper owner --keeper` per goal: a goal whose manager reads `owner` is that manager's
   and is not driven here; a goal whose manager is gone is driven as an open-workers-only
   takeover; no round starts a goal manager. `commands/topic-drive.md` § Start is the round's
   own statement of that, and this line must not drift from it.

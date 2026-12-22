@@ -100,9 +100,9 @@ vault-api older than v0.84.0 omits `running_set` on task rows, so a task reads
 So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **holds
 nothing for the tick on any kind** — the mark is inert *here*. It is NOT inert
 everywhere: the task tier's Python readers still honour the page pair (see
-`docs/fleet-surface.md` § *`stop` is not a close*), and the subject guards in
-`open-queue.py` and `adopt-orphans.py` still read the `.stopped`
-marker through `claude-wrapper manager-liveness --json`. Deleting the marker files and page fields is [[Cutover Sets running on
+`docs/fleet-surface.md` § *`stop` is not a close*), and the subject guard in
+`open-queue.py` still reads the `.stopped` marker through the marker-only view
+(`claude-wrapper manager-liveness --json`); the Go adopt tick (`pkg/adopt_tick.go` → `pkg/subject_reader.go` `FileSubjectReader.Stopped`) reads the page's `running: false` through vault-api. Deleting the marker files and page fields is [[Cutover Sets running on
 Every Open Session and Deletes the .stopped Files]]'s job. (The keep-alive's own
 wake guard in `pkg/subject_state.go` reads the page's `running` first and falls
 back to a `.stopped` marker; removing that fallback is the Cutover row's, not
