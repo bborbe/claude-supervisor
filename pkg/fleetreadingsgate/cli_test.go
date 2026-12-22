@@ -86,6 +86,27 @@ var _ = ginkgo.Describe("parseArgs", func() {
 		))
 	})
 
+	ginkgo.It("treats -- like argparse: it and everything after are unrecognized", func() {
+		_, code, ok, _, stderr := parse([]string{"--tasks-dir", "/v", "--"})
+		gomega.Expect(ok).To(gomega.BeFalse())
+		gomega.Expect(code).To(gomega.Equal(exitFailed))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("unrecognized arguments: --"))
+		_, code, ok, _, stderr = parse([]string{"--tasks-dir", "/v", "--", "extra"})
+		gomega.Expect(ok).To(gomega.BeFalse())
+		gomega.Expect(code).To(gomega.Equal(exitFailed))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("unrecognized arguments: -- extra"))
+	})
+
+	ginkgo.It("refuses a single-dash token as a value, but accepts a negative number", func() {
+		_, code, ok, _, stderr := parse([]string{"--tasks-dir", "-x"})
+		gomega.Expect(ok).To(gomega.BeFalse())
+		gomega.Expect(code).To(gomega.Equal(exitFailed))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("argument --tasks-dir: expected one argument"))
+		args, _, ok, _, _ := parse([]string{"--tasks-dir", "/v", "--now", "-5"})
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(args.now).To(gomega.Equal("-5"))
+	})
+
 	ginkgo.It("refuses a value option with no value", func() {
 		_, code, ok, _, stderr := parse([]string{"--tasks-dir"})
 		gomega.Expect(ok).To(gomega.BeFalse())

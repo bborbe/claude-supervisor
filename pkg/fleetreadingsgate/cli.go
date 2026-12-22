@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 )
 
@@ -90,6 +91,13 @@ func parseArgs(argv []string, stdout, stderr io.Writer) (*cliArgs, int, bool) {
 		if token == "-h" {
 			fmt.Fprint(stdout, usageBlock+helpBody)
 			return nil, 0, false
+		}
+		if token == "--" {
+			// argparse's end-of-options marker: this parser declares no positionals, so
+			// the marker itself and everything after it land in the unrecognized list.
+			extras = append(extras, token)
+			extras = append(extras, argv[index+1:]...)
+			break
 		}
 		if !strings.HasPrefix(token, "--") {
 			extras = append(extras, token)
@@ -226,14 +234,18 @@ func matchOption(name string) (string, string) {
 	return "", ""
 }
 
+// negativeNumber matches argparse's negative-number matcher: a `-`-prefixed numeric
+// value is a value, not an option, when no option looks like a negative number.
+var negativeNumber = regexp.MustCompile(`^-\d+$|^-\d*\.\d+$`)
+
 func looksLikeOption(token string) bool {
 	if token == "" || token == "-" {
 		return false
 	}
-	if strings.HasPrefix(token, "--") {
-		return true
+	if !strings.HasPrefix(token, "-") {
+		return false
 	}
-	return token == "-h"
+	return !negativeNumber.MatchString(token)
 }
 
 func setFlag(args *cliArgs, name string) {
