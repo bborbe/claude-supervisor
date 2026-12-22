@@ -95,6 +95,12 @@ type TranscriptIndex struct {
 	rootMtime   time.Time
 	dirMtimes   map[string]time.Time
 	pathsByBase map[string][]string
+	// dirFiles is each project directory's cached transcript paths, keyed by
+	// directory. scan re-lists only the directories whose mtime moved instead of
+	// every directory on every scan: with ~451 project directories and active
+	// sessions touching them constantly, a full re-list on each tick was 0.41 s of
+	// the v0.584.8 300 s profile (indexTranscriptDir os.ReadDir).
+	dirFiles map[string][]string
 	// scannedAt is when the cached listing was started. A directory whose
 	// recorded mtime is not strictly older than it may have changed inside the
 	// filesystem's timestamp granularity while the listing ran, so the next scan
@@ -107,22 +113,82 @@ func NewTranscriptIndex() *TranscriptIndex {
 	return &TranscriptIndex{}
 }
 
-// scan returns one invocation's scan view over the shared index, rebuilding the
-// listing only when the projects root or any project directory changed since
-// the previous listing.
+// scan returns one invocation's scan view over the shared index, re-listing
+// only the project directories whose mtime moved since the previous scan.
+//
+// The listing is incremental per directory: an unchanged directory (same mtime,
+// strictly older than the previous scan start) keeps its cached files, and only
+// a changed, added or removed directory is read. The path index is rebuilt from
+// the cached per-directory lists, so a scan with one changed directory reads one
+// directory instead of all ~451.
 func (c *TranscriptIndex) scan(dir string) *transcriptScan {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.stale(dir) {
-		c.scannedAt = time.Now()
-		c.pathsByBase, c.dirMtimes, c.rootMtime = buildTranscriptListing(dir)
+	if c.pathsByBase == nil || c.dir != dir {
 		c.dir = dir
+		c.pathsByBase = map[string][]string{}
+		c.dirMtimes = map[string]time.Time{}
+		c.dirFiles = map[string][]string{}
 	}
+	scannedAt := time.Now()
+	if info, err := os.Stat(dir); err == nil {
+		c.rootMtime = info.ModTime()
+	} else {
+		c.rootMtime = time.Time{}
+	}
+	seen := make(map[string]struct{})
+	for _, sub := range projectDirs(dir) {
+		seen[sub] = struct{}{}
+		subMtime := time.Time{}
+		if info, err := os.Stat(sub); err == nil {
+			subMtime = info.ModTime()
+		}
+		if _, ok := c.dirFiles[sub]; ok &&
+			subMtime.Equal(c.dirMtimes[sub]) &&
+			subMtime.Before(c.scannedAt) {
+			continue
+		}
+		c.dirFiles[sub] = transcriptFilesIn(sub)
+		c.dirMtimes[sub] = subMtime
+	}
+	for sub := range c.dirFiles {
+		if _, ok := seen[sub]; !ok {
+			delete(c.dirFiles, sub)
+			delete(c.dirMtimes, sub)
+		}
+	}
+	pathsByBase := make(map[string][]string, len(c.pathsByBase))
+	for _, files := range c.dirFiles {
+		for _, path := range files {
+			base := filepath.Base(path)
+			pathsByBase[base] = append(pathsByBase[base], path)
+		}
+	}
+	c.pathsByBase = pathsByBase
+	c.scannedAt = scannedAt
 	return &transcriptScan{
 		pathsByBase: c.pathsByBase,
 		mtimeByBase: map[string]float64{},
 		unreadable:  map[string]bool{},
 	}
+}
+
+// transcriptFilesIn lists the `.jsonl` files in one project directory as full
+// paths, sorted by name (os.ReadDir order).
+func transcriptFilesIn(dir string) []string {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(files))
+	for _, file := range files {
+		name := file.Name()
+		if !strings.HasSuffix(name, ".jsonl") {
+			continue
+		}
+		out = append(out, filepath.Join(dir, name))
+	}
+	return out
 }
 
 // stale reports whether the cached listing no longer matches the disk: a

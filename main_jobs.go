@@ -25,6 +25,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -629,6 +630,7 @@ func startBoardDelivery(
 	attentionURL string,
 	sessions pkg.SessionStore,
 	taskIndexCache *fleetsessions.TaskIndexCache,
+	vaultIndexCache *fleetboard.VaultIndexCache,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
@@ -647,7 +649,7 @@ func startBoardDelivery(
 		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: answerTierResolver{cache: taskIndexCache},
+		AnswerTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
 	}
 	go func() {
 		defer stopDelivery()
