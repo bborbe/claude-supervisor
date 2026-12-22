@@ -49,6 +49,45 @@ var _ = ginkgo.Describe("LoadDueParkIndex", func() {
 
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
+
+	// The projection must carry `blocked_by`: the fake blanks any field the
+	// request did not name, so a missing field would silently report every gated
+	// row as unblocked.
+	ginkgo.It("reads blocked_by through the projection", func() {
+		client := newCountingVaultAPI(fakeVaultAPI{all: map[string][]VaultAPIRow{
+			"task": {
+				{Title: "Gated Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				{Title: "Blocker A", Vault: "private-personal", Status: "in_progress"},
+			},
+		}})
+
+		index, err := LoadDueParkIndex(ctx, client)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		blockers, err := index.Blockers("Gated Row")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(blockers).To(gomega.Equal([]string{"Blocker A"}))
+	})
+
+	// The goal list stays the full-row read (vault-api's goalTopicQuery refuses
+	// `fields`): a blocker naming an open goal must stay unresolved.
+	ginkgo.It("reads goal statuses through the full goal list", func() {
+		client := newCountingVaultAPI(fakeVaultAPI{all: map[string][]VaultAPIRow{
+			"task": {
+				{Title: "Gated Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Some Goal]]"}},
+			},
+			"goal": {
+				{Title: "Some Goal", Vault: "private-personal", Status: "in_progress"},
+			},
+		}})
+
+		index, err := LoadDueParkIndex(ctx, client)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		blockers, err := index.Blockers("Gated Row")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(blockers).To(gomega.Equal([]string{"Some Goal"}))
+	})
 })
 
 var _ = ginkgo.Describe("DueParkIndex.Blockers", func() {
