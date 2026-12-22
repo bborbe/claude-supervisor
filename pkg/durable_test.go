@@ -163,6 +163,40 @@ var _ = ginkgo.Describe("durable session endpoints", func() {
 		}, "5s").Should(gomega.Equal(StateIdle))
 	})
 
+	// An adopted child must keep posting its record. Before this, adoptedChild set
+	// no recordWriter, recordQueue or recordToken and Adopt never started the
+	// poster, so publishRecord was a no-op for every adopted child: after a daemon
+	// restart the record froze at the last write the dead daemon made and aged out
+	// of the freshness window while the session was still live.
+	ginkgo.It("an adopted child keeps posting its record through the persisted token", func() {
+		sup := newSupervisor(echoChild())
+		sup.recordWriter = &recordingSessionRecordWriter{}
+		session := spawn(sup, SpawnOptions{Cwd: dir, Mode: "headless"})
+		gomega.Eventually(func() State {
+			return childFor(sup, session.ID).snapshot().State
+		}, "5s").Should(gomega.Equal(StateIdle))
+		// The token the previous daemon persisted at spawn is the one the
+		// successor writes with — the controller keeps that binding.
+		gomega.Expect(store.Update(ctx, session.ID, func(record *SessionRecord) {
+			record.RecordToken = "tok-persisted"
+		})).To(gomega.Succeed())
+
+		writer := &recordingSessionRecordWriter{}
+		successor := newSupervisor(echoChild())
+		successor.recordWriter = writer
+		report, err := successor.Adopt(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Adopted).To(gomega.ConsistOf(session.ID))
+
+		gomega.Eventually(func() []ObservedRecord {
+			return writer.snapshot()
+		}, "5s").ShouldNot(gomega.BeEmpty())
+		got := writer.snapshot()[0]
+		gomega.Expect(got.SessionID).To(gomega.Equal(session.ID))
+		gomega.Expect(got.Role).To(gomega.Equal("worker"))
+		gomega.Expect(writer.tokens).To(gomega.ContainElement("tok-persisted"))
+	})
+
 	ginkgo.It("restores the mode and policy an adopted child was spawned under", func() {
 		sup := newSupervisor(echoChild())
 		session := spawn(sup, SpawnOptions{Cwd: dir, Mode: "headless"})
