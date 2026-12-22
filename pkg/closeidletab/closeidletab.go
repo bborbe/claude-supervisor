@@ -32,6 +32,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 	"github.com/bborbe/claude-supervisor/pkg/stuckidle"
 )
 
@@ -427,6 +428,19 @@ func refuse(out io.Writer, token, detail string) int {
 	return 1
 }
 
+// ResolveOwnedTarget is the exported form of the owning-pid guard, shared with
+// `claude-wrapper restart-worker` (the Python `restart_worker.resolve_owned_target`):
+// the record that owns sid, the ambiguous claimants when none can be told apart, or
+// nil when no entry claims it — plus the note naming the pid chosen when several
+// entries claimed the id.
+func ResolveOwnedTarget(
+	ctx context.Context,
+	records []sessionidentity.Record,
+	sid string,
+) (*sessionidentity.Record, []sessionidentity.Record, string) {
+	return resolveOwnedTarget(ctx, records, sid, pidAlive, parentPID)
+}
+
 // resolveOwnedTarget is `restart_worker.resolve_owned_target()`: the entry that
 // owns sid, `ambiguous` when the claimants cannot be told apart, or nil when no
 // entry claims it.
@@ -776,7 +790,7 @@ func withDefaults(deps Deps) Deps {
 		deps.RegistryDir = os.Getenv("SUPERVISOR_SESSIONS_DIR")
 	}
 	if deps.HoldStore == "" {
-		deps.HoldStore = envPath("SUPERVISOR_SESSION_HOLDS", ".claude/state/session-holds.json")
+		deps.HoldStore = defaultHoldStorePath()
 	}
 	if deps.ProjectsDir == "" {
 		deps.ProjectsDir = envPath("SUPERVISOR_PROJECTS_DIR", ".claude/projects")
@@ -854,6 +868,36 @@ func pidAlive(pid int) bool {
 		return true
 	}
 	return err == syscall.EPERM
+}
+
+// defaultHoldStorePath resolves the hold store the closer reads:
+// `SUPERVISOR_SESSION_HOLDS`, else the moved
+// `$XDG_STATE_HOME/claude-supervisor/session-holds.json` when it exists, else
+// the pre-move `~/.claude/state/session-holds.json`, else the moved path.
+func defaultHoldStorePath() string {
+	if value := strings.TrimSpace(os.Getenv("SUPERVISOR_SESSION_HOLDS")); value != "" {
+		return value
+	}
+	current := statehome.ServiceStateDir("session-holds.json")
+	if current == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		return filepath.Join(home, ".claude", "state", "session-holds.json")
+	}
+	if _, err := os.Stat(current); err == nil {
+		return current
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return current
+	}
+	legacy := filepath.Join(home, ".claude", "state", "session-holds.json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return current
 }
 
 // envPath reads one path from the environment, falling back to a home-relative

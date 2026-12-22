@@ -240,6 +240,14 @@ deliberately — never to make a failing Go test pass.
   files, stdin session map, operator-ask-card stub answer, manager-chain result or error,
   argv, stdout, stderr and exit code. The Go parity test injects the same chain and runs
   the same ask-card stub binary.
+- **`who-needs-me`'s unreachable-wrapper case pins the prefix, not the cause.** The
+  Python prints `<urlopen error [Errno 61] Connection refused>`; the Go client prints its
+  own transport error. Both are exit 1 with `❌ activate pane 5 failed: ` — the parity
+  test normalises the cause on both sides to `<ERR>`.
+- **`who-needs-me`'s argparse cases pin the error line, not the usage block.** The Python
+  usage block lists all seven flags; the Go port kept only `--jump`, so its usage line
+  lists that one. Both exit 2 with the same `who-needs-me: error: …` last line, which is
+  what the parity test compares; stdout is empty in both.
 - **`goal-condition` (`capture_goal_condition.py`, `goal_condition.json`) — 14 cases, exits
   {0, 1, 3, 4}.** Captured from `scripts/goal-condition.py` before its deletion with the
   clock pinned to `2026-12-19T12:00:00+00:00` and `TZ=UTC`, the task written as `Task.md`
@@ -252,3 +260,11 @@ deliberately — never to make a failing Go test pass.
   (`# Success Criteria`, `# Definition of Done`, `# Completion Gate`) instead of the
   whole-file `grep -cE`, so the expected stdout and char counts reflect that change
   (`jq` is allowlisted by the shipped approval policy; `awk` is refused).
+- **`who-needs-me` (`capture_who_needs_me.py`, `who_needs_me.json`) — 8 cases, exits
+  {0, 1, 2}, one held out (index 3, `jump-server-error`).** Captured from
+  `scripts/who-needs-me.py` at the reference blob `2fe50491…` (identical at `bda4163ae`,
+  `694d790d1`, `d4a236884`). The only live-caller argument form is `--jump <PANE>`; each
+  case serves the wrapper's `POST /api/1.0/panes/<pane>/activate` response and pins the
+  recorded request path, stdout, stderr and exit code. Covered: 200 with and without a
+  body, 404, 500 (body trimmed), a non-numeric pane id (`--jump abc`), an unreachable
+  wrapper, and the argparse errors `--jump` missing a value and an unknown flag.

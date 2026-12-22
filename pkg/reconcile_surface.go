@@ -24,6 +24,9 @@ const (
 	ReconcileResultOpened = "opened"
 	// ReconcileResultClosed is a live session closed through the close guards.
 	ReconcileResultClosed = "closed"
+	// ReconcileResultSwitched is a live session switched to the page's wanted
+	// mode through the restart primitive.
+	ReconcileResultSwitched = "switched"
 	// ReconcileResultNoop is wanted and actual already agreeing, or nothing to do.
 	ReconcileResultNoop = "noop"
 	// ReconcileRefusedPageUnreadable is a row whose page could not be read.
@@ -66,9 +69,14 @@ type ReconcileResult struct {
 	Running    bool   `json:"running"`
 	RunningSet bool   `json:"running_set"`
 	SessionID  string `json:"session_id"`
-	// Action is what the shared reconcile decision chose: open, close or none.
+	// Mode is the page's wanted `mode` value.
+	Mode string `json:"mode,omitempty"`
+	// ActualMode is the live session's measured mode, when measured.
+	ActualMode string `json:"actual_mode,omitempty"`
+	// Action is what the shared reconcile decision chose: open, close, switch
+	// or none.
 	Action string `json:"action"`
-	// Result is `opened`, `closed`, `noop` or a `refused:` token.
+	// Result is `opened`, `closed`, `switched`, `noop` or a `refused:` token.
 	Result string `json:"result"`
 	// Detail says more where the token alone does not.
 	Detail string `json:"detail"`
@@ -88,6 +96,13 @@ type ReconcileCloser interface {
 // ReconcileLiveness answers one row's actual session state.
 type ReconcileLiveness interface {
 	Actual(ctx context.Context, kind, name, sessionID string) (RowActual, error)
+}
+
+// ReconcileModeLiveness is the optional half of ReconcileLiveness that also
+// reports a live session's actual mode, so the decision can compare it with
+// the page's wanted `mode`.
+type ReconcileModeLiveness interface {
+	ActualMode(ctx context.Context, kind, name, sessionID string) (RowMode, error)
 }
 
 // LiveVerdictLiveness answers a row's actual state from the same liveness
@@ -146,6 +161,71 @@ func (l LiveVerdictLiveness) Actual(
 	return RowActualAbsent, nil
 }
 
+// ActualMode answers the live session's actual mode: the registry entry's
+// entrypoint when the registry lists the session (`cli` = interactive tab,
+// `sdk-cli` = headless child), else the child table's own mode. RowModeUnknown
+// when neither names the session or the mode cannot be read.
+func (l LiveVerdictLiveness) ActualMode(
+	ctx context.Context, _, _, sessionID string,
+) (RowMode, error) {
+	if sessionID == "" {
+		return RowModeUnknown, nil
+	}
+	if l.Registry != nil {
+		live, err := l.Registry.Live(ctx)
+		if err != nil {
+			return RowModeUnknown, errors.Wrap(ctx, err, "read live registry entries failed")
+		}
+		for _, entry := range live {
+			if entry.SessionID != sessionID {
+				continue
+			}
+			// An entrypoint the registry cannot map (an entry older than the
+			// field) falls through to the child table rather than shadowing a
+			// known child mode with unknown.
+			if mode := modeFromEntrypoint(entry.Entrypoint); mode != RowModeUnknown {
+				return mode, nil
+			}
+		}
+	}
+	if l.Children != nil {
+		children, err := l.Children(ctx)
+		if err != nil {
+			return RowModeUnknown, errors.Wrap(ctx, err, "list children")
+		}
+		for _, child := range children {
+			if child.ID == sessionID {
+				return modeFromChildMode(child.Mode), nil
+			}
+		}
+	}
+	return RowModeUnknown, nil
+}
+
+// modeFromEntrypoint maps a registry entrypoint to the session's mode.
+func modeFromEntrypoint(entrypoint string) RowMode {
+	switch entrypoint {
+	case "cli":
+		return RowModeInteractive
+	case "sdk-cli":
+		return RowModeHeadless
+	default:
+		return RowModeUnknown
+	}
+}
+
+// modeFromChildMode maps a child table row's mode to the session's mode.
+func modeFromChildMode(mode string) RowMode {
+	switch mode {
+	case SpawnModeHeadless:
+		return RowModeHeadless
+	case SpawnModeInteractive:
+		return RowModeInteractive
+	default:
+		return RowModeUnknown
+	}
+}
+
 // liveManagerNamed reports whether a live verdict carries a manager name for
 // this subject, in any of the name forms a manager may have registered under.
 func liveManagerNamed(verdicts []LivenessVerdict, name, kind string) bool {
@@ -178,6 +258,10 @@ type ReconcileSurface struct {
 	Liveness ReconcileLiveness
 	Open     OpenExecutor
 	Closer   ReconcileCloser
+	// Restarter runs the mode switch through the restart primitive — the same
+	// guarded kill+resume the operator's restart_session uses, keeping the
+	// session id. Nil refuses a switch rather than killing nothing.
+	Restarter Restarter
 	// VaultCLI reads the page's frontmatter directly (`vault-cli <kind> get`),
 	// never through vault-api's list cache: the card writes `running` through
 	// vault-api's queued write and nudges this route immediately, so a cached
@@ -298,6 +382,7 @@ func (s *ReconcileSurface) reconcile(
 	result.SessionID = sessionID
 	result.RunningSet = page.RunningSet
 	result.Running = page.Running
+	result.Mode = page.Mode
 	actual := RowActualAbsent
 	if s.Liveness != nil {
 		measured, measureErr := s.Liveness.Actual(ctx, request.Kind, request.Name, sessionID)
@@ -308,11 +393,20 @@ func (s *ReconcileSurface) reconcile(
 		}
 		actual = measured
 	}
+	actualMode, modeErr := s.measureActualMode(ctx, request, sessionID, actual)
+	if modeErr != nil {
+		result.Result = ReconcileRefusedLivenessUnreadable
+		result.Detail = modeErr.Error()
+		return result
+	}
+	result.ActualMode = string(actualMode)
 	facts := ReconcileFacts{
 		Running:        result.Running,
 		RunningSet:     result.RunningSet,
 		Actual:         actual,
 		HoldOrDeferred: s.holdOrDeferred(page),
+		Mode:           page.Mode,
+		ActualMode:     actualMode,
 	}
 	decision := DecideReconcile(facts)
 	result.Action = string(decision)
@@ -321,10 +415,29 @@ func (s *ReconcileSurface) reconcile(
 		s.closeRow(ctx, request, sessionID, &result)
 	case ReconcileOpen:
 		s.openRow(ctx, request, page, &result)
+	case ReconcileSwitch:
+		s.switchRow(ctx, sessionID, page.Mode, &result)
 	default:
 		result.Detail = reconcileNoopDetail(facts, actual)
 	}
 	return result
+}
+
+// measureActualMode answers a live session's actual mode through the liveness
+// reader's optional mode half. A non-live row has no mode to measure, and a
+// liveness reader without the mode half answers unknown — which leaves the
+// row's mode undecided rather than guessing.
+func (s *ReconcileSurface) measureActualMode(
+	ctx context.Context, request ReconcileRequestBody, sessionID string, actual RowActual,
+) (RowMode, error) {
+	if actual != RowActualLive {
+		return RowModeUnknown, nil
+	}
+	modeLiveness, ok := s.Liveness.(ReconcileModeLiveness)
+	if !ok {
+		return RowModeUnknown, nil
+	}
+	return modeLiveness.ActualMode(ctx, request.Kind, request.Name, sessionID)
 }
 
 // closeRow closes the row's live session through the Stop click's guards, or
@@ -350,6 +463,58 @@ func (s *ReconcileSurface) closeRow(
 	token, detail := s.Closer.CloseStopGuarded(ctx, request.Kind, sessionID)
 	result.Result = token
 	result.Detail = detail
+}
+
+// switchRow switches the row's live session to the page's wanted mode through
+// the restart primitive: kill the session's process and resume the same
+// session id in the wanted mode. The restart's own guards apply — a busy
+// session is refused `busy-target` and the next nudge or tick retries, which is
+// how a headless-to-interactive switch waits for the current turn to end.
+func (s *ReconcileSurface) switchRow(
+	ctx context.Context, sessionID, wantedMode string, result *ReconcileResult,
+) {
+	if sessionID == "" {
+		result.Detail = "no claude_session_id recorded: nothing live to switch"
+		return
+	}
+	if s.Restarter == nil {
+		result.Result = "refused:restarter-unrunnable"
+		result.Detail = "no restarter is configured"
+		return
+	}
+	args, err := json.Marshal(restartSessionArgs{
+		SessionID: sessionID,
+		Mode:      wantedMode,
+		Reason:    "mode-switch",
+		// The board's mode write is the operator's own act, the same as the
+		// restart route's caller: it may cross the soft/hard spawn caps.
+		OperatorNamed: true,
+	})
+	if err != nil {
+		result.Result = "refused:switch-args"
+		result.Detail = err.Error()
+		return
+	}
+	out, err := s.Restarter.RestartSession(ctx, args)
+	if err != nil {
+		result.Result = "refused:" + restartRefusalToken(err)
+		result.Detail = err.Error()
+		return
+	}
+	result.Result = ReconcileResultSwitched
+	result.Detail = truncateRunes(strings.TrimSpace(string(out)), maxReconcileLogDetail)
+}
+
+// restartRefusalToken extracts the refusal token from a restart error: the
+// restartRefusal message leads with `<token>: session …`.
+func restartRefusalToken(err error) string {
+	message := err.Error()
+	if idx := strings.Index(message, ":"); idx > 0 {
+		if token := strings.TrimSpace(message[:idx]); token != "" && !strings.ContainsAny(token, " \t") {
+			return token
+		}
+	}
+	return "switch-refused"
 }
 
 // openRow opens or resumes the row through the open decision and executor.
@@ -536,6 +701,11 @@ func reconcileNoopDetail(facts ReconcileFacts, actual RowActual) string {
 	case !facts.RunningSet:
 		return "page carries no running key"
 	case facts.Running:
+		if facts.Mode == SpawnModeHeadless || facts.Mode == SpawnModeInteractive {
+			if facts.ActualMode == RowModeUnknown || facts.ActualMode == "" {
+				return "live session's mode unknown: left alone"
+			}
+		}
 		return "already live"
 	default:
 		return "no live session to close"
@@ -552,12 +722,22 @@ func (s *ReconcileSurface) logResult(result ReconcileResult) {
 	if result.RunningSet {
 		running = strconv.FormatBool(result.Running)
 	}
+	mode := result.Mode
+	if mode == "" {
+		mode = "-"
+	}
+	actualMode := result.ActualMode
+	if actualMode == "" {
+		actualMode = "-"
+	}
 	line := JobLine(ReconcileJobName, "reconcile",
 		"vault", result.Vault,
 		"kind", result.Kind,
 		"name", strconv.Quote(result.Name),
 		"session", session,
 		"running", running,
+		"mode", mode,
+		"actual_mode", actualMode,
 		"force", strconv.FormatBool(result.Forced),
 		"decision", result.Action,
 		"result", result.Result,

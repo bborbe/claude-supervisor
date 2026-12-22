@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/driveledger"
 )
 
 type driveObs struct {
@@ -123,16 +125,35 @@ type eligibleStall struct {
 	streak int
 }
 
+// defaultDriveLedgerPath resolves the fleet-drive ledger the stall scan reads:
+// `SUPERVISOR_DRIVE_LEDGER`, else the moved ledger, with the pre-move
+// `~/.claude/state/fleet-drive/ledger.json` as a read fallback when the moved
+// file does not exist yet.
+func defaultDriveLedgerPath() string {
+	current := driveledger.LedgerPath()
+	if os.Getenv("SUPERVISOR_DRIVE_LEDGER") != "" || current == "" {
+		return current
+	}
+	if _, err := os.Stat(current); err == nil {
+		return current
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return current
+	}
+	legacy := filepath.Join(home, ".claude", "state", "fleet-drive", "ledger.json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return current
+}
+
 // CmdStall opens a stall incident for every session the drive leg has called stalled.
 func CmdStall(args StallArgs, out, errOut io.Writer) int {
 	required := StallRounds()
 	driveLedger := args.DriveLedger
 	if driveLedger == "" {
-		driveLedger = os.Getenv("SUPERVISOR_DRIVE_LEDGER")
-	}
-	if driveLedger == "" {
-		home, _ := os.UserHomeDir()
-		driveLedger = filepath.Join(home, ".claude", "state", "fleet-drive", "ledger.json")
+		driveLedger = defaultDriveLedgerPath()
 	}
 	observed, refusal := ReadDriveLedger(driveLedger)
 	if refusal != nil {

@@ -15,20 +15,18 @@ revision to prove it fires:
 Exit 0 when every site distinguishes the states; 1 otherwise, naming each site
 that does not.
 
-⚠️ The tree argument must be a real checkout, not a per-file `git show`: `jump.py`
-and `fleet-board.py` resolve sibling modules from the plugin root and their own
-directory, so a per-file materialisation would execute a mixed-revision graph.
+⚠️ The tree argument must be a real checkout, not a per-file `git show`: the scripts
+resolve sibling modules from the plugin root and their own directory, so a per-file
+materialisation would execute a mixed-revision graph.
 Use `git worktree add <tmp> <sha>`.
 """
 import argparse
 import importlib.util
 import io
 import contextlib
-import json
 import os
 import subprocess
 import sys
-import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -50,9 +48,10 @@ SITE_LIST = {
     # the Go port (`pkg/fleetroster.LiveProcesses`, `claude-wrapper fleet-sessions`), and
     # its three-state contract is driven in Go by `pkg/transportreadcheck`
     # (`fleetroster.LiveProcesses`), so there is no Python read left to enumerate.
-    ("jump.py", "activate_pane_by_id"), ("jump.py", "activate_tab"),
-    ("jump.py", "current_window"), ("jump.py", "main"),
-    ("jump.py", "pane_sessions"), ("jump.py", "wezterm_panes"),
+    # removed 2026-12-21 — `jump.py` is deleted: its pane list, current-window,
+    # activate and pane→session reads are the Go port (`pkg/jump`, `claude-wrapper
+    # jump`), and its three-state contracts are pinned by that package's golden
+    # specs (`testdata/jump/`), so there is no Python read left to enumerate.
     # ⚠️ `session-holds.py`'s `panes` / `pane_title` entries are RETIRED with the
     # script (2026-12-10): the hold predicate is Go now
     # (`claude-wrapper session-holds`, `pkg/sessionholds`), so there is no Python
@@ -69,7 +68,11 @@ SITE_LIST = {
     # consumer. The fourth copy, the pre-dispatch gate's digest input, is Go now
     # (`pkg/managerpredispatch`), so it is not a Python transport site.
     ("notify-gate.py", "panes"),
-    ("restart-worker.py", "panes"),
+    # removed 2026-12-21 — `restart-worker.py` is deleted: its guard half is the Go
+    # port (`pkg/restartworker`, `claude-wrapper restart-worker`), its hold-window
+    # predicate is `pkg/sessionholds` (driven in Go by `pkg/transportreadcheck`), and
+    # its pane read is the Go pane readers this list already enumerates and drives, so
+    # there is no Python read left to enumerate.
     # removed 2026-12-21 — `session-identity.py` is deleted: the registry read and its
     # `ps -o lstart=` probe are the Go port (`pkg/sessionidentity`,
     # `claude-wrapper session-identity`), and the three-state contract is driven in Go by
@@ -102,24 +105,21 @@ SITE_LIST = {
     # plugin-version-census was deleted 2026-12-18: its pane readers and reload lever
     # moved to Go (`pkg/pluginversioncensus`, `claude-wrapper plugin-version-census`), so
     # there is no Python transport accessor left to drive here.
-    # added 2026-10-10 — `restart-worker.py`'s live-argv read: the `--mcp-config` path the
-    # worker was launched with, read before the kill because the registry carries no argv.
-    # It returns `None` for a failed query, never an empty argv, and an unreadable argv can
-    # only fall back to the load-path check, never turn a refusal into an accept.
-    ("restart-worker.py", "worker_argv"),
-    # added 2026-11-14 — `restart-worker.py`'s `ps -o ppid=` read, the half of the
-    # owning-pid rule that walks the process tree to decide whether two entries claiming
-    # one session id are a wrapper and its child. `None` means the parent could not be
-    # read, and `is_ancestor` then answers False — which resolves nothing and leaves the
-    # ambiguity a refusal, so the failure mode is a close that does not happen rather than
-    # a close of the wrong process.
-    ("restart-worker.py", "parent_pid"),
+    # removed 2026-12-21 — `restart-worker.py`'s live-argv read (`worker_argv`) is dead
+    # code at the pin (0 call sites) and leaves with the script; the kill+resume it fed
+    # lives in `pkg/restart.go`, and the script's guard half is `pkg/restartworker` /
+    # `claude-wrapper restart-worker`. No Python read remains to enumerate.
+    # removed 2026-12-21 — `restart-worker.py`'s `ps -o ppid=` read (`parent_pid`) is the
+    # Go port (`pkg/closeidletab` `parentPID` / `pkg/stalledtabs` `parentPid`), driven in
+    # Go by `pkg/transportreadcheck`; the script is deleted, so there is no Python read
+    # left to enumerate.
     # added 2026-10-20 — `close-worker.py`'s pane teardown (`wezterm cli kill-pane`).
     # ⚠️ It is an ACTION, not a read, exactly like `reload_pane` above: it returns an exit
     # code and reports every failure rather than collapsing one into an empty result, so
     # it is enumerated so the mechanism and this list agree, and is deliberately not
-    # driven into the three states below. The pane JOIN it depends on is `jump.py`'s
-    # `pane_sessions`, which is already enumerated and driven.
+    # driven into the three states below. The pane JOIN it depends on is now the Go
+    # `claude-wrapper jump --pane-join` (`pkg/jump`), pinned by that package's golden
+    # specs.
     # Retires with the script: the entry stays while `scripts/close-worker.py` is in the
     # tree and is removed in the deletion PR with the Go port.
     ("close-worker.py", "main"),
@@ -221,22 +221,6 @@ def _empty(*_a, **_k):
     return _Proc(stdout="[]", returncode=0)
 
 
-def _fixture_registry() -> str:
-    """A session registry holding one entry, so `pane_sessions` reaches its `ps` read.
-
-    `jump.py`'s `pane_sessions` short-circuits to `{}` when the registry holds nothing —
-    it never calls `ps` at all. That is the correct answer for a genuinely empty registry,
-    but it means the accessor is only drivable into its **broken** state when there is an
-    entry to join. Left to the host's real `~/.claude/sessions`, the site was exercised on
-    a developer's Mac and silently skipped on a clean CI runner — where the short-circuit
-    produced `{}` and this check reported it as a collapse, failing CI for a defect that
-    was not there. The check owns the states it drives an accessor into, so it supplies
-    the registry rather than inheriting whatever the machine happens to hold.
-    """
-    d = tempfile.mkdtemp(prefix="transport-read-registry-")
-    with open(os.path.join(d, "1.json"), "w", encoding="utf-8") as fh:
-        json.dump({"pid": 1, "sessionId": "11111111-2222-3333-4444-555555555555"}, fh)
-    return d
 
 
 # What a healthy transport holding content answers, per reader. Each accessor
@@ -249,22 +233,10 @@ def _fixture_registry() -> str:
 POPULATED = {
     ("wnm", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
     ("wnm", "live_pane_ids"): '[{"pane_id": "204", "title": "t"}]',
-    ("jmp", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
-    ("jmp", "pane_sessions"): ('{"tty_by_pid": {"101": "ttys001"}, "socket_for_pid": {}, '
-                               '"socket_for_tty": {}, "client_tty_for_socket": {}}'),
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
-    ("rw", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("dm", "_pane_read"): "\u276f\u00a0",
 }
 
-# What a healthy transport holding nothing answers, per reader, when the generic
-# empty payload (`[]`) is not the shape that reader parses. `jmp.pane_sessions` reads
-# the `claude-wrapper dtach-sessions` JSON object, so an empty object with the four
-# empty maps is its "answered, nothing there" — `[]` would read as a broken read.
-EMPTY = {
-    ("jmp", "pane_sessions"): ('{"tty_by_pid": {}, "socket_for_pid": {}, '
-                               '"socket_for_tty": {}, "client_tty_for_socket": {}}'),
-}
 
 
 class _SubprocessStub:
@@ -350,18 +322,10 @@ def main():
         n: load_module(os.path.join(scripts, f), f"chk_{n.replace('-', '_')}")
         for n, f in (
             ("wnm", "who-needs-me.py"),
-            ("jmp", "jump.py"),
                     ("ng", "notify-gate.py"),
-            ("rw", "restart-worker.py"),
             ("rih", "reap-idle-headless.py"),
         )
     }
-
-    # Pin the registry the accessors join through — see `_fixture_registry`. Without it
-    # `jmp.pane_sessions` never reaches its `ps` read on a machine with no
-    # `~/.claude/sessions`, so the broken-state assertion below is skipped there.
-    if mods["jmp"] is not None:
-        mods["jmp"].SESSIONS_DIR = _fixture_registry()
 
     failures, checked = [], 0
 
@@ -374,9 +338,12 @@ def main():
     # --- the accessors: broken must be `None`, never an empty container ---------
     accessors = [
         ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
-        ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("ng", "panes", ()),
-        ("rw", "panes", ()),
+        # removed 2026-12-21 — `restart-worker.py`'s `panes` and `parent_pid` accessors
+        # left with the script; the guard half is `pkg/restartworker` /
+        # `claude-wrapper restart-worker` and the three-state contract of the Go pane
+        # readers and `pkg/closeidletab`'s parent read is driven in Go by
+        # `pkg/transportreadcheck`.
         # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
         # (`pkg/whoneedsmyhelp`); its three-state contract is pinned by that
         # package's specs, so there is no Python accessor left to drive here.
@@ -386,10 +353,9 @@ def main():
         # the property is load-bearing: `watchers` returning `[]` for an unreadable tree
         # would reap a worker whose background watcher was merely unobservable.
         ("rih", "watchers", (1,)), ("rih", "process_start", (1,)),
-        # added 2026-11-14 — the owning-pid rule's process-tree read, DRIVEN and not
-        # merely listed, for the reason the pair above states: an enumeration entry
-        # nothing reaches is a false green for exactly the read it claims to protect.
-        ("rw", "parent_pid", (1,)),
+        # removed 2026-12-21 — the owning-pid rule's process-tree read is Go now
+        # (`pkg/closeidletab` `parentPID`, `pkg/stalledtabs` `parentPid`) and is driven
+        # in Go by `pkg/transportreadcheck`; the Python accessor left with the script.
         # removed 2026-12-18 — the pane wake's viewport read moved to Go with the guard
         # (`pkg.PaneGuardVerdictWithReason`); its three-state contract is pinned by that
         # package's specs, so there is no Python accessor left to drive here.
@@ -424,8 +390,7 @@ def main():
 
     # --- healthy-empty must stay a real answer, not become a failure ------------
     for key, fn, fn_args in accessors:
-        ok, value = probe(mods[key], fn, broken=False, args=fn_args,
-                          stdout=EMPTY.get((key, fn)))
+        ok, value = probe(mods[key], fn, broken=False, args=fn_args)
         if not ok:
             continue
         expect(
