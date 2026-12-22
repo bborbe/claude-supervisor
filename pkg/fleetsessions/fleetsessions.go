@@ -96,7 +96,7 @@ type Index struct {
 // Config are the walk's inputs. A zero value reads the operator's own machine.
 type Config struct {
 	// ObsidianDir is the vault root; default OBSIDIAN_DIR, then
-	// `~/Documents/Obsidian`.
+	// `~/vaults`.
 	ObsidianDir string
 	// VaultDirs overrides the vault-cli config read, for tests. It maps a vault's
 	// resolved path to its [tasks dir, goals dir] subdirectories.
@@ -424,9 +424,9 @@ func obsidianDir(override string) string {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "~/Documents/Obsidian"
+		return "~/vaults"
 	}
-	return filepath.Join(home, "Documents", "Obsidian")
+	return filepath.Join(home, "vaults")
 }
 
 // realPath resolves a path's symlinks, falling back to the path itself.

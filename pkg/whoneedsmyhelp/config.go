@@ -77,7 +77,7 @@ func ConfigFromEnv() Config {
 	return Config{
 		Home:                home,
 		StateDir:            envOr("ATTENTION_STATE_DIR", filepath.Join(home, ".claude", "state", "attention")),
-		ObsidianRoot:        filepath.Join(home, "Documents", "Obsidian"),
+		ObsidianRoot:        filepath.Join(home, "vaults"),
 		SessionsDir:         envOr("SESSIONS_DIR", filepath.Join(home, ".claude", "sessions")),
 		ProjectsDir:         envOr("PROJECTS_DIR", filepath.Join(home, ".claude", "projects")),
 		StoreURL:            strings.TrimRight(storeURL, "/"),
@@ -86,7 +86,7 @@ func ConfigFromEnv() Config {
 		LegacyWatcherDir:    legacyWatcherDir,
 		CauseStateDir:       causeDir,
 		LegacyCauseStateDir: legacyCauseDir,
-		PersonalVault:       filepath.Join(home, "Documents", "Obsidian", "private-personal"),
+		PersonalVault:       filepath.Join(home, "vaults", "private-personal"),
 		WorkerManagerDir:    filepath.Join(home, ".claude", "state", "worker-manager"),
 		PostedCloserTTL:     postedCloserTTLFromEnv(),
 		SessionID:           os.Getenv("CLAUDE_CODE_SESSION_ID"),

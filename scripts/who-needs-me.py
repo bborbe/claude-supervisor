@@ -42,7 +42,7 @@ import argparse, glob, importlib.util, json, math, os, re, socket, ssl, subproce
 from datetime import datetime
 
 STATE = os.environ.get("ATTENTION_STATE_DIR") or os.path.expanduser("~/.claude/state/attention")
-OBSIDIAN = os.path.expanduser("~/Documents/Obsidian")
+OBSIDIAN = os.path.expanduser("~/vaults")
 # The session registry: one `<pid>.json` per live session, deleted on exit, so its
 # presence is the authoritative live-vs-exited probe. Overridable so the reader can
 # be pointed at a fixture, and so a caller can mirror the store's own override.
