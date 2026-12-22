@@ -34,7 +34,7 @@ type RowStateResult struct {
 	Name        string          `json:"name"`
 	SessionID   string          `json:"session_id"`
 	State       RowSessionState `json:"state"`
-	SessionType string          `json:"session_type"`
+	SessionType RowSessionType  `json:"session_type"`
 	Pane        string          `json:"pane"`
 	Detail      string          `json:"detail,omitempty"`
 }
@@ -260,7 +260,7 @@ func (s *RowStateSurface) registryEntry(ctx context.Context, id string) *Registr
 // registry pid. A headless session has no pane; a join failure leaves the pane
 // empty and never changes the state.
 func (s *RowStateSurface) paneFor(
-	ctx context.Context, sessionType string, entry *RegistryEntry,
+	ctx context.Context, sessionType RowSessionType, entry *RegistryEntry,
 ) string {
 	if sessionType != RowSessionTypeInteractive || entry == nil || s.Joiner == nil {
 		return ""

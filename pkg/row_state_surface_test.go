@@ -69,7 +69,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports live with the headless type for a wrapper child", func() {
-		children = []Session{{ID: "s1", State: StateIdle, Mode: RowSessionTypeHeadless}}
+		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
 
@@ -91,7 +91,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 
 	ginkgo.It("reports closing when the page wants a live session closed", func() {
 		cli.fields["running"] = "false"
-		children = []Session{{ID: "s1", State: StateIdle, Mode: RowSessionTypeHeadless}}
+		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
 
@@ -100,7 +100,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports starting for a child row that is still starting", func() {
-		children = []Session{{ID: "s1", State: StateStarting, Mode: RowSessionTypeHeadless}}
+		children = []Session{{ID: "s1", State: StateStarting, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
 
@@ -135,7 +135,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports no session for a recorded session that ended", func() {
-		children = []Session{{ID: "s1", State: StateExited, Mode: RowSessionTypeHeadless}}
+		children = []Session{{ID: "s1", State: StateExited, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
 
@@ -163,7 +163,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 
 	ginkgo.It("reports closing for a held row with a live session", func() {
 		cli.fields["status"] = "hold"
-		children = []Session{{ID: "s1", State: StateIdle, Mode: RowSessionTypeHeadless}}
+		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
 
@@ -179,7 +179,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("still reports live when the heartbeat read fails", func() {
-		children = []Session{{ID: "s1", State: StateIdle, Mode: RowSessionTypeHeadless}}
+		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 		surface.Heartbeats = func(context.Context) ([]HeartbeatRow, error) {
 			return nil, errors.New("store down")
 		}
@@ -191,7 +191,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 
 	ginkgo.It("reports closing for a row deferred beyond the auto-close floor", func() {
 		cli.fields["defer_date"] = time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
-		children = []Session{{ID: "s1", State: StateIdle, Mode: RowSessionTypeHeadless}}
+		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
 

@@ -42,13 +42,16 @@ var AllRowSessionStates = []RowSessionState{
 	RowSessionStateUnknown,
 }
 
+// RowSessionType is the session's real type: headless or interactive.
+type RowSessionType string
+
 // Session types a live session is reported as.
 const (
 	// RowSessionTypeHeadless is a session claude-wrapper runs itself, with no
 	// terminal.
-	RowSessionTypeHeadless = "headless"
+	RowSessionTypeHeadless RowSessionType = "headless"
 	// RowSessionTypeInteractive is a session that runs in a terminal.
-	RowSessionTypeInteractive = "interactive"
+	RowSessionTypeInteractive RowSessionType = "interactive"
 )
 
 // RowStateFacts are the measured facts the row-state derivation reads for one
@@ -88,7 +91,7 @@ type RowStateFacts struct {
 //  6. no source carries a record of the session -> unknown: the wrapper has
 //     never seen it, so it cannot say whether it ended.
 //  7. any record exists but none proves the session live -> no session.
-func DeriveRowSessionState(facts RowStateFacts) (RowSessionState, string) {
+func DeriveRowSessionState(facts RowStateFacts) (RowSessionState, RowSessionType) {
 	if facts.SessionID == "" {
 		return RowSessionStateNoSession, ""
 	}
@@ -118,11 +121,11 @@ func DeriveRowSessionState(facts RowStateFacts) (RowSessionState, string) {
 // when it names one, otherwise the registry entrypoint (sdk-cli is headless,
 // anything else is an interactive tab). Empty when neither source names the
 // session.
-func rowSessionTypeOf(facts RowStateFacts) string {
+func rowSessionTypeOf(facts RowStateFacts) RowSessionType {
 	if facts.Child != nil && facts.Child.State != StateExited {
 		switch facts.Child.Mode {
-		case RowSessionTypeHeadless, RowSessionTypeInteractive:
-			return facts.Child.Mode
+		case string(RowSessionTypeHeadless), string(RowSessionTypeInteractive):
+			return RowSessionType(facts.Child.Mode)
 		}
 		return RowSessionTypeHeadless
 	}
