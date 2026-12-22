@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.582.2
 
 - chore: **`scripts/keeper-census.py` is deleted — its only caller now runs `claude-wrapper keeper-census`, and the card and CLI output name the wrapper.** The Go port (`pkg/keepercensus`, registered at `main_subcmd_keeper_census.go`) is wired at `origin/master`; `commands/steps/readings.md` runs `claude-wrapper keeper-census --vault "<vault>"`, `CLAUDE.md`, `docs/session-tiers.md` and `scripts/fleet-readings-gate.py`'s docstring name the Go subcommand; the card cap line and the CLI usage/error prefix read `claude-wrapper keeper-census` (goldens updated), `SaveEpisodes` refuses an empty path, and the CLI refuses an unresolved state root; `pkg/keepercensus/state_test.go` pins the XDG/legacy episode-state reads; deleted `scripts/keeper-census.py` and `scripts/tests/test_keeper_census.py`; tightened `scripts/py-count-baseline.json` to 39 (43 on master, already stale). Change set: `scripts/keeper-census.py`, `scripts/tests/test_keeper_census.py`, `commands/steps/readings.md`, `CLAUDE.md`, `docs/session-tiers.md`, `scripts/fleet-readings-gate.py`, `pkg/keepercensus/card.go`, `pkg/keepercensus/cli.go`, `pkg/keepercensus/state_test.go`, `pkg/keepercensus/testdata/card_golden.jsonl`, `pkg/keepercensus/testdata/cli_golden.jsonl`, `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 315a8654-aadc-4fa8-9dbd-9f9adf69eadc
 
