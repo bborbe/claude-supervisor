@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 	"path/filepath"
 	"strings"
 
@@ -43,15 +44,36 @@ func (s *VaultAPITaskSource) ListTasks(
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Client.ListVault(ctx, "task", vault)
+	rows, err := s.Client.ListVaultFields(ctx, "task", vault, taskListFields)
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+		// An older vault-api that does not serve one of the projected fields
+		// (400 unknown_field) gets the full vault list instead, so the sweep
+		// tick keeps working against it. Any other failure (a timeout, a 5xx,
+		// a transport error) stays an error.
+		if !stderrors.Is(err, ErrVaultAPIUnknownField) {
+			return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+		}
+		rows, err = s.Client.ListVault(ctx, "task", vault)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+		}
 	}
 	tasks := make([]sweepgate.Task, 0, len(rows))
 	for _, row := range rows {
 		tasks = append(tasks, sweepgate.TaskFromRow(taskRowFromAPIRow(row)))
 	}
 	return tasks, nil
+}
+
+// taskListFields is the projection ListTasks asks the index for: exactly the
+// fields taskRowFromAPIRow reads. The unfiltered vault list carries every row
+// field (19.9 MB for private-personal measured 2026-12-22) while this
+// projection is 9.0 MB of the same rows — the sweep reads only these fields.
+var taskListFields = []string{
+	"id", "title", "path", "status", "phase", "flag", "flag_set_by",
+	"role", "mode", "claude_session_id", "metrics_sessions", "goals",
+	"blocked_by", "defer_date", "declared_wait", "progress_hash", "met",
+	"updated_at",
 }
 
 // TaskByID returns one row's complete Task by the id its shallow row carries.
