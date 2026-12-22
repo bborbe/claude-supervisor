@@ -121,7 +121,7 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
      document that took *any* record rather than the newest files the row `external`
      permanently. The script applies the tie-break; you verify it did.
    - **The feed family is `unread` for every row not visibly listed when the section was
-     truncated.** `who-needs-me.py --section needs-you` caps at 20 rows and prints
+     truncated.** the attention endpoint's `needs_you` section caps at 20 rows and prints
      `N more — pass --all`; a tracked row past the cap is absent from a capped read, and *a
      section you read and found empty is `clear`* would otherwise record it `clear`. If the
      header count exceeds the rows rendered, the truncated rows are `unread`.
