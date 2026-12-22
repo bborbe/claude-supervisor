@@ -3,14 +3,14 @@ description: Which Claude Code sessions need me right now — permission prompts
 allowed-tools:
   - Bash(curl:*)
   - Bash(jq:*)
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
 argument-hint: "[--jump N]"
 ---
 
 Read the attention endpoint and print the rendered feed:
 
 ```bash
-if [ -n "$ARGUMENTS" ]; then python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py" $ARGUMENTS; exit $?; fi
+if [ -n "$ARGUMENTS" ]; then claude-wrapper who-needs-me $ARGUMENTS; exit $?; fi
 base="${ATTENTION_STORE_URL:-http://localhost:18080}"; base="${base%/}"; me="${CLAUDE_CODE_SESSION_ID:-}"; if feed=$(curl -fsS --max-time 15 "$base/api/1.0/who-needs-me") && [ -n "$feed" ]; then printf '%s' "$feed" | jq -r --arg me "$me" '
   . as $f |
   def norm: ((. // "") | gsub("&nbsp;|&#160;|&#xa0;"; " ") | gsub("\\s+"; " ") | gsub("^ +| +$"; ""));
@@ -44,7 +44,7 @@ else echo "who-needs-me: UNREADABLE — the store did not answer or returned an 
 
 Print the output verbatim. Do not add analysis, do not run `ListAgents`, do not message peers.
 
-⚠️ The endpoint serves the default feed with its fixed 20-minute stuck threshold (`--stuck-min` is not a query parameter); `--jump N` (a user-supplied `--jump N` argument or "jump N" / "go to N") stays in `scripts/who-needs-me.py` and is the only arm of the script this command still runs. The read is guarded: a bare `curl … | jq …` reports jq's status, so an unreachable store or a zero-length body would print nothing and exit 0. The `if feed=$(…) && [ -n "$feed" ]` prints `UNREADABLE` in that case, and a 200 answered from the event log prints a `⚠️ PARTIAL READ` line (its rows are not live).
+⚠️ The endpoint serves the default feed with its fixed 20-minute stuck threshold (`--stuck-min` is not a query parameter); `--jump N` (a user-supplied `--jump N` argument or "jump N" / "go to N") is served by `claude-wrapper who-needs-me --jump N` and is the only argument form this command still runs. The read is guarded: a bare `curl … | jq …` reports jq's status, so an unreachable store or a zero-length body would print nothing and exit 0. The `if feed=$(…) && [ -n "$feed" ]` prints `UNREADABLE` in that case, and a 200 answered from the event log prints a `⚠️ PARTIAL READ` line (its rows are not live).
 
 - `Needs you` — open `permission` and `question` items whose `target` is `operator` (or empty), excluding this session's own cards, parked-wait closers (`later (on …)`), items listed in the endpoint's `rendered_panels` or `reapable` sections, and peer-gate restatements (an item naming another open gate's pane). Oldest first. Each row carries its pane column, age, session name, kind and gate text (clipped to 60 characters). The endpoint does not carry a cause class or a board flag on the row, so neither is rendered.
 
@@ -58,7 +58,7 @@ A row's pane column carries the endpoint's resolved, owned pane id **when that p
 - **`[ hst]`** — a headless worker, which owns no pane by construction. The row reads `headless — no pane to jump to; answer with the command below` and then carries an `answer:` line naming the `claude-wrapper attention-answer answer <item_id> --decision allow|deny` command that clears the gate. There is no pane to jump to, so that line is the handover.
 - **`[   ?]`** — a row with no pane *and* nothing to answer (a replayed log row, or one kept because the pane list was unreadable). It reads `unroutable — no pane recorded for this item` and carries no handover: it may be an exited session, and the feed does not claim otherwise.
 
-A row whose recorded pane does not resolve to its session reads `unroutable — pane N does not resolve to this session`; pane ids are recycled, so that id may now belong to another session entirely. If the user says "jump N" / "go to N", run `python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/who-needs-me.py --jump N`.
+A row whose recorded pane does not resolve to its session reads `unroutable — pane N does not resolve to this session`; pane ids are recycled, so that id may now belong to another session entirely. If the user says "jump N" / "go to N", run `claude-wrapper who-needs-me --jump N`.
 
 Data source: the attention endpoint at `${ATTENTION_STORE_URL:-http://localhost:18080}/api/1.0/who-needs-me`, which joins `~/.claude/state/attention/` (written by `~/.claude/hooks/attention-log.py` on `PermissionRequest`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `UserPromptSubmit`, `SessionEnd`), the session registry and the WezTerm pane list. Sessions whose pane is gone are dropped. Sessions started before the hook was wired have no state until their next tool call.
 
