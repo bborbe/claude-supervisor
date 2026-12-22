@@ -223,6 +223,11 @@ func assistantTextBytes(line []byte) string {
 	if json.Unmarshal(record.Message, &body) != nil {
 		return ""
 	}
+	return messageBodyText(body)
+}
+
+// messageBodyText joins the text blocks of a decoded message body.
+func messageBodyText(body messageBody) string {
 	texts := make([]string, 0, len(body.Content))
 	for _, block := range body.Content {
 		if block.Type == "text" {

@@ -446,3 +446,25 @@ var _ = ginkgo.DescribeTable("closerLineDecodable matches json.Unmarshal into tr
 	ginkgo.Entry("empty", ``),
 	ginkgo.Entry("not json", `not json`),
 )
+
+// assistantMessageText runs only on lines whose head decode already passed, so
+// for every such line it must produce the same text as assistantTextBytes.
+var _ = ginkgo.DescribeTable("assistantMessageText matches assistantTextBytes on decodable lines",
+	func(line string) {
+		var head transcriptHead
+		gomega.Expect(json.Unmarshal([]byte(line), &head)).To(gomega.Succeed())
+		gomega.Expect(assistantMessageText([]byte(line))).To(gomega.Equal(assistantTextBytes([]byte(line))))
+	},
+	ginkgo.Entry("one text block", `{"type":"assistant","message":{"content":[{"type":"text","text":"hello"}]}}`),
+	ginkgo.Entry("two text blocks joined", `{"type":"assistant","message":{"content":[{"type":"text","text":"a"},{"type":"text","text":"b"}]}}`),
+	ginkgo.Entry("mixed blocks ignore non-text", `{"type":"assistant","message":{"content":[{"type":"tool_use","text":"x"},{"type":"text","text":"y"}]}}`),
+	ginkgo.Entry("tool_use only", `{"type":"assistant","message":{"content":[{"type":"tool_use"}]}}`),
+	ginkgo.Entry("empty content", `{"type":"assistant","message":{"content":[]}}`),
+	ginkgo.Entry("missing message", `{"type":"assistant"}`),
+	ginkgo.Entry("null message", `{"type":"assistant","message":null}`),
+	ginkgo.Entry("message is a string", `{"type":"assistant","message":"oops"}`),
+	ginkgo.Entry("message is a number", `{"type":"assistant","message":123}`),
+	ginkgo.Entry("message is an array", `{"type":"assistant","message":[1,2]}`),
+	ginkgo.Entry("result line with message", `{"type":"result","result":"r","message":{"content":[{"type":"text","text":"m"}]}}`),
+	ginkgo.Entry("uppercase key", `{"TYPE":"assistant","MESSAGE":{"content":[{"type":"text","text":"u"}]}}`),
+)
