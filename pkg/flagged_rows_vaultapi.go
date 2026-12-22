@@ -90,7 +90,8 @@ type VaultAPIFlaggedRowsSource struct {
 	// Shared receives every successful full snapshot — the projected index rows
 	// and the flagged rows derived from them — so the session census can resolve
 	// its anchors and fleet rows from the flagged tick's read instead of
-	// downloading the same index every 60 s tick. nil skips the publish.
+	// downloading the same index every 60 s tick. The published time is the
+	// read's start. nil skips the publish.
 	Shared *SharedIndexSnapshot
 }
 
@@ -164,6 +165,13 @@ type FlaggedRowSnapshotter interface {
 // the close pass and the deferred count, so the three cannot disagree about what
 // the vault contained and the tick stops paying for the same download three times.
 func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnapshot, error) {
+	// readAt is when the read STARTS, not when it finishes: a consumer that
+	// guards its use of the published rows with a page's mtime (the answer-tier
+	// TaskIndexCache.TaskOf) must treat any page written after this instant as
+	// possibly newer than the rows, including one edited while the read was in
+	// flight. Publishing the completion time instead would let a page edited
+	// during the read keep an mtime before the snapshot and be answered stale.
+	readAt := s.now()
 	allByKind, err := s.allRows(ctx)
 	if err != nil {
 		return FlaggedRowSnapshot{}, err
@@ -196,8 +204,10 @@ func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnap
 	}
 	// Publish the whole read for the consumers that would otherwise repeat it:
 	// the session census resolves its anchors and fleet rows from this snapshot
-	// instead of downloading the same index every 60 s tick.
-	s.Shared.Publish(allByKind, rows, s.now())
+	// instead of downloading the same index every 60 s tick. The time carried is
+	// the read's START (readAt), so a page written while the read ran is older
+	// than nothing: its mtime is after readAt and the consumer falls back.
+	s.Shared.Publish(allByKind, rows, readAt)
 	return snap, nil
 }
 
