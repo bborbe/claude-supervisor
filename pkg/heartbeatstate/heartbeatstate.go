@@ -12,7 +12,8 @@
 //
 //	UserPromptSubmit -> busy                  (a turn started)
 //	Stop             -> idle                  (the turn ended, waiting for the next prompt)
-//	Notification     -> waiting-on-operator   (a permission prompt or question is open)
+//	Notification     -> notification          (a real prompt records waiting-on-operator;
+//	                                           an idle reminder records nothing)
 //	SessionEnd       -> clear                 (the session is over — unlink its record)
 //
 // ⚠️ **Fail-open, and silent.** This runs inside the operator's turn on every prompt and
@@ -24,7 +25,14 @@
 // ⚠️ **The state is passed as an ARGUMENT, not read from the hook payload.** The manifest
 // entry already knows which event it is; inferring it from `hook_event_name` would add a
 // dependency on a field this repo has never verified is present. An unknown argument writes
-// nothing rather than guessing a state.
+// nothing rather than guessing a state. The one exception is the `notification` mode: the
+// manifest cannot know which kind of Notification fired, so it passes `notification` and
+// `notificationState` reads `notification_type` from the payload — a field the installed
+// Claude Code sends (attention-log.py reads it the same way).
+//
+// ⚠️ **`idle_prompt` is NOT waiting on the operator.** Claude Code emits it about 60 s
+// after a turn ends, and recording `waiting-on-operator` for it flipped an untouched tab's
+// record to `busy` with no open question (observed 2026-12-22, session 0fcca9f0).
 package heartbeatstate
 
 import (
@@ -49,6 +57,10 @@ const (
 	// StateClear is a COMMAND, not a state: the SessionEnd hook calls it so a finished
 	// session leaves nothing behind.
 	StateClear = "clear"
+	// StateNotification is a MODE, not a state: the Notification hook passes it so the
+	// wrapper reads `notification_type` from the payload and records `waiting-on-operator`
+	// only for a prompt that parks the session on a person.
+	StateNotification = "notification"
 )
 
 // stampFormat is Python's `datetime.now(timezone.utc).isoformat()` with `+00:00` replaced
@@ -102,25 +114,51 @@ func StateDir() string {
 	return filepath.Join(stateHome, "claude-supervisor", "heartbeat-state")
 }
 
-// SessionIDFromStdin returns the calling session's id from the hook JSON.
+// payloadFromStdin decodes the hook JSON.
 //
 // ⚠️ Read only when stdin is not a TTY. Run by hand — which is how this gets tested — stdin
 // is the terminal, and decoding would block waiting for a line that never comes.
-func SessionIDFromStdin(stdin io.Reader, isTTY bool) string {
+func payloadFromStdin(stdin io.Reader, isTTY bool) map[string]interface{} {
 	if isTTY {
-		return ""
+		return nil
 	}
 	var payload map[string]interface{}
 	if err := json.NewDecoder(stdin).Decode(&payload); err != nil {
-		return ""
+		return nil
 	}
+	return payload
+}
+
+// payloadString reads one string field from a decoded hook payload.
+func payloadString(payload map[string]interface{}, key string) string {
 	if payload == nil {
 		return ""
 	}
-	if value, ok := payload["session_id"].(string); ok {
+	if value, ok := payload[key].(string); ok {
 		return value
 	}
 	return ""
+}
+
+// SessionIDFromStdin returns the calling session's id from the hook JSON.
+func SessionIDFromStdin(stdin io.Reader, isTTY bool) string {
+	return payloadString(payloadFromStdin(stdin, isTTY), "session_id")
+}
+
+// notificationState maps Claude Code's `notification_type` onto the state the Notification
+// hook records, or "" when the notification is not a wait on a person.
+//
+// ⚠️ `idle_prompt` is NOT an ask — it fires about 60 s after a turn ends, and recording
+// `waiting-on-operator` for it flipped an untouched tab's record to `busy` with no open
+// question. Only the prompt kinds that park the session on a person are a wait; everything
+// else, the idle reminder included, writes nothing so the state the Stop hook set stands.
+func notificationState(notificationType string) string {
+	switch notificationType {
+	case "permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "agent_needs_input":
+		return StateWaitingOnOperator
+	default:
+		return ""
+	}
 }
 
 // Run performs one hook call and returns the process exit.
@@ -154,11 +192,18 @@ func Run(argv []string, stdin io.Reader, isTTY bool, now time.Time) int {
 		return 0
 	}
 
+	// ⚠️ The payload is decoded ONCE: the notification mode needs `notification_type` and
+	// every mode needs `session_id`, and a second decode would read an exhausted stream.
+	payload := payloadFromStdin(stdin, isTTY)
+	if state == StateNotification {
+		state = notificationState(payloadString(payload, "notification_type"))
+	}
+
 	if !isAllowedState(state) {
 		return 0
 	}
 
-	sessionID := SafeSessionID(SessionIDFromStdin(stdin, isTTY))
+	sessionID := SafeSessionID(payloadString(payload, "session_id"))
 	if sessionID == "" {
 		// No usable id means there is nothing to key the record on — and an id carrying a
 		// path separator is the one input that could write outside this directory.

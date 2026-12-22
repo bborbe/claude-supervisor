@@ -22,7 +22,11 @@ func init() {
 	})
 }
 
-// runHeartbeatState is `heartbeat-state (busy|idle|waiting-on-operator|clear)`.
+// runHeartbeatState is `heartbeat-state (busy|idle|waiting-on-operator|clear|notification)`.
+//
+// The `notification` mode reads `notification_type` from the hook payload and records
+// `waiting-on-operator` only for a prompt that parks the session on a person; an
+// `idle_prompt` reminder records nothing.
 //
 // ⚠️ It returns 0 on EVERY path, including a malformed payload and an unwritable state
 // directory: this runs inside the operator's turn on every prompt and stop, and a hook
