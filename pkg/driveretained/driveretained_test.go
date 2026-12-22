@@ -65,7 +65,6 @@ type cliCase struct {
 	WaitsRecords []map[string]any      `json:"waits_records"`
 	WaitsError   *string               `json:"waits_error"`
 	Probe        string                `json:"probe"`
-	TaskFiles    map[string]string     `json:"task_files"`
 	Want         struct {
 		Exit    int     `json:"exit"`
 		Stdout  string  `json:"stdout"`
@@ -170,14 +169,30 @@ var _ = ginkgo.Describe("drive-retained parity", func() {
 	})
 
 	ginkgo.It("matches the captured Python CLI output", func() {
-		body, err := os.ReadFile(cliGoldenPath)
+		file, err := os.Open(cliGoldenPath)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		var cases []cliCase
-		gomega.Expect(json.Unmarshal(body, &cases)).To(gomega.Succeed())
+		defer file.Close()
+		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+		gomega.Expect(scanner.Scan()).To(gomega.BeTrue())
+		var header struct {
+			TaskFiles map[string]string `json:"task_files"`
+		}
+		gomega.Expect(json.Unmarshal(scanner.Bytes(), &header)).To(gomega.Succeed())
+		cases := make([]cliCase, 0)
+		for scanner.Scan() {
+			if len(scanner.Bytes()) == 0 {
+				continue
+			}
+			var test cliCase
+			gomega.Expect(json.Unmarshal(scanner.Bytes(), &test)).To(gomega.Succeed())
+			cases = append(cases, test)
+		}
+		gomega.Expect(scanner.Err()).NotTo(gomega.HaveOccurred())
 		gomega.Expect(cases).NotTo(gomega.BeEmpty())
 		for _, test := range cases {
 			tmpDir := ginkgo.GinkgoT().TempDir()
-			for name, content := range test.TaskFiles {
+			for name, content := range header.TaskFiles {
 				materializeTask(filepath.Join(tmpDir, name), content)
 			}
 			ledger := test.Ledger
