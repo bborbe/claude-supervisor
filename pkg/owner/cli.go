@@ -26,9 +26,33 @@ const (
 )
 
 const usageText = "usage: owner.py [-h] [--session SESSION] [--subject SUBJECT]\n" +
-	"                [--branch {goal,topic,fleet,task}] [--vault VAULT]\n" +
-	"                [--dir DIR] [--topics-dir TOPICS_DIR] [--keeper]\n" +
-	"                [--goal GOAL] [--task-topic TASK_TOPIC]\n"
+	"                [--branch {goal,topic,fleet,task}] [--vault VAULT] [--dir DIR]\n" +
+	"                [--topics-dir TOPICS_DIR] [--keeper] [--goal GOAL]\n" +
+	"                [--task-topic TASK_TOPIC]\n"
+
+const helpText = usageText + `
+Does this session OWN this subject? The one definition, and the one read
+behind it.
+
+options:
+  -h, --help            show this help message and exit
+  --session SESSION     a manager session id; its subject comes from its
+                        registration
+  --subject SUBJECT     a goal or topic name
+  --branch {goal,topic,fleet,task}
+  --vault VAULT         the vault ROOT path, to read the subject's page
+  --dir DIR             override the subject directory
+  --topics-dir TOPICS_DIR
+                        override the topics directory (goal→declaring-topic
+                        resolution)
+  --keeper              print the tier that KEEPS the row (goal|topic|fleet),
+                        not an Ownership
+  --goal GOAL           a goal the row declares; repeatable, tried in order
+                        (--keeper)
+  --task-topic TASK_TOPIC
+                        a topic the row sits under with no goal; repeatable
+                        (--keeper)
+`
 
 var branchChoices = map[string]bool{
 	"goal": true, "topic": true, "fleet": true, "task": true,
@@ -69,7 +93,7 @@ func parseArgs(argv []string, stdout, stderr io.Writer) (options, int, bool) {
 	for index := 0; index < len(argv); index++ {
 		arg := argv[index]
 		if arg == "-h" || arg == "--help" {
-			fmt.Fprint(stdout, usageText)
+			fmt.Fprint(stdout, helpText)
 			return opts, 0, true
 		}
 		name, value, hasValue := splitFlag(arg)
@@ -77,7 +101,14 @@ func parseArgs(argv []string, stdout, stderr io.Writer) (options, int, bool) {
 			if hasValue {
 				return value, true
 			}
+			// ⚠️ A missing value must not swallow the next flag: argparse
+			// refuses `--subject --vault x` with exit 2 rather than reading
+			// `--vault` as the subject name.
 			if index+1 >= len(argv) {
+				return "", false
+			}
+			next := argv[index+1]
+			if strings.HasPrefix(next, "-") && next != "-" {
 				return "", false
 			}
 			index++
