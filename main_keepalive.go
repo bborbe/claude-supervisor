@@ -1375,8 +1375,17 @@ func newStalledTabWithdrawer(
 
 // newStalledTaskStatus reads a task page's status by title across the filtered
 // vaults. A non-terminal row wins over a terminal one when two vaults carry the
-// same title, so the read fails closed. An unreadable vault list or a title no
-// vault carries is an error, never "not found = terminal".
+// same title, so the read fails closed. A title no readable vault carries is an
+// error, never "not found = terminal".
+//
+// ⚠️ **An unreadable vault only fails the read when the title was NOT found in
+// any readable vault.** A vault list that times out (the huge `private-agent`
+// vault times out at 5s on every tick) must not mask a task another vault
+// already answered: aborting on the first vault error left a completed task's
+// stale card open on every tick, because the error came from a vault the task
+// does not even live in. A task found in no readable vault while any vault read
+// failed still returns the error, so an unreadable vault is never read as
+// "not found".
 func newStalledTaskStatus(
 	rowCache *keepaliveRowCache,
 	filtered []pkg.Vault,
@@ -1388,6 +1397,7 @@ func newStalledTaskStatus(
 		}
 		found := false
 		status := ""
+		var readErr error
 		seen := map[string]bool{}
 		for _, vault := range filtered {
 			name := vaultNameOf(vault.Name, vault.Path)
@@ -1397,7 +1407,10 @@ func newStalledTaskStatus(
 			seen[name] = true
 			rows, err := rowCache.ListVault(ctx, "task", name)
 			if err != nil {
-				return "", errors.Wrapf(ctx, err, "list task rows for vault %s failed", name)
+				if readErr == nil {
+					readErr = errors.Wrapf(ctx, err, "list task rows for vault %s failed", name)
+				}
+				continue
 			}
 			for _, row := range rows {
 				if strings.TrimSpace(row.Title) != title {
@@ -1410,10 +1423,13 @@ func newStalledTaskStatus(
 				status = row.Status
 			}
 		}
-		if !found {
-			return "", errors.Errorf(ctx, "task %q not found in any vault", title)
+		if found {
+			return status, nil
 		}
-		return status, nil
+		if readErr != nil {
+			return "", readErr
+		}
+		return "", errors.Errorf(ctx, "task %q not found in any vault", title)
 	}
 }
 
