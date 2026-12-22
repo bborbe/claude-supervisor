@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **a headless child posts its session record only when the record changes, so a streaming turn no longer POSTs the same busy record for every stream delta.** Measured 2026-12-22 on `~/Library/Logs/claude-wrapper/stderr.log` 17:51:03–18:09:34: 44,597 `POST /api/1.0/session-record` from 54 sessions, 5 sessions sending 54.9 % of them (the busiest 7,339, up to 21 in one second); the 30 s re-post from #2222 explains only ~2/min per session. The tailer calls `publishRecord` after every event line (`pkg/supervisor.go:2040`) and a streaming turn emits a `stream_event` line per delta while the state stays `busy`; `buildObservedRecord` returns the same record for each. `publishRecord` now compares the built record with the last published one (`sameObservedRecord`, all fields with `Question`/`Closed` compared by value) and drops an identical one; a real state change (activity, question open/close, role, type) is still queued at once. The 30 s re-post calls `publishRecordForced` so a quiet session stays fresh. Tests: `pkg/session_record_poster_test.go` (unchanged record dropped; changed record queued immediately; forced publish queues unchanged; `runRecordPoster` posts once for 50 identical events and immediately on a state change). Change set: `pkg/session_record_writer.go`, `pkg/supervisor.go`, `pkg/session_record_poster_test.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
+
 ## v0.584.6
 
 - **fix** — 2c1c3e5 flagged tick retries a dropped or busy-refused mode switch
