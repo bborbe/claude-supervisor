@@ -8,9 +8,15 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.584.3
+
+- **fix** — eee1c88 a headless mode switch on a task row carries the opening turn, so non-agent rows switch too
+- **perf** — dd45327 reuse the pane joiner's process-table snapshot and pane list for 5 s
+
 ## Unreleased
 
 - fix: **`gate-answer-check` escalates a risk-class approve card whatever its target, so a fleet-targeted `risk: risk` card is left for the operator instead of answered `run it` by the fleet manager's gate-answerer.** `DecideApprove` (`pkg/gateanswercheck/approve.go`) now reads the card's stored `risk` field before the target clause: `risk: risk` returns `escalate` (`risk-class card — left for the operator, whatever the target`) for `fleet`, `goal` and `topic` targets alike, while an absent, empty, `routine` or `decision` value keeps the four approve-run clauses deciding. Measured 2026-12-22: cards `c098f4a8fb1517040246507ecf9c808b`, `5b10f74a0b86d6757eb0d77e9e186180` and `13e41effedc977dfaa6bede67bfd0615` (`brew reinstall --cask claude-wrapper`, `risk: risk`, `interrupt_class: approve`, `target: fleet`) returned `answerable` and were answered `run it` by the fleet manager's `supervisor:gate-answerer`. Tests: `pkg/gateanswercheck/gateanswercheck_test.go` (the 2026-12-22 fleet card shape escalates; risk escalates for goal and topic targets too; absent/empty/routine/decision keep answering). Change set: `pkg/gateanswercheck/approve.go`, `pkg/gateanswercheck/gateanswercheck_test.go`, `agents/gate-answerer.md`, `CHANGELOG.md`. Task: 0d50f831-3708-481e-8a68-adafbeaa1650
+- chore: **`scripts/ownership-claim.py` and its Python test are deleted — `claude-wrapper ownership-claim` (`pkg/ownershipclaim`) is the only implementation.** No live caller remained: its last live caller `scripts/adopt-orphans.py` was deleted on master, and `git grep -n 'ownership-claim' -- scripts/ Makefile launchd/ commands/ agents/ hooks/` hits only the script itself and the baseline; `scripts/py-count-baseline.json` regenerated (12 production `.py`). Change set: `scripts/ownership-claim.py` (deleted), `scripts/tests/test_ownership_claim.py` (deleted), `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.584.2
 
