@@ -145,15 +145,15 @@ func triples(verdicts []pkg.OracleVerdictResult) []pkg.OracleVerdictResult {
 // flag, and one the registry calls live while the store disagrees.
 func fiveStateStore() (*stubRegistry, *stubHeartbeats) {
 	return &stubRegistry{
-			live: []pkg.RegistryEntry{{SessionID: "s3", PID: 4242}},
-		}, &stubHeartbeats{
-			rows: []pkg.HeartbeatRow{
-				{SessionID: "s1", Live: true, Source: "mcp-timer"},
-				{SessionID: "s2", Live: false, Source: "mcp-timer"},
-				{SessionID: "s4", Live: true, Source: "ws-event"},
-				{SessionID: "s5", Live: false, Source: "ws-event"},
-			},
-		}
+		live: []pkg.RegistryEntry{{SessionID: "s3", PID: 4242}},
+	}, &stubHeartbeats{
+		rows: []pkg.HeartbeatRow{
+			{SessionID: "s1", Live: true, Source: "mcp-timer"},
+			{SessionID: "s2", Live: false, Source: "mcp-timer"},
+			{SessionID: "s4", Live: true, Source: "ws-event"},
+			{SessionID: "s5", Live: false, Source: "ws-event"},
+		},
+	}
 }
 
 // decodeOracle reads the served verdicts.
