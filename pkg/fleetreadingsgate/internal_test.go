@@ -101,4 +101,18 @@ var _ = ginkgo.Describe("the Python-shaped helpers", func() {
 		gomega.Expect(pythonISOFormat(time.Date(2026, 12, 10, 13, 0, 0, 0, zone))).
 			To(gomega.Equal("2026-12-10T13:00:00+01:00"))
 	})
+
+	ginkgo.It("readText matches Python text mode: universal newlines and UTF-8 replacement", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		crlf := filepath.Join(dir, "crlf")
+		gomega.Expect(os.WriteFile(crlf, []byte("a\r\nb\rc\n"), 0o600)).To(gomega.Succeed())
+		text, err := readText(crlf)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(text).To(gomega.Equal("a\nb\nc\n"))
+		bad := filepath.Join(dir, "bad")
+		gomega.Expect(os.WriteFile(bad, []byte{0xff, 0xff, 0xe2, 0x82}, 0o600)).To(gomega.Succeed())
+		text, err = readText(bad)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(text).To(gomega.Equal("\uFFFD\uFFFD\uFFFD"))
+	})
 })
