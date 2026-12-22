@@ -8,9 +8,16 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.584.3
+
+- **fix** — eee1c88 a headless mode switch on a task row carries the opening turn, so non-agent rows switch too
+- **perf** — dd45327 reuse the pane joiner's process-table snapshot and pane list for 5 s
+
 ## Unreleased
 
 - fix: **the fleet-rung delivery address skips a `branch: fleet` registration whose session is ABSENT.** `FleetManagerSID()` picked the newest registration by `resolved_at` with no liveness check, so a registration left behind by an ended Fleet Manager session won every delivery until the next registration (e.g. `523bc5e0` registered 2026-12-21T09:14Z, last heartbeat 09:18Z, newest through the Dec 21 evening — 18 residual fleet-rung cards that day). New `FleetManagerSIDLive(ctx)` (injected probe `FleetManagerSIDLiveWith`) walks the candidates newest-first and skips one the liveness oracle reports absent; `UNKNOWN` is never `ABSENT`, so an unreadable oracle keeps the newest candidate; used by `DeliverToManagerWith` and `RefuseAndRoute`. Change set: `pkg/attentionaskpost/fleet.go`, `pkg/attentionaskpost/fleet_test.go`, `pkg/attentionaskpost/transport.go`, `pkg/attentionaskpost/orchestration.go`, `CHANGELOG.md`. Task: c1213e47-0537-44f1-b779-c4a2ed965871
+
+- chore: **`scripts/ownership-claim.py` and its Python test are deleted — `claude-wrapper ownership-claim` (`pkg/ownershipclaim`) is the only implementation.** No live caller remained: its last live caller `scripts/adopt-orphans.py` was deleted on master, and `git grep -n 'ownership-claim' -- scripts/ Makefile launchd/ commands/ agents/ hooks/` hits only the script itself and the baseline; `scripts/py-count-baseline.json` regenerated (12 production `.py`). Change set: `scripts/ownership-claim.py` (deleted), `scripts/tests/test_ownership_claim.py` (deleted), `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.584.2
 
