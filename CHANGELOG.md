@@ -8,9 +8,15 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.584.3
+
+- **fix** — eee1c88 a headless mode switch on a task row carries the opening turn, so non-agent rows switch too
+- **perf** — dd45327 reuse the pane joiner's process-table snapshot and pane list for 5 s
+
 ## Unreleased
 
 - perf: **`manager-receipt --tokens` streams each transcript and decodes only the lines that can carry usage instead of loading and JSON-decoding every line of every file.** Measured 2026-12-22 on v0.584.1: 5.68 s real, 6.20 s user + 1.07 s sys on a 94 MB transcript. A file whose mtime is before the window start is skipped, the file is read line by line, and a line without `output_tokens` is skipped before any decode; the timestamp window, message-id dedupe and malformed-line handling are unchanged. On a 117 MB real transcript: old 1.05 s user + 0.15 s sys, 251 MB RSS → streaming 0.28 s user + 0.08 s sys, 16 MB RSS, identical totals. Change set: `pkg/managerreceipt/commands_render.go`, `pkg/managerreceipt/commands_render_tokens_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+- chore: **`scripts/ownership-claim.py` and its Python test are deleted — `claude-wrapper ownership-claim` (`pkg/ownershipclaim`) is the only implementation.** No live caller remained: its last live caller `scripts/adopt-orphans.py` was deleted on master, and `git grep -n 'ownership-claim' -- scripts/ Makefile launchd/ commands/ agents/ hooks/` hits only the script itself and the baseline; `scripts/py-count-baseline.json` regenerated (12 production `.py`). Change set: `scripts/ownership-claim.py` (deleted), `scripts/tests/test_ownership_claim.py` (deleted), `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.584.2
 
