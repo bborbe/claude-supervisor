@@ -121,9 +121,32 @@ func CmdAnswer(
 	// answered. The party is derived from the arm, never hardcoded.
 	answererSession, answererKind := AnswererForArm(answeredBy, resolvedBy)
 	_ = WriteAnswerMarker(cfg.StateDir, item.ProducerID, answererSession, answererKind)
+	answerValue := answerDecision
+	if value, ok := answerBody["value"].(string); ok && value != "" {
+		answerValue = value
+	}
+	// A bare settle (an operator's card with no answer to carry) records the settle and has
+	// nothing to deliver: an empty text is not a delivery failure.
+	delivered := true
+	if answerValue != "" {
+		var deliveryWhy string
+		delivered, deliveryWhy = DeliverMessageAnswer(ctx, cfg, item, answerValue)
+		if delivered {
+			_, _ = fmt.Fprintf(out, "DELIVERED: %s\n", item.ProducerID)
+		} else {
+			_, _ = fmt.Fprintf(out, "DELIVERY_FAILED: %s\n", deliveryWhy)
+			_, _ = fmt.Fprintf(out,
+				"RETRY: claude-wrapper deliver-message --session-id %s --text %s\n",
+				ShellQuote(item.ProducerID), ShellQuote(MessageDeliveryText(item, answerValue)))
+		}
+	}
 	PrintFinality(itemID, out)
-	_, _ = fmt.Fprintln(out, TargetLine(item.ProducerID, registry))
-	return 0
+	if delivered {
+		// The command delivered the answer itself; a TARGET line here would invite the
+		// caller to message the same session a second time.
+		return 0
+	}
+	return 1
 }
 
 // cmdAnswerMirror answers a Stop-hook card the store never held. Nothing is POSTed — the
