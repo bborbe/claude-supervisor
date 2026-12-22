@@ -598,7 +598,7 @@ var _ = Describe("CompoundBashGuard rule fallbacks", func() {
 		Entry("gh pr close is a write even with a rule", "gh pr close 1 | cat", false),
 		Entry("a ~ literal prefix read back", "D=~/x; cat \"$D/y\"; echo done", true),
 		Entry("a ~ prefix not at the start of the value", "D=x~y; cat $D; echo done", true),
-		Entry("a ~ prefix read back in double quotes", "D=~/Documents/workspaces; cat \"$D/x\" | cat", true),
+		Entry("a ~ prefix read back in double quotes", "D=~/code; cat \"$D/x\" | cat", true),
 		Entry("an unbalanced text split the parser reads", `echo "a \" b" && cat x`, true),
 	)
 })
@@ -864,7 +864,7 @@ var _ = Describe("gh shape guards", func() {
 var _ = Describe("git -C through the registry", func() {
 	home, err := os.UserHomeDir()
 	Expect(err).NotTo(HaveOccurred())
-	vault := filepath.Join(home, "Documents", "Obsidian", "private-personal")
+	vault := filepath.Join(home, "vaults", "private-personal")
 	rules := hook.CompoundRules{Allow: []string{"echo:*", "sed -n:*"}}
 	registry := hook.NewRegistry(
 		hook.NewCdGitChainGuard(),
@@ -971,8 +971,8 @@ var _ = Describe("git -C through the registry", func() {
 		Entry("a quoted sed write is still refused", "git -C "+vault+" status | sed -n '1w/tmp/x'", false),
 		Entry("a quoted sed in-place is still refused", "git -C "+vault+" status && sed -n -i '1p' x", false),
 		Entry("an ANSI-C quote is refused", "git -C "+vault+" log $'-o/tmp/x'", false),
-		Entry("a single-quoted ~ in -C is refused", "git -C '~/Documents/Obsidian/private-personal' log", false),
-		Entry("a double-quoted ~ in -C is refused", "git -C \"~/Documents/Obsidian/private-personal\" status", false),
+		Entry("a single-quoted ~ in -C is refused", "git -C '~/vaults/private-personal' log", false),
+		Entry("a double-quoted ~ in -C is refused", "git -C \"~/vaults/private-personal\" status", false),
 		Entry("an escaped -o is refused", "git -C "+vault+" log \\-o/tmp/x", false),
 		Entry("an escaped -o in a compound is refused", "git -C "+vault+" status | git -C "+vault+" log -\\o/tmp/x", false),
 	)

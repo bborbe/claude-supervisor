@@ -402,7 +402,7 @@ func resolveLauncher(ctx context.Context, sid, cwd string, subject *subjectRef, 
 		return "", fmt.Sprintf(
 			"environment-fault: vault-cli not found on PATH (%s) nor at %s",
 			deps.Getenv("PATH"),
-			"~/Documents/workspaces/go/bin/vault-cli, ~/go/bin/vault-cli, /opt/homebrew/bin/vault-cli, /usr/local/bin/vault-cli",
+			"~/code/go/bin/vault-cli, ~/go/bin/vault-cli, /opt/homebrew/bin/vault-cli, /usr/local/bin/vault-cli",
 		)
 	}
 	configs, ok := deps.VaultConfigs(ctx)

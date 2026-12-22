@@ -30,7 +30,7 @@ func Warn(w io.Writer, msg string) {
 // ObsidianRoot is the Obsidian root — `OBSIDIAN_DIR`, as `manager-menu-guard`
 // resolves it.
 func ObsidianRoot() string {
-	return expandHome(envOr("OBSIDIAN_DIR", "~/Documents/Obsidian"))
+	return expandHome(envOr("OBSIDIAN_DIR", "~/vaults"))
 }
 
 // WorkerManagerDir is the worker-manager registration dir — the same resolution as

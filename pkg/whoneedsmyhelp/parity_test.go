@@ -164,7 +164,7 @@ func startParityWrapper(root string) *httptest.Server {
 // projection, so the anchored-task status lookup reads rows instead of disk.
 func startParityVaultAPI(root string) *httptest.Server {
 	rows := make([]map[string]string, 0)
-	obsidianRoot := filepath.Join(root, "home", "Documents", "Obsidian")
+	obsidianRoot := filepath.Join(root, "home", "vaults")
 	vaults, _ := os.ReadDir(obsidianRoot)
 	for _, vault := range vaults {
 		if !vault.IsDir() {

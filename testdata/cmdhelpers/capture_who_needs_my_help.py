@@ -192,7 +192,7 @@ class World:
         self.files["home/.claude/state/attention/events.events.jsonl"] = existing + joined
 
     def task(self, rel, body):
-        self.home_file("Documents/Obsidian/private-personal/" + rel + ".md", body)
+        self.home_file("vaults/private-personal/" + rel + ".md", body)
 
     def panes(self, *entries):
         self.file("wezterm-list.json", json.dumps(
