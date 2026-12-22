@@ -524,16 +524,24 @@ func main() {
 		*f.attentionURL,
 	)
 
+	// One shared index snapshot: the flagged tick's refresh publishes its full
+	// index read, and the per-minute session census resolves its anchors and
+	// fleet rows from it instead of downloading the same three lists every tick.
+	sharedIndex := pkg.NewSharedIndexSnapshot()
+
 	startFleetFaces(
 		ctx, mux, supervisor, decider, ledger, store, locks, *f.attentionURL, *f.heartbeatInterval,
 		families,
 		*f.fleetPusher.interval, *f.fleetPusher.watchInterval, *f.fleetPusher.watchMaxAge,
 		*f.fleetPusher.heartbeat, parkedGate, *f.stateDir, *f.keepalive,
 		openPathsFromFlags(f.open), *daemonVaultFlag, *f.sweepGate.vault,
-		*f.listen,
+		*f.listen, sharedIndex,
 	)
 
-	startDaemonJobs(ctx, supervisor, registry, heartbeats, f.sweepGate, f.sessionCensus, f.sessionCensusDaily, families)
+	startDaemonJobs(
+		ctx, supervisor, registry, heartbeats, f.sweepGate, f.sessionCensus, f.sessionCensusDaily,
+		families, sharedIndex,
+	)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
 }
@@ -1301,6 +1309,7 @@ func startFleetFaces(
 	daemonVault string,
 	sweepVaultPath string,
 	listen string,
+	shared *pkg.SharedIndexSnapshot,
 ) {
 	now, registry := libtime.NewCurrentDateTime(), pkg.NewSessionRegistry("")
 	heartbeats := pkg.NewHeartbeatClient(attentionURL, nil)
@@ -1428,7 +1437,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name), stopper, taskIndex,
+			attentionURL, stalls.For(family.Vault.Name), stopper, taskIndex, shared,
 		)
 	}, ledgerSnapshot, registry, now)
 

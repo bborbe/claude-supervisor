@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
@@ -277,5 +278,80 @@ var _ = ginkgo.Describe("index projection: the census requests the fields its an
 				"claude_session_id", "role", "mode", "title", "status", "defer_date",
 			))
 		}
+	})
+})
+
+// countingIndex counts the ListFields calls a Source makes.
+type countingIndex struct {
+	inner fakeIndex
+	calls int
+}
+
+func (c *countingIndex) ListFields(
+	ctx context.Context,
+	kind string,
+	fields []string,
+) ([]pkg.VaultAPIRow, error) {
+	c.calls++
+	return c.inner.ListFields(ctx, kind, fields)
+}
+
+var _ = ginkgo.Describe("shared index snapshot: the census reuses the flagged tick's read", func() {
+	ctx := context.Background()
+
+	ginkgo.It("resolves anchors from a fresh shared snapshot without listing the index", func() {
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{
+			"task": {{
+				Title: "Shared Task", Status: "in_progress", SessionID: "sess-1",
+				Role: "agent", Mode: "interactive", DeferDate: "",
+			}},
+		}, nil, time.Now())
+		index := &countingIndex{}
+		source := Source{
+			Registry: fakeRegistry{entries: []pkg.RegistryEntry{{SessionID: "sess-1"}}},
+			Index:    index,
+			Shared:   shared,
+			Now:      libtime.NewCurrentDateTime(),
+		}
+		snap, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(index.calls).To(gomega.Equal(0))
+		gomega.Expect(snap.Anchors).To(gomega.HaveKey("sess-1"))
+		gomega.Expect(snap.Anchors["sess-1"].Title).To(gomega.Equal("Shared Task"))
+	})
+
+	ginkgo.It("falls back to a direct read when the shared snapshot is stale", func() {
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{
+			"task": {{Title: "Stale Task", SessionID: "sess-1"}},
+		}, nil, time.Now().Add(-2*time.Hour))
+		index := &countingIndex{inner: fakeIndex{rows: map[string][]pkg.VaultAPIRow{
+			"task": {{Title: "Fresh Task", SessionID: "sess-1"}},
+		}}}
+		source := Source{
+			Registry: fakeRegistry{entries: []pkg.RegistryEntry{{SessionID: "sess-1"}}},
+			Index:    index,
+			Shared:   shared,
+			Now:      libtime.NewCurrentDateTime(),
+		}
+		snap, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(index.calls).To(gomega.Equal(3))
+		gomega.Expect(snap.Anchors["sess-1"].Title).To(gomega.Equal("Fresh Task"))
+	})
+
+	ginkgo.It("falls back to a direct read when no shared snapshot is wired", func() {
+		index := &countingIndex{inner: fakeIndex{rows: map[string][]pkg.VaultAPIRow{
+			"task": {{Title: "Fresh Task", SessionID: "sess-1"}},
+		}}}
+		source := Source{
+			Registry: fakeRegistry{entries: []pkg.RegistryEntry{{SessionID: "sess-1"}}},
+			Index:    index,
+			Now:      libtime.NewCurrentDateTime(),
+		}
+		_, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(index.calls).To(gomega.Equal(3))
 	})
 })
