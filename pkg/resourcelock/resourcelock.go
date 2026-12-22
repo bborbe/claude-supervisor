@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -457,10 +458,7 @@ func resolveExistingClaim(vault, topic, resource, goal, session string, liveness
 		if stringValue(holder["holder_session"]) == session {
 			return true, "acquired", holder
 		}
-		refreshed := map[string]any{}
-		for key, value := range holder {
-			refreshed[key] = value
-		}
+		refreshed := maps.Clone(holder)
 		refreshed["holder_session"] = session
 		refreshed["acquired_at"] = utcNow()
 		if err := writeHolder(vault, topic, resource, refreshed); err != nil {
