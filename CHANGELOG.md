@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.584.2
 
 - chore: **`scripts/adopt-orphans.py`, `scripts/session-ownership.py` and `scripts/owner.py` and their Python tests are deleted — the Go homes are the only implementations.** `pkg/adopt_tick.go` (in the wrapper's tick), `pkg/session_ownership.go` and `claude-wrapper owner` replace the three scripts; `commands/stop.md`, `commands/defer.md`, `commands/topic-loop.md`, `hooks/hooks.json` and the docs re-point at `claude-wrapper owner` / the Go packages; `pkg/standdown_auto_reopen_test.go` drops the deleted-consumer assertion, the ownership-grep exemption for `scripts/owner.py` is removed, and `scripts/py-count-baseline.json` is tightened 24 → 18.
 
