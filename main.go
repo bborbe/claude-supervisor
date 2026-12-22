@@ -1323,6 +1323,12 @@ func startFleetFaces(
 ) {
 	now, registry := libtime.NewCurrentDateTime(), pkg.NewSessionRegistry("")
 	heartbeats := pkg.NewHeartbeatClient(attentionURL, nil)
+	// The row-state surfaces read the heartbeat store per single-row request;
+	// a short TTL collapses the board's per-row polls into one read per TTL.
+	// The reconcile surface and the liveness decisions keep the raw reader.
+	heartbeatRows := pkg.NewHeartbeatRowsCache(
+		pkg.DefaultHeartbeatRowsCacheTTL, nil, heartbeats.Rows,
+	)
 	// The ledger is read by eleven call sites and several are hot — the board
 	// endpoint and the roster both read it per request, so the same megabyte body
 	// was decoded hundreds of times in one 150 s window. This snapshot serves the
@@ -1422,7 +1428,7 @@ func startFleetFaces(
 		VaultCLI:   pkg.ExecCommandRunner{},
 		Registry:   registry,
 		Children:   supervisor.List,
-		Heartbeats: heartbeats.Rows,
+		Heartbeats: heartbeatRows.Rows,
 		LaunchState: func(ctx context.Context, id string) pkg.LaunchState {
 			if inspector, ok := supervisor.(pkg.LaunchStateInspector); ok {
 				return inspector.LaunchState(ctx, id)
@@ -1443,7 +1449,7 @@ func startFleetFaces(
 		},
 		Registry:   registry,
 		Children:   supervisor.List,
-		Heartbeats: heartbeats.Rows,
+		Heartbeats: heartbeatRows.Rows,
 		LaunchState: func(ctx context.Context, id string) pkg.LaunchState {
 			if inspector, ok := supervisor.(pkg.LaunchStateInspector); ok {
 				return inspector.LaunchState(ctx, id)

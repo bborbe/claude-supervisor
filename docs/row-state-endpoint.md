@@ -10,6 +10,8 @@ GET only, loopback only. A missing or unsafe vault or name, or a kind other than
 
 The page is read through `vault-cli --vault <vault> <kind> get -- <name> <key>` (`status`, `claude_session_id`, `running`, `defer_date`), the file itself rather than vault-api's cached row. `status` runs first and is the page-existence check.
 
+The heartbeat rows both row-state routes read are served from one shared `HeartbeatRowsCache` (`DefaultHeartbeatRowsCacheTTL` = 2 s, singleflight, errors never cached), so the board's per-row polls collapse into one heartbeat store read per TTL. The reconcile route and the liveness decisions keep the raw reader.
+
 ## The five states
 
 | State | Means |
