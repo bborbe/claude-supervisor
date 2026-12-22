@@ -42,12 +42,12 @@ func (j *recordingJoiner) PanesForPIDs(
 
 var _ = ginkgo.Describe("RowStateBatchSurface", func() {
 	var (
-		ctx     context.Context
-		rows    *fakeRowStateRowsSource
-		joiner  *recordingJoiner
-		entries []RegistryEntry
+		ctx      context.Context
+		rows     *fakeRowStateRowsSource
+		joiner   *recordingJoiner
+		entries  []RegistryEntry
 		children []Session
-		surface *RowStateBatchSurface
+		surface  *RowStateBatchSurface
 	)
 
 	ginkgo.BeforeEach(func() {
