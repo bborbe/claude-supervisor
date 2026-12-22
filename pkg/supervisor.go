@@ -1081,6 +1081,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 		taskResolver:    s.policy.TaskResolver,
 		openCards:       s.policy.OpenCards,
 		recordWriter:    s.recordWriter,
+		ownerResolver:   s.ownerResolver,
 		recordQueue:     make(chan ObservedRecord, 1),
 		recordToken:     recordToken,
 		tokenRegistered: tokenRegistered,
@@ -1610,6 +1611,10 @@ type child struct {
 	// recordWriter posts this child's observed record. Nil means no record is
 	// written for it.
 	recordWriter SessionRecordWriter
+	// ownerResolver resolves the record's owner when spawn could not settle it
+	// (a transient ledger read error), so the poster retries rather than storing
+	// `fleet` for the session's whole life.
+	ownerResolver OwnerResolver
 	// recordQueue holds the newest record awaiting a post.
 	//
 	// ⚠️ It is size ONE and a publish REPLACES rather than blocks. `apply` folds

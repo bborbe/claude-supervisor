@@ -30,9 +30,13 @@ func (f *fakeOwnerPages) ListAll(_ context.Context, kind string) ([]VaultAPIRow,
 // fakeOwnerLedger answers Lookup from a fixed session -> row map.
 type fakeOwnerLedger struct {
 	rows map[string]*LedgerRow
+	err  error
 }
 
 func (f *fakeOwnerLedger) Lookup(_ context.Context, sessionID string) (*LedgerRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	return f.rows[sessionID], nil
 }
 
@@ -87,6 +91,26 @@ var _ = ginkgo.Describe("SessionOwnerResolver", func() {
 			}},
 		)
 		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.Equal("goal:Goal One"))
+	})
+
+	ginkgo.It("walks to a spawner that has no ledger row of its own", func() {
+		resolver := NewSessionOwnerResolver(
+			&fakeOwnerPages{rows: map[string][]VaultAPIRow{
+				"goal": {{Title: "Goal One", SessionID: "mgr-1"}},
+			}},
+			&fakeOwnerLedger{rows: map[string]*LedgerRow{
+				"worker-1": {SessionID: "worker-1", SpawnerSessionID: "mgr-1"},
+			}},
+		)
+		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.Equal("goal:Goal One"))
+	})
+
+	ginkgo.It("returns empty on a ledger read error rather than fleet", func() {
+		resolver := NewSessionOwnerResolver(
+			&fakeOwnerPages{},
+			&fakeOwnerLedger{err: os.ErrClosed},
+		)
+		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("falls back to fleet when nothing names a subject", func() {

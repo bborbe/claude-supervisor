@@ -96,6 +96,7 @@ func (r *SessionOwnerResolver) ResolveOwner(ctx context.Context, sessionID strin
 	}
 	seen := make(map[string]struct{}, ownerTierMaxDepth)
 	current := strings.TrimSpace(sessionID)
+	ledgerErrored := false
 	for depth := 0; current != "" && depth < ownerTierMaxDepth; depth++ {
 		if _, loop := seen[current]; loop {
 			break
@@ -108,24 +109,38 @@ func (r *SessionOwnerResolver) ResolveOwner(ctx context.Context, sessionID strin
 			break
 		}
 		row, err := r.ledger.Lookup(ctx, current)
-		if err != nil || row == nil {
+		if err != nil {
+			// A ledger read error is "cannot tell", not "unowned": returning
+			// `fleet` here would store a transient failure as the session's owner
+			// for its whole life. Return "" so the caller retries.
+			ledgerErrored = true
+			break
+		}
+		if row == nil {
 			break
 		}
 		next := strings.TrimSpace(row.SpawnerSessionID)
 		if next == "" || next == current {
 			break
 		}
-		nextRow, err := r.ledger.Lookup(ctx, next)
-		if err != nil || nextRow == nil {
+		// A spawner with no ledger row of its own is still walked: a hand-opened
+		// manager has no ledger row, and its page stamp or registration is the
+		// answer. Only the same-vault check needs the next row.
+		nextRow, nextErr := r.ledger.Lookup(ctx, next)
+		if nextErr != nil {
+			ledgerErrored = true
 			break
 		}
 		// The spawn edge confers ownership only within one vault, the same rule
 		// the routing chain applies: a spawner in another vault is not this
 		// session's owner.
-		if !sameVaultCwd(row.Cwd, nextRow.Cwd) {
+		if nextRow != nil && !sameVaultCwd(row.Cwd, nextRow.Cwd) {
 			break
 		}
 		current = next
+	}
+	if ledgerErrored {
+		return ""
 	}
 	return ObservedOwnerFleet
 }
@@ -247,6 +262,8 @@ func (s *supervisor) resolveSpawnOwner(ctx context.Context, options SpawnOptions
 	if id == "" {
 		return ObservedOwnerFleet
 	}
+	// "" means the resolver could not tell (a ledger read error); the poster
+	// retries before posting, so a transient failure is never stored as fleet.
 	return s.ownerResolver.ResolveOwner(ctx, id)
 }
 

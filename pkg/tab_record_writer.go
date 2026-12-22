@@ -477,6 +477,9 @@ func (w *TabRecordWriter) resolveTabIdentity(
 	}
 	if w.spawns != nil {
 		if spawnRole, spawnOwner, ok := w.spawns.Lookup(sessionID); ok {
+			if spawnOwner == "" && w.owners != nil {
+				spawnOwner = w.owners.ResolveOwner(ctx, sessionID)
+			}
 			return spawnRole, spawnOwner
 		}
 	}

@@ -210,9 +210,10 @@ func (s *supervisor) adoptedChild(
 		// made publishRecord a no-op for every adopted child: after a restart the
 		// session's record froze at the last write the dead daemon made, aged out
 		// of the freshness window, and read `unknown` for the rest of its life.
-		recordWriter: s.recordWriter,
-		recordQueue:  make(chan ObservedRecord, 1),
-		recordToken:  record.RecordToken,
+		recordWriter:  s.recordWriter,
+		ownerResolver: s.ownerResolver,
+		recordQueue:   make(chan ObservedRecord, 1),
+		recordToken:   record.RecordToken,
 		session: Session{
 			ID:       record.ID,
 			State:    StateStarting,

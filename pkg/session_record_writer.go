@@ -356,11 +356,29 @@ func (c *child) runRecordPoster() {
 }
 
 // postRecord writes one record, logging a failure rather than retrying.
+//
+// ⚠️ A record with no owner is resolved here, on the poster goroutine, so a
+// transient ledger read error at spawn is retried on the next post instead of
+// storing `fleet` for the session's whole life.
 func (c *child) postRecord(record ObservedRecord) {
+	if record.Owner == "" && c.ownerResolver != nil {
+		resolveCtx, cancel := context.WithTimeout(c.ctx, ownerResolveTimeout)
+		owner := c.ownerResolver.ResolveOwner(resolveCtx, c.id)
+		cancel()
+		if owner != "" {
+			record.Owner = owner
+			c.mutex.Lock()
+			c.session.Owner = owner
+			c.mutex.Unlock()
+		}
+	}
 	if err := c.recordWriter.Post(c.ctx, c.recordToken, record); err != nil {
 		log.Printf("WARNING: session %s record post failed: %v", c.id, err)
 	}
 }
+
+// ownerResolveTimeout bounds the poster's owner re-resolution.
+const ownerResolveTimeout = 5 * time.Second
 
 // drainRecordQueue posts the newest queued record, if any.
 func (c *child) drainRecordQueue() {
