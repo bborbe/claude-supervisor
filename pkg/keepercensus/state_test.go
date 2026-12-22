@@ -101,6 +101,18 @@ func TestLoadEpisodesPrefersMovedOverLegacy(t *testing.T) {
 	}
 }
 
+func TestSaveEpisodesRefusesEmptyPath(t *testing.T) {
+	if SaveEpisodes("", map[string]any{"red": map[string]any{"since": 1.0}}) {
+		t.Fatal("SaveEpisodes with empty path = true, want false")
+	}
+}
+
+func TestLoadEpisodesEmptyPathIsEmpty(t *testing.T) {
+	if got := LoadEpisodes(""); len(got) != 0 {
+		t.Fatalf("LoadEpisodes(\"\") = %v, want empty", got)
+	}
+}
+
 func TestSaveEpisodesEmptyRemovesLegacyToo(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

@@ -30,9 +30,14 @@ func StateDir() string {
 	return statehome.ServiceStateDir("keeper-census")
 }
 
-// EpisodesPath returns the episodes record path.
+// EpisodesPath returns the episodes record path, or "" when the state root
+// cannot be resolved (the CLI refuses rather than writing a cwd-relative file).
 func EpisodesPath() string {
-	return filepath.Join(StateDir(), "episodes.json")
+	dir := StateDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "episodes.json")
 }
 
 // LegacyEpisodesPath is the pre-move episodes file
@@ -53,7 +58,11 @@ func LegacyEpisodesPath() string {
 // episodePaths returns the files an episode read walks, in order: the record
 // at path, then the pre-move legacy file when path is the default moved path.
 func episodePaths(path string) []string {
-	paths := []string{path}
+	paths := make([]string, 0, 2)
+	if path == "" {
+		return paths
+	}
+	paths = append(paths, path)
 	if legacy := LegacyEpisodesPath(); legacy != "" && path == EpisodesPath() {
 		paths = append(paths, legacy)
 	}
@@ -95,6 +104,9 @@ func SaveEpisodes(path string, record map[string]any) bool {
 		}
 		return true
 	}
+	if path == "" {
+		return false
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return false
 	}
@@ -135,7 +147,7 @@ func CardPayload(rows []Row) string {
 		lines = append(lines, fmt.Sprintf("• %s %s \"%s\" — %s", row.Red, row.Tier, row.Name, why))
 	}
 	if len(red) > cardRowLimit {
-		lines = append(lines, fmt.Sprintf("… and %d more (run scripts/keeper-census.py).",
+		lines = append(lines, fmt.Sprintf("… and %d more (run claude-wrapper keeper-census).",
 			len(red)-cardRowLimit))
 	}
 	return strings.Join(lines, "\n")
