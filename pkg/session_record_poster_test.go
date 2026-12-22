@@ -118,6 +118,71 @@ var _ = ginkgo.Describe("publishRecord", func() {
 		gomega.Expect(record.Role).To(gomega.Equal("worker"))
 		gomega.Expect(record.Activity).To(gomega.Equal(ObservedActivityBusy))
 	})
+
+	// ⚠️ The tailer publishes after EVERY event line, and a streaming turn emits a
+	// `stream_event` line per delta while the state stays busy. An unchanged
+	// record must not be queued again — those per-delta posts were 5 busy sessions
+	// sending 54.9 % of 44,597 POSTs in 18.5 min.
+	ginkgo.It("drops a record identical to the last one published", func() {
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			session:      Session{ID: "abc", State: StateGenerating, Mode: "headless"},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+
+		c.publishRecord()
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(1))
+		<-c.recordQueue
+
+		for range 20 {
+			c.publishRecord()
+		}
+
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(0))
+	})
+
+	// A real state change must still be queued at once — it must not wait for the
+	// 30 s re-post.
+	ginkgo.It("queues a changed record immediately", func() {
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			session:      Session{ID: "abc", State: StateGenerating, Mode: "headless"},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+		c.publishRecord()
+		<-c.recordQueue
+
+		c.mutex.Lock()
+		c.session.Question = &Question{ToolUseID: "tool-1", Kind: AnswerKindPermission}
+		c.mutex.Unlock()
+		c.publishRecord()
+
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(1))
+		record := <-c.recordQueue
+		gomega.Expect(record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(record.Question.ID).To(gomega.Equal("tool-1"))
+	})
+
+	// The forced publish is the 30 s re-post: it queues even an unchanged record.
+	ginkgo.It("queues an unchanged record when forced", func() {
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			session:      Session{ID: "abc", State: StateIdle, Mode: "headless"},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+		c.publishRecord()
+		<-c.recordQueue
+
+		c.publishRecordForced()
+
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(1))
+	})
 })
 
 var _ = ginkgo.Describe("runRecordPoster", func() {
@@ -141,6 +206,44 @@ var _ = ginkgo.Describe("runRecordPoster", func() {
 		gomega.Eventually(func() int { return len(writer.snapshot()) }).Should(gomega.Equal(1))
 		gomega.Expect(writer.tokens).To(gomega.ConsistOf("tok"))
 		gomega.Expect(writer.snapshot()[0].Activity).To(gomega.Equal(ObservedActivityBusy))
+
+		cancel()
+		gomega.Eventually(done).Should(gomega.BeClosed())
+	})
+
+	// Repeated events that do not change the state post ONCE, and a state change
+	// posts immediately — the sender-side cut for the per-event POST storm.
+	ginkgo.It("posts once for repeated unchanged events and at once on a state change", func() {
+		writer := &recordingSessionRecordWriter{seen: make(chan struct{}, 8)}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		c := &child{
+			id:           "abc",
+			ctx:          ctx,
+			session:      Session{ID: "abc", State: StateGenerating, Mode: "headless"},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+		done := make(chan struct{})
+		go func() { defer close(done); c.runRecordPoster() }()
+
+		for range 50 {
+			c.publishRecord()
+		}
+		gomega.Eventually(func() int { return len(writer.snapshot()) }, time.Second).
+			Should(gomega.Equal(1))
+		gomega.Consistently(func() int { return len(writer.snapshot()) },
+			100*time.Millisecond, 10*time.Millisecond).Should(gomega.Equal(1))
+
+		c.mutex.Lock()
+		c.session.State = StateIdle
+		c.mutex.Unlock()
+		c.publishRecord()
+		gomega.Eventually(func() int { return len(writer.snapshot()) }, time.Second).
+			Should(gomega.Equal(2))
+		records := writer.snapshot()
+		gomega.Expect(records[1].Activity).To(gomega.Equal(ObservedActivityIdle))
 
 		cancel()
 		gomega.Eventually(done).Should(gomega.BeClosed())
