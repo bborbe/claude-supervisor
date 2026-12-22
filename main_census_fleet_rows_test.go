@@ -184,7 +184,7 @@ var _ = ginkgo.Describe("censusFleetRows: the Go flagged-rows wiring", func() {
 		now := libtime.NewCurrentDateTime()
 		tick := newSessionCensusTickWith(
 			flags, now, censusEmptyChildren{},
-			pkg.NewSessionRegistry(ginkgo.GinkgoT().TempDir()), nil,
+			pkg.NewSessionRegistry(ginkgo.GinkgoT().TempDir()), nil, nil,
 			sessionCensusDeps{},
 		)
 		gomega.Expect(tick).NotTo(gomega.BeNil())
@@ -192,5 +192,117 @@ var _ = ginkgo.Describe("censusFleetRows: the Go flagged-rows wiring", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(fleet.Counts).To(gomega.HaveKey("task"))
 		gomega.Expect(fleet.Counts["task"]["worker"]["absent"]).To(gomega.Equal(1))
+	})
+})
+
+// censusForbiddenVaultAPI fails every read, so a spec proves the shared path
+// never touched the vault client.
+type censusForbiddenVaultAPI struct{}
+
+func (censusForbiddenVaultAPI) List(_ context.Context, _ string) ([]pkg.VaultAPIRow, error) {
+	return nil, errors.New("vault-api must not be called")
+}
+
+func (c censusForbiddenVaultAPI) ListAll(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return c.List(ctx, kind)
+}
+
+func (c censusForbiddenVaultAPI) ListFields(
+	ctx context.Context, kind string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	return c.List(ctx, kind)
+}
+
+func (c censusForbiddenVaultAPI) ListRunning(_ context.Context, _ string) ([]pkg.VaultAPIRow, error) {
+	return nil, errors.New("vault-api must not be called")
+}
+
+func (censusForbiddenVaultAPI) Page(_ context.Context, _, _, _ string) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, errors.New("vault-api must not be called")
+}
+
+var _ = ginkgo.Describe("censusFleetRows: the shared flagged snapshot", func() {
+	ctx := context.Background()
+
+	ginkgo.It("serves the eligible rows from the shared snapshot and applies the declared wait", func() {
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{
+			"task": {{Title: "Good Task"}},
+		}, []pkg.FlaggedRow{
+			{Kind: "task", Name: "Good Task", SessionID: "sess-parked", Branch: "resume", Flag: true, Role: "worker"},
+			{Kind: "task", Name: "Live Task", SessionID: "sess-live", Branch: "skip", Flag: true, Role: "worker"},
+			{Kind: "task", Name: "Bad Task", RowError: "vault-api 500", Flag: true},
+			{Kind: "task", Name: "Unflagged", Branch: "create", Flag: false},
+			{Kind: "task", Name: "Deferred", SessionID: "sess-parked", Branch: "resume", Flag: true, Deferred: true},
+		}, time.Now())
+		rows := censusFleetRows{
+			Client: censusForbiddenVaultAPI{},
+			Shared: shared,
+			Waits: &censusWaitReader{read: func(declaredwait.Config) []string {
+				return []string{"sess-parked"}
+			}},
+		}
+		got, err := rows.Rows(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.HaveLen(2))
+		gomega.Expect(got[0].Name).To(gomega.Equal("Good Task"))
+		gomega.Expect(got[0].Branch).To(gomega.Equal("parked"))
+		gomega.Expect(got[1].Name).To(gomega.Equal("Live Task"))
+		gomega.Expect(got[1].Branch).To(gomega.Equal("skip"))
+	})
+
+	ginkgo.It("falls back to the vault read when the shared snapshot is stale", func() {
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{}, []pkg.FlaggedRow{
+			{Kind: "task", Name: "Stale Task", Branch: "skip", Flag: true},
+		}, time.Now().Add(-2*time.Hour))
+		rows := censusFleetRows{
+			Client: censusFakeVaultAPI{tasks: []pkg.VaultAPIRow{{
+				ID: "t-1", Title: "Fresh Task", Path: "25 Tasks/Fresh Task.md",
+				Status: "in_progress", Flag: true, Vault: "private-personal",
+				Role: "agent", FlagSetBy: "operator",
+			}}},
+			Supervisor: censusEmptyChildren{},
+			Registry:   pkg.NewSessionRegistry(ginkgo.GinkgoT().TempDir()),
+			Now:        libtime.NewCurrentDateTime(),
+			Shared:     shared,
+			Waits: &censusWaitReader{read: func(declaredwait.Config) []string {
+				return nil
+			}},
+		}
+		got, err := rows.Rows(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.HaveLen(1))
+		gomega.Expect(got[0].Name).To(gomega.Equal("Fresh Task"))
+	})
+})
+
+var _ = ginkgo.Describe("censusWaitReader: the declared-wait set is reused for its ttl", func() {
+	ctx := context.Background()
+
+	ginkgo.It("reads once inside the ttl and again after it", func() {
+		now := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC)
+		clock := libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			return libtime.DateTime(now)
+		})
+		var calls atomic.Int32
+		reader := &censusWaitReader{
+			now: clock,
+			ttl: 5 * time.Minute,
+			read: func(declaredwait.Config) []string {
+				calls.Add(1)
+				return []string{"sess-parked"}
+			},
+		}
+		gomega.Expect(reader.wait(ctx)).To(gomega.HaveKey("sess-parked"))
+		gomega.Expect(calls.Load()).To(gomega.Equal(int32(1)))
+
+		now = now.Add(4 * time.Minute)
+		gomega.Expect(reader.wait(ctx)).To(gomega.HaveKey("sess-parked"))
+		gomega.Expect(calls.Load()).To(gomega.Equal(int32(1)))
+
+		now = now.Add(2 * time.Minute)
+		gomega.Expect(reader.wait(ctx)).To(gomega.HaveKey("sess-parked"))
+		gomega.Expect(calls.Load()).To(gomega.Equal(int32(2)))
 	})
 })
