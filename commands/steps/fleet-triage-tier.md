@@ -12,7 +12,7 @@ When: the sweep's JSON parsed
 |---|---|
 | `fleet-manager` | `role: manager` and `label` is `Fleet Manager` |
 | `fleet-pusher` | `label` starts with `Fleet Pusher` or `Fleet Triage`, whatever its `role` |
-| `goal-manager` | `role: manager` and `<goals_dir>/<subject>.md` exists — **either registered name**, `24 Goals` or `23 Goals` (`scripts/close-worker.py:104` `GOAL_DIRS`, `scripts/fleet-board.py:104` `GOAL_SUBDIRS`; the `24 Tasks` vaults use `23 Goals`) |
+| `goal-manager` | `role: manager` and `<goals_dir>/<subject>.md` exists — **either registered name**, `24 Goals` or `23 Goals` (`pkg/keepercensus/pages.go` `GoalDirs`; the `24 Tasks` vaults use `23 Goals`) |
 | `topic-manager` | `role: manager` and `23 Topics/<subject>.md` exists |
 | `manager` (unresolved) | `role: manager`, neither page found |
 | `worker` | `role: worker` |

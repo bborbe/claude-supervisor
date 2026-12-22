@@ -291,13 +291,13 @@ wakes. The bucket list lives in `scripts/owner.py` as `HANDS_UP`; the census's
 
 **A session no tier keeps is adopted or closed.** The tier above takes it on as a keeper, or
 it is closed; it never stays live and unkept. A worker whose task is terminal or deferred is
-reaped by its goal round or by `scripts/close-worker.py`; a manager whose subject is terminal,
+reaped by its goal round or by the Go close path (`close-worker`); a manager whose subject is terminal,
 or that was stood down while its session lives, is closed so its workers fall to the fleet.
 
 **The stood-down half is implemented, in the fleet keep-alive leg.** `claude-wrapper manager-liveness
 --stood-down-past <MINUTES>` selects a manager whose loop has read `STOPPED` past the bound
 (60 min — a fixed bound, no longer "4× the round's cadence": the goal tier arms no cadence now), and the wrapper's keep-alive tick joins each row to
-session liveness, hands the page over, proves the handover through `close-worker.py`'s own
+session liveness, hands the page over, proves the handover through the close path's own
 `page_verdict`, and closes. ⚠️ **The marker outlives the session it describes** — measured
 2026-11-09, 83 `.stopped` markers against 2 whose session was still `LIVE` — so the liveness
 join, not the marker, is what makes a row a close candidate. ⚠️ **Closing a stood-down topic

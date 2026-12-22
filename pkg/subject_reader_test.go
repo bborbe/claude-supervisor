@@ -8,7 +8,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/bborbe/errors"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -231,5 +233,112 @@ var _ = ginkgo.Describe("FileSubjectReader stand-down listing", func() {
 		gomega.Expect(stopped).To(gomega.BeTrue())
 		gomega.Expect(pages.listAllCalls).To(gomega.Equal(2), "one goal and one topic read")
 		gomega.Expect(pages.listVaultCalls).To(gomega.Equal(2), "task is listed per vault")
+	})
+})
+
+// narrowPages serves the stand-down rows through the narrow reader and counts
+// both listing shapes, so a spec can prove the task kind is read once across
+// every vault and that the cache reuses the rows.
+type narrowPages struct {
+	rows           map[string][]StanddownRow
+	err            error
+	listCalls      int
+	listVaultCalls int
+}
+
+func (p *narrowPages) ListStanddownRows(
+	_ context.Context, kind string,
+) ([]StanddownRow, error) {
+	p.listCalls++
+	if p.err != nil {
+		return nil, p.err
+	}
+	return p.rows[kind], nil
+}
+
+func (p *narrowPages) ListVault(
+	_ context.Context, _, _ string,
+) ([]VaultAPIRow, error) {
+	p.listVaultCalls++
+	return nil, nil
+}
+
+func (p *narrowPages) Page(_ context.Context, _, _, _ string) (VaultAPIPage, error) {
+	return VaultAPIPage{}, nil
+}
+
+var _ = ginkgo.Describe("FileSubjectReader narrow stand-down read", func() {
+	ctx := context.Background()
+
+	ginkgo.It("reads a stopped task across every vault and never lists per vault", func() {
+		pages := &narrowPages{rows: map[string][]StanddownRow{
+			OpenKindTask: {{
+				Title: "Personal Work", Path: "25 Tasks/Personal Work.md",
+				Vault: "v2", Running: false, RunningSet: true,
+			}},
+		}}
+		reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+			fixedVaultLister{vaults: []Vault{{Name: "v1"}, {Name: "v2"}}}, pages)
+
+		marker, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+		gomega.Expect(marker).To(gomega.HaveSuffix("Personal Work.md"))
+		gomega.Expect(pages.listCalls).To(gomega.Equal(3), "goal, topic and task")
+		gomega.Expect(pages.listVaultCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("ignores a narrow row that never carried a running key", func() {
+		pages := &narrowPages{rows: map[string][]StanddownRow{
+			OpenKindTask: {{Title: "Personal Work", Vault: "v2"}},
+		}}
+		reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+			fixedVaultLister{vaults: []Vault{{Name: "v2"}}}, pages)
+
+		_, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("fails CLOSED when the narrow read errors", func() {
+		pages := &narrowPages{err: errors.Errorf(ctx, "vault-api down")}
+		reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+			fixedVaultLister{vaults: []Vault{{Name: "v2"}}}, pages)
+
+		_, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(stopped).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reuses the stand-down rows across Stopped calls inside the cache ttl", func() {
+		now := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+		pages := &narrowPages{rows: map[string][]StanddownRow{
+			OpenKindTask: {{
+				Title: "Personal Work", Path: "25 Tasks/Personal Work.md",
+				Vault: "v2", Running: false, RunningSet: true,
+			}},
+		}}
+		reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+			fixedVaultLister{vaults: []Vault{{Name: "v2"}}}, pages)
+		reader.StanddownCache = NewStanddownReadCache(
+			StanddownReadCacheTTL, func() time.Time { return now },
+		)
+
+		_, stopped, err := reader.Stopped(ctx, "personal work")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+		_, stopped, err = reader.Stopped(ctx, "personal work")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+		gomega.Expect(pages.listCalls).To(gomega.Equal(3), "one read per kind across both calls")
+
+		now = now.Add(StanddownReadCacheTTL + time.Second)
+		_, stopped, err = reader.Stopped(ctx, "personal work")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeTrue())
+		gomega.Expect(pages.listCalls).To(gomega.Equal(6), "re-read after the ttl")
 	})
 })

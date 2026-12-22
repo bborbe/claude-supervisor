@@ -66,7 +66,7 @@ type ogBaseline struct {
 
 // ogExemptions is the exact permanent exemption set the goal's SC3 names: the
 // dated four-file exemption, the operator-decided out-of-scope
-// pkg/managerpredispatch/vault.go, and the 10 .py readers owned by
+// pkg/managerpredispatch/vault.go, and the 9 remaining .py readers owned by
 // [[claude-supervisor Holds the Whole Claude Fleet in Go, With No Python]].
 var ogExemptions = []ogExemption{
 	{
@@ -88,10 +88,6 @@ var ogExemptions = []ogExemption{
 	{
 		path:   "pkg/managerpredispatch/vault.go",
 		reason: "operator-decided out of scope (card 84d36459, 2026-12-19)",
-	},
-	{
-		path:   "scripts/close-worker.py",
-		reason: "Python frontmatter reader owned by the Python-port goal",
 	},
 	{
 		path:   "scripts/manager-launcher.py",
@@ -309,7 +305,6 @@ var _ = ginkgo.Describe("ownership grep guard", func() {
 			"pkg/managerliveness/page_clear.go",
 			"pkg/sessionids/sessionids.go",
 			"pkg/managerpredispatch/vault.go",
-			"scripts/close-worker.py",
 			"scripts/manager-launcher.py",
 			"scripts/owner.py",
 			"scripts/session-scope.py",

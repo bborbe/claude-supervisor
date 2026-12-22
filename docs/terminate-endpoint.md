@@ -68,7 +68,7 @@ The body also carries `session_id`, `pid` and `terminated`.
 ## Why this is not `POST /api/1.0/stop`
 
 The stop route stops a **page**: it clears `running`, and its close applies
-close-worker.py's guards — refusing a child that is mid-turn
+close-worker's guards — refusing a child that is mid-turn
 (`refused:busy-target`) or parked on an unanswered gate (`refused:gate-held`),
 because an ordinary close must not discard in-flight work.
 
