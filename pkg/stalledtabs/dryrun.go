@@ -31,6 +31,15 @@ const (
 	dryRunWouldRestart     = "would-restart"
 )
 
+// DryRunRefusal is the exported form of dryRunRefusal, shared with
+// `claude-wrapper restart-worker` — the Go home of `scripts/restart-worker.py
+// <session-id> --dry-run`: the guard probe that prints the refusal token (or
+// `would-restart`) and signals nothing. It returns the stdout text and the exit code the
+// script would have produced.
+func DryRunRefusal(ctx context.Context, sessionID string) (string, int) {
+	return dryRunRefusal(ctx, sessionID)
+}
+
 // dryRunRefusal is the Go home of `restart-worker.py <session_id> --reason lapse --dry-run`:
 // the guard probe that prints the refusal token (or `would-restart`) and signals nothing.
 // It returns the stdout text and the exit code the script would have produced.
@@ -245,6 +254,30 @@ func recordStatus(data map[string]any) string {
 	return strings.TrimSpace(fmt.Sprint(raw))
 }
 
+// HoldStorePath is the operator's session-holds JSON, shared with
+// `claude-wrapper restart-worker --held-reason`: `SUPERVISOR_SESSION_HOLDS` when set
+// (non-empty), else the moved `$XDG_STATE_HOME/claude-supervisor/session-holds.json`
+// when it exists, else the pre-move `~/.claude/state/session-holds.json` legacy store
+// (so an operator hold set before the move is not read as "not held"), else the moved
+// path.
+func HoldStorePath() string {
+	if path, set := os.LookupEnv("SUPERVISOR_SESSION_HOLDS"); set && path != "" {
+		return expandHomePath(path)
+	}
+	return defaultHoldsReadPath()
+}
+
+// expandHomePath expands a leading `~` the way Python's os.path.expanduser does.
+func expandHomePath(path string) string {
+	if path == "~" {
+		return homeDir()
+	}
+	if strings.HasPrefix(path, "~/") {
+		return filepath.Join(homeDir(), path[2:])
+	}
+	return path
+}
+
 // defaultHoldsReadPath resolves the hold store the dry-run probe reads: the
 // moved `$XDG_STATE_HOME/claude-supervisor/session-holds.json` when it exists,
 // else the pre-move `~/.claude/state/session-holds.json`, else the moved path.
@@ -270,17 +303,7 @@ func heldReason(sessionID string) string {
 	if sessionID == "" {
 		return ""
 	}
-	path, set := os.LookupEnv("SUPERVISOR_SESSION_HOLDS")
-	if !set {
-		path = defaultHoldsReadPath()
-	}
-	if strings.HasPrefix(path, "~") {
-		if path == "~" {
-			path = homeDir()
-		} else if strings.HasPrefix(path, "~/") {
-			path = filepath.Join(homeDir(), path[2:])
-		}
-	}
+	path := HoldStorePath()
 	if path == "" {
 		return ""
 	}
