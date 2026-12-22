@@ -131,6 +131,11 @@ type Config struct {
 	// matches against. nil (or a read error) resolves every link to "not found",
 	// which keeps the record an open gate rather than suppressing it.
 	TaskStatusFetcher closerstatus.Fetcher
+	// CloserCache memoises transcript closer reads per session within one run — the
+	// reference's per-run `_BLOCKS_CACHE`, which keeps a 60k-record attention feed
+	// from re-reading the same session's transcript once per record. nil disables
+	// memoisation.
+	CloserCache map[string]string
 }
 
 // Pane is one entry of the pane list.

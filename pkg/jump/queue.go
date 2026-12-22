@@ -58,6 +58,7 @@ func AttentionQueue(ctx context.Context, pmap PaneMap, deps Deps, errOut io.Writ
 		ProjectsDir:       deps.ProjectsDir,
 		ObsidianRoot:      deps.ObsidianRoot,
 		TaskStatusFetcher: deps.TaskStatusFetcher,
+		CloserCache:       map[string]string{},
 	}
 	postedCloser := func(string) string { return "" }
 	if deps.PostedCloser != nil {

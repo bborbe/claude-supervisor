@@ -92,11 +92,12 @@ func defaultLiveSessionIDs(sessionsDir string) (map[string]struct{}, bool) {
 	return out, true
 }
 
-// defaultTranscriptAge reads the session's transcript age in the duration unit
+// transcriptAgeDuration reads the session's transcript age in the duration unit
 // wnmsurface.QuietSessionIDs compares against its window. An absent transcript is
-// the maximal stale reading (the Python's float("inf")).
-func defaultTranscriptAge(projectsDir, sessionID string) time.Duration {
-	reader := transcriptage.New(transcriptage.Config{ProjectsDir: projectsDir})
+// the maximal stale reading (the Python's float("inf")). The reader is shared
+// across calls so its directory listing and per-id ages are memoised — building a
+// fresh reader per record re-globs every project dir per record.
+func transcriptAgeDuration(reader *transcriptage.Reader, sessionID string) time.Duration {
 	age, _ := reader.Age(sessionID)
 	if math.IsInf(age, 0) || math.IsNaN(age) || age >= float64(math.MaxInt64)/float64(time.Second) {
 		return time.Duration(math.MaxInt64)

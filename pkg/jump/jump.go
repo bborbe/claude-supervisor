@@ -33,6 +33,7 @@ import (
 	rootpkg "github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/closerstatus"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+	"github.com/bborbe/claude-supervisor/pkg/transcriptage"
 	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
 
@@ -241,6 +242,7 @@ func DefaultDeps() Deps {
 		return out, nil
 	}
 	nowFn := time.Now
+	ageReader := transcriptage.New(transcriptage.Config{ProjectsDir: projectsDir})
 	wrapperGet := defaultWrapperGet(getenv)
 	wrapperPost := defaultWrapperPost(getenv)
 	deps := Deps{
@@ -266,7 +268,7 @@ func DefaultDeps() Deps {
 			return defaultLiveSessionIDs(wnmSessionsDir)
 		},
 		TranscriptAge: func(sessionID string) time.Duration {
-			return defaultTranscriptAge(projectsDir, sessionID)
+			return transcriptAgeDuration(ageReader, sessionID)
 		},
 		PostedCloser: func(sessionID string) string {
 			return defaultPostedCloser(stateDir, sessionID, nowFn)
@@ -326,6 +328,9 @@ func Main(args []string, stdout, stderr io.Writer, deps Deps) int {
 		now := nowOf(deps)
 		_, skipped, nextIdx := pickNextIndex(queue, visited, cooldown, now)
 		for i, rec := range queue {
+			if rec.SessionName == "" {
+				rec.SessionName = enrichmentName(rec.SessionID)
+			}
 			pane := rec.Pane
 			tid := "None"
 			if p, exists := pmap.Get(pane); exists && p.TabID != nil {
@@ -498,7 +503,6 @@ func defaultLoadNeeds(stateDir string) []wnmsurface.Record {
 			Replayed:     rec.Replayed,
 			StoreVouched: (!rec.Replayed && rec.Mechanism != "") || legacyVouched[rec.SessionID],
 			TS:           rec.TS,
-			SessionName:  enrichmentName(rec.SessionID),
 		})
 	}
 	out, err := wnmsurface.Load(ctx, "needs", os.Getenv("CLAUDE_CODE_SESSION_ID"), src, stateDir)
