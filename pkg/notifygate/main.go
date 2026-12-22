@@ -7,6 +7,8 @@ package notifygate
 import (
 	"context"
 	"io"
+
+	"github.com/bborbe/errors"
 )
 
 // MainDeps is everything `main` touches, injected.
@@ -37,6 +39,13 @@ type MainDeps struct {
 // same layer would otherwise both read a ledger that predates the other's commit — losing one side's
 // delivery count and re-notifying that gate later. Taking it any later makes the read stale.
 //
+// ⚠️ **Only the stdin wait reacts to the context's cancellation.** The subcommand traps SIGINT
+// and SIGTERM into ctx (`signal.NotifyContext`), so a signal must end a wait on an open stdin
+// with a non-zero exit instead of hanging. Once the payload is read the rest of the command runs
+// on `context.WithoutCancel(ctx)`: a signal arriving during the critical section must not kill an
+// in-flight publish or lose the commit, because a gate published but not committed would be
+// notified again on the next sweep.
+//
 // Exit codes: **2** for a bad argument (argparse's contract), **1** for a refused sweep payload or a
 // round failure, **0** on success.
 func Main(ctx context.Context, argv []string, deps MainDeps) int {
@@ -45,12 +54,13 @@ func Main(ctx context.Context, argv []string, deps MainDeps) int {
 		_, _ = io.WriteString(deps.Stderr, err.Error())
 		return 2
 	}
-	payload, readErr := io.ReadAll(deps.Stdin)
+	payload, readErr := readStdin(ctx, deps.Stdin)
 	if readErr != nil {
-		_, _ = io.WriteString(deps.Stderr, "notify-gate: cannot read stdin: "+readErr.Error()+"\n")
+		_, _ = io.WriteString(deps.Stderr, readErr.Error()+"\n")
 		return 1
 	}
-	gates, parseErr := ParseGates(ctx, payload)
+	roundCtx := context.WithoutCancel(ctx)
+	gates, parseErr := ParseGates(roundCtx, payload)
 	if parseErr != nil {
 		_, _ = io.WriteString(deps.Stderr, parseErr.Error()+"\n")
 		return 1
@@ -61,26 +71,52 @@ func Main(ctx context.Context, argv []string, deps MainDeps) int {
 		_, _ = io.WriteString(deps.Stderr, "notify-gate: cannot resolve the ledger path\n")
 		return 1
 	}
-	lock, lockErr := deps.LockLedger(ctx, path)
+	lock, lockErr := deps.LockLedger(roundCtx, path)
 	if lockErr != nil {
 		_, _ = io.WriteString(deps.Stderr, "notify-gate: cannot lock the ledger: "+lockErr.Error()+"\n")
 		return 1
 	}
 	defer func() { _ = lock.Close() }()
 
-	ledger, loadErr := deps.LoadLedger(ctx, path)
+	ledger, loadErr := deps.LoadLedger(roundCtx, path)
 	if loadErr != nil {
 		_, _ = io.WriteString(deps.Stderr, "notify-gate: cannot read the ledger: "+loadErr.Error()+"\n")
 		return 1
 	}
-	input, buildErr := deps.BuildInput(ctx, gates, ledger, layer)
+	input, buildErr := deps.BuildInput(roundCtx, gates, ledger, layer)
 	if buildErr != nil {
 		_, _ = io.WriteString(deps.Stderr, buildErr.Error()+"\n")
 		return 1
 	}
-	if _, runErr := deps.RunRound(ctx, input, deps.Stdout); runErr != nil {
+	if _, runErr := deps.RunRound(roundCtx, input, deps.Stdout); runErr != nil {
 		_, _ = io.WriteString(deps.Stderr, runErr.Error()+"\n")
 		return 1
 	}
 	return 0
+}
+
+// readStdin reads the sweep payload while observing ctx's cancellation.
+//
+// A blocking Read on an open stdin cannot be interrupted, so the read runs in a goroutine and
+// the wait selects on ctx.Done(): a trapped SIGINT/SIGTERM cancels ctx and ends the wait with an
+// error instead of hanging until stdin closes. The abandoned goroutine dies with the process.
+func readStdin(ctx context.Context, stdin io.Reader) ([]byte, error) {
+	type result struct {
+		payload []byte
+		err     error
+	}
+	read := make(chan result, 1)
+	go func() {
+		payload, err := io.ReadAll(stdin)
+		read <- result{payload: payload, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, errors.Errorf(context.Background(), "notify-gate: interrupted while waiting on stdin")
+	case r := <-read:
+		if r.err != nil {
+			return nil, errors.Wrapf(ctx, r.err, "notify-gate: cannot read stdin")
+		}
+		return r.payload, nil
+	}
 }
