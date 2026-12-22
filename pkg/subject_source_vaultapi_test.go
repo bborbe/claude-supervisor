@@ -124,6 +124,13 @@ var _ = ginkgo.Describe("VaultAPISubjectSource page reads", func() {
 		}
 	})
 
+	ginkgo.It("does not let the operator's flag lift a held row's stand-down", func() {
+		rowPayload = `{"status":"hold","running":false,"running_set":true,"flag":true,"flag_set_by":"operator"}`
+		doc, _, err := source.Page(ctx, "/vaults/private-personal", "24 Goals/Colliding Goal.md")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(doc.OperatorFlagged).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("reads a row whose fields are absent as zero values", func() {
 		rowPayload = `{}`
 

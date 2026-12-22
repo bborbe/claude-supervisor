@@ -73,6 +73,24 @@ func TestParkPrefersRunning(t *testing.T) {
 		}
 	})
 
+	t.Run("hold outranks the operator flag on every kind", func(t *testing.T) {
+		for _, kind := range []string{OpenKindTask, OpenKindGoal, OpenKindTopic} {
+			fields := map[string]string{
+				"status": "hold", "running": "false", "flag": "true", "flag_set_by": "operator",
+			}
+			if got := park(t, kind, fields, nil); got.Kind != OpenParkStopped {
+				t.Fatalf("%s: want stopped, got %+v", kind, got)
+			}
+			if running, present := explicitRunning(fields); running || !present {
+				t.Fatalf("%s: the wake guard must not wake a held row, got running=%v present=%v",
+					kind, running, present)
+			}
+			if FlagLiftsStandDown(fields["status"], true, fields["flag_set_by"]) {
+				t.Fatalf("%s: a flag must not lift a held page's stand-down", kind)
+			}
+		}
+	})
+
 	t.Run("the wake guard reads an operator-flagged page as running", func(t *testing.T) {
 		fields := map[string]string{"running": "false", "flag": "true", "flag_set_by": "operator"}
 		if running, present := explicitRunning(fields); !running || !present {

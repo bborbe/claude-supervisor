@@ -116,7 +116,7 @@ func (s *VaultAPISubjectSource) Page(
 		Status:           row.Status,
 		Running:          row.Running,
 		RunningSet:       row.RunningSet,
-		OperatorFlagged:  FlagKeepsRunning(row.Status, row.Flag, row.FlagSetBy),
+		OperatorFlagged:  FlagLiftsStandDown(row.Status, row.Flag, row.FlagSetBy),
 		QuietCheckExempt: row.QuietCheckExempt,
 		Body:             page.Body,
 		Members:          page.Members,

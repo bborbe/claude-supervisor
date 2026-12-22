@@ -142,14 +142,14 @@ func (r *sweepGateParkReader) Park(
 // pageSaysNotRunning reports whether the page explicitly carries `running: false`
 // and no operator flag: an operator-flagged row counts as running whatever its
 // `running` key says, so it is never stood down by that key. A finished page
-// (`completed`, `aborted`) gets no such override.
+// (`completed`, `aborted`) or one on hold gets no such override.
 //
 // Absent, empty, or unparseable `running` is NOT a stand-down: the field is written
 // by the cutover, so reading absence as "stopped" would retire every pre-cutover
 // subject on deploy.
 func pageSaysNotRunning(fields map[string]string) bool {
 	raw, ok := fields["running"]
-	if !ok || flagKeepsRunning(fields) {
+	if !ok || flagLiftsStandDown(fields) {
 		return false
 	}
 	return runningSaysStopped(raw)

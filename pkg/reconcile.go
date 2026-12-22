@@ -117,6 +117,18 @@ func flagKeepsRunning(fields map[string]string) bool {
 	return operatorNamed(fields) && !terminalTaskStatus(strings.TrimSpace(fields["status"]))
 }
 
+// FlagLiftsStandDown reports whether the operator's flag lifts the stand-down a
+// page's `running: false` states. It is for readers that take `running: false`
+// alone as "stood down" and do not look at hold: a row on hold stays down.
+func FlagLiftsStandDown(status string, flag bool, setBy string) bool {
+	return strings.TrimSpace(status) != "hold" && FlagKeepsRunning(status, flag, setBy)
+}
+
+// flagLiftsStandDown is FlagLiftsStandDown for a page read as text fields.
+func flagLiftsStandDown(fields map[string]string) bool {
+	return strings.TrimSpace(fields["status"]) != "hold" && flagKeepsRunning(fields)
+}
+
 // wantedRunning folds the page's `running` key and the operator's flag into the
 // row's wanted state: whether it should be running, and whether the page states
 // a wanted state at all.

@@ -1978,6 +1978,9 @@ func (t *FlaggedTick) confirmWanted(
 	rows := make([]FlaggedRow, 0, len(pending))
 	kept := make([]bool, 0, len(pending))
 	for i, row := range pending {
+		if ctx.Err() != nil {
+			break
+		}
 		wanted, err := t.WantedRows.ConfirmWanted(ctx, row)
 		if err != nil {
 			t.logf("flagged-tick: confirm wanted failed row=%s: %v", row.Key(), err)
@@ -1988,6 +1991,16 @@ func (t *FlaggedTick) confirmWanted(
 		}
 		rows = append(rows, row)
 		kept = append(kept, retry[i])
+	}
+	if ctx.Err() != nil {
+		// The budget expired during the re-reads: name it on each row still admitted
+		// and open none on a page nobody re-read.
+		for _, row := range pending {
+			if gates[row.Key()].Reason != reasonPageChanged {
+				result.Refused = append(result.Refused, row.Key()+": "+reasonBodyBudgetExpired)
+			}
+		}
+		return nil, nil
 	}
 	return rows, kept
 }

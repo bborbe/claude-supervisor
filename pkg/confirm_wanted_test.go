@@ -69,6 +69,22 @@ var _ = ginkgo.Describe("the tick re-reads an admitted row's page before opening
 		gomega.Expect(names).To(gomega.Equal([]string{"Row"}))
 	})
 
+	ginkgo.It("opens nothing more once the tick is cancelled", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		tick := &FlaggedTick{WantedRows: VaultCLIStoppedRowConfirmer{
+			VaultCLI: pageFieldRunner{err: context.Canceled},
+		}}
+		result := &FlaggedTickResult{}
+		rows, retry := tick.confirmWanted(ctx,
+			[]FlaggedRow{{Kind: "task", Vault: "v", Name: "A"}, {Kind: "task", Vault: "v", Name: "B"}},
+			[]bool{false, true}, map[string]openableGate{}, result)
+		gomega.Expect(rows).To(gomega.BeEmpty())
+		gomega.Expect(retry).To(gomega.BeEmpty())
+		gomega.Expect(result.Refused).To(gomega.HaveLen(2))
+		gomega.Expect(result.Refused[1]).To(gomega.HaveSuffix(reasonBodyBudgetExpired))
+	})
+
 	ginkgo.It("reports a dropped row as waiting, not as running or openable", func() {
 		row := rowWith("agent", SpawnModeHeadless, "Row")
 		row.SessionID, row.Liveness, row.Flag, row.Provenance = "s1", "ABSENT", true, ProvenanceOperator

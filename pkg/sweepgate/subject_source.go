@@ -77,8 +77,8 @@ type PageDocument struct {
 	// explicit `running: false` — a deliberate stand-down — stays distinguishable
 	// from a page that never carried the key.
 	RunningSet bool
-	// OperatorFlagged reports an unfinished page carrying the operator's own flag,
-	// which counts as running whatever `running` says.
+	// OperatorFlagged reports an unfinished page, not on hold, carrying the operator's
+	// own flag, which counts as running whatever `running` says.
 	OperatorFlagged bool
 	// QuietCheckExempt is the page's `quiet_check_exempt` reason — present when
 	// managerquiet exempts the subject from the quiet stand-down check, empty when
