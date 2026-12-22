@@ -37,6 +37,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -361,6 +362,82 @@ type ScanResult struct {
 	FirstWatching   *string
 	LastPanel       string
 	EndedByActivity bool
+
+	// calls is every in-window assistant call the scan has seen, kept so an
+	// incremental scan can recompute the sliding-window totals without
+	// re-reading the whole tail.
+	calls []scanCall
+}
+
+// scanCall is one counted assistant call: its timestamp truncated to 19
+// characters (the form countCall compares against the cutoff) and its output
+// tokens.
+type scanCall struct {
+	ts     string
+	outTok int
+}
+
+// scanFingerprintBytes is how many bytes before the cached offset are compared
+// against the file before resuming from it. A rewritten file whose bytes there
+// changed resets the cache and rescans from scratch.
+const scanFingerprintBytes = 64
+
+// scanCacheEntry is one transcript's incremental scan state.
+type scanCacheEntry struct {
+	info        os.FileInfo
+	offset      int64
+	fingerprint []byte
+	cutoffISO   string
+	state       ScanResult
+	lastUsed    time.Time
+}
+
+var (
+	scanCacheMu sync.Mutex
+	scanCache   = map[string]*scanCacheEntry{}
+)
+
+// cloneScanResult copies the mutable parts of a scan result.
+func cloneScanResult(s ScanResult) ScanResult {
+	out := s
+	if s.FirstWatching != nil {
+		first := *s.FirstWatching
+		out.FirstWatching = &first
+	}
+	if len(s.calls) > 0 {
+		out.calls = append([]scanCall(nil), s.calls...)
+	}
+	return out
+}
+
+// readFingerprint reads the up-to-64 bytes ending at offset.
+func readFingerprint(file *os.File, offset int64) ([]byte, error) {
+	if offset <= 0 {
+		return nil, nil
+	}
+	start := offset - scanFingerprintBytes
+	if start < 0 {
+		start = 0
+	}
+	buf := make([]byte, offset-start)
+	if _, err := file.ReadAt(buf, start); err != nil {
+		return nil, err
+	}
+	return buf, nil
+}
+
+// pruneScanCacheLocked drops entries not used for two hours once the cache
+// holds more than 512 transcripts.
+func pruneScanCacheLocked() {
+	if len(scanCache) <= 512 {
+		return
+	}
+	cutoff := time.Now().Add(-2 * time.Hour)
+	for path, entry := range scanCache {
+		if entry.lastUsed.Before(cutoff) {
+			delete(scanCache, path)
+		}
+	}
 }
 
 // Scan reads the transcript tail and computes the session's call count and
@@ -371,9 +448,12 @@ type ScanResult struct {
 // of reading as unknown. ctx cancellation stops the scan between lines, so the
 // caller's timeout bounds a slow read.
 func Scan(ctx context.Context, path, cutoffISO string, priorWatching *string) (ScanResult, error) {
+	scanCacheMu.Lock()
+	defer scanCacheMu.Unlock()
 	res := ScanResult{FirstWatching: priorWatching}
 	file, err := os.Open(path)
 	if err != nil {
+		delete(scanCache, path)
 		return res, err
 	}
 	defer file.Close()
@@ -382,32 +462,69 @@ func Scan(ctx context.Context, path, cutoffISO string, priorWatching *string) (S
 		return res, err
 	}
 	size := info.Size()
-	var offset int64
-	if size > TailBytes {
-		offset = size - TailBytes
+	priorSet := priorWatching != nil
+	prior := ""
+	if priorSet {
+		prior = *priorWatching
 	}
-	// Discard the partial first line ONLY when the seek landed mid-file. Doing
-	// it unconditionally dropped a real record from any transcript smaller than
-	// TailBytes, which is invisible on production-sized files and made the
-	// classifier's own fixtures unreadable. A boundary that lands exactly on a
-	// line start keeps that complete record.
-	discardPartial := false
-	if offset > 0 {
-		var prev [1]byte
-		if _, err := file.ReadAt(prev[:], offset-1); err != nil {
-			return res, err
+	entry := scanCache[path]
+	cacheValid := false
+	if entry != nil && os.SameFile(entry.info, info) && size >= entry.offset &&
+		entry.cutoffISO <= cutoffISO {
+		// The next tick's priorWatching is this entry's own result, so compare
+		// against what the caller is expected to pass; any other prior means a
+		// fresh reader (or an external state writer) and a full rescan.
+		expectedSet := entry.state.FirstWatching != nil
+		expected := ""
+		if expectedSet {
+			expected = *entry.state.FirstWatching
 		}
-		discardPartial = prev[0] != '\n'
+		if priorSet == expectedSet && prior == expected {
+			if entry.offset == 0 {
+				cacheValid = true
+			} else if fp, fpErr := readFingerprint(file, entry.offset); fpErr == nil &&
+				bytes.Equal(fp, entry.fingerprint) {
+				cacheValid = true
+			}
+		}
 	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+	var start int64
+	discardPartial := false
+	if cacheValid {
+		res = cloneScanResult(entry.state)
+		start = entry.offset
+	} else {
+		if size > TailBytes {
+			start = size - TailBytes
+		}
+		// Discard the partial first line ONLY when the seek landed mid-file. Doing
+		// it unconditionally dropped a real record from any transcript smaller than
+		// TailBytes, which is invisible on production-sized files and made the
+		// classifier's own fixtures unreadable. A boundary that lands exactly on a
+		// line start keeps that complete record.
+		if start > 0 {
+			var prev [1]byte
+			if _, err := file.ReadAt(prev[:], start-1); err != nil {
+				return res, err
+			}
+			discardPartial = prev[0] != '\n'
+		}
+	}
+	if _, err := file.Seek(start, io.SeekStart); err != nil {
 		return res, err
 	}
 	reader := bufio.NewReaderSize(file, 64*1024)
+	consumed := start
 	if discardPartial {
-		if _, readErr := reader.ReadBytes('\n'); readErr != nil && readErr != io.EOF {
+		skipped, readErr := reader.ReadBytes('\n')
+		if readErr != nil && readErr != io.EOF {
 			return res, readErr
 		}
+		if len(skipped) > 0 && skipped[len(skipped)-1] == '\n' {
+			consumed += int64(len(skipped))
+		}
 	}
+	cacheable := true
 	for {
 		if err := ctx.Err(); err != nil {
 			return res, err
@@ -415,6 +532,13 @@ func Scan(ctx context.Context, path, cutoffISO string, priorWatching *string) (S
 		line, readErr := reader.ReadBytes('\n')
 		if len(line) > 0 {
 			scanLine(line, cutoffISO, &res)
+			if line[len(line)-1] == '\n' {
+				consumed += int64(len(line))
+			} else {
+				// A trailing partial line is folded into this result (matching the
+				// original scan) but not cached: the next scan re-reads it whole.
+				cacheable = false
+			}
 		}
 		if readErr != nil {
 			if readErr != io.EOF {
@@ -423,7 +547,40 @@ func Scan(ctx context.Context, path, cutoffISO string, priorWatching *string) (S
 			break
 		}
 	}
+	finalizeCalls(&res, cutoffISO)
+	if cacheable {
+		if fp, fpErr := readFingerprint(file, consumed); fpErr == nil {
+			scanCache[path] = &scanCacheEntry{
+				info:        info,
+				offset:      consumed,
+				fingerprint: fp,
+				cutoffISO:   cutoffISO,
+				state:       cloneScanResult(res),
+				lastUsed:    time.Now(),
+			}
+			pruneScanCacheLocked()
+		}
+	} else {
+		delete(scanCache, path)
+	}
 	return res, nil
+}
+
+// finalizeCalls prunes calls older than the cutoff and recomputes the result's
+// call count and output-token total.
+func finalizeCalls(res *ScanResult, cutoffISO string) {
+	kept := res.calls[:0]
+	total := 0
+	for _, call := range res.calls {
+		if call.ts < cutoffISO {
+			continue
+		}
+		kept = append(kept, call)
+		total += call.outTok
+	}
+	res.calls = kept
+	res.Calls = len(kept)
+	res.OutTok = total
 }
 
 // scanLine folds one transcript record into the scan result.
@@ -543,12 +700,13 @@ func countCall(msg map[string]any, rawTimestamp any, cutoffISO string, res *Scan
 	if tsStr < cutoffISO {
 		return
 	}
-	res.Calls++
+	outTok := 0
 	if usage, ok := msg["usage"].(map[string]any); ok {
 		if tokens, ok := usage["output_tokens"].(float64); ok {
-			res.OutTok += int(tokens)
+			outTok = int(tokens)
 		}
 	}
+	res.calls = append(res.calls, scanCall{ts: tsStr, outTok: outTok})
 }
 
 // timestampOf extracts the record's timestamp string.

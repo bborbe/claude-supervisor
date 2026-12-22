@@ -36,6 +36,64 @@ type DueParkIndex struct {
 	// client that does not (a fixture, a hand-built literal) leaves Calls at 0,
 	// and a run must report "not counted" rather than a false zero.
 	Counted bool
+
+	// taskStatusByTitle and taskStatusByKey are built once from TaskRows by
+	// ensureTaskMaps and read by TaskStatus and Blockers. Without them every due
+	// task rebuilt a map over every task row and re-scanned the list: measured
+	// 2026-12-22 on the v0.585.0 300 s profile, DueParkIndex.Blockers 0.40 s +
+	// TaskStatus 0.08 s of DueParkWatchProcedure.Run's 0.98 s.
+	taskStatusByTitle map[string]taskStatusSummary
+	taskStatusByKey   map[string]string
+	// taskByTitle is the first row for a trimmed lower-case title, which is the
+	// row Blockers reads its vault and blocked_by from.
+	taskByTitle map[string]VaultAPIRow
+}
+
+// taskStatusSummary is the per-title answer TaskStatus returns: the first
+// non-terminal status wins, a terminal status is remembered only when no
+// non-terminal row exists.
+type taskStatusSummary struct {
+	status   string
+	terminal bool
+}
+
+// ensureTaskMaps builds the lookup maps once from TaskRows. A DueParkIndex built
+// as a literal (tests, callers without LoadDueParkIndex) builds them lazily on
+// first use.
+func (i *DueParkIndex) ensureTaskMaps() {
+	if i.taskStatusByTitle != nil {
+		return
+	}
+	byTitle := make(map[string]taskStatusSummary, len(i.TaskRows))
+	byKey := make(map[string]string, len(i.TaskRows))
+	rowByTitle := make(map[string]VaultAPIRow, len(i.TaskRows))
+	for _, item := range i.TaskRows {
+		title := strings.ToLower(item.Title)
+		byKey[vaultSubjectKey(item.Vault, "task", title)] = item.Status
+		want := strings.ToLower(strings.TrimSpace(item.Title))
+		if _, seen := rowByTitle[want]; !seen {
+			rowByTitle[want] = item
+		}
+		existing, ok := byTitle[want]
+		if !ok {
+			byTitle[want] = taskStatusSummary{status: item.Status, terminal: isTerminalTaskStatus(item.Status)}
+			continue
+		}
+		if existing.terminal && !isTerminalTaskStatus(item.Status) {
+			byTitle[want] = taskStatusSummary{status: item.Status}
+			continue
+		}
+		if !existing.terminal {
+			// First non-terminal row wins, matching the scan order.
+			continue
+		}
+		// A later terminal row replaces the remembered terminal status, as the
+		// original loop's `terminal = item.Status` did.
+		byTitle[want] = taskStatusSummary{status: item.Status, terminal: true}
+	}
+	i.taskStatusByTitle = byTitle
+	i.taskStatusByKey = byKey
+	i.taskByTitle = rowByTitle
 }
 
 // listAllCallCounter is the transport counter HTTPVaultAPIClient carries.
@@ -86,12 +144,14 @@ func LoadDueParkIndex(
 		return DueParkIndex{}, errors.Wrap(ctx, err, "list goals failed")
 	}
 	after, _ := listAllCalls(client)
-	return DueParkIndex{
+	index := DueParkIndex{
 		TaskRows:   tasks,
 		GoalStatus: statusIndexFromRows(goals, "goal"),
 		Calls:      after - before,
 		Counted:    counted,
-	}, nil
+	}
+	index.ensureTaskMaps()
+	return index, nil
 }
 
 // TaskStatus answers a task's status from the index, with the rule the per-row
@@ -101,6 +161,13 @@ func LoadDueParkIndex(
 // row the index does not carry answers "" (the resume then reports missing-row).
 func (i DueParkIndex) TaskStatus(task string) (string, error) {
 	want := strings.ToLower(strings.TrimSpace(task))
+	if i.taskStatusByTitle != nil {
+		summary, ok := i.taskStatusByTitle[want]
+		if !ok {
+			return "", nil
+		}
+		return summary.status, nil
+	}
 	var terminal string
 	matched := false
 	for _, item := range i.TaskRows {
@@ -127,20 +194,29 @@ func (i DueParkIndex) TaskStatus(task string) (string, error) {
 // answering "blocked" there would suppress a row on a read failure.
 func (i DueParkIndex) Blockers(task string) ([]string, error) {
 	want := strings.ToLower(strings.TrimSpace(task))
-	tasks := make(map[string]string, len(i.TaskRows))
+	tasks := i.taskStatusByKey
 	var vault string
 	var blockedBy []string
 	found := false
-	for _, item := range i.TaskRows {
-		tasks[vaultSubjectKey(item.Vault, "task", strings.ToLower(item.Title))] = item.Status
-		if !found && strings.ToLower(item.Title) == want {
-			vault = item.Vault
-			blockedBy = item.BlockedBy
-			found = true
+	if i.taskByTitle != nil {
+		row, ok := i.taskByTitle[want]
+		if !ok {
+			return nil, nil
 		}
-	}
-	if !found {
-		return nil, nil
+		vault, blockedBy, found = row.Vault, row.BlockedBy, true
+	} else {
+		tasks = make(map[string]string, len(i.TaskRows))
+		for _, item := range i.TaskRows {
+			tasks[vaultSubjectKey(item.Vault, "task", strings.ToLower(item.Title))] = item.Status
+			if !found && strings.ToLower(item.Title) == want {
+				vault = item.Vault
+				blockedBy = item.BlockedBy
+				found = true
+			}
+		}
+		if !found {
+			return nil, nil
+		}
 	}
 	open := openBlockersOf(blockedBy, vault, "task", blockerStatus{tasks: tasks, goals: i.GoalStatus})
 	names := make([]string, 0, len(open))
