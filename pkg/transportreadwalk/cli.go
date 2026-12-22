@@ -22,7 +22,8 @@ const progName = "transport-read-walk.py"
 // usageLine is argparse's usage line for the script's two options.
 const usageLine = "usage: transport-read-walk.py [-h] [--json]"
 
-// helpText is argparse's `-h` output, captured from the Python script.
+// helpText is argparse's `-h` output, captured from the Python script; the
+// usage sentence names the Go subcommand, since the script is deleted.
 const helpText = "usage: transport-read-walk.py [-h] [--json]\n" +
 	"\n" +
 	"Call-graph walk from every transport call site to its in-repo callers, to\n" +
@@ -33,8 +34,8 @@ const helpText = "usage: transport-read-walk.py [-h] [--json]\n" +
 	"is not a read site. `who-needs-me.py`'s `panes()` wraps `wezterm_panes()`, and\n" +
 	"`fleet-board.py` consumes `panes()` — so the caller that renders a false empty\n" +
 	"is *two* hops from the subprocess. A one-hop walk reaches the wrapper and\n" +
-	"stops; this one iterates to closure. Usage: python3 scripts/transport-read-\n" +
-	"walk.py # human-readable edge list python3 scripts/transport-read-walk.py\n" +
+	"stops; this one iterates to closure. Usage: claude-wrapper transport-read-\n" +
+	"walk # human-readable edge list claude-wrapper transport-read-walk\n" +
 	"--json # machine-readable\n" +
 	"\n" +
 	"options:\n" +
