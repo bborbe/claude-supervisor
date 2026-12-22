@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // This file is slice 6 of the `keeper-census.py` → Go port: the CLI
@@ -35,11 +37,19 @@ type CLIDeps struct {
 	Now func() float64
 	// EpisodesPath is the episode record path. "" uses EpisodesPath().
 	EpisodesPath string
+	// VaultAPI reads the page rows. nil uses the local vault-api index.
+	VaultAPI VaultAPI
+	// Vaults resolves --vault to its configured vault. nil uses the local
+	// vault-api index's vault list.
+	Vaults pkg.VaultLister
 }
 
 // DefaultCLIDeps wires the real probes.
 func DefaultCLIDeps() CLIDeps {
+	client := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 	return CLIDeps{
+		VaultAPI: client,
+		Vaults:   pkg.NewVaultAPILister(client),
 		ReadLive: func() (map[string]map[string]any, bool) {
 			return ReadLive(DefaultDeps())
 		},
@@ -78,6 +88,12 @@ func (d CLIDeps) withDefaults() CLIDeps {
 	}
 	if d.EpisodesPath == "" {
 		d.EpisodesPath = EpisodesPath()
+	}
+	if d.VaultAPI == nil {
+		d.VaultAPI = defaults.VaultAPI
+	}
+	if d.Vaults == nil {
+		d.Vaults = defaults.Vaults
 	}
 	return d
 }
@@ -183,7 +199,7 @@ func splitCLIFlag(arg string) (name, value string, hasValue bool) {
 
 // Run is the `claude-wrapper keeper-census` CLI: the port of
 // `keeper-census.py`'s `main()`/`_main()`. It returns the process exit code.
-func Run(argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
+func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
 	deps = deps.withDefaults()
 	opts, code, done := parseCLIArgs(argv, stdout, stderr)
 	if done {
@@ -215,7 +231,11 @@ func Run(argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
 			opts.vault, strings.Join(looked, ", "))
 		return 2
 	}
-	scan := Scan(opts.vault)
+	scan, scanErr := Scan(ctx, opts.vault, deps.VaultAPI, deps.Vaults)
+	if scanErr != nil {
+		fmt.Fprintf(stderr, "keeper-census: refused — %v\n", scanErr)
+		return 2
+	}
 	world := &World{
 		Vault:          opts.vault,
 		Live:           live,
@@ -228,7 +248,7 @@ func Run(argv []string, stdout, stderr io.Writer, deps CLIDeps) int {
 		Fleet:          deps.FleetSession(),
 	}
 	PrefetchOwners(world)
-	rows, mismatches := Census(context.Background(), world)
+	rows, mismatches := Census(ctx, world)
 	card := ""
 	if !opts.noCard {
 		card = RaiseCard(rows, now, deps.EpisodesPath, deps.Notify)

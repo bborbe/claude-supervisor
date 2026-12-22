@@ -16,6 +16,8 @@ import (
 // Exit codes: 0 clean, 1 at least one row is unkept or double-kept, 2 refused.
 func init() {
 	registerSubcommand("keeper-census", func(argv []string) int {
-		return keepercensus.Run(argv, os.Stdout, os.Stderr, keepercensus.DefaultCLIDeps())
+		ctx, cancel := signalContext()
+		defer cancel()
+		return keepercensus.Run(ctx, argv, os.Stdout, os.Stderr, keepercensus.DefaultCLIDeps())
 	})
 }
