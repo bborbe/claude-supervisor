@@ -167,6 +167,69 @@ func Transcript(projectsDir, sid string) string {
 	return best
 }
 
+// transcriptIndex answers the newest transcript path for a session id from ONE
+// listing of the projects tree, instead of one `filepath.Glob` per session.
+//
+// ⚠️ `Transcript` globs `<projects>/*/<sid>.jsonl`, which lists every project
+// directory for every session — measured 2026-12-22 on the v0.584.0 300 s
+// profile: `sessionactivity.Transcript` 0.73 s (47 % of
+// `sessionactivity.JSON`) in `path/filepath.Glob` over ~451 directories and
+// ~93k files. One listing serves every session in the run.
+type transcriptIndex struct {
+	// paths maps a session id to every matching `<projects>/<project>/<sid>.jsonl`
+	// path, in the order filepath.Glob returns them (sorted).
+	paths map[string][]string
+}
+
+// newTranscriptIndex lists the projects tree once. A project entry that cannot
+// be read is skipped, the same as a glob that matched nothing there.
+func newTranscriptIndex(projectsDir string) *transcriptIndex {
+	index := &transcriptIndex{paths: map[string][]string{}}
+	projects, err := os.ReadDir(projectsDir)
+	if err != nil {
+		return index
+	}
+	for _, project := range projects {
+		// ⚠️ filepath.Glob's `*` matches dot-names too (unlike a shell); include
+		// every project entry so the index agrees with Transcript.
+		projectDir := filepath.Join(projectsDir, project.Name())
+		files, readErr := os.ReadDir(projectDir)
+		if readErr != nil {
+			continue
+		}
+		for _, file := range files {
+			name := file.Name()
+			if !strings.HasSuffix(name, ".jsonl") {
+				continue
+			}
+			sid := strings.TrimSuffix(name, ".jsonl")
+			index.paths[sid] = append(index.paths[sid], filepath.Join(projectDir, name))
+		}
+	}
+	return index
+}
+
+// path returns the newest matching transcript for sid, or "" when none exists —
+// the same choice Transcript makes (newest mtime, first path on a tie).
+func (i *transcriptIndex) path(sid string) string {
+	if i == nil {
+		return ""
+	}
+	best := ""
+	var bestMod time.Time
+	for _, match := range i.paths[sid] {
+		info, statErr := os.Stat(match)
+		if statErr != nil {
+			continue
+		}
+		if best == "" || info.ModTime().After(bestMod) {
+			best = match
+			bestMod = info.ModTime()
+		}
+	}
+	return best
+}
+
 // parseTimestamp mirrors Python's `datetime.fromisoformat(value.replace("Z",
 // "+00:00"))`, returning false when the value is missing or unparseable.
 func parseTimestamp(value string) (time.Time, bool) {
@@ -663,13 +726,16 @@ func Collect(ctx context.Context, windowMin int, cfg Config) (Result, error) {
 	now := cfg.Now()
 	cutoff := time.Unix(now.Unix()-int64(windowMin)*60, 0).UTC().Format("2006-01-02T15:04:05")
 	persisted := readState(statePath)
+	// One listing of the transcript tree serves every session in this run: the
+	// per-session filepath.Glob was 47 % of the run's CPU (see transcriptIndex).
+	transcripts := newTranscriptIndex(projectsDir)
 	nextState := map[string]string{}
 	out := make([]SessionRow, 0, len(entries))
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return Result{}, errors.Wrap(ctx, err, "session-activity scan cancelled")
 		}
-		row, next, hasNext, rowErr := buildRow(ctx, entry, now, cutoff, projectsDir, persisted)
+		row, next, hasNext, rowErr := buildRow(ctx, entry, now, cutoff, projectsDir, transcripts, persisted)
 		if rowErr != nil {
 			return Result{}, errors.Wrapf(ctx, rowErr, "session %s", entry.SessionID)
 		}
@@ -706,6 +772,7 @@ func buildRow(
 	now time.Time,
 	cutoff string,
 	projectsDir string,
+	transcripts *transcriptIndex,
 	persisted map[string]string,
 ) (SessionRow, string, bool, error) {
 	sid := entry.SessionID
@@ -724,7 +791,10 @@ func buildRow(
 		firstCopy := first
 		firstPtr = &firstCopy
 	}
-	path := Transcript(projectsDir, sid)
+	path := transcripts.path(sid)
+	if path == "" && transcripts == nil {
+		path = Transcript(projectsDir, sid)
+	}
 	if path == "" {
 		// No transcript: fall back to the persisted record instead of reporting
 		// nothing. Only a session with neither reads `unknown`.
