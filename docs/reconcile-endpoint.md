@@ -92,7 +92,10 @@ first and is the page-existence check; a failed read is
   `refused:busy-target`, not killed, and the next nudge retries, which
   is how a headless-to-interactive switch waits for the current turn to end. (The
   flagged tick's reconcile facts do not carry the mode yet, so a busy refusal is
-  retried by a nudge, not by the tick.) The
+  retried by a nudge, not by the tick.) A switch to `headless` on a task row
+  carries the opening turn `/vault-cli:work-on-task "<name>"` (the same command
+  the restart composes from the session's own task for an agent row, so a row
+  whose role is not agent switches too; goal and topic rows carry none). The
   restart reply is the result's detail. The page is not written: the card
   already wrote `mode`.
 - **none** — nothing runs.

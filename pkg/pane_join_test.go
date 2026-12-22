@@ -118,3 +118,57 @@ var _ = ginkgo.Describe("weztermPaneJoiner dtach snapshot", func() {
 		gomega.Expect(reads).To(gomega.Equal(2))
 	})
 })
+
+var _ = ginkgo.Describe("weztermPaneJoiner pane list cache", func() {
+	ctx := context.Background()
+
+	ginkgo.It("keeps the snapshot and pane-list ttl in a short window", func() {
+		gomega.Expect(dtachSnapshotTTL).To(gomega.BeNumerically(">=", 2*time.Second))
+		gomega.Expect(dtachSnapshotTTL).To(gomega.BeNumerically("<=", 10*time.Second))
+	})
+
+	ginkgo.It("reuses one pane-list read inside the TTL and re-reads after it", func() {
+		clock := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+		reads := 0
+		joiner := &weztermPaneJoiner{
+			now: func() time.Time { return clock },
+			listPanes: func(context.Context) ([]paneclient.Pane, error) {
+				reads++
+				return []paneclient.Pane{{PaneID: 1, TTYName: "ttys001"}}, nil
+			},
+		}
+
+		first, err := joiner.panes(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(first).To(gomega.HaveKey("1"))
+		second, err := joiner.panes(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(second).To(gomega.HaveKey("1"))
+		gomega.Expect(reads).To(gomega.Equal(1), "a second lookup inside the TTL reuses the pane list")
+
+		clock = clock.Add(dtachSnapshotTTL)
+		_, err = joiner.panes(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(reads).To(gomega.Equal(2), "the TTL expiring re-reads the pane list")
+	})
+
+	ginkgo.It("never caches a failed pane-list read", func() {
+		reads := 0
+		joiner := &weztermPaneJoiner{
+			listPanes: func(context.Context) ([]paneclient.Pane, error) {
+				reads++
+				if reads == 1 {
+					return nil, errors.New("pane route failed")
+				}
+				return []paneclient.Pane{{PaneID: 1, TTYName: "ttys001"}}, nil
+			},
+		}
+
+		_, err := joiner.panes(ctx)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		panes, err := joiner.panes(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(panes).To(gomega.HaveKey("1"))
+		gomega.Expect(reads).To(gomega.Equal(2))
+	})
+})
