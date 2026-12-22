@@ -852,3 +852,78 @@ var _ = ginkgo.Describe("restartSession launcher", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring("2 task pages claim session s1"))
 	})
 })
+
+var _ = ginkgo.Describe("restartSession cwd after a vault move", func() {
+	var (
+		ctx     context.Context
+		spawner *fakeRestartSpawner
+		script  string
+	)
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		spawner = &fakeRestartSpawner{}
+		script = filepath.Join(ginkgo.GinkgoT().TempDir(), "cc-own")
+		gomega.Expect(os.WriteFile(
+			script, []byte("#!/bin/bash\nexec claude --permission-mode \"${CC_PERMISSION_MODE}\"\n"), 0o700, // #nosec G306
+		)).To(gomega.Succeed())
+	})
+
+	// A pre-move session's transcript began under one of the three old roots and
+	// its spawn-ledger row still carries that old cwd, while its live registry
+	// entry carries the session's current cwd under the new root. The restart must
+	// use the live registry cwd — the ledger cwd is spawn-time history.
+	ginkgo.DescribeTable("a pre-move session restarts at its live registry cwd",
+		func(oldCwd, newCwd string) {
+			server := &RosterToolServer{
+				Registry: &fakeRegistry{live: []RegistryEntry{
+					{PID: 11, SessionID: "s1", Status: "idle", Cwd: newCwd},
+				}},
+				Ledger: &fakeLedger{rows: []LedgerRow{
+					{SessionID: "s1", Mode: SpawnModeInteractive, Role: RoleManager, Label: "subject", Cwd: oldCwd},
+				}},
+				Spawner:     spawner,
+				KillProcess: func(int) error { return nil },
+			}
+			server.ResumeLauncher = func(_ context.Context, sessionID, cwd, role string) (string, string, error) {
+				gomega.Expect(sessionID).To(gomega.Equal("s1"))
+				gomega.Expect(cwd).To(gomega.Equal(newCwd))
+				gomega.Expect(role).To(gomega.Equal(RoleManager))
+				return script, "subject", nil
+			}
+			_, err := server.restartSession(ctx, restartArgs(map[string]any{
+				"session_id": "s1",
+				"prompt":     "continue",
+			}), "caller")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(spawner.called).To(gomega.BeTrue())
+			gomega.Expect(spawner.request.Cwd).To(gomega.Equal(newCwd))
+		},
+		ginkgo.Entry("transcript first cwd under ~/Documents/Obsidian", "/Users/bborbe/Documents/Obsidian/private-personal", "/Users/bborbe/vaults/private-personal"),
+		ginkgo.Entry("transcript first cwd under ~/Documents/Assistant", "/Users/bborbe/Documents/Assistant/Personal", "/Users/bborbe/assistants/Personal"),
+		ginkgo.Entry("transcript first cwd under ~/Documents/workspaces", "/Users/bborbe/Documents/workspaces/scripts", "/Users/bborbe/code/scripts"),
+	)
+
+	ginkgo.It("keeps the ledger row cwd when the registry entry carries none", func() {
+		server := &RosterToolServer{
+			Registry: &fakeRegistry{live: []RegistryEntry{
+				{PID: 11, SessionID: "s1", Status: "idle", Cwd: ""},
+			}},
+			Ledger: &fakeLedger{rows: []LedgerRow{
+				{SessionID: "s1", Mode: SpawnModeInteractive, Role: RoleManager, Label: "subject", Cwd: "/tmp"},
+			}},
+			Spawner:     spawner,
+			KillProcess: func(int) error { return nil },
+		}
+		server.ResumeLauncher = func(_ context.Context, sessionID, cwd, role string) (string, string, error) {
+			gomega.Expect(cwd).To(gomega.Equal("/tmp"))
+			return script, "subject", nil
+		}
+		_, err := server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"prompt":     "continue",
+		}), "caller")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(spawner.request.Cwd).To(gomega.Equal("/tmp"))
+	})
+})
