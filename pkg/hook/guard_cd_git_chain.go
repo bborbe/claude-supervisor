@@ -9,16 +9,18 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
-// cdGitChainReason is the denial text of deny-cd-git-chain.py, kept
-// byte-identical: the Git rules quote it.
-const cdGitChainReason = "Refused: this command chains `cd <dir>` with `git`, which the rules " +
-	"forbid (~/.claude/CLAUDE.md § Git — No Git -C Flag). Run `cd <dir>` in its own Bash " +
-	"call, then `git …` in the next call: the cwd persists and both halves are " +
-	"allowlisted on their own. If the target is outside this session's working " +
-	"directories the harness undoes the `cd` (it prints `Shell cwd was reset to …`), " +
-	"so use `git -C <dir> <sub>` in a single call instead."
+// cdGitChainReason is the denial text. It names the rule heading in the Git
+// section of the global CLAUDE.md, so a refused session can find the rule.
+const cdGitChainReason = "Refused: `cd <dir>` chained with a `git` call that is not provably " +
+	"read-only (~/.claude/CLAUDE.md § Git — No Chained `cd` + Git). For reads, use one " +
+	"call: `git -C <dir> <sub>`. For mutating git inside the session's working " +
+	"directories, run `cd <dir>` in its own Bash call, then `git …` in the next. Outside " +
+	"them the harness undoes the `cd` (it prints `Shell cwd was reset to …`), so use " +
+	"`git -C <dir> <sub>` in a single call."
 
 var (
 	// cdChainHeredoc matches a heredoc opener, but never a conflict marker. RE2
@@ -36,10 +38,11 @@ var cdChainKeywordPrefixes = []string{"do ", "then ", "(", "{ "}
 // CdGitChainGuard replaces deny-cd-git-chain.py.
 //
 // It denies a command whose top-level segments include a `cd <dir>` followed by a
-// segment whose program is `git`. A command substitution, an interpreter script
-// or a heredoc body hides the chain, and that fails open — the chain still
-// reaches the normal permission flow, which is the prompt this guard exists to
-// remove.
+// segment whose program is `git`, unless every such git call is provably
+// read-only: a read in the wrong directory costs a retry, a mutation there costs
+// work. A read-only chain gets no decision, so the normal permission flow still
+// judges it. A command substitution, an interpreter script or a heredoc body hides
+// the chain, and that fails open to the same flow.
 type CdGitChainGuard struct{}
 
 // NewCdGitChainGuard returns the cd-git-chain guard.
@@ -68,7 +71,8 @@ func (g *CdGitChainGuard) Evaluate(input Input) Decision {
 	return DenyDecision(cdGitChainReason)
 }
 
-// chainOffence reports whether a `cd` segment is followed by a `git` segment.
+// chainOffence reports whether a `cd` segment is followed by a `git` segment that
+// is not provably read-only.
 func chainOffence(command string) bool {
 	segs, ok := splitTopLevel(stripAllHeredocBodies(command))
 	if !ok {
@@ -80,9 +84,136 @@ func chainOffence(command string) bool {
 		case "cd":
 			seenCd = true
 		case "git":
-			if seenCd {
+			if seenCd && !readOnlyGitSegment(seg) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// readOnlyGitSegment reports whether one git segment only reads. It judges the
+// words the shell would pass to git, so a segment whose words are not all known
+// up front is not read-only. `ls-remote` is left out because its operand can name
+// a command to run.
+func readOnlyGitSegment(segment string) bool {
+	call, ok := parsePlainCall(peelKeywords(segment))
+	if !ok {
+		return false
+	}
+	words, ok := fixedGitWords(call.Args)
+	if !ok {
+		return false
+	}
+	args := words[1:]
+	if len(args) >= 2 && args[0] == "-C" {
+		args = args[2:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	subcommand, args := args[0], args[1:]
+	switch subcommand {
+	case "tag":
+		return gitTagList(args)
+	case "worktree":
+		return gitWorktreeList(args)
+	case "ls-remote":
+		return false
+	}
+	if !gitReadOnlySubcommands[subcommand] {
+		return false
+	}
+	if gitDiffFamily[subcommand] && gitShortOutput(args) {
+		return false
+	}
+	return gitReadOnlyArgs(args)
+}
+
+// parsePlainCall parses a segment as one simple foreground command without
+// assignments, whose redirections write no file. The split leaves the closing
+// parenthesis of a subshell on its last segment, so a trailing one is dropped when
+// the segment does not parse with it.
+func parsePlainCall(segment string) (*syntax.CallExpr, bool) {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).
+		Parse(strings.NewReader(segment), "")
+	if err != nil {
+		inner, found := strings.CutSuffix(strings.TrimSpace(segment), ")")
+		if !found {
+			return nil, false
+		}
+		return parsePlainCall(inner)
+	}
+	if len(file.Stmts) != 1 || file.Stmts[0].Background || file.Stmts[0].Coprocess {
+		return nil, false
+	}
+	for _, redirect := range file.Stmts[0].Redirs {
+		if !discardsStderr(redirect) {
+			return nil, false
+		}
+	}
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) > 0 || len(call.Args) == 0 {
+		return nil, false
+	}
+	return call, true
+}
+
+// discardsStderr reports whether a redirection is `2>&1` or `2>/dev/null`.
+func discardsStderr(redirect *syntax.Redirect) bool {
+	if redirect.N == nil || redirect.N.Value != "2" {
+		return false
+	}
+	target, ok := literalWord(redirect.Word)
+	if !ok {
+		return false
+	}
+	return (redirect.Op == syntax.DplOut && target == "1") ||
+		(redirect.Op == syntax.RdrOut && target == "/dev/null")
+}
+
+// fixedGitWords renders the words of a git call, and reports false when the shell
+// could still change them: an expansion, a brace expansion, a glob that can match
+// an option, or any glob up to the subcommand, where an extra match shifts which
+// word git reads as the subcommand.
+func fixedGitWords(args []*syntax.Word) ([]string, bool) {
+	var words []string
+	for i, arg := range args {
+		value, ok := literalWord(arg)
+		if !ok || expandsBraces(arg) {
+			return nil, false
+		}
+		beforeSubcommand := i <= 1 || (words[1] == "-C" && i <= 3)
+		if hasUnquotedGlob(arg) &&
+			(beforeSubcommand || strings.ContainsAny(value[:1], "-*?[")) {
+			return nil, false
+		}
+		words = append(words, value)
+	}
+	return words, true
+}
+
+// expandsBraces reports whether the shell turns a word into several through
+// `{a,b}` or `{a..b}`. A single element such as `@{u}` stays as written, and the
+// return value of SplitBraces does not tell the two apart. The word is copied
+// because SplitBraces rewrites it.
+func expandsBraces(word *syntax.Word) bool {
+	split := &syntax.Word{Parts: append([]syntax.WordPart(nil), word.Parts...)}
+	syntax.SplitBraces(split)
+	for _, part := range split.Parts {
+		if _, ok := part.(*syntax.BraceExp); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// hasUnquotedGlob reports whether the shell can expand a word against file names.
+func hasUnquotedGlob(word *syntax.Word) bool {
+	for _, part := range word.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if ok && strings.ContainsAny(lit.Value, "*?[") {
+			return true
 		}
 	}
 	return false
@@ -150,6 +281,15 @@ func appendSegment(segs []string, segment string) []string {
 // program returns the command word of one segment, with a loop or block keyword
 // peeled off.
 func program(segment string) string {
+	fields := strings.Fields(peelKeywords(segment))
+	if len(fields) == 0 {
+		return ""
+	}
+	return filepath.Base(fields[0])
+}
+
+// peelKeywords strips the loop and block keywords in front of a segment's command.
+func peelKeywords(segment string) string {
 	seg := strings.TrimSpace(segment)
 	for changed := true; changed; {
 		changed = false
@@ -160,11 +300,7 @@ func program(segment string) string {
 			}
 		}
 	}
-	fields := strings.Fields(seg)
-	if len(fields) == 0 {
-		return ""
-	}
-	return filepath.Base(fields[0])
+	return seg
 }
 
 // unwrapShellC returns the inner command of a `bash -c '…'` wrapper.

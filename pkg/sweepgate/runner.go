@@ -300,28 +300,36 @@ func (r *TickRunner) baselineTick(cfg Config, statePath string) bool {
 	return time.Time(clock.Now()).Sub(info.ModTime()) > 2*interval
 }
 
-// Wake runs the configured wake for a verdict change.
+// Wake runs the configured wake for a verdict change and returns the wake's own
+// one-line result (`WOKEN pane=… session=… live=yes`, `SKIP skip:…`, `NO-PANE …`,
+// …), trimmed, or "" when no wake is configured or it returned nothing.
 //
 // It is the port of the vault script's stdout CHANGE line: the vault sweep-gate.py
 // woke a manager by printing a line a Monitor read; the Go tick has no Monitor, so
 // on ExitChange it types the wake prompt into the subject's manager pane. A no-op
 // when no wake is configured.
 // Exported as a function (not only a method) so the one-shot tick mode in main can
-// invoke it too — that mode calls Tick directly and bypasses TickRunner.
-func Wake(ctx context.Context, cfg Config, logf func(format string, args ...any)) {
+// invoke it too — that mode calls Tick directly and bypasses TickRunner — and so
+// the wake route (`handler.SweepWake`) can return the same line the tick logs.
+func Wake(ctx context.Context, cfg Config, logf func(format string, args ...any)) string {
 	if cfg.Wake == nil {
-		return
+		return ""
 	}
 	wakeCtx, cancel := context.WithTimeout(ctx, wakeTimeout)
 	defer cancel()
-	line := cfg.Wake(wakeCtx, cfg.Subject, cfg.Vault)
+	line := strings.TrimSpace(cfg.Wake(wakeCtx, cfg.Subject, cfg.Vault))
 	if line == "" {
-		logf("sweep-gate %s: WAKE returned nothing", cfg.Subject)
-		return
+		if logf != nil {
+			logf("sweep-gate %s: WAKE returned nothing", cfg.Subject)
+		}
+		return ""
 	}
 	// The `WAKE ok (<line>)` shape is kept: the operator greps it, and the wake's own
 	// line rides inside the parentheses rather than replacing the wording.
-	logf("sweep-gate %s: WAKE ok (%s)", cfg.Subject, strings.TrimSpace(line))
+	if logf != nil {
+		logf("sweep-gate %s: WAKE ok (%s)", cfg.Subject, line)
+	}
+	return line
 }
 
 // wake is the TickRunner's call site; it delegates to the exported Wake.
