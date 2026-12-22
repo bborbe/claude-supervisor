@@ -325,8 +325,13 @@ func newKeepaliveJob(
 
 	return &pkg.KeepaliveJob{
 		PreSteps: []func(context.Context) error{
-			func(context.Context) error {
+			func(ctx context.Context) error {
 				rowCache.Reset()
+				// One oracle snapshot per tick: every procedure's candidate
+				// selection reads it instead of re-reading the registry, process
+				// table, transcript tree and heartbeat store per session. An act
+				// re-checks its one session fresh before acting.
+				keepaliveOracleSnapshot.Set(pkg.SnapshotOracleProbes(ctx, keepaliveOracleSources))
 				return nil
 			},
 			newPendingDrain(registry, store, now),
@@ -420,6 +425,7 @@ func newKeepaliveProcedures(
 			Claim:   claim,
 			Hold:    hold,
 			Act:     act,
+			Fresh:   newTopicKeepaliveSessionProbe(),
 			Pending: store,
 			Now:     now,
 		},
@@ -437,6 +443,7 @@ func newKeepaliveProcedures(
 			Claim:     claim,
 			Hold:      hold,
 			Act:       act,
+			Fresh:     newTopicKeepaliveSessionProbe(),
 			Pending:   store,
 			Now:       now,
 			Logf:      func(format string, args ...any) { log.Printf(format, args...) },
@@ -444,6 +451,7 @@ func newKeepaliveProcedures(
 		&pkg.DecisionParkedWorkerProcedure{
 			Decide:  newDecisionParkDecide(filtered, base, now, rowCache),
 			Act:     act,
+			Fresh:   newTopicKeepaliveSessionProbe(),
 			Pending: store,
 			Now:     now,
 		},
@@ -850,6 +858,39 @@ var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
 	return pkg.NewInProcessSessionLivenessProbe(keepaliveOracleSources)
 }
 
+// keepaliveOracleSnapshotHolder holds the current tick's oracle snapshot,
+// refreshed by the tick's first pre-step. Candidate selection reads it; an act
+// re-checks the one session fresh through newTopicKeepaliveSessionProbe.
+type keepaliveOracleSnapshotHolder struct {
+	mu   sync.RWMutex
+	snap *pkg.OracleProbeSnapshot
+}
+
+// Set replaces the current tick's snapshot.
+func (h *keepaliveOracleSnapshotHolder) Set(snap *pkg.OracleProbeSnapshot) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.snap = snap
+}
+
+// Get returns the current tick's snapshot, or nil outside a tick.
+func (h *keepaliveOracleSnapshotHolder) Get() *pkg.OracleProbeSnapshot {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.snap
+}
+
+var keepaliveOracleSnapshot keepaliveOracleSnapshotHolder
+
+// newKeepaliveDecisionProbe answers candidate liveness from the tick's oracle
+// snapshot when one is set, falling back to a live read outside a tick.
+var newKeepaliveDecisionProbe = func() pkg.SessionLivenessProbe {
+	if snap := keepaliveOracleSnapshot.Get(); snap != nil {
+		return pkg.NewInProcessSnapshotSessionLivenessProbe(snap)
+	}
+	return pkg.NewInProcessSessionLivenessProbe(keepaliveOracleSources)
+}
+
 // newTopicKeepaliveDecide builds the Go decider for one subject. A package var so
 // a fixture can substitute the decision without a vault on disk.
 //
@@ -860,7 +901,7 @@ var newTopicKeepaliveDecide = func(vaultPath, subject, branch, _ string) *pkg.To
 	client := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	decider := pkg.NewTopicKeepaliveDecider(
 		vaultPath, subject, branch,
-		newTopicKeepaliveSessionProbe(),
+		newKeepaliveDecisionProbe(),
 		pkg.NewLoopStateProbe(pkg.NewInProcessManagerLiveness()),
 		pkg.NewInProcessLiveSessionNamesProbeDefault(),
 	)
@@ -905,7 +946,7 @@ func newWorkerDecisions(
 		// One topic scan per vault per tick — not per row.
 		topicOf := make(map[string]map[string]string, len(vaults))
 		topicErr := make(map[string]error, len(vaults))
-		probe := newTopicKeepaliveSessionProbe()
+		probe := newKeepaliveDecisionProbe()
 		// ⚠️ Resolve each vault's tasks folder ONCE per tick, not once per page:
 		// `resolve-folders.py` shells out to `vault-cli`, and the answer cannot change
 		// within one tick.
@@ -992,7 +1033,7 @@ func newDecisionParkDecide(
 				VaultPath: vault.Path,
 				Vault:     vaultNameOf(vault.Name, vault.Path),
 				Rows:      rows,
-				Session:   newTopicKeepaliveSessionProbe(),
+				Session:   newKeepaliveDecisionProbe(),
 				Now:       func() time.Time { return now.Now().Time() },
 			}
 			readings := decider.Decide(ctx)
