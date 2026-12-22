@@ -121,7 +121,10 @@ var _ = ginkgo.Describe("VaultAPITaskSource", func() {
 			gomega.Expect(tasks[0].Status).To(gomega.Equal("in_progress"))
 			gomega.Expect(tasks[0].BodyDerived).To(gomega.BeTrue())
 			gomega.Expect(requests).To(gomega.Equal([]string{
-				"/api/v1/tasks?vault=private-personal",
+				"/api/v1/tasks?vault=private-personal&fields=" +
+					"id,title,path,status,phase,flag,flag_set_by,role,mode," +
+					"claude_session_id,metrics_sessions,goals,blocked_by,defer_date," +
+					"declared_wait,progress_hash,met,updated_at",
 			}))
 		})
 

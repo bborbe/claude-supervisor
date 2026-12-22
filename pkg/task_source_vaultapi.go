@@ -43,7 +43,7 @@ func (s *VaultAPITaskSource) ListTasks(
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.Client.ListVault(ctx, "task", vault)
+	rows, err := s.Client.ListVaultFields(ctx, "task", vault, taskListFields)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
 	}
@@ -52,6 +52,17 @@ func (s *VaultAPITaskSource) ListTasks(
 		tasks = append(tasks, sweepgate.TaskFromRow(taskRowFromAPIRow(row)))
 	}
 	return tasks, nil
+}
+
+// taskListFields is the projection ListTasks asks the index for: exactly the
+// fields taskRowFromAPIRow reads. The unfiltered vault list carries every row
+// field (19.9 MB for private-personal measured 2026-12-22) while this
+// projection is 9.0 MB of the same rows — the sweep reads only these fields.
+var taskListFields = []string{
+	"id", "title", "path", "status", "phase", "flag", "flag_set_by",
+	"role", "mode", "claude_session_id", "metrics_sessions", "goals",
+	"blocked_by", "defer_date", "declared_wait", "progress_hash", "met",
+	"updated_at",
 }
 
 // TaskByID returns one row's complete Task by the id its shallow row carries.
