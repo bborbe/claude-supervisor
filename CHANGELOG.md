@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a worker waiting on a pull request review is parked on that pull request also when its closer names the wait on `⏰ Next:` instead of `⏰ Ends:`.** The row was resumed with nothing to do until the three-resume cap held it as `resume-churn`, and the review then did not release it. The closer must read 🟡 WAITING, ask the operator for nothing and name a qualified `owner/repo#N`; such a park expires after one hour. A reference in backticks, asterisks or brackets, or followed by punctuation, is now recognised, also bounded at one hour, and a closer naming several pull requests releases when any of them changes. A nudge of an idle worker now commits the hold's release, as a reopen does, so an idle row held as `held-no-park` is nudged again only after a fresh hour or new movement, not every 30 minutes.
+
 ## v0.585.0
 
 - feat: add `POST /api/1.0/row-states` — the batch row-state read. It answers many rows' actual session state in one call, reading each vault's rows once through the vault index (`ListVaultFields`, one request per vault+kind) and the liveness sources once for the whole batch, instead of spawning `vault-cli` per row. Interactive panes are resolved in one join call. Each row keeps the same five-state derivation as `GET /api/1.0/row-state` (`DeriveRowSessionState`), and the single-row route stays. Tests: `pkg/row_state_batch_test.go`, `pkg/handler/row_states_test.go`. Docs: `docs/row-state-endpoint.md`. Change set: `pkg/row_state_batch.go`, `pkg/row_state_batch_test.go`, `pkg/handler/row_states.go`, `pkg/handler/row_states_test.go`, `main.go`, `interaction_table_test.go`, `docs/row-state-endpoint.md`, `CHANGELOG.md`.

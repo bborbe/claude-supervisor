@@ -1659,6 +1659,12 @@ func (t *FlaggedTick) nudgeRow(
 		return
 	}
 	t.rememberNudged(row.SessionID, now)
+	// A nudge is also the turn a released park earned, so the gate commits the
+	// movement here as it does for a reopen. Without it the old baseline stays and
+	// an unchanged park reads as moved on every later tick.
+	if t.Parked != nil {
+		t.Parked.Opened(ctx, row)
+	}
 	// A nudge is the same kind of fresh turn as a resume, so it clears the clock
 	// for the same reason: the row must be judged on what the nudged turn does,
 	// not on the clock it carried into it.
@@ -2111,7 +2117,7 @@ func (t *FlaggedTick) commitOpened(
 		t.rememberOpened(row, now)
 	}
 	// The reopen succeeded, so the park gate may commit the baseline a movement
-	// produced. This is the only place it is committed — a row refused by caps or
+	// produced. Only here and in nudgeRow is it committed — a row refused by caps or
 	// rate above never reaches here and keeps its old fingerprint, so it retries.
 	if t.Parked != nil {
 		t.Parked.Opened(ctx, row)

@@ -29,8 +29,9 @@ stated before it belongs to a previous turn, and returning it for a new tool-onl
 turn would report a wait the session already moved past. The `result` fallback is
 gated the same way: a result with any record after it is a finished turn's, so it
 is used only when it ends the turn (nothing follows it). A closer with no such
-line is **not** a park — no probe runs — but it is not reopened on the clock
-either: it is held under `held-no-park`, below.
+line is **not** a park, with one exception (§ A pull request wait on `⏰ Next:`).
+No probe runs, but the row is not reopened on the clock either: it is held under
+`held-no-park`, below.
 
 The tick records the observable's first reading as a baseline and holds the row
 while that reading is unchanged. A later tick opens the row when the observable
@@ -73,7 +74,8 @@ first, so holding here would shadow the card; those rows are left to it.
 
 Classification follows a fixed precedence — card, then pull request, then clock,
 then host — so a declaration matching more than one pattern still yields exactly
-one class and at most one probe runs per row per tick. ⚠️ The clock outranks the
+one class and at most one probe runs per row per tick. A pull-request probe reads
+every pull request the line names, all inside one probe timeout. ⚠️ The clock outranks the
 host deliberately: a declaration naming both a clock and a host token must bound
 at the clock, because a `parked-on-host` row is never released by `MAX_AGE_S` —
 classifying it as a host would pin the row past the clock it named.
@@ -81,7 +83,7 @@ classifying it as a host would pin the row past the clock it named.
 | Class | Observes | Satisfied when | Expires |
 |---|---|---|---|
 | `parked-on-card` | whether the row's session still owns an open attention card | the session no longer owns one | no |
-| `parked-on-pr` | a pull request's head, review decision and state | the state is `MERGED` or `CLOSED`, or any of the three fields changed since the recorded fingerprint — the row opens once and the advanced fingerprint is committed only after that open succeeds, so an unchanged reading holds on every later tick | no |
+| `parked-on-pr` | a pull request's head, review decision and state | the state is `MERGED` or `CLOSED`, or any of the three fields changed since the recorded fingerprint — the row opens once and the advanced fingerprint is committed only after that open succeeds, so an unchanged reading holds on every later tick | no, unless bounded (below) |
 | `parked-on-host` | whether a host accepts a TCP connection | the host is reachable | no |
 | `parked-until` | a declared clock, or the age of the park when no clock is named | the clock has passed, or the park is older than `MAX_AGE_S` | only the unprobeable form |
 
@@ -91,17 +93,57 @@ asks the existing open-card set whether the row's session id is still in it. The
 host probe makes one bounded TCP dial and writes no bytes. The clock probe
 compares the declared deadline against the injected clock.
 
-## Only `⏰ Ends:` parks
+A declaration may name several pull requests. A change on **any** of them
+releases the row. Only the first one's `MERGED` or `CLOSED` state satisfies the
+wait: a further one may have merged before the park began, and must not release
+the row on every tick. A further pull request that cannot be read is recorded as
+unknown, which is neither movement nor a failed probe.
 
-Only a closer carrying `⏰ Ends:` is classified. That marker has exactly one home
+A reference may be wrapped in backticks, asterisks or brackets, or followed by
+`.`, `,`, `;` or `:`. When a line names **only** such decorated references, they
+are checked after every other class and the park is **bounded**.
+
+## `⏰ Ends:` is the declaration
+
+`⏰ Ends:` is the marker a wait is declared with. That marker has exactly one home
 in this repo: `machineWaitEnds` in `pkg/pane_guard.go`. This page names it and
 does not define it a second time; a change to the marker belongs in the pane
 guard, not here.
 
-## `⏰ Next:` is not a park
+## A pull request wait on `⏰ Next:`
 
 `⏰ Next:` is the general forward pointer. A closer carrying only `⏰ Next:` is
-not held: it describes what the worker would do next, not what it is waiting on.
+not a park as a rule: it describes what the worker would do next, not what it is
+waiting on.
+
+One shape is read as a park. Workers write a review wait there, and an execution
+row that does so is resumed with nothing to do until the resume cap holds it as
+`resume-churn`; the review then does not release it (measured 2026-12-22, three
+resumes in eight minutes). A closer without `⏰ Ends:` parks as `parked-on-pr`
+when all of these hold:
+
+- its last state line reads 🟡 WAITING
+- its `👤 You:` line is absent or reads `nothing`
+- its `⏰ Next:` line names a qualified pull request and no card
+
+## Bounded pull request parks
+
+⚠️ **A park read from `⏰ Next:`, or named only by decorated references, expires
+after `MAX_AGE_S`. One declared with a bare reference on `⏰ Ends:` does not.** The
+probe reads neither CI nor a review that landed before the first sighting, so an
+unbounded hold could outlast the event it waits for. The hour also runs while the
+probe fails, so a mistyped number cannot hold the row forever. The release
+deletes the baseline once the row opens, so a worker that repeats the same closer
+is held for a fresh hour.
+
+A bounded park is released by movement or by its age, never because a pull
+request was already merged when it was first seen: that would release the row on
+every tick.
+
+⚠️ Each hourly release is a resume. Three of them without a `# Progress` write or
+a ticked box still reach the resume cap, so a review slower than about three
+hours can end in `resume-churn`.
+
 A closer may carry both markers, in which case only the `⏰ Ends:` line is
 classified.
 
@@ -113,7 +155,8 @@ future clock: one extra hour, never an indefinite pin. A park on something this
 build cannot probe therefore opens within one hour plus one tick.
 
 `MAX_AGE_S` is a package constant in `pkg/parked_baseline.go`, not a config key,
-and there is no per-class variant of it. No other bound is configurable either:
+and there is no per-class variant of it. A bounded pull request park uses the
+same constant. No other bound is configurable either:
 the probe timeout and the TCP dial timeout are constants too.
 
 ## What is not probeable
@@ -141,7 +184,8 @@ A hold is a skip, not a refusal. It does not spend a reservation, does not end
 the tick's opening pass, and does not count against the per-tick row budget. The
 next tick simply probes again.
 
-⚠️ **A failing probe holds the row for as long as it keeps failing.** No baseline
+⚠️ **A failing probe holds the row for as long as it keeps failing**, except for a
+bounded pull request park, which records its first failure and expires. Otherwise no baseline
 is recorded on the error path, and `MAX_AGE_S` releases only a row that carries
 one — so a probe that never succeeds (an expired `gh` credential, an unreachable
 attention store) holds its rows indefinitely rather than for one hour. That is
