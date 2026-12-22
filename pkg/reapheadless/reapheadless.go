@@ -420,6 +420,8 @@ func pyStr(v any) string {
 		return t.String()
 	case float64:
 		return strconv.FormatFloat(t, 'g', -1, 64)
+	case int:
+		return strconv.Itoa(t)
 	default:
 		return ""
 	}
