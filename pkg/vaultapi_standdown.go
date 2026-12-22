@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -61,6 +62,25 @@ func (c HTTPVaultAPIClient) ListStanddownRows(
 	if kind == OpenKindTask {
 		path = segment + "?fields=" + strings.Join(standdownRowFields, ",")
 	}
+	rows, err := c.fetchStanddownRows(ctx, path)
+	if err != nil {
+		// An older vault-api that does not serve one of the projected fields
+		// (400 unknown_field) gets the unfiltered list instead, so the stand-down
+		// check keeps working against it. Any other failure (a timeout, a 5xx, a
+		// transport error) stays an error.
+		if kind != OpenKindTask || !stderrors.Is(err, ErrVaultAPIUnknownField) {
+			return nil, err
+		}
+		return c.fetchStanddownRows(ctx, segment)
+	}
+	return rows, nil
+}
+
+// fetchStanddownRows performs one stand-down row-list GET and decodes its items.
+func (c HTTPVaultAPIClient) fetchStanddownRows(
+	ctx context.Context,
+	path string,
+) ([]StanddownRow, error) {
 	var payload struct {
 		Items []StanddownRow `json:"items"`
 	}

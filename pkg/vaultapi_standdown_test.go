@@ -72,6 +72,30 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient ListStanddownRows", func() {
 		gomega.Expect(paths).To(gomega.Equal([]string{"/api/v1/goals?", "/api/v1/topics?"}))
 	})
 
+	ginkgo.It("falls back to the unfiltered list when the server refuses the projection", func() {
+		server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			paths = append(paths, r.URL.Path+"?"+r.URL.RawQuery)
+			if r.URL.Query().Get("fields") != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"unknown_field","filter":"fields"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"items":[{"title":"A Task","path":"25 Tasks/A Task.md",` +
+				`"vault":"private-personal","running":false,"running_set":true}]}`))
+		}))
+		client = HTTPVaultAPIClient{BaseURL: server.URL + "/api/v1"}
+
+		rows, err := client.ListStanddownRows(ctx, OpenKindTask)
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Title).To(gomega.Equal("A Task"))
+		gomega.Expect(paths).To(gomega.Equal([]string{
+			"/api/v1/tasks?fields=title,path,vault,running,running_set",
+			"/api/v1/tasks?",
+		}))
+	})
+
 	ginkgo.It("answers an empty items array as an empty slice", func() {
 		serve(`{"items":[]}`)
 
