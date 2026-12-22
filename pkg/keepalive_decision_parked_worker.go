@@ -36,6 +36,10 @@ type DecisionParkedWorkerProcedure struct {
 	Pending PendingRecordStore
 	// Now supplies the PendingRecord's CreatedAt. Required when Pending is set.
 	Now libtime.CurrentDateTimeGetter
+	// Fresh re-checks the ONE session's liveness immediately before the act.
+	// The per-tick snapshot only selects candidates; a resume needs the fresh
+	// verdict to still be ABSENT. nil skips the re-check; the wiring MUST set it.
+	Fresh SessionLivenessProbe
 }
 
 // Name is the `action=` value this procedure writes.
@@ -65,6 +69,9 @@ func (p *DecisionParkedWorkerProcedure) Run(ctx context.Context) (KeepaliveEffec
 	}
 	if decision.SessionID == "" {
 		return KeepaliveEffect{}, errors.New(ctx, "resume row names no session")
+	}
+	if ok, skip := confirmFreshLiveness(ctx, p.Fresh, decision.SessionID, SessionVerdictAbsent); !ok {
+		return *skip, nil
 	}
 	if actErr := p.Act(ctx, decision.Verdict, decision); actErr != nil {
 		return KeepaliveEffect{}, errors.Wrapf(ctx, actErr, "resume %s failed", decision.SessionID)
