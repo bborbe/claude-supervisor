@@ -15,8 +15,15 @@ nudge is only latency.
 ## Request
 
 ```json
-{"vault": "<vault name>", "kind": "task|goal|topic", "name": "<page title>"}
+{"vault": "<vault name>", "kind": "task|goal|topic", "name": "<page title>", "now": false}
 ```
+
+`now` is the optional one-shot force flag the card's Force stop sends. When
+`now: true` and the decision is `close`, the row's session is force-closed
+mid-turn with no guards (see **close** below). It lives only on the request and
+is never stored on the page; a request without it (or `now: false`) runs the
+guarded close. The flag does not change the decision: a page that still says
+`running: true` is never closed by it.
 
 A body that is not JSON, a `kind` other than `task`, `goal` or `topic`, an empty
 name or vault, a vault beginning with `-`, a value with a line break, or a vault
@@ -59,6 +66,12 @@ match wins:
   refused `refused:busy-target`, not killed, and the next tick retries. It
   writes nothing: the card already wrote `running: false`. A refused close is
   retried by the tick's auto-close pass on the next tick.
+  When the request carries `now: true`, the close runs `Stopper.CloseStopForced`
+  instead: the same one-at-a-time slot with every guard skipped — a
+  wrapper-spawned child is SIGKILLed through the child table regardless of busy
+  or gate state, and any other session is SIGTERMed on the harness-registry pid
+  (identity-checked), the same close `StopForce` runs without its `running`
+  write. It writes nothing to the page.
 - **open** — `OpenExecutor.OpenTick` (`pkg/open_executor.go`): the same open
   decision `POST /api/1.0/open` and the flagged tick run — resume the recorded
   session, or create one — in the wanted mode. The row carries the page the
@@ -87,9 +100,13 @@ Every well-formed request that gets its turn is `200`:
   "running": true, "running_set": true, "session_id": "<sid or empty>",
   "action": "open | close | none",
   "result": "opened | closed | noop | refused:<token>",
-  "detail": "…"
+  "detail": "…",
+  "forced": true
 }
 ```
+
+`forced` is present (`true`) only when the request carried `now: true`; the
+close leg then ran unguarded.
 
 A refusal token passes through verbatim from the leg that refused: the close
 guards' tokens (`refused:busy-target`, `refused:gate-held`, …), the open
@@ -106,8 +123,12 @@ route's own:
 Every reconcile writes one line to the daemon log:
 
 ```
-job=reconcile action=reconcile vault=<v> kind=<k> name="<page>" session=<sid or -> running=<true|false|unset> decision=<open|close|none> result=<result> detail="<first 200 chars>"
+job=reconcile action=reconcile vault=<v> kind=<k> name="<page>" session=<sid or -> running=<true|false|unset> force=<true|false> decision=<open|close|none> result=<result> detail="<first 200 chars>"
 ```
+
+`force=true` marks a request that carried the one-shot `now` flag; its detail
+says what the unguarded close did (for a wrapper-spawned child: `… killed
+(forced, it was generating)`).
 
 Name and detail are Go-quoted, so the line stays one line. The open leg also
 writes its own `open: row=…` line; the close leg does not log a second line.
