@@ -236,6 +236,10 @@ type transcriptHead struct {
 // record's own `type` value would have to be one of the two words.
 var closerLineMarkers = [][]byte{[]byte("assistant"), []byte("result")}
 
+// closerLineEscapes is the only way a marker word can hide from a raw byte
+// search: a JSON `\uXXXX` escape inside the `type` value.
+var closerLineEscapes = []byte(`\u`)
+
 // closerLineDecodable reports whether json.Unmarshal into transcriptRecord would
 // succeed. It runs on the fast path for lines that cannot be a closer record:
 // those still have to be rejected when malformed or wrongly typed, exactly as
@@ -378,8 +382,13 @@ func consumeCloserLine(state *closerTailState, line []byte, lineStart int64) {
 	if len(trimmed) == 0 {
 		return
 	}
+	// A marker word can be spelled with a `\u` escape (`"\u0072esult"` decodes
+	// to `result`), which no raw byte search sees; such a line takes the decode
+	// path so its decoded `type` decides. `\u` is rare, so the fast path still
+	// covers the ordinary lines.
 	if !bytes.Contains(trimmed, closerLineMarkers[0]) &&
-		!bytes.Contains(trimmed, closerLineMarkers[1]) {
+		!bytes.Contains(trimmed, closerLineMarkers[1]) &&
+		!bytes.Contains(trimmed, closerLineEscapes) {
 		// Not a closer record — but an undecodable or wrongly typed line still
 		// makes the tail unreadable, so the line is validated without
 		// allocating a record.

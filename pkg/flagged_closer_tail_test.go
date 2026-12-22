@@ -271,8 +271,6 @@ var _ = ginkgo.Describe("the incremental closer tail cache", func() {
 		// Push the bad lines out of the 256 KB window; a closer inside the
 		// window is read again and matches the full-window read.
 		appendCloserLines(path, badLines...)
-		// Push the bad lines out of the 256 KB window; a closer inside the
-		// window is read again and matches the full-window read.
 		filler := `{"type":"stream_event","event":{"text":"` + strings.Repeat("q", 20000) + `"}}` + "\n"
 		for range 16 {
 			appendCloserLines(path, filler)
@@ -311,6 +309,22 @@ var _ = ginkgo.Describe("the incremental closer tail cache", func() {
 		}
 		appendCloserLines(path, `{"type":"assistant","message":{"content":[{"type":"text","text":"later"}]}}`+"\n")
 		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("later"))
+	})
+
+	// A closer's `type` value can be spelled with JSON `\u` escapes, so a raw
+	// byte search for the marker word misses it: the line must still take the
+	// decode path and produce the same closer as the full-window read.
+	ginkgo.It("matches the full-window read when a closer's type is unicode-escaped", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "events.jsonl")
+		gomega.Expect(os.WriteFile(path, nil, 0o644)).To(gomega.Succeed())
+		tick := &FlaggedTick{}
+
+		appendCloserLines(path, `{"type":"\u0072esult","result":"escaped-result"}`+"\n")
+		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("escaped-result"))
+
+		appendCloserLines(path,
+			`{"type":"assi\u0073tant","message":{"content":[{"type":"text","text":"escaped-assistant"}]}}`+"\n")
+		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("escaped-assistant"))
 	})
 })
 
