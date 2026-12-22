@@ -63,6 +63,25 @@ class Verdict(unittest.TestCase):
         self.assertFalse(own)
         self.assertEqual(reason, "ledger row names no spawner")
 
+    def test_refuse_spawner_less_row_with_its_own_reason(self):
+        # A row explicitly marked spawner_less (the flagged tick has no caller
+        # session) must read as spawner-less, not as spawner-unknown: the two
+        # are different facts and the ownership check must tell them apart.
+        own, reason = opc.verdict(
+            SELF, WORKER, {WORKER: {"spawner_session_id": "", "spawner_less": True}}
+        )
+        self.assertFalse(own)
+        self.assertEqual(
+            reason, "spawner-less session: no spawner edge (row marked spawner_less)"
+        )
+
+    def test_unmarked_spawner_less_false_stays_unknown(self):
+        own, reason = opc.verdict(
+            SELF, WORKER, {WORKER: {"spawner_session_id": "", "spawner_less": False}}
+        )
+        self.assertFalse(own)
+        self.assertEqual(reason, "ledger row names no spawner")
+
 
 class Main(unittest.TestCase):
     def _run(self, ledger, argv):

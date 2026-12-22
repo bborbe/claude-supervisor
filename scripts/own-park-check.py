@@ -90,6 +90,8 @@ def _spawn_verdict(self_id, worker_sid, ledger):
         return False, "no spawn-ledger row for this worker"
     spawner = spawner_of(row)
     if not spawner:
+        if row.get("spawner_less") is True:
+            return False, "spawner-less session: no spawner edge (row marked spawner_less)"
         return False, "ledger row names no spawner"
     if spawner != self_id:
         return False, "spawned by %s, not this session" % spawner[:8]
