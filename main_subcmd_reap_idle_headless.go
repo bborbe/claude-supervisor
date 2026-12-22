@@ -45,14 +45,22 @@ func runReapIdleHeadless(argv []string) int {
 	if projects == "" {
 		projects = filepath.Join(home, ".claude", "projects")
 	}
+	attentionDir := strings.TrimSpace(os.Getenv("ATTENTION_STATE_DIR"))
+	if attentionDir == "" {
+		attentionDir = filepath.Join(home, ".claude", "state", "attention")
+	}
+	nowSec := float64(now.Now().Time().UnixNano()) / 1e9
 	deps := reapheadless.Deps{
-		RegistryDir:  filepath.Join(home, ".claude", "sessions"),
+		RegistryDir:  registryDir(),
 		ProjectsDir:  projects,
 		WrapperURL:   wrapper,
 		LedgerURL:    attention,
 		AttentionURL: attention,
 		Now:          now.Now().Time(),
 		Anchor:       &managerfleet.VaultAnchor{Client: pkg.VaultAPIClientFromEnv(vaultAPIURL)},
+		InFlight: func(sessionID string) *string {
+			return reapheadless.InFlightTool(attentionDir, sessionID, nowSec)
+		},
 	}
 	return reapheadless.Run(context.Background(), argv, os.Stdout, os.Stderr, deps)
 }

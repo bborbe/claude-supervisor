@@ -75,8 +75,6 @@ def run_case(case):
     m.open_cards = lambda sid, *a, **k: (case["cards"], case["cards_readable"])
     m.process_start = lambda pid: started_state["value"]
     m.precheck = types.SimpleNamespace(pid_is_alive=pid_alive)
-    m.restart_worker = types.SimpleNamespace(
-        resolve_owned_target=m.restart_worker.resolve_owned_target)
     m.restart_worker.pid_alive = pid_alive
     m.restart_worker.parent_pid = lambda pid: 0
 
