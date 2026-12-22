@@ -165,6 +165,13 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 			// second resolve, so a park already answered is never overwritten.
 			s.scheduleTimeout(record.ID, c, *adoptedQuestion)
 		}
+		// The record poster starts before the tailer so the replayed events'
+		// publishes have a consumer: without it an adopted child never posts its
+		// record again, and its last record (from the previous daemon) ages out
+		// while the session is still live.
+		if s.recordWriter != nil {
+			go c.runRecordPoster()
+		}
 		//nolint:gosec // the child outlives every request; there is no request ctx to inherit
 		go c.tail(false)
 		go c.watch()
@@ -197,6 +204,15 @@ func (s *supervisor) adoptedChild(
 		ctx:          s.ctx,
 		taskResolver: s.policy.TaskResolver,
 		openCards:    s.policy.OpenCards,
+		// An adopted child posts its record through the same writer and the token
+		// the previous daemon persisted at spawn — the controller keeps that
+		// binding, so the successor needs no new registration. Leaving these unset
+		// made publishRecord a no-op for every adopted child: after a restart the
+		// session's record froze at the last write the dead daemon made, aged out
+		// of the freshness window, and read `unknown` for the rest of its life.
+		recordWriter: s.recordWriter,
+		recordQueue:  make(chan ObservedRecord, 1),
+		recordToken:  record.RecordToken,
 		session: Session{
 			ID:       record.ID,
 			State:    StateStarting,
