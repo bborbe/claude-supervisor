@@ -14,9 +14,9 @@ import (
 // RowReconciler serves one reconcile request body and answers with the result
 // JSON.
 type RowReconciler interface {
-	// Serve takes a `{"vault": "…", "kind": "task|goal|topic", "name": "…"}`
-	// body. A malformed one wraps pkg.ErrInvalidReconcileRequest, before
-	// anything is read or written.
+	// Serve takes a `{"vault": "…", "kind": "task|goal|topic", "name": "…",
+	// "now": false}` body. A malformed one wraps pkg.ErrInvalidReconcileRequest,
+	// before anything is read or written.
 	Serve(ctx context.Context, body []byte) ([]byte, error)
 }
 
@@ -25,9 +25,11 @@ type RowReconciler interface {
 // closes, opens or leaves the row alone through the shared reconcile decision.
 //
 // POST only, with `{"vault": "<vault>", "kind": "task|goal|topic", "name":
-// "<page title>"}`. It shares the fleet routes' gate — loopback-only, JSON, a
-// bounded body, and no write deadline, because an open or a close can outlast
-// the server's 60 s WriteTimeout.
+// "<page title>", "now": false}` — the optional one-shot `now` flag
+// force-closes the row's session mid-turn when the decision is close. It shares
+// the fleet routes' gate — loopback-only, JSON, a bounded body, and no write
+// deadline, because an open or a close can outlast the server's 60 s
+// WriteTimeout.
 //
 // Every outcome of a well-formed request is a 200 with a `result` token:
 // `opened`, `closed`, `noop` or a `refused:` token. A malformed body is a 400.
