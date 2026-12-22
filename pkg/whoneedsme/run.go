@@ -14,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/golang/glog"
+
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 )
 
@@ -73,12 +75,17 @@ func jump(ctx context.Context, pane string, stderr io.Writer) int {
 		return 1
 	}
 	client := &http.Client{Timeout: activateTimeout}
+	start := time.Now()
 	response, err := client.Do(request)
 	if err != nil {
+		glog.V(2).Infof("pane activate pane=%s elapsed_ms=%d err=%v",
+			pane, time.Since(start).Milliseconds(), err)
 		fmt.Fprintf(stderr, "❌ activate pane %s failed: %v\n", pane, err)
 		return 1
 	}
 	defer func() { _ = response.Body.Close() }()
+	glog.V(2).Infof("pane activate pane=%s status=%d elapsed_ms=%d",
+		pane, response.StatusCode, time.Since(start).Milliseconds())
 	body, _ := io.ReadAll(response.Body)
 	if response.StatusCode != http.StatusOK {
 		fmt.Fprintf(stderr, "❌ activate pane %s answered %d: %s\n",
