@@ -598,7 +598,13 @@ func (s *RosterToolServer) callerMayOverride(ctx context.Context, callerSessionI
 }
 
 // restartRowFields reads the role, label and cwd a restart targets, preferring
-// the spawn-ledger row over the registry entry.
+// the live registry entry's cwd over the spawn-ledger row's.
+//
+// The ledger row records the cwd the session was SPAWNED in, which goes stale
+// when that directory moves (the 2026-12-22 Documents move left every pre-move
+// row naming an old root); the live registry entry records the session's
+// current cwd, and that is what the launcher must resolve against. The ledger
+// cwd is the fallback only when the registry entry carries none.
 func restartRowFields(entry RegistryEntry, row *LedgerRow) (string, string, string) {
 	role, label := "", ""
 	cwd := strings.TrimSpace(entry.Cwd)
@@ -607,8 +613,8 @@ func restartRowFields(entry RegistryEntry, row *LedgerRow) (string, string, stri
 	}
 	role = strings.TrimSpace(row.Role)
 	label = strings.TrimSpace(row.Label)
-	if strings.TrimSpace(row.Cwd) != "" {
-		cwd = row.Cwd
+	if cwd == "" {
+		cwd = strings.TrimSpace(row.Cwd)
 	}
 	return role, label, cwd
 }
