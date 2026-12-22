@@ -67,7 +67,22 @@ func NewWorkerOwnerContext(
 	topicOf map[string]string,
 	topicErr error,
 ) OwnerContext {
-	probes := DefaultOwnershipProbes()
+	return NewWorkerOwnerContextWithProbes(
+		ctx, vaultPath, topicOf, topicErr, DefaultOwnershipProbes(),
+	)
+}
+
+// NewWorkerOwnerContextWithProbes is NewWorkerOwnerContext over probes the
+// caller built once for a whole tick, so every worker decision in the tick
+// shares one manager-liveness transcript index and state cache instead of
+// building a fresh one per decision.
+func NewWorkerOwnerContextWithProbes(
+	ctx context.Context,
+	vaultPath string,
+	topicOf map[string]string,
+	topicErr error,
+	probes OwnershipProbes,
+) OwnerContext {
 	ownershipOf := func(kind, name string) Ownership {
 		return PageOwnership(ctx, probes, vaultPath, name, kind, "")
 	}

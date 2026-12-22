@@ -119,6 +119,9 @@ func (p *DueParkWatchProcedure) Run(ctx context.Context) (KeepaliveEffect, error
 	if err != nil {
 		return KeepaliveEffect{}, err
 	}
+	// Build the lookup maps once on this copy, so every actOnTask copy shares
+	// them instead of rebuilding over every task row per due task.
+	index.ensureTaskMaps()
 	if p.Logf != nil {
 		p.Logf(
 			"due-park-watch: due=%d vault-api ListAll calls=%d counted=%t",
