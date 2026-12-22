@@ -143,11 +143,11 @@ var taskChurnKeys = map[string]bool{
 	"defer_date":       true,
 }
 
-var frontmatterRe = regexp.MustCompile(`(?s)^---\n(.*?)\n---`)
+var fmFenceRe = regexp.MustCompile(`(?s)\A---\n(.*?)\n---`)
 
 // splitFrontmatter mirrors `_split_frontmatter`: the page's frontmatter block, or nil.
 func splitFrontmatter(text string) *string {
-	match := frontmatterRe.FindStringSubmatch(text)
+	match := fmFenceRe.FindStringSubmatch(text)
 	if match == nil {
 		return nil
 	}
@@ -278,9 +278,10 @@ func buildISOTime(match []string) *time.Time {
 	offset := match[8]
 	if offset != "" && offset != "Z" && offset != "z" {
 		normalized := offset
-		if len(normalized) == 3 {
+		switch len(normalized) {
+		case 3:
 			normalized += ":00"
-		} else if len(normalized) == 5 {
+		case 5:
 			normalized = normalized[:3] + ":" + normalized[3:]
 		}
 		sign := 1
