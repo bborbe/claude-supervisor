@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.584.4
 
 - fix: **the exited record a successor daemon posts for a dead child carries the session's `role`, so a daemon restart no longer produces a `ledger.role` burst.** `pkg/session_record_writer.go` `postExitedRecord` built its `ObservedRecord` with only `SessionID`, `SessionType` and `Activity: exited` — no `Role` — so every dead session left in the store at a daemon restart got a final record with no role while its ledger row reads `agent`; the record stayed fresh for the 60 s comparison window and the session-record comparison counted it as a `ledger.role` disagreement on every pass in that window (measured 2026-12-22: 24 adopt-skips at 14:04:15Z → `count=22` at 14:04:47Z; 7 at 14:24:06Z → `count=4` at 14:24:50Z). The post now sets `Role: ObservedRoleFor(RoleOrDefault(record.Options.Role))` — the same mapping the live headless post and `adoptedChild` use. Tests: `pkg/supervisor_record_token_test.go` (exited record carries an explicit `manager` role; an omitted role defaults to `worker`). Change set: `pkg/session_record_writer.go`, `pkg/supervisor_record_token_test.go`, `CHANGELOG.md`. Task: eb608dc9-9bd8-483d-ad9d-798cfc7c0434
 
