@@ -1387,6 +1387,26 @@ func startFleetFaces(
 		Pages:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	}))
 
+	// The per-row session-state read: one row's recorded session against the
+	// wrapper's own liveness sources, launch state and pane, reported as the five
+	// RowSessionState values. vault-ui renders the answer as-is and derives no
+	// state of its own. Contract: docs/row-state-endpoint.md.
+	mux.Handle("/api/1.0/row-state", handler.RowState(&pkg.RowStateSurface{
+		Vaults:     vaults,
+		OwnVault:   ownVault,
+		VaultCLI:   pkg.ExecCommandRunner{},
+		Registry:   registry,
+		Children:   supervisor.List,
+		Heartbeats: heartbeats.Rows,
+		LaunchState: func(ctx context.Context, id string) pkg.LaunchState {
+			if inspector, ok := supervisor.(pkg.LaunchStateInspector); ok {
+				return inspector.LaunchState(ctx, id)
+			}
+			return pkg.LaunchStateIdle
+		},
+		Joiner: pkg.NewWeztermPaneJoiner(""),
+	}))
+
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
 	// value instead of inheriting the primary's; with no -family the list holds
