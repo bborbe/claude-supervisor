@@ -101,7 +101,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 3b. **Ownership guard — refuse, never gate.** This is a manager verb, and like `/supervisor:stop` it acts only on a subject the calling session owns:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/owner.py \
+   claude-wrapper owner \
      --session "${CLAUDE_CODE_SESSION_ID}" --subject "<name>" --branch "<type>" --vault "<vault-root>"
    ```
 
