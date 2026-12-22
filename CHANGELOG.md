@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the two remaining Go-emitted `python3` command strings for deleted claude-supervisor scripts now name the Go subcommands.** `pkg/driveretained.ProbeCommand` is `claude-wrapper drive-retained reprobe` instead of `python3 scripts/drive-retained.py reprobe` (the `probe:` line a RETAINED row renders; the golden/CLI parity fixtures updated to match), and `pkg/transportreadwalk`'s help text names `claude-wrapper transport-read-walk` instead of `python3 scripts/transport-read-walk.py` (argparse `prog`/usage lines unchanged). Change set: `pkg/driveretained/driveretained.go`, `pkg/driveretained/testdata/drive_retained_cli.json`, `pkg/driveretained/testdata/drive_retained_golden.jsonl`, `pkg/transportreadwalk/cli.go`, `CHANGELOG.md`. Task: 7ad4d6c9-e126-4a17-9e76-4d42d2519515
+
 ## v0.584.1
 
 - chore: **`scripts/adopt-orphans.py`, `scripts/session-ownership.py` and `scripts/owner.py` and their Python tests are deleted — the Go homes are the only implementations.** `pkg/adopt_tick.go` (in the wrapper's tick), `pkg/session_ownership.go` and `claude-wrapper owner` replace the three scripts; `commands/stop.md`, `commands/defer.md`, `commands/topic-loop.md`, `hooks/hooks.json` and the docs re-point at `claude-wrapper owner` / the Go packages; `pkg/standdown_auto_reopen_test.go` drops the deleted-consumer assertion, the ownership-grep exemption for `scripts/owner.py` is removed, and `scripts/py-count-baseline.json` is tightened 24 → 18.
