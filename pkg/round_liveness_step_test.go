@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,21 +32,6 @@ const (
 	roundLivenessSession  = "11111111-2222-3333-4444-555555555555"
 )
 
-// roundLivenessWrapper resolves the built binary: CLAUDE_WRAPPER_BIN when set (make
-// go-test exports it), else a binary built from this tree.
-func roundLivenessWrapper() string {
-	if bin := os.Getenv("CLAUDE_WRAPPER_BIN"); bin != "" {
-		return bin
-	}
-	dir := ginkgo.GinkgoT().TempDir()
-	target := filepath.Join(dir, "claude-wrapper")
-	build := exec.Command("go", "build", "-o", target, ".")
-	build.Dir = ".."
-	out, err := build.CombinedOutput()
-	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "go build failed: %s", string(out))
-	return target
-}
-
 // shippedBlock returns the one ```bash block in the step that holds `case "$STATE"`.
 func shippedBlock() string {
 	text := readRepoFile(roundLivenessStepPath)
@@ -63,6 +49,7 @@ func shippedBlock() string {
 
 type roundLivenessFixture struct {
 	wrapper     string
+	home        string
 	stateDir    string
 	vault       string
 	plugin      string
@@ -73,7 +60,8 @@ type roundLivenessFixture struct {
 func newRoundLivenessFixture() *roundLivenessFixture {
 	tmp := ginkgo.GinkgoT().TempDir()
 	fixture := &roundLivenessFixture{
-		wrapper:     roundLivenessWrapper(),
+		wrapper:     testClaudeWrapperBinary(),
+		home:        filepath.Join(tmp, "home"),
 		stateDir:    filepath.Join(tmp, "state"),
 		vault:       filepath.Join(tmp, "vault"),
 		plugin:      filepath.Join(tmp, "plugin"),
@@ -81,7 +69,7 @@ func newRoundLivenessFixture() *roundLivenessFixture {
 		projectsDir: filepath.Join(tmp, "projects"),
 	}
 	for _, dir := range []string{
-		fixture.stateDir, filepath.Join(fixture.vault, "24 Goals"),
+		fixture.home, fixture.stateDir, filepath.Join(fixture.vault, "24 Goals"),
 		fixture.plugin, fixture.gateDir, fixture.projectsDir,
 	} {
 		gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
@@ -91,18 +79,27 @@ func newRoundLivenessFixture() *roundLivenessFixture {
 	return fixture
 }
 
+// env is a minimal, fully isolated environment: HOME, the XDG state root and the
+// answer-reach store are redirected under the fixture's temp dir, and
+// CLAUDE_CODE_SESSION_ID is cleared so an `--arm` never emits a wrapper reach against
+// the host daemon or writes a reach into the real user state.
 func (f *roundLivenessFixture) env() []string {
-	env := os.Environ()
-	env = append(env,
-		"MANAGER_LIVENESS_STATE_DIR="+f.stateDir,
-		"MANAGER_GATE_LOOP_STATE_DIR="+f.gateDir,
-		"MANAGER_TRANSCRIPT_PROJECTS_DIR="+f.projectsDir,
-	)
-	return env
+	return []string{
+		"PATH=" + os.Getenv("PATH"),
+		"HOME=" + f.home,
+		"XDG_STATE_HOME=" + filepath.Join(f.home, ".local", "state"),
+		"SUPERVISOR_ANSWER_REACH_DIR=" + filepath.Join(f.home, ".local", "state", "answer-reach"),
+		"MANAGER_LIVENESS_STATE_DIR=" + f.stateDir,
+		"MANAGER_GATE_LOOP_STATE_DIR=" + f.gateDir,
+		"MANAGER_TRANSCRIPT_PROJECTS_DIR=" + f.projectsDir,
+		"CLAUDE_CODE_SESSION_ID=",
+	}
 }
 
 func (f *roundLivenessFixture) liveness(args ...string) {
-	command := exec.Command(f.wrapper, append([]string{"manager-liveness"}, args...)...)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, f.wrapper, append([]string{"manager-liveness"}, args...)...)
 	command.Env = f.env()
 	out, err := command.CombinedOutput()
 	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "manager-liveness failed: %s", string(out))
@@ -142,7 +139,9 @@ func (f *roundLivenessFixture) runBlock(subject, branch string) string {
 	block = replacer.Replace(block)
 	prelude := `claude-wrapper() { case " $* " in *" --arm "*) echo ` + roundLivenessArmed +
 		` ;; *) "` + f.wrapper + `" "$@" ;; esac; }` + "\n"
-	command := exec.Command("bash", "-c", prelude+block)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, "bash", "-c", prelude+block)
 	command.Env = append(f.env(), "CLAUDE_PLUGIN_ROOT="+f.plugin)
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
@@ -153,7 +152,9 @@ func (f *roundLivenessFixture) runBlock(subject, branch string) string {
 }
 
 func (f *roundLivenessFixture) state(subject, branch string) string {
-	command := exec.Command(f.wrapper, "manager-liveness", "--state",
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	command := exec.CommandContext(ctx, f.wrapper, "manager-liveness", "--state",
 		"--subject", subject, "--branch", branch, "--vault", f.vault)
 	command.Env = f.env()
 	out, err := command.Output()

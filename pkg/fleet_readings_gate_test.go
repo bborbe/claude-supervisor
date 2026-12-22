@@ -7,11 +7,13 @@ package pkg
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -24,15 +26,20 @@ import (
 // criteria grade them:
 //
 //  1. An unrelated write does not move the digest — a `# Progress` append, a
-//     `metrics_sessions` timestamp.
+//     `metrics_sessions` timestamp, a task `defer_date`, a cadence interval, a keeper
+//     episode's `item`/`since`.
 //  2. Every reading's input moves it — task fields, the approval age bucket, goal / topic
-//     / objective pages, plan pages, manager records, dismissals, plugin state, live
-//     membership, entrypoints, service state, the alert firing set, capacity and the
-//     calendar day.
+//     / objective pages, plan pages, manager records and sleeps, dismissals, plugin
+//     installed and loaded versions, live membership, entrypoints, the alert firing set
+//     and the calendar day. Service state and capacity are hashed by the script through
+//     `claude-wrapper service-guard` and `next-focus --gate-capacity`; those two terms
+//     are not moved by this suite (they need a service config / live fleet).
 //  3. Fail-open — a missing, unreadable or non-object state file reports CHANGE; an
-//     unreadable tasks dir is a failure with nothing on stdout.
+//     unreadable tasks dir is a failure with nothing on stdout; a refused collect clears
+//     a leftover pending; an unwritable state dir is exit 2.
 //  4. The frozen-file threshold rides beside the digest — `--frozen-crossing` forces
-//     CHANGE on an otherwise unchanged tree.
+//     CHANGE on an otherwise unchanged tree; `--save` promotes the check-time digest,
+//     ignores a stale pending, refuses with no pending, and the store is session-keyed.
 //
 // The subject is the surviving Python script, driven through its real CLI in an isolated
 // HOME and vault, so the test grades the script a manager round actually runs.
@@ -58,23 +65,43 @@ type readingsGateFixture struct {
 	plans      string
 }
 
-func readingsGateWrapper() string {
-	if bin := os.Getenv("CLAUDE_WRAPPER_BIN"); bin != "" {
-		return bin
-	}
-	dir := ginkgo.GinkgoT().TempDir()
-	target := filepath.Join(dir, "claude-wrapper")
-	build := exec.Command("go", "build", "-o", target, ".")
-	build.Dir = ".."
-	out, err := build.CombinedOutput()
-	gomega.Expect(err).NotTo(gomega.HaveOccurred(), "go build failed: %s", string(out))
-	return target
+var (
+	testWrapperOnce sync.Once
+	testWrapperPath string
+	testWrapperErr  error
+)
+
+// testClaudeWrapperBinary resolves the built binary once per test process:
+// CLAUDE_WRAPPER_BIN when set (make go-test exports it), else one build from this tree.
+func testClaudeWrapperBinary() string {
+	testWrapperOnce.Do(func() {
+		if bin := os.Getenv("CLAUDE_WRAPPER_BIN"); bin != "" {
+			testWrapperPath = bin
+			return
+		}
+		dir, err := os.MkdirTemp("", "claude-wrapper-test-")
+		if err != nil {
+			testWrapperErr = err
+			return
+		}
+		target := filepath.Join(dir, "claude-wrapper")
+		build := exec.Command("go", "build", "-o", target, ".")
+		build.Dir = ".."
+		out, err := build.CombinedOutput()
+		if err != nil {
+			testWrapperErr = fmt.Errorf("go build failed: %s", string(out))
+			return
+		}
+		testWrapperPath = target
+	})
+	gomega.Expect(testWrapperErr).NotTo(gomega.HaveOccurred())
+	return testWrapperPath
 }
 
 func newReadingsGateFixture() *readingsGateFixture {
 	root := ginkgo.GinkgoT().TempDir()
 	f := &readingsGateFixture{
-		wrapper:    readingsGateWrapper(),
+		wrapper:    testClaudeWrapperBinary(),
 		root:       root,
 		home:       filepath.Join(root, "home"),
 		vault:      filepath.Join(root, "vault"),
@@ -138,9 +165,9 @@ func (f *readingsGateFixture) env() []string {
 		"SUPERVISOR_SESSIONS_DIR="+filepath.Join(f.home, ".claude", "sessions"),
 		"CLAUDE_WRAPPER_BIN="+f.wrapper,
 		"CLAUDE_CODE_SESSION_ID=",
-		// Unreachable on purpose: the liveness oracle degrades to the registry the test
-		// seeds, identically on a Mac with a running daemon and on a bare CI runner.
-		"WRAPPER_LIVENESS_ORACLE_URL=http://127.0.0.1:1",
+		// Unreachable on purpose: the liveness oracle reads its session-heartbeat
+		// endpoint from ATTENTION_STORE_URL and degrades to the registry the test seeds,
+		// identically on a Mac with a running daemon and on a bare CI runner.
 		"ATTENTION_STORE_URL=http://127.0.0.1:1",
 	)
 	return env
