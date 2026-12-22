@@ -133,34 +133,9 @@ var ogExemptions = []ogExemption{
 
 // ogBaselineEntries is the dated baseline allowlist: non-exempt canonical-PF
 // hits still present when the guard lands, each naming its owning task and
-// removal trigger.
-var ogBaselineEntries = []ogBaseline{
-	{
-		path:       "pkg/goalclosureread/goalclosureread.go",
-		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
-		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
-	},
-	{
-		path:       "pkg/keepercensus/pages.go",
-		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
-		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
-	},
-	{
-		path:       "pkg/managerpredispatch/gate.go",
-		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
-		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
-	},
-	{
-		path:       "pkg/open_decision.go",
-		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
-		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
-	},
-	{
-		path:       "pkg/unarmedgoals/unarmedgoals.go",
-		owner:      "Remove the Residual Frontmatter-Probe Hits in claude-supervisor",
-		removeWhen: "remove when the residual frontmatter-probe hits PR merges",
-	},
-}
+// removal trigger. Empty now that the residual hits are converted — a new
+// non-exempt hit fails the guard rather than being absorbed here.
+var ogBaselineEntries = []ogBaseline{}
 
 type ogHit struct {
 	path string
@@ -308,26 +283,27 @@ var _ = ginkgo.Describe("ownership grep guard", func() {
 		gomega.Expect(violations).To(gomega.BeEmpty(), ogFormatViolations(violations))
 	})
 
-	ginkgo.It("passes a PF hit on a baseline path", func() {
+	ginkgo.It("fails a PF hit on a former baseline path now that the baseline is empty", func() {
 		root := ogNewGitFixture()
 		ogWrite(root, "pkg/keepercensus/pages.go", "package pkg\n\nvar frontmatterRE = 1\n")
 		ogTrackAll(root)
 		violations, err := ogScanRepo(root)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(violations).To(gomega.BeEmpty(), ogFormatViolations(violations))
+		gomega.Expect(violations).NotTo(gomega.BeEmpty())
+		gomega.Expect(violations[0].path).To(gomega.Equal("pkg/keepercensus/pages.go"))
 	})
 
-	ginkgo.It("sees the recorded hits, so the clean pass is not vacuous", func() {
+	ginkgo.It("sees the exempt hits, so the clean pass is not vacuous", func() {
 		hits, err := ogGrep(ogRepoRoot())
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		baselineHits := 0
+		exemptHits := 0
 		for _, hit := range hits {
-			if hit.path == "pkg/goalclosureread/goalclosureread.go" ||
-				hit.path == "pkg/keepercensus/pages.go" {
-				baselineHits++
+			if hit.path == "pkg/managerpredispatch/vault.go" ||
+				hit.path == "pkg/managerliveness/classify.go" {
+				exemptHits++
 			}
 		}
-		gomega.Expect(baselineHits).NotTo(gomega.BeZero())
+		gomega.Expect(exemptHits).NotTo(gomega.BeZero())
 	})
 
 	ginkgo.It("equals the named exemption set", func() {
