@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.584.8
+
+- **fix** — cc5df30 keep a headless worker while its background agents are still running, 61aab3a use the injected child clock for the background-task bound
+
 ## v0.584.7
 
 - fix: **a headless worker whose turn closes while its own background agents or background shells are still running is kept alive instead of stopped, bounded at 60 minutes.** `keepReasonLocked()` now returns `background tasks are running` while the CLI's `system/background_tasks_changed` snapshot is non-empty; `task_notification` and a terminal `task_updated` prune the set, and both replayed and live events are folded so an adopted child recovers its snapshot and a resumed child clears it on the live `unfinished_at_resume` notifications. Past the bound (oldest outstanding task's `start_time` + 60 min) the keep is refused with a warning, and a timer armed on the keep re-evaluates the turn end at expiry so a hung task that keeps emitting progress events cannot pin the worker past the bound. Tests: `pkg/background_tasks_test.go`. Change set: `pkg/background_tasks.go`, `pkg/background_tasks_test.go`, `pkg/terminal_task.go`, `pkg/supervisor.go`, `CHANGELOG.md`. Task: b329f44a-4bc1-4440-9191-9728b8fc3006
