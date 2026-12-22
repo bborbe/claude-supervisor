@@ -51,6 +51,9 @@ var _ = ginkgo.Describe("the narrow tick ledger read", func() {
 	ginkgo.It("decodes only the flagged-tick fields and preserves order and duplicates", func() {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			gomega.Expect(r.URL.Path).To(gomega.Equal(LedgerPath))
+			gomega.Expect(r.URL.Query().Get("fields")).To(
+				gomega.Equal("session_id,label,status,spawned_at,ended_at"),
+			)
 			_, _ = w.Write([]byte(`[
 				{"session_id":"s1","label":"A","status":"running","spawned_at":"2026-12-21T10:00:00Z","result":{"big":"payload"},"cwd":"/x"},
 				{"session_id":"s1","label":"A","status":"done","spawned_at":"2026-12-21T10:00:00Z","ended_at":"2026-12-21T10:05:00Z","role":"agent"}
@@ -72,6 +75,32 @@ var _ = ginkgo.Describe("the narrow tick ledger read", func() {
 		gomega.Expect(rows[1].Status).To(gomega.Equal("done"))
 		gomega.Expect(rows[1].EndedAt).NotTo(gomega.BeNil())
 		gomega.Expect(*rows[1].EndedAt).To(gomega.Equal("2026-12-21T10:05:00Z"))
+	})
+
+	ginkgo.It("asks for the tick projection and falls back to the whole array when it is refused", func() {
+		var queries []string
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			queries = append(queries, r.URL.RawQuery)
+			if r.URL.Query().Get("fields") != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"unsupported fields projection"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`[{"session_id":"s1","label":"A","status":"running","spawned_at":"2026-12-21T10:00:00Z","result":{"big":"payload"}}]`))
+		}))
+		defer server.Close()
+		client := NewLedgerClient(server.URL, server.Client(), nil)
+
+		tickReader, ok := client.(LedgerTickReader)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		rows, err := tickReader.TickRows(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].SessionID).To(gomega.Equal("s1"))
+		gomega.Expect(queries).To(gomega.Equal([]string{
+			"fields=session_id,label,status,spawned_at,ended_at",
+			"",
+		}))
 	})
 
 	ginkgo.It("reports a non-200 or non-array body as an error", func() {
