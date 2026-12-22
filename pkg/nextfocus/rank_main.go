@@ -17,10 +17,10 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// rankOptions are the verb's parsed flags. `--gate-*` are the modes
-// `scripts/fleet-readings-gate.py` calls: it is Python, so it reaches the four
-// functions it used to import from the deleted Python ranking script (`period_keys`, `plan_path`,
-// `read_alerts`, `read_capacity`) through this binary instead.
+// rankOptions are the verb's parsed flags. `--gate-*` are the modes the fleet
+// readings gate (`pkg/fleetreadingsgate`) calls: the four functions the deleted
+// Python ranking script exposed (`period_keys`, `plan_path`, `read_alerts`,
+// `read_capacity`) are reached through this subcommand.
 type rankOptions struct {
 	vault         string
 	tasksDir      string
