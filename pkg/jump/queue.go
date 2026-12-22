@@ -54,7 +54,11 @@ func AttentionQueue(ctx context.Context, pmap PaneMap, deps Deps, errOut io.Writ
 	}
 	quiet := wnmsurface.QuietSessionIDs(records, liveIDs, transcriptAge, liveWindow)
 
-	cfg := wnmsurface.Config{ProjectsDir: deps.ProjectsDir, ObsidianRoot: deps.ObsidianRoot}
+	cfg := wnmsurface.Config{
+		ProjectsDir:       deps.ProjectsDir,
+		ObsidianRoot:      deps.ObsidianRoot,
+		TaskStatusFetcher: deps.TaskStatusFetcher,
+	}
 	postedCloser := func(string) string { return "" }
 	if deps.PostedCloser != nil {
 		postedCloser = deps.PostedCloser

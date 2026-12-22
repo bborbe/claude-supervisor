@@ -8,8 +8,8 @@ bug.
 
     python3 testdata/jump/capture.py
 
-Writes `<function>/<case>/input.json` and `<function>/<case>/golden.json` beside
-this file.
+Writes one `fixtures.jsonl` beside this file — one JSON object per case
+(`group`, `case`, `input`, `golden`), sorted by group and case.
 
 Isolation: HOME is pointed at a temp tree before the reference is imported (so
 `~/.claude/sessions` and `~/.claude/state/jump-visited.json` resolve inside it),
@@ -333,7 +333,8 @@ def capture_raise_pane():
             return mock.Mock(returncode=0)
 
         with mock.patch.object(builtins, "open", fake_open), \
-                mock.patch.object(jmp.subprocess, "run", fake_run):
+                mock.patch.object(jmp.subprocess, "run", fake_run), \
+                mock.patch.object(jmp.sys, "platform", "darwin"):
             raised = jmp.raise_pane(pane_id, pmap_of(panes))
         write(
             f"raise_pane/{name}",

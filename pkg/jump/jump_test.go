@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg/closerstatus"
 	"github.com/bborbe/claude-supervisor/pkg/jump"
 	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
@@ -81,6 +83,8 @@ func decode[T any](raw json.RawMessage, what string) T {
 func paneMapOf(panes []jump.Pane) jump.PaneMap {
 	return jump.NewPaneMap(panes...)
 }
+
+func intp(v int) *int { return &v }
 
 func tabList(tabs *jump.Tabs) []map[string]any {
 	out := make([]map[string]any, 0)
@@ -751,6 +755,121 @@ var _ = Describe("report", func() {
 			jump.Report(in.TabID, jump.BuildTabs(pmap), in.DryRun, in.Raised, &out, deps)
 			Expect(out.String()).To(Equal(decode[string](c.Golden, c.Case)), c.Case)
 		}
+	})
+})
+
+var _ = Describe("VisitedPathFromEnv", func() {
+	It("resolves JUMP_VISITED_PATH, XDG_STATE_HOME and the home default", func() {
+		env := func(m map[string]string) func(string) string {
+			return func(k string) string { return m[k] }
+		}
+		Expect(jump.VisitedPathFromEnv(env(map[string]string{"JUMP_VISITED_PATH": "~/x.json"}), "/home/op")).
+			To(Equal("/home/op/x.json"))
+		Expect(jump.VisitedPathFromEnv(env(map[string]string{"JUMP_VISITED_PATH": "/abs/v.json"}), "/home/op")).
+			To(Equal("/abs/v.json"))
+		Expect(jump.VisitedPathFromEnv(env(map[string]string{"XDG_STATE_HOME": "/xdg"}), "/home/op")).
+			To(Equal("/xdg/claude-supervisor/jump-visited.json"))
+		Expect(jump.VisitedPathFromEnv(env(map[string]string{}), "/home/op")).
+			To(Equal("/home/op/.local/state/claude-supervisor/jump-visited.json"))
+	})
+})
+
+var _ = Describe("NameOf", func() {
+	It("prefers the session name, then the pane title, then the cwd basename", func() {
+		pmap := jump.NewPaneMap(jump.Pane{PaneID: 5, Title: "✳ Fleet Manager"})
+		Expect(jump.NameOf(wnmsurface.Record{SessionID: "s1", Pane: "5", SessionName: "Named"}, pmap, nil)).
+			To(Equal("Named"))
+		Expect(jump.NameOf(wnmsurface.Record{SessionID: "s2", Pane: "5"}, pmap, nil)).
+			To(Equal("Fleet Manager"))
+		Expect(jump.NameOf(wnmsurface.Record{SessionID: "s3", Pane: "9", Cwd: "/a/b/proj"}, pmap, nil)).
+			To(Equal("proj (pane gone)"))
+	})
+})
+
+var _ = Describe("Age", func() {
+	It("renders minutes and hours the way who-needs-me does", func() {
+		now := time.Unix(1700000000, 0)
+		Expect(jump.Age(float64(now.Unix()-300), now)).To(Equal("5m"))
+		Expect(jump.Age(float64(now.Unix()-3900), now)).To(Equal("1h05m"))
+	})
+})
+
+var _ = Describe("main --cooldown", func() {
+	It("treats --cooldown as minutes, not seconds", func() {
+		now := time.Unix(1700000000, 0)
+		panes := jump.NewPaneMap(
+			jump.Pane{PaneID: 5, TabID: intp(5), WindowID: intp(3), Title: "Five", TTYName: "/dev/ttys001"},
+			jump.Pane{PaneID: 6, TabID: intp(7), WindowID: intp(3), Title: "Six"},
+		)
+		queue := []wnmsurface.Record{
+			{SessionID: "sess-5", Pane: "5", Kind: "question", Detail: "pick — 1. x", State: "open", TS: 1000},
+			{SessionID: "sess-6", Pane: "6", Kind: "question", Detail: "pick — 1. x", State: "open", TS: 900},
+		}
+		visitedPath := filepath.Join(GinkgoT().TempDir(), "visited.json")
+		// sess-5 was visited 30 s ago: inside the 15-minute cooldown, outside 15 s.
+		Expect(os.WriteFile(visitedPath,
+			[]byte(fmt.Sprintf(`{"sess-5": %d}`, now.Unix()-30)), 0o600)).To(Succeed())
+		deps := jump.Deps{
+			Getenv:      func(string) string { return "" },
+			Now:         func() time.Time { return now },
+			VisitedPath: visitedPath,
+			ProjectsDir: GinkgoT().TempDir(),
+			SessionsDir: GinkgoT().TempDir(),
+			ListPanes:   func() (jump.PaneMap, bool) { return panes, true },
+			WrapperGet: func(string, time.Duration) (int, string, error) {
+				return 200, `{"panes": []}`, nil
+			},
+			WriteTTY:       func(string, []byte) error { return nil },
+			RaiseApp:       func() {},
+			LoadNeeds:      func() []wnmsurface.Record { return queue },
+			LiveSessionIDs: func() (map[string]struct{}, bool) { return map[string]struct{}{}, true },
+			TranscriptAge:  func(string) time.Duration { return 0 },
+			PostedCloser:   func(string) string { return "" },
+		}
+		var out, errOut bytes.Buffer
+		Expect(jump.Main([]string{"--dry-run"}, &out, &errOut, deps)).To(Equal(0))
+		Expect(out.String()).To(ContainSubstring("would jump to Six"))
+		Expect(out.String()).To(ContainSubstring("skipped 1 of 2"))
+	})
+})
+
+var _ = Describe("attention_queue task status", func() {
+	It("reaps a completed close gate through the wired TaskStatusFetcher", func() {
+		sid := "sess-230"
+		projects := GinkgoT().TempDir()
+		block := "👤 You: approve: /vault-cli:session-close\n" +
+			"📌 Task: [Done](obsidian://open?vault=personal&file=25%20Tasks%2FDone.md)"
+		line, err := json.Marshal(map[string]any{
+			"type":    "assistant",
+			"message": map[string]any{"content": []map[string]string{{"type": "text", "text": block}}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.MkdirAll(filepath.Join(projects, "proj"), 0o750)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(projects, "proj", sid+".jsonl"), append(line, '\n'), 0o600)).To(Succeed())
+		panes := paneMapOf([]jump.Pane{{PaneID: 230, TabID: intp(1), Title: "t"}})
+		rec := wnmsurface.Record{
+			SessionID: sid, Pane: "230", Kind: "question", State: "open",
+			Detail: "approve: /vault-cli:session-close", TS: 1000,
+		}
+		deps := jump.Deps{
+			Getenv:      func(string) string { return "" },
+			ProjectsDir: projects,
+			LoadNeeds:   func() []wnmsurface.Record { return []wnmsurface.Record{rec} },
+			LiveSessionIDs: func() (map[string]struct{}, bool) {
+				return map[string]struct{}{sid: {}}, true
+			},
+			TranscriptAge:  func(string) time.Duration { return 0 },
+			PostedCloser:   func(string) string { return "" },
+			PaneSessionsFn: func(jump.PaneMap) (map[string]string, bool) { return map[string]string{}, true },
+			TaskStatusFetcher: func(context.Context, []string) ([]closerstatus.Row, error) {
+				return []closerstatus.Row{{Vault: "personal", Path: "25 Tasks/Done.md", Status: "completed"}}, nil
+			},
+		}
+		var errOut bytes.Buffer
+		Expect(jump.AttentionQueue(context.Background(), panes, deps, &errOut)).To(BeEmpty())
+		// Without the fetcher the same gate stays open (fail-closed).
+		deps.TaskStatusFetcher = nil
+		Expect(jump.AttentionQueue(context.Background(), panes, deps, &errOut)).To(HaveLen(1))
 	})
 })
 

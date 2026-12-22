@@ -106,7 +106,7 @@ func defaultTranscriptAge(projectsDir, sessionID string) time.Duration {
 
 // defaultPostedCloser is who-needs-me's `posted_closer(session_id)`: the closer
 // this session already posted a card for, or "".
-func defaultPostedCloser(stateDir, sessionID string) string {
+func defaultPostedCloser(stateDir, sessionID string, nowFn func() time.Time) string {
 	if sessionID == "" {
 		return ""
 	}
@@ -133,7 +133,7 @@ func defaultPostedCloser(stateDir, sessionID string) string {
 			return ""
 		}
 	}
-	now := float64(time.Now().Unix())
+	now := float64(nowFn().Unix())
 	if math.IsNaN(tsRaw) || math.IsInf(tsRaw, 0) || tsRaw > now+60 || now-tsRaw > postedCloserTTL() {
 		return ""
 	}

@@ -30,6 +30,8 @@ import (
 	"strings"
 	"time"
 
+	rootpkg "github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/closerstatus"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 	"github.com/bborbe/claude-supervisor/pkg/wnmsurface"
 )
@@ -187,8 +189,12 @@ type Deps struct {
 	PostedCloser func(sessionID string) string
 	// TaskStatus is who-needs-me's `task_status_from_closer()`: the anchored task's
 	// `status:` value, or "" when there is no anchor. nil uses the real transcript
-	// read.
+	// read over TaskStatusFetcher.
 	TaskStatus func(rec wnmsurface.Record) string
+	// TaskStatusFetcher is the vault-api task projection seam the default
+	// TaskStatus read resolves the closer's anchored task against. nil resolves every
+	// link to "not found" (fail-closed).
+	TaskStatusFetcher closerstatus.Fetcher
 	// PaneSessionsFn overrides PaneSessions inside AttentionQueue (tests). nil uses
 	// PaneSessions(pmap, deps).
 	PaneSessionsFn func(pmap PaneMap) (map[string]string, bool)
@@ -214,36 +220,44 @@ func DefaultDeps() Deps {
 		wnmSessionsDir = sessionsDir
 	}
 	obsidianRoot := homeDir("Documents", "Obsidian")
-	// VISITED_PATH moved off the shared ~/.claude/state root: JUMP_VISITED_PATH wins,
-	// else $XDG_STATE_HOME (or ~/.local/state)/claude-supervisor/jump-visited.json.
-	visitedPath := os.Getenv("JUMP_VISITED_PATH")
-	if visitedPath == "" {
-		stateHome := os.Getenv("XDG_STATE_HOME")
-		if stateHome == "" {
-			stateHome = filepath.Join(home, ".local", "state")
-		}
-		visitedPath = filepath.Join(stateHome, "claude-supervisor", "jump-visited.json")
-	} else if strings.HasPrefix(visitedPath, "~/") {
-		visitedPath = filepath.Join(home, visitedPath[2:])
-	}
-
 	getenv := os.Getenv
+	visitedPath := VisitedPathFromEnv(getenv, home)
+	vaultAPIURL := strings.TrimSpace(getenv("VAULT_API_URL"))
+	if vaultAPIURL == "" {
+		vaultAPIURL = rootpkg.DefaultVaultAPIURL
+	}
+	vaultClient := rootpkg.VaultAPIClientFromEnv(vaultAPIURL)
+	taskStatusFetcher := func(ctx context.Context, fields []string) ([]closerstatus.Row, error) {
+		rows, err := vaultClient.ListFields(ctx, "task", fields)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]closerstatus.Row, 0, len(rows))
+		for _, row := range rows {
+			out = append(out, closerstatus.Row{
+				Vault: row.Vault, Path: row.Path, Title: row.Title, Status: row.Status,
+			})
+		}
+		return out, nil
+	}
+	nowFn := time.Now
 	wrapperGet := defaultWrapperGet(getenv)
 	wrapperPost := defaultWrapperPost(getenv)
 	deps := Deps{
-		Getenv:       getenv,
-		Now:          time.Now,
-		GoOS:         runtime.GOOS,
-		SessionsDir:  sessionsDir,
-		VisitedPath:  visitedPath,
-		StateDir:     stateDir,
-		ProjectsDir:  projectsDir,
-		ObsidianRoot: obsidianRoot,
-		WrapperGet:   wrapperGet,
-		WrapperPost:  wrapperPost,
-		ListPanes:    nil, // filled below: DefaultWeztermPanes over WrapperGet
-		WriteTTY:     writeTTY,
-		RaiseApp:     raiseApp,
+		Getenv:            getenv,
+		Now:               time.Now,
+		GoOS:              runtime.GOOS,
+		SessionsDir:       sessionsDir,
+		VisitedPath:       visitedPath,
+		StateDir:          stateDir,
+		ProjectsDir:       projectsDir,
+		ObsidianRoot:      obsidianRoot,
+		TaskStatusFetcher: taskStatusFetcher,
+		WrapperGet:        wrapperGet,
+		WrapperPost:       wrapperPost,
+		ListPanes:         nil, // filled below: DefaultWeztermPanes over WrapperGet
+		WriteTTY:          writeTTY,
+		RaiseApp:          raiseApp,
 		PS: func() (string, bool) {
 			return runOutput(listTimeout, "ps", "-axww", "-o", "pid=,ppid=,tty=,args=")
 		},
@@ -255,7 +269,7 @@ func DefaultDeps() Deps {
 			return defaultTranscriptAge(projectsDir, sessionID)
 		},
 		PostedCloser: func(sessionID string) string {
-			return defaultPostedCloser(stateDir, sessionID)
+			return defaultPostedCloser(stateDir, sessionID, nowFn)
 		},
 	}
 	deps.ListPanes = func() (PaneMap, bool) { return DefaultWeztermPanes(deps) }
@@ -308,7 +322,7 @@ func Main(args []string, stdout, stderr io.Writer, deps Deps) int {
 		}
 		_, _ = io.WriteString(stdout, "Needs you ("+strconv.Itoa(len(queue))+", newest first)\n")
 		visited := LoadVisited(deps)
-		cooldown := time.Duration(parsed.Cooldown * float64(time.Second))
+		cooldown := time.Duration(parsed.Cooldown * float64(time.Minute))
 		now := nowOf(deps)
 		_, skipped, nextIdx := pickNextIndex(queue, visited, cooldown, now)
 		for i, rec := range queue {
@@ -342,7 +356,7 @@ func Main(args []string, stdout, stderr io.Writer, deps Deps) int {
 			return 0
 		}
 		visited := LoadVisited(deps)
-		cooldown := time.Duration(parsed.Cooldown * float64(time.Second))
+		cooldown := time.Duration(parsed.Cooldown * float64(time.Minute))
 		rec, skipped := PickNext(queue, visited, cooldown, nowOf(deps))
 		pane := rec.Pane
 		var tid *int
@@ -470,6 +484,7 @@ func defaultLoadNeeds(stateDir string) []wnmsurface.Record {
 	if err != nil {
 		return nil
 	}
+	legacyVouched := legacyStoreVouched(stateDir)
 	src := make([]wnmsurface.Record, 0, len(all))
 	for _, rec := range all {
 		src = append(src, wnmsurface.Record{
@@ -481,7 +496,7 @@ func defaultLoadNeeds(stateDir string) []wnmsurface.Record {
 			Event:        rec.Event,
 			ItemID:       rec.ItemID,
 			Replayed:     rec.Replayed,
-			StoreVouched: !rec.Replayed && rec.Mechanism != "",
+			StoreVouched: (!rec.Replayed && rec.Mechanism != "") || legacyVouched[rec.SessionID],
 			TS:           rec.TS,
 			SessionName:  enrichmentName(rec.SessionID),
 		})
@@ -500,20 +515,83 @@ func enrichmentName(sessionID string) string {
 	if sessionID == "" {
 		return ""
 	}
-	watcherDir := os.Getenv("ATTENTION_WATCHER_DIR")
-	if watcherDir == "" {
-		home, _ := os.UserHomeDir()
-		watcherDir = filepath.Join(home, ".claude", "state", "attention-watcher")
+	dirs := enrichedDirs()
+	for _, dir := range dirs {
+		raw, err := readFile(filepath.Join(dir, sessionID+".json"))
+		if err != nil {
+			continue
+		}
+		var rec struct {
+			SessionName string `json:"session_name"`
+		}
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			continue
+		}
+		return rec.SessionName
 	}
-	raw, err := readFile(filepath.Join(watcherDir, "enriched", sessionID+".json"))
-	if err != nil {
-		return ""
+	return ""
+}
+
+// enrichedDirs is who-needs-me's ENRICHED then LEGACY_ENRICHED: the moved
+// `$XDG_STATE_HOME` (or `~/.local/state`) watcher dir, with the pre-move
+// `~/.claude/state/attention-watcher/enriched` fallback unless
+// ATTENTION_WATCHER_DIR pins the dir explicitly.
+func enrichedDirs() []string {
+	home, _ := os.UserHomeDir()
+	if watcherDir := os.Getenv("ATTENTION_WATCHER_DIR"); watcherDir != "" {
+		return []string{filepath.Join(watcherDir, "enriched")}
 	}
-	var rec struct {
-		SessionName string `json:"session_name"`
+	stateHome := os.Getenv("XDG_STATE_HOME")
+	if stateHome == "" {
+		stateHome = filepath.Join(home, ".local", "state")
 	}
-	if err := json.Unmarshal(raw, &rec); err != nil {
-		return ""
+	return []string{
+		filepath.Join(stateHome, "claude-supervisor", "attention-watcher", "enriched"),
+		filepath.Join(home, ".claude", "state", "attention-watcher", "enriched"),
 	}
-	return rec.SessionName
+}
+
+// legacyStoreVouched reads the legacy `<sid>.needs.json` snapshots' own
+// store_vouched flag: the sweepgate reader does not carry it, and a legacy row
+// that the store vouched must stay exempt from the transcript-staleness filter.
+func legacyStoreVouched(stateDir string) map[string]bool {
+	out := map[string]bool{}
+	paths, _ := filepath.Glob(filepath.Join(stateDir, "*.needs.json"))
+	for _, path := range paths {
+		raw, err := readFile(path)
+		if err != nil {
+			continue
+		}
+		var rec struct {
+			SessionID    string `json:"session_id"`
+			StoreVouched bool   `json:"store_vouched"`
+		}
+		if err := json.Unmarshal(raw, &rec); err != nil || rec.SessionID == "" {
+			continue
+		}
+		if rec.StoreVouched {
+			out[rec.SessionID] = true
+		}
+	}
+	return out
+}
+
+// VisitedPathFromEnv resolves who-needs-me's moved VISITED_PATH: JUMP_VISITED_PATH
+// wins, else `$XDG_STATE_HOME` (or `~/.local/state`)/claude-supervisor/jump-visited.json,
+// with a leading `~` expanded against home.
+func VisitedPathFromEnv(getenv func(string) string, home string) string {
+	if value := getenv("JUMP_VISITED_PATH"); value != "" {
+		if strings.HasPrefix(value, "~/") {
+			return filepath.Join(home, value[2:])
+		}
+		if value == "~" {
+			return home
+		}
+		return value
+	}
+	stateHome := getenv("XDG_STATE_HOME")
+	if stateHome == "" {
+		stateHome = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(stateHome, "claude-supervisor", "jump-visited.json")
 }
