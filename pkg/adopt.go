@@ -210,6 +210,7 @@ func (s *supervisor) adoptedChild(
 			// change exists to make deliverable.
 			Mode:      sessionMode(record.Options.Mode),
 			Role:      RoleOrDefault(record.Options.Role),
+			Owner:     s.sessionOwner(s.ctx, record.ID, record.Options.Owner),
 			Launcher:  record.Options.Launcher,
 			StartedAt: record.StartedAt,
 		},

@@ -132,6 +132,7 @@ const (
 type ObservedRecord struct {
 	SessionID   string            `json:"session_id"`
 	Role        string            `json:"role,omitempty"`
+	Owner       string            `json:"owner,omitempty"`
 	Task        string            `json:"task,omitempty"`
 	Vault       string            `json:"vault,omitempty"`
 	SessionType string            `json:"session_type,omitempty"`
@@ -194,6 +195,7 @@ func buildObservedRecord(session Session, task, vault string) ObservedRecord {
 	return ObservedRecord{
 		SessionID:   session.ID,
 		Role:        ObservedRoleFor(session.Role),
+		Owner:       session.Owner,
 		Task:        task,
 		Vault:       vault,
 		SessionType: ObservedSessionTypeFor(session.Mode),
@@ -420,6 +422,7 @@ func (s *supervisor) postExitedRecord(ctx context.Context, record SessionRecord)
 	if err := s.recordWriter.Post(ctx, record.RecordToken, ObservedRecord{
 		SessionID:   record.ID,
 		Role:        ObservedRoleFor(RoleOrDefault(record.Options.Role)),
+		Owner:       s.sessionOwner(ctx, record.ID, record.Options.Owner),
 		SessionType: exitedSessionType(record),
 		Activity:    ObservedActivityExited,
 	}); err != nil {

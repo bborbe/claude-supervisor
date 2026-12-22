@@ -94,16 +94,20 @@ func NewTabSpawner(
 	ledger LedgerReader,
 	now libtime.CurrentDateTimeGetter,
 	exitRecord string,
+	spawnDirectory TabSpawnDirectory,
+	ownerResolver OwnerResolver,
 ) TabSpawner {
 	return &tabSpawner{
-		tabs:       tabs,
-		registry:   registry,
-		roleMap:    roleMap,
-		vaults:     vaults,
-		ledger:     ledger,
-		now:        now,
-		sleep:      time.Sleep,
-		exitRecord: exitRecord,
+		tabs:           tabs,
+		registry:       registry,
+		roleMap:        roleMap,
+		vaults:         vaults,
+		ledger:         ledger,
+		now:            now,
+		sleep:          time.Sleep,
+		exitRecord:     exitRecord,
+		spawnDirectory: spawnDirectory,
+		ownerResolver:  ownerResolver,
 	}
 }
 
@@ -131,6 +135,12 @@ type tabSpawner struct {
 	mu         sync.Mutex
 	inFlight   map[string]struct{}
 	exitRecord string
+	// spawnDirectory records the role and owner this spawn knows for the tab, so
+	// the tab record writer's first post carries both before the ledger row
+	// exists.
+	spawnDirectory TabSpawnDirectory
+	// ownerResolver resolves a manager spawn's owner from its spawner.
+	ownerResolver OwnerResolver
 }
 
 // Spawn opens the tab, names it, colours it and files the ledger row.
@@ -248,8 +258,25 @@ func (s *tabSpawner) Spawn(
 
 	result.SessionID = s.awaitRegistration(tailCtx, tabName, preexisting)
 	result.AgentID = result.SessionID
+	s.recordSpawn(tailCtx, request, result)
 	s.postLedger(tailCtx, request.SpawnerSessionID, result, request.Resume)
 	return result, nil
+}
+
+// recordSpawn remembers the role and owner this spawn knows for the tab, so the
+// tab record writer's first post carries both without waiting for the ledger row.
+func (s *tabSpawner) recordSpawn(
+	ctx context.Context,
+	request TabSpawnRequest,
+	result *TabSpawnResult,
+) {
+	if s.spawnDirectory == nil || result.SessionID == "" {
+		return
+	}
+	owner := tabSpawnOwner(
+		ctx, result.Role, "", "", request.SpawnerSessionID, s.ownerResolver,
+	)
+	s.spawnDirectory.Record(result.SessionID, result.Role, owner)
 }
 
 // tabChip returns the `/color` chip a tab spawn sends, or "" for none.

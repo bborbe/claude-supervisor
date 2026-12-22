@@ -259,7 +259,7 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
 	})
 
-	ginkgo.It("posts no role when no ledger lookup is wired", func() {
+	ginkgo.It("posts worker and operator for a hand-opened tab when no ledger lookup is wired", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(registryDir, registryFile{
 			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
@@ -285,7 +285,8 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		gomega.Eventually(func() []recordedPost {
 			return writer.snapshot()
 		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
-		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.BeEmpty())
+		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.Equal("worker"))
+		gomega.Expect(writer.snapshot()[0].record.Owner).To(gomega.Equal("operator"))
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))

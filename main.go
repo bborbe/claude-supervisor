@@ -725,6 +725,13 @@ func newSupervisor(
 		// WithAttentionURL already mints. No attention URL means no token and no
 		// writer, so the two switch on together.
 		pkg.WithSessionRecord(sessionRecordWriter(attentionURL)),
+		// The record's owner value (`goal:<title>`, `topic:<title>`, `fleet`):
+		// resolved at spawn from the spawner's page stamp, task goal, registration
+		// and spawn-ledger chain — the same facts today's routing reads.
+		pkg.WithOwnerResolver(pkg.NewSessionOwnerResolver(
+			pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			pkg.NewLedgerLookup(attentionURL, nil, now),
+		)),
 		// The timeout denial names its cause from the record: the wake ledger's result
 		// token and any operator-tier refusal recorded against the park.
 		pkg.WithParkCauseReader(&pkg.FileParkCauseReader{
@@ -1343,11 +1350,21 @@ func startFleetFaces(
 	tabs := pkg.NewTabClient("")
 	vaults := newCachedVaults()
 	ownVault := daemonVaultForLog(ctx, vaults, daemonVault, sweepVaultPath, families)
+	// One spawn directory for every tab spawn path and the tab record writer: the
+	// spawn call records a tab's role and owner, and the writer posts both in the
+	// first record before the spawn ledger row exists.
+	tabSpawnDirectory := pkg.NewTabSpawnDirectory()
+	ownerResolver := pkg.NewSessionOwnerResolver(
+		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		pkg.NewLedgerLookup(attentionURL, nil, now),
+	)
 	tabSpawner := pkg.NewTabSpawner(
 		tabs, registry, pkg.NewRoleMapReader(""), vaults, ledger, now,
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.
 		"",
+		tabSpawnDirectory,
+		ownerResolver,
 	)
 	// The fleet-wide caps; shared with the flagged tick so both read one limit.
 	caps := pkg.NewSpawnCaps(ledger, heartbeats, registry, now, "", nil)
@@ -1373,7 +1390,7 @@ func startFleetFaces(
 		taskIndexCache,
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
-		caps, ledger, now, openPaths, families)
+		caps, ledger, now, openPaths, families, tabSpawnDirectory, ownerResolver)
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
@@ -1451,7 +1468,9 @@ func startFleetFaces(
 		)
 	}, ledgerSnapshot, registry, now)
 
-	tabRecords := startTabRecordWriter(ctx, registry, supervisor, sessions, attentionURL)
+	tabRecords := startTabRecordWriter(
+		ctx, registry, supervisor, sessions, attentionURL, tabSpawnDirectory, ownerResolver,
+	)
 	startHeartbeatPoster(
 		ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor, tabRecords,
 	)
@@ -1680,6 +1699,8 @@ func mountOpenSurface(
 	now libtime.CurrentDateTimeGetter,
 	paths openScriptPaths,
 	families []pkg.FamilyConfig,
+	spawnDirectory pkg.TabSpawnDirectory,
+	ownerResolver pkg.OwnerResolver,
 ) (pkg.OpenExecutor, pkg.StallClocksReader) {
 	// One progress clock per family, shared by that family's flagged tick and by
 	// the open executor: a resume through either must clear the same instance, or
@@ -1692,6 +1713,8 @@ func mountOpenSurface(
 		// No exit recorder: the daemon ships no copy of the script, and an empty
 		// path omits the hook rather than naming one that does not exist.
 		"",
+		spawnDirectory,
+		ownerResolver,
 		// Stamps a goal manager's page at open time, before its start commands
 		// run, so a start command that never lands cannot cost the stamp.
 		pkg.NewVaultCLIPageBinder(pkg.ExecCommandRunner{}),

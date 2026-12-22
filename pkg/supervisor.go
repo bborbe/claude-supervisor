@@ -63,6 +63,13 @@ type SpawnOptions struct {
 	// it: a record with no role reads as a worker, so a headless manager would be
 	// charged to the worker cap and never to the manager cap.
 	Role string `json:"role,omitempty"`
+	// Owner is the session record's owner value (`goal:<title>`, `topic:<title>`,
+	// `fleet` or `operator`). Empty leaves Spawn to resolve it from
+	// SpawnerSessionID, Resume, or `fleet`.
+	Owner string `json:"owner,omitempty"`
+	// SpawnerSessionID is the session that asked for this spawn, when one did.
+	// It is the start of the owner walk for a fresh spawn.
+	SpawnerSessionID string `json:"spawner_session_id,omitempty"`
 	// Resume continues an existing conversation instead of starting one.
 	//
 	// The session's id is then the RESUMED id, so the record id and the child's
@@ -320,6 +327,9 @@ type supervisor struct {
 	// mints one per spawn for the child's answer arm. Nil is the unchanged path: no
 	// record is written.
 	recordWriter SessionRecordWriter
+	// ownerResolver resolves a session's record owner at spawn (goal:<title>,
+	// topic:<title>, fleet or operator). Nil leaves every spawn on `fleet`.
+	ownerResolver OwnerResolver
 	// store owns the durable half: the child's endpoints and the record that lets
 	// a successor find them.
 	store    SessionStore
@@ -392,6 +402,7 @@ type supervisor struct {
 // the MCP args, which is not worth the argv change for a sub-second window.
 func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session, error) {
 	id := newID()
+	options.Owner = s.resolveSpawnOwner(ctx, options)
 	if options.Resume != "" {
 		id = options.Resume
 		if err := s.reserve(ctx, id); err != nil {
@@ -1081,6 +1092,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 			Cwd:       options.Cwd,
 			Mode:      sessionMode(options.Mode),
 			Role:      options.Role,
+			Owner:     options.Owner,
 			Launcher:  options.Launcher,
 			StartedAt: s.now.Now().Time().UTC(),
 		},
