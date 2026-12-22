@@ -622,7 +622,7 @@ func probeRoot(reason, vaultsRoot string) ([]vaultTarget, string) {
 		vaultsRoot = os.Getenv("SUPERVISOR_VAULTS_ROOT")
 	}
 	if vaultsRoot == "" {
-		vaultsRoot = expandUser("~/Documents/Obsidian")
+		vaultsRoot = expandUser("~/vaults")
 	}
 	entries, err := os.ReadDir(vaultsRoot)
 	names := []string{}

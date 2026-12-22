@@ -45,7 +45,7 @@ func spawnKeysWrapperRoot(root string) (string, bool) {
 	}
 	candidates = append(candidates, root)
 	if home, err := os.UserHomeDir(); err == nil {
-		candidates = append(candidates, filepath.Join(home, "Documents", "workspaces", "claude-wrapper"))
+		candidates = append(candidates, filepath.Join(home, "code", "claude-wrapper"))
 	}
 	candidates = append(candidates, filepath.Join(filepath.Dir(root), "claude-wrapper"))
 	for _, c := range candidates {
