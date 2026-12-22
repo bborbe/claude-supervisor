@@ -106,6 +106,9 @@ func readOnlyGitSegment(segment string) bool {
 	}
 	args := strings.Fields(strings.TrimRight(cdChainQuoting.Replace(text), ") \t"))[1:]
 	if len(args) >= 2 && args[0] == "-C" {
+		if !wholeWord(strings.Fields(text)[2]) {
+			return false
+		}
 		args = args[2:]
 	}
 	if len(args) == 0 {
@@ -127,6 +130,14 @@ func readOnlyGitSegment(segment string) bool {
 		return false
 	}
 	return gitReadOnlyArgs(args)
+}
+
+// wholeWord reports whether a whitespace-separated field is one complete shell word.
+// An open quote or an escape means the word runs on into the next field, so the
+// field after a `-C` operand would not be the subcommand.
+func wholeWord(field string) bool {
+	return !strings.Contains(field, `\`) &&
+		strings.Count(field, `"`)%2 == 0 && strings.Count(field, `'`)%2 == 0
 }
 
 // withoutTerminator drops every `--`. With the quoting removed, a `--` may have
