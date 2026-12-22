@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **`manager-receipt --tokens` streams each transcript and decodes only the lines that can carry usage instead of loading and JSON-decoding every line of every file.** Measured 2026-12-22 on v0.584.1: 5.68 s real, 6.20 s user + 1.07 s sys on a 94 MB transcript. A file whose mtime is before the window start is skipped, the file is read line by line, and a line without `output_tokens` is skipped before any decode; the timestamp window, message-id dedupe and malformed-line handling are unchanged. On a 117 MB real transcript: old 1.05 s user + 0.15 s sys, 251 MB RSS → streaming 0.28 s user + 0.08 s sys, 16 MB RSS, identical totals. Change set: `pkg/managerreceipt/commands_render.go`, `pkg/managerreceipt/commands_render_tokens_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+
 ## v0.584.2
 
 - fix: **a mode switch to `headless` on a task row now carries the opening turn, so the interactive-to-headless switch lands for any task row.** `pkg/reconcile_surface.go` `switchRow` passes `prompt: /vault-cli:work-on-task "<name>"` when the wanted mode is `headless` on a task row — the same command the restart composes from the session's own task for an agent row, so a row whose role is not agent (e.g. `role: human`) switches instead of being refused `switch-refused` ("restart_session of a headless session requires `prompt`"). Goal and topic rows carry no prompt; a headless-to-interactive switch carries none either. Tests: `pkg/reconcile_test.go` (prompt on the headless switch, none on the interactive switch). Docs: `docs/reconcile-endpoint.md`. Change set: `pkg/reconcile_surface.go`, `pkg/reconcile_test.go`, `docs/reconcile-endpoint.md`, `CHANGELOG.md`. Task: 8a71a08f-52f4-4bc1-be37-a055506dac2c
