@@ -1447,7 +1447,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name), stopper, taskIndex, shared,
+			attentionURL, stalls.For(family.Vault.Name), stopper, rosterServer, taskIndex, shared,
 		)
 	}, ledgerSnapshot, registry, now)
 

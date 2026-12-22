@@ -705,6 +705,7 @@ func newFlaggedTick(
 	attentionURL string,
 	stall pkg.ProgressStallClock,
 	autoClose pkg.AutoCloser,
+	restarter pkg.Restarter,
 	taskIndex *pkg.TaskIndexHolder,
 	shared *pkg.SharedIndexSnapshot,
 ) *pkg.FlaggedTick {
@@ -759,6 +760,17 @@ func newFlaggedTick(
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.
 		AutoClose: autoClose,
+		// The same restart primitive the reconcile endpoint serves, so a mode
+		// switch whose nudge was dropped — or refused busy-target mid-turn —
+		// lands on a later tick through the same guards.
+		Restarter: restarter,
+		// The same liveness sources the reconcile endpoint reads, so the tick
+		// measures a live session's actual mode the same way.
+		ModeLiveness: pkg.LiveVerdictLiveness{
+			Registry:   registry,
+			Children:   supervisor.List,
+			Heartbeats: heartbeats.Rows,
+		},
 		// The same vault family the open executor refuses on, applied at row
 		// SELECTION: a foreign row is skipped here and never enters the open batch,
 		// so this daemon spends no attempt on a row only another daemon can serve.
