@@ -6,8 +6,9 @@ the same session; this one kills a *finished* session's pane and resumes nothing
 exists because the fleet manager could open and restart a session but not close one, so
 every finished tab waited for the operator (`commands/steps/rules.md`).
 
-⚠️ **This is not a second kill mechanism.** The registry read, the hold store and the
-`refuse()` contract are imported from `restart-worker.py`; the worktree probe, the
+⚠️ **This is not a second kill mechanism.** The registry read, the hold store, the
+owning-pid rule and the `refuse()` contract are Go now — `claude-wrapper restart-worker`
+(the `restart-worker.py` guard library this script used to import); the worktree probe, the
 occupancy count and the cause-of-death classifier are imported from
 `restart-precheck.py`; the pane→session join is the Go `claude-wrapper jump --pane-join`
 (the port of `jump.py`). What this file adds is only what none of them answers: *is the
@@ -303,6 +304,88 @@ def load_sibling(filename):
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+#: The guard library `restart-worker.py` used to be is Go now: `claude-wrapper
+#: restart-worker` serves the JSON guards below, so this script and the close path share
+#: one implementation instead of a Python copy.
+
+
+def _restart_worker_json(args):
+    """`claude-wrapper restart-worker <args…>` as a parsed JSON object, or None."""
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "restart-worker", *args],
+            capture_output=True, text=True, timeout=30)
+        payload = json.loads(proc.stdout or "")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def refuse(reason, detail):
+    """Print the reason token, then the sentence. Returns exit code 1."""
+    print(reason)
+    print(f"❌ {reason}: {detail}")
+    return 1
+
+
+def registry_entries(directory=None):
+    """Every registry record as `(path, rec)`. `None` when the directory is unreadable.
+
+    `None` is a distinct answer from `[]`: an unreadable registry cannot prove the id
+    is absent, and reporting an empty list would turn a failed probe into a confident
+    "no such session".
+    """
+    payload = _restart_worker_json(["--entries", "--sessions-dir", directory or SESSIONS_DIR])
+    if payload is None or not payload.get("ok"):
+        return None
+    return [(entry.get("path", ""), entry.get("record") or {})
+            for entry in (payload.get("entries") or [])]
+
+
+def resolve_owned_target(sid, directory=None):
+    """The entry that owns `sid`: `(path, rec, note)`, `('ambiguous', matches, None)`, or
+    `(None, None, None)` when no entry claims it.
+
+    A failed read (`("unreadable", None, None)`) is NOT "no entry claims it": an
+    unreadable registry cannot prove the id is absent, so the caller refuses
+    `unknown-session-id` rather than treating the id as gone.
+
+    The owning-pid rule is Go now (`pkg/closeidletab.ResolveOwnedTarget`, through
+    `claude-wrapper restart-worker --resolve-owned`), so the close verbs and the restart
+    guard share one implementation.
+    """
+    payload = _restart_worker_json(
+        ["--resolve-owned", sid, "--sessions-dir", directory or SESSIONS_DIR])
+    if payload is None or not payload.get("ok"):
+        return "unreadable", None, None
+    kind = payload.get("kind")
+    if kind == "owned":
+        return payload.get("path") or "", payload.get("record") or {}, payload.get("note") or None
+    if kind == "ambiguous":
+        return "ambiguous", [
+            (match.get("path", ""), match.get("record") or {})
+            for match in (payload.get("matches") or [])
+        ], None
+    return None, None, None
+
+
+def held_reason(session_id):
+    """The hold's reason for this session, or None when it is not held.
+
+    A failed read is NOT "not held": `held-session` is the refusal that protects an
+    operator's park, so a wrapper that cannot answer refuses the close rather than
+    letting it proceed on an unknown hold state. A missing or corrupt store is still a
+    successful answer of "not held", matching the Python hold reader's direction for the
+    store itself.
+    """
+    payload = _restart_worker_json(["--held-reason", session_id])
+    if payload is None or "held" not in payload:
+        return "hold state unreadable (claude-wrapper restart-worker --held-reason failed)"
+    if not payload.get("held"):
+        return None
+    return payload.get("reason") or "held"
 
 
 #: `defer_date` is an instant, not a date, and the stand-down ordering rule is shared.
@@ -1467,19 +1550,23 @@ def main():
         print("❌ usage: close-worker.py <session-id>", file=sys.stderr)
         return 2
 
-    restart_worker = load_sibling("restart-worker.py")
     precheck = load_sibling("restart-precheck.py")
     wnm = load_sibling("who-needs-me.py")
-    refuse = restart_worker.refuse
 
-    entries = restart_worker.registry_entries(args.sessions_dir or SESSIONS_DIR)
+    entries = registry_entries(args.sessions_dir or SESSIONS_DIR)
     if entries is None:
         return refuse(
             "unknown-session-id",
             f"the registry at {args.sessions_dir or SESSIONS_DIR} could not be read, so "
             f"{sid} cannot be resolved",
         )
-    path, rec, note = restart_worker.resolve_owned_target(entries, sid)
+    path, rec, note = resolve_owned_target(sid, args.sessions_dir or SESSIONS_DIR)
+    if path == "unreadable":
+        return refuse(
+            "unknown-session-id",
+            f"the registry at {args.sessions_dir or SESSIONS_DIR} could not be read, so "
+            f"{sid} cannot be resolved",
+        )
     if note:
         # stderr: this verb's first stdout line is a machine-parsed token.
         print(f"note: {note}", file=sys.stderr)
@@ -1525,7 +1612,7 @@ def main():
 
     # A hold outranks every other consideration: `busy` says the moment is wrong, a hold
     # says the session is not yours to touch at all.
-    held = restart_worker.held_reason(sid)
+    held = held_reason(sid)
     if held is not None:
         return refuse(
             "held-session",

@@ -124,9 +124,9 @@ def _ssl_context():
         return ssl.create_default_context(cafile=cafile)
     except (OSError, ssl.SSLError):
         return None
-# The owning-pid rule lives beside `find_target` so the three close verbs share one
-# implementation instead of three drifting copies.
-restart_worker = load_sibling("restart-worker.py")
+# The owning-pid rule is Go now (`claude-wrapper restart-worker --resolve-owned`,
+# `pkg/closeidletab.ResolveOwnedTarget`) and `close_worker.resolve_owned_target` calls it,
+# so the three close verbs share one implementation instead of three drifting copies.
 
 SESSIONS_DIR = close_worker.SESSIONS_DIR
 
@@ -756,7 +756,13 @@ def main(argv=None):
 
     for session_id in session_ids:
         entries = registry_entries(session_id, args.sessions_dir)
-        path, rec, note = restart_worker.resolve_owned_target(entries, session_id)
+        path, rec, note = close_worker.resolve_owned_target(session_id, args.sessions_dir)
+        if path == "unreadable":
+            exit_code = refuse(
+                "unknown-session-id",
+                f"the registry could not be read, so {session_id} cannot be resolved",
+            )
+            continue
         if note:
             # stderr: this verb's first stdout line is a machine-parsed token.
             print(f"note: {note}", file=sys.stderr)
