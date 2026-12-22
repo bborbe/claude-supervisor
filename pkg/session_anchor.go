@@ -47,11 +47,13 @@ type VaultAPIAnchorReader struct {
 
 // AnchoredSessions returns every anchored session id.
 //
-// It reads ListFields, not List: an anchored goal or topic is usually not itself
-// eligible to open, so the filtered rows would answer "nothing anchors this" for
-// every manager session — the exact opposite of the truth. The projection keeps
-// the same unfiltered row SET (anchorRowFields) and drops the fields this check
-// never reads.
+// It reads the unfiltered row set, not List: an anchored goal or topic is usually
+// not itself eligible to open, so the filtered rows would answer "nothing anchors
+// this" for every manager session — the exact opposite of the truth. The task
+// rows are read through the anchorRowFields projection; goal and topic rows are
+// read in full because vault-api's goalTopicQuery refuses `fields` with 400
+// unknown_filter (it accepts only flag and status), so projecting them would pay
+// a refused request before falling back to the full list.
 //
 // ⚠️ A nil client, an empty index and a read error all return an error or nil
 // rather than an empty set. An empty set is a legitimate answer ("nothing anchors
@@ -68,7 +70,7 @@ func (r VaultAPIAnchorReader) AnchoredSessions(
 	anchored := map[string]bool{}
 	rows := 0
 	for _, kind := range anchorKinds {
-		items, err := r.Client.ListFields(ctx, kind, anchorRowFields)
+		items, err := r.anchorRows(ctx, kind)
 		if err != nil {
 			return nil, errors.Wrapf(ctx, err, "list %s rows for the anchor check", kind)
 		}
@@ -84,4 +86,16 @@ func (r VaultAPIAnchorReader) AnchoredSessions(
 		return nil, errors.New(ctx, "the anchor index served no rows at all")
 	}
 	return anchored, nil
+}
+
+// anchorRows reads one kind's unfiltered rows: projected for tasks, full for
+// goals and topics (their route refuses `fields`).
+func (r VaultAPIAnchorReader) anchorRows(
+	ctx context.Context,
+	kind string,
+) ([]VaultAPIRow, error) {
+	if kind == "task" {
+		return r.Client.ListFields(ctx, kind, anchorRowFields)
+	}
+	return r.Client.ListAll(ctx, kind)
 }

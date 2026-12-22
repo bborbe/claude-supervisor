@@ -69,9 +69,9 @@ var _ = ginkgo.Describe("LoadDueParkIndex", func() {
 		gomega.Expect(blockers).To(gomega.Equal([]string{"Blocker A"}))
 	})
 
-	// The goal projection must carry title, status and vault: a blocker naming an
-	// open goal must stay unresolved through the projected read.
-	ginkgo.It("reads goal statuses through the projection", func() {
+	// The goal list stays the full-row read (vault-api's goalTopicQuery refuses
+	// `fields`): a blocker naming an open goal must stay unresolved.
+	ginkgo.It("reads goal statuses through the full goal list", func() {
 		client := newCountingVaultAPI(fakeVaultAPI{all: map[string][]VaultAPIRow{
 			"task": {
 				{Title: "Gated Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Some Goal]]"}},
