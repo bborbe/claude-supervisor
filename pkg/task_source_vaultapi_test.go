@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -111,18 +112,70 @@ var _ = ginkgo.Describe("VaultAPITaskSource", func() {
 
 	ginkgo.Describe("ListTasks", func() {
 		ginkgo.It("reads the typed list projection for one vault", func() {
-			payload = `{"items":[{"id":"t1","title":"Alpha","path":"25 Tasks/Alpha.md","status":"in_progress","phase":"execution","role":"agent","mode":"headless","flag":true,"flag_set_by":"operator","vault":"private-personal","goals":["[[Goal A]]"],"blocked_by":["[[Blocker A]]"],"claude_session_id":"sid-1","defer_date":"2026-12-31T00:00:00Z","progress_hash":"abc","met":"1/2","updated_at":"2026-12-18T00:00:00Z"}]}`
+			payload = `{"items":[{"id":"t1","title":"Alpha","path":"25 Tasks/Alpha.md","status":"in_progress","phase":"execution","role":"agent","mode":"headless","flag":true,"flag_set_by":"operator","vault":"private-personal","goals":["[[Goal A]]"],"blocked_by":["[[Blocker A]]"],"claude_session_id":"sid-1","metrics_sessions":["sess-m1"],"defer_date":"2026-12-31T00:00:00Z","declared_wait":"card abcd1234","progress_hash":"abc","met":"1/2","updated_at":"2026-12-18T00:00:00Z"}]}`
 
 			tasks, err := source.ListTasks(ctx, "/vaults/private-personal")
 
 			gomega.Expect(err).To(gomega.BeNil())
 			gomega.Expect(tasks).To(gomega.HaveLen(1))
-			gomega.Expect(tasks[0].Name).To(gomega.Equal("Alpha"))
-			gomega.Expect(tasks[0].Status).To(gomega.Equal("in_progress"))
-			gomega.Expect(tasks[0].BodyDerived).To(gomega.BeTrue())
-			gomega.Expect(requests).To(gomega.Equal([]string{
-				"/api/v1/tasks?vault=private-personal",
+			task := tasks[0]
+			// Every projected field is pinned to the Task field it feeds, so a
+			// projection and a mapping that drift apart fail here.
+			gomega.Expect(task.ID).To(gomega.Equal("t1"))
+			gomega.Expect(task.Name).To(gomega.Equal("Alpha"))
+			gomega.Expect(task.Status).To(gomega.Equal("in_progress"))
+			gomega.Expect(task.Phase).To(gomega.Equal("execution"))
+			gomega.Expect(task.OperatorFlagged).To(gomega.BeTrue())
+			gomega.Expect(task.Role).To(gomega.Equal("agent"))
+			gomega.Expect(task.Mode).To(gomega.Equal("headless"))
+			gomega.Expect(task.Session).To(gomega.Equal("sid-1"))
+			gomega.Expect(task.SessionIDs).To(gomega.Equal([]string{"sid-1", "sess-m1"}))
+			gomega.Expect(task.Goals).To(gomega.Equal([]string{"Goal A"}))
+			gomega.Expect(task.BlockedBy).To(gomega.Equal([]string{"Blocker A"}))
+			gomega.Expect(task.DeferDate).To(gomega.Equal("2026-12-31T00:00:00Z"))
+			gomega.Expect(task.DeclaredWait).To(gomega.Equal("card abcd1234"))
+			gomega.Expect(task.ProgressHash).To(gomega.Equal("abc"))
+			gomega.Expect(task.Met).To(gomega.Equal("1/2"))
+			gomega.Expect(task.BodyDerived).To(gomega.BeTrue())
+			gomega.Expect(task.Mtime).To(gomega.Equal(time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)))
+			gomega.Expect(taskListFields).To(gomega.Equal([]string{
+				"id", "title", "path", "status", "phase", "flag", "flag_set_by",
+				"role", "mode", "claude_session_id", "metrics_sessions", "goals",
+				"blocked_by", "defer_date", "declared_wait", "progress_hash", "met",
+				"updated_at",
 			}))
+			gomega.Expect(requests).To(gomega.Equal([]string{
+				"/api/v1/tasks?vault=private-personal&fields=" +
+					"id,title,path,status,phase,flag,flag_set_by,role,mode," +
+					"claude_session_id,metrics_sessions,goals,blocked_by,defer_date," +
+					"declared_wait,progress_hash,met,updated_at",
+			}))
+		})
+
+		ginkgo.It("falls back to the full vault list when an older vault-api refuses a projected field", func() {
+			var seen []string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				seen = append(seen, r.URL.Path+"?"+r.URL.RawQuery)
+				if strings.Contains(r.URL.RawQuery, "fields=") {
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = w.Write([]byte(`{"error":"unknown_field","field":"declared_wait"}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"items":[{"id":"t1","title":"Alpha","path":"25 Tasks/Alpha.md","status":"in_progress","claude_session_id":"sid-1"}]}`))
+			}))
+			defer srv.Close()
+			legacy := &VaultAPITaskSource{
+				Client: HTTPVaultAPIClient{BaseURL: srv.URL + "/api/v1"},
+			}
+
+			tasks, err := legacy.ListTasks(ctx, "/vaults/private-personal")
+
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(tasks).To(gomega.HaveLen(1))
+			gomega.Expect(tasks[0].Name).To(gomega.Equal("Alpha"))
+			gomega.Expect(tasks[0].Session).To(gomega.Equal("sid-1"))
+			gomega.Expect(seen).To(gomega.HaveLen(2))
+			gomega.Expect(seen[1]).To(gomega.Equal("/api/v1/tasks?vault=private-personal"))
 		})
 
 		ginkgo.It("answers an empty list for a registered vault with no rows", func() {
