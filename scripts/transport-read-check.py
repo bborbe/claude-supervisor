@@ -86,19 +86,9 @@ SITE_LIST = {
     # Go port (`main_subcmd_stop_probe.go` `stopProbeGateProcesses`, `claude-wrapper
     # stop-probe`), and its three-state contract is driven in Go by `pkg/transportreadcheck`
     # (`stop-probe.gateProcesses`), so there is no Python read left to enumerate.
-    # added 2026-11-08 — `reap-idle-headless.py`'s watcher probe: `pgrep -P` plus a
-    # `ps -o args=` per child, asking whether a backgrounded command is still running.
-    # It carries the three-state contract for a sharper reason than most: `None` means
-    # the tree could not be read and the verb REFUSES, `[]` means read-and-empty and the
-    # close may proceed, and a list means a watcher would die with the process. Collapsing
-    # `None` into `[]` would reap a worker whose watcher was merely unobservable.
-    ("reap-idle-headless.py", "watchers"),
-    # the same file's pid-identity read: `ps -o lstart=` taken before and after the guards.
-    # `None` means the start time could not be read and the caller REFUSES — an identity
-    # that was never established is never signalled, so there is no fallback path; a string
-    # means it was read. Never collapsed into "no process", which would make a recycled pid
-    # indistinguishable from a live one.
-    ("reap-idle-headless.py", "process_start"),
+    # removed 2026-12-22 — `reap-idle-headless.py` is deleted: its reads are Go
+    # (`pkg/reapheadless` `Watchers` / `ProcessStart`, driven by `procs_test.go`), so
+    # there is no Python transport accessor left to enumerate or drive here.
     # plugin-version-census was deleted 2026-12-18: its pane readers and reload lever
     # moved to Go (`pkg/pluginversioncensus`, `claude-wrapper plugin-version-census`), so
     # there is no Python transport accessor left to drive here.
@@ -353,7 +343,6 @@ def main():
             ("jmp", "jump.py"),
                     ("ng", "notify-gate.py"),
             ("rw", "restart-worker.py"),
-            ("rih", "reap-idle-headless.py"),
         )
     }
 
@@ -377,15 +366,6 @@ def main():
         ("jmp", "wezterm_panes", ()), ("jmp", "pane_sessions", ({},)),
         ("ng", "panes", ()),
         ("rw", "panes", ()),
-        # removed 2026-12-17 — the who-needs-my-help viewport read moved to Go
-        # (`pkg/whoneedsmyhelp`); its three-state contract is pinned by that
-        # package's specs, so there is no Python accessor left to drive here.
-        # added 2026-11-08 — the reap verb's two transport reads, DRIVEN and not merely
-        # listed. An enumeration entry nothing reaches is a false green for exactly the
-        # read it claims to protect (a deleted script's pair was found that way), and here
-        # the property is load-bearing: `watchers` returning `[]` for an unreadable tree
-        # would reap a worker whose background watcher was merely unobservable.
-        ("rih", "watchers", (1,)), ("rih", "process_start", (1,)),
         # added 2026-11-14 — the owning-pid rule's process-tree read, DRIVEN and not
         # merely listed, for the reason the pair above states: an enumeration entry
         # nothing reaches is a false green for exactly the read it claims to protect.
