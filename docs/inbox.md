@@ -178,6 +178,12 @@ turn that closed with no model output, which is what a stream that died looks
 like — and also what every slash command looks like. The item's turn is recorded
 with nothing to re-send, so the command runs once.
 
+The exemption also covers the stop line: a slash-command turn closes with zero
+assistant turns by design, so the session stops with
+`turn closed with nothing pending — stopping the session`, never with
+`ZERO assistant turns — it produced no output`. The ZERO line is reserved for a
+turn that was expected to produce a message and did not.
+
 ## Persistence
 
 The inbox is stored on the session's `record.json` after every change and
