@@ -295,6 +295,17 @@ func (c *child) publishRecord() {
 	}
 }
 
+// headlessRecordRepostInterval is how often a live headless child re-posts its
+// unchanged record.
+//
+// The headless writer otherwise posts on events only, so a quiet session — a
+// long tool call, a turn waiting on something — ages out of the 60 s freshness
+// window and reads `unknown` while it is still live (measured 2026-12-22: 36 of
+// 70 readings stale on 6 of 8 sessions, ages up to 103 s). The tab writer
+// already re-posts on DefaultTabRepostInterval (30 s); this is the same cadence
+// for the headless arm. A var, not a const, so the suite can shorten it.
+var headlessRecordRepostInterval = 30 * time.Second
+
 // runRecordPoster drains the queue until this child's event stream ends.
 //
 // It is one goroutine per child so an HTTP call never runs on the tailer's
@@ -323,6 +334,8 @@ func (c *child) runRecordPoster() {
 			return
 		}
 	}
+	repost := time.NewTicker(headlessRecordRepostInterval)
+	defer repost.Stop()
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -332,6 +345,12 @@ func (c *child) runRecordPoster() {
 			return
 		case record := <-c.recordQueue:
 			c.postRecord(record)
+		case <-repost.C:
+			// A quiet session has no event to publish, so its record would age out
+			// of the freshness window. publishRecord snapshots the CURRENT state and
+			// replaces any unposted record, so a re-post can neither resurrect a
+			// closed question nor overwrite a newer state with an older one.
+			c.publishRecord()
 		}
 	}
 }

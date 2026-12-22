@@ -164,7 +164,23 @@ type spawnCaps struct {
 	// `countWorkersByMode` charges them through `addReservations`, which is what
 	// makes an in-flight spawn countable before the lock is released.
 	reservations *admissionReservations
+	// liveSourceMu guards the shared LiveCountSource answer. It is deliberately
+	// separate from the census the admission path reads: the tick's
+	// `live_count_source=` line is diagnostic, and the family ticks that start
+	// together ask it back to back; spawn admission always calls census itself.
+	liveSourceMu sync.Mutex
+	liveSource   string
+	liveSourceAt time.Time
 }
+
+// liveCountSourceTTL is how long one LiveCountSource answer is shared across
+// back-to-back family ticks. The family ticks are started together on the same
+// interval, so their calls land within milliseconds of each other; two seconds
+// covers that without letting the diagnostic line describe an old outage.
+// Measured 2026-12-22 on the 300 s profile of v0.584.0: spawnCaps.census was
+// 0.08 s of FlaggedTick.Run (readLedger 0.04, readChildren 0.03,
+// readHeartbeats 0.01) — one full census per family tick for a log field.
+const liveCountSourceTTL = 2 * time.Second
 
 // admissionReservationWindow bounds how long an admitted spawn counts as
 // in-flight. Long enough to cover a spawn that registers normally, short enough
@@ -1092,11 +1108,44 @@ func (c *spawnCaps) readChildren(ctx context.Context, cen *liveCensus) {
 // a refusal that says the count failed is only diagnosable if the reader also
 // learns which channel was asked.
 func (c *spawnCaps) LiveCountSource(ctx context.Context) string {
-	cen, err := c.census(ctx)
-	if err != nil {
-		return "none"
+	if cached, ok := c.sharedLiveCountSource(); ok {
+		return cached
 	}
-	return cen.source()
+	source := "none"
+	if cen, err := c.census(ctx); err == nil {
+		source = cen.source()
+	}
+	c.storeLiveCountSource(source)
+	return source
+}
+
+// sharedLiveCountSource returns the recently computed source while it is fresh
+// enough to share across back-to-back family ticks.
+//
+// ⚠️ Only LiveCountSource reads this memo. Spawn admission
+// (countWorkersByModeExcluding, countManagersByKind) calls census directly, so a
+// shared answer can never let a spawn exceed a cap.
+func (c *spawnCaps) sharedLiveCountSource() (string, bool) {
+	c.liveSourceMu.Lock()
+	defer c.liveSourceMu.Unlock()
+	if c.liveSourceAt.IsZero() || c.now == nil {
+		return "", false
+	}
+	if c.now.Now().Time().Sub(c.liveSourceAt) >= liveCountSourceTTL {
+		return "", false
+	}
+	return c.liveSource, true
+}
+
+// storeLiveCountSource records one LiveCountSource answer for the TTL window.
+func (c *spawnCaps) storeLiveCountSource(source string) {
+	if c.now == nil {
+		return
+	}
+	c.liveSourceMu.Lock()
+	defer c.liveSourceMu.Unlock()
+	c.liveSource = source
+	c.liveSourceAt = c.now.Now().Time()
 }
 
 // collapseLedgerRows keeps one row per session id, the last occurrence winning,
