@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 	"path/filepath"
 	"strings"
 
@@ -45,7 +46,17 @@ func (s *VaultAPITaskSource) ListTasks(
 	}
 	rows, err := s.Client.ListVaultFields(ctx, "task", vault, taskListFields)
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+		// An older vault-api that does not serve one of the projected fields
+		// (400 unknown_field) gets the full vault list instead, so the sweep
+		// tick keeps working against it. Any other failure (a timeout, a 5xx,
+		// a transport error) stays an error.
+		if !stderrors.Is(err, ErrVaultAPIUnknownField) {
+			return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+		}
+		rows, err = s.Client.ListVault(ctx, "task", vault)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "list tasks of vault %s", vault)
+		}
 	}
 	tasks := make([]sweepgate.Task, 0, len(rows))
 	for _, row := range rows {
