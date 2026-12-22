@@ -478,10 +478,21 @@ func (s *ReconcileSurface) switchRow(
 		result.Detail = "no claude_session_id recorded: nothing live to switch"
 		return
 	}
-	if s.Restarter == nil {
-		result.Result = "refused:restarter-unrunnable"
-		result.Detail = "no restarter is configured"
-		return
+	result.Result, result.Detail = switchSessionMode(
+		ctx, s.Restarter, request.Kind, request.Name, sessionID, wantedMode,
+	)
+}
+
+// switchSessionMode runs one mode switch through the restart primitive — the
+// same guarded kill+resume both POST /api/1.0/reconcile and the flagged tick's
+// mode pass call, so the nudge and the tick cannot disagree about what a switch
+// does or which refusals apply. It returns the result token (`switched` or
+// `refused:<token>`) and the detail.
+func switchSessionMode(
+	ctx context.Context, restarter Restarter, kind, name, sessionID, wantedMode string,
+) (string, string) {
+	if restarter == nil {
+		return "refused:restarter-unrunnable", "no restarter is configured"
 	}
 	body := restartSessionArgs{
 		SessionID: sessionID,
@@ -492,34 +503,29 @@ func (s *ReconcileSurface) switchRow(
 		OperatorNamed: true,
 	}
 	if wantedMode == SpawnModeHeadless {
-		body.Prompt = modeSwitchPrompt(request)
+		body.Prompt = modeSwitchPromptFor(kind, name)
 	}
 	args, err := json.Marshal(body)
 	if err != nil {
-		result.Result = "refused:switch-args"
-		result.Detail = err.Error()
-		return
+		return "refused:switch-args", err.Error()
 	}
-	out, err := s.Restarter.RestartSession(ctx, args)
+	out, err := restarter.RestartSession(ctx, args)
 	if err != nil {
-		result.Result = "refused:" + restartRefusalToken(err)
-		result.Detail = err.Error()
-		return
+		return "refused:" + restartRefusalToken(err), err.Error()
 	}
-	result.Result = ReconcileResultSwitched
-	result.Detail = truncateRunes(strings.TrimSpace(string(out)), maxReconcileLogDetail)
+	return ReconcileResultSwitched, truncateRunes(strings.TrimSpace(string(out)), maxReconcileLogDetail)
 }
 
-// modeSwitchPrompt is the opening turn a headless resume carries: the same
+// modeSwitchPromptFor is the opening turn a headless resume carries: the same
 // work-on command the restart composes from a session's own task, so a task
 // row switched to headless continues its task — also when the row's role is not
 // agent and the restart's own composition refuses (restartPrompt composes only
 // for agent rows). Goal and topic rows carry no task prompt.
-func modeSwitchPrompt(request ReconcileRequestBody) string {
-	if request.Kind != OpenKindTask {
+func modeSwitchPromptFor(kind, name string) string {
+	if kind != OpenKindTask {
 		return ""
 	}
-	return `/vault-cli:work-on-task "` + request.Name + `"`
+	return `/vault-cli:work-on-task "` + name + `"`
 }
 
 // restartRefusalToken extracts the refusal token from a restart error: the

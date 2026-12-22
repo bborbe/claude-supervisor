@@ -212,6 +212,15 @@ const (
 	reasonIndeterminate   = "indeterminate"
 	reasonAlreadyLive     = "already-live"
 	reasonRecentlySpawned = "recently-spawned"
+	// reasonModeSwitch marks a live row whose page wants a different mode than
+	// the one its session runs in. The tick performs the switch through the same
+	// restart primitive the reconcile nudge uses, so a switch whose nudge was
+	// dropped — or refused busy-target mid-turn — lands on a later tick.
+	reasonModeSwitch = "mode-switch"
+	// reasonModeSwitchRefused marks a mode switch the restart primitive refused
+	// (for example `busy-target` while the session is mid-turn). The next tick
+	// runs the same decision and retries; nothing is retried inside one tick.
+	reasonModeSwitchRefused = "mode-switch-refused"
 	// reasonSpawnNotLanded marks a spawn whose child exited inside the 10-min
 	// window without writing the row's claude_session_id. It is retried once.
 	reasonSpawnNotLanded = "spawn-not-landed"
@@ -604,6 +613,15 @@ type FlaggedTick struct {
 	// through the Stop endpoint's own guards. Nil disables the pass, which is what
 	// a test that predates it gets and what a daemon with no Stop surface gets.
 	AutoClose AutoCloser
+	// Restarter runs a mode switch through the restart primitive — the same
+	// guarded kill+resume the reconcile endpoint uses — so a switch whose nudge
+	// was dropped, or was refused busy-target while the session was mid-turn,
+	// lands on a later tick. Nil disables the switch (no mode-switch decision).
+	Restarter Restarter
+	// ModeLiveness answers a live session's actual mode, so the tick can compare
+	// it with the page's wanted `mode`. Nil leaves the actual mode unknown and no
+	// switch is decided.
+	ModeLiveness ReconcileModeLiveness
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
 	// so this daemon does not spend an open attempt — or a ledger write — on a row
@@ -1502,6 +1520,18 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
+	// The actual mode is measured only when the page names a wanted mode and the
+	// session is live: any other row cannot be switched, so the read is skipped.
+	actualMode := RowModeUnknown
+	if verdict == livenessLive && t.ModeLiveness != nil &&
+		(row.Mode == SpawnModeHeadless || row.Mode == SpawnModeInteractive) {
+		measured, err := t.ModeLiveness.ActualMode(ctx, row.Kind, row.Name, row.SessionID)
+		if err != nil {
+			t.logf("flagged-tick: mode read failed row=%s: %v", row.Key(), err)
+		} else {
+			actualMode = measured
+		}
+	}
 	// The `.sleeping` marker is the other half of the same park the by-name open
 	// reads. It is handed to `decision` rather than evaluated here so the
 	// precedence matches `Park` exactly: sleeping, then defer.
@@ -1516,9 +1546,16 @@ func (t *FlaggedTick) classify(
 		}
 		sleepUntil = sleep
 	}
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, sleepUntil); refused || skipped {
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, sleepUntil, actualMode); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
+		}
+		if reason == reasonModeSwitch {
+			if readOnly {
+				// A read-only caller never switches: report the decision it would act on.
+				return reason, rowSkipped, false
+			}
+			return t.switchModeRow(ctx, row, actualMode), rowSkipped, false
 		}
 		skipReason, skipAction := t.classifySkip(ctx, row, reason, now, readOnly)
 		return skipReason, skipAction, false
@@ -2150,6 +2187,7 @@ func decision(
 	retryNotLanded bool,
 	admitStaleSpawn bool,
 	sleepUntil *time.Time,
+	actualMode RowMode,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
 		return row.Refused[0], true, false
@@ -2199,7 +2237,15 @@ func decision(
 	// "for each ABSENT row"; anything the predicate could not prove absent is
 	// left alone. `none` is what `--no-liveness` reports for every row, so the
 	// permissive form would have reopened the entire fleet.
-	if DecideReconcile(reconcileFactsForDecision(row, verdict, fresh)) != ReconcileOpen {
+	switch DecideReconcile(reconcileFactsForDecision(row, verdict, fresh, actualMode)) {
+	case ReconcileOpen:
+		// eligible below
+	case ReconcileSwitch:
+		// A live session whose actual mode differs from the page's wanted mode:
+		// the tick performs the switch through the same restart guards the
+		// reconcile nudge uses, so a dropped or busy-refused nudge lands here.
+		return reasonModeSwitch, false, true
+	default:
 		if reason, skip := skipNotAbsent(verdict); skip {
 			return reason, false, true
 		}
@@ -2227,6 +2273,24 @@ func decision(
 	return "", false, false
 }
 
+// switchModeRow performs one mode switch through the restart primitive — the
+// same guarded kill+resume the reconcile nudge uses — so a switch whose nudge
+// was dropped, or was refused busy-target while the session was mid-turn, lands
+// on a later tick. A refusal is logged and retried on the next tick by the same
+// decision; nothing is retried inside one tick.
+func (t *FlaggedTick) switchModeRow(ctx context.Context, row FlaggedRow, actualMode RowMode) string {
+	result, detail := switchSessionMode(ctx, t.Restarter, row.Kind, row.Name, row.SessionID, row.Mode)
+	t.logf(
+		"flagged-tick mode-switch vault=%s kind=%s name=%s session=%s mode=%s actual_mode=%s result=%s detail=%q",
+		row.Vault, row.Kind, strconvQuote(row.Name), row.SessionID, row.Mode, actualMode,
+		result, truncateRunes(detail, maxAutoCloseLogDetail),
+	)
+	if strings.HasPrefix(result, "refused:") {
+		return reasonModeSwitchRefused + ":" + strings.TrimPrefix(result, "refused:")
+	}
+	return reasonModeSwitch
+}
+
 // reconcileFactsForDecision projects one tick row onto the shared reconcile
 // decision's facts.
 //
@@ -2236,7 +2300,7 @@ func decision(
 // The decision's liveness half then decides open vs leave alone. `fresh` (a
 // never-opened row proven to have no session) is an absent actual state.
 func reconcileFactsForDecision(
-	row FlaggedRow, verdict livenessVerdict, fresh bool,
+	row FlaggedRow, verdict livenessVerdict, fresh bool, actualMode RowMode,
 ) ReconcileFacts {
 	actual := RowActualUnknown
 	switch {
@@ -2253,6 +2317,8 @@ func reconcileFactsForDecision(
 		RunningSet:     true,
 		Actual:         actual,
 		HoldOrDeferred: row.Deferred,
+		Mode:           row.Mode,
+		ActualMode:     actualMode,
 	}
 }
 

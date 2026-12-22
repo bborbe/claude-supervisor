@@ -47,7 +47,7 @@ in this order:
    the whole story — take the carve-out with it.
 2. **`~/.claude/state/attention/<session-id>.tool.json`** — an open marker inside ~20 min ⇒
    **in flight**. Open **past** it ⇒ do **not** drop it; that is the stuck path.
-3. **the transcript's mtime** against `who-needs-me.py`'s `LIVE_WINDOW` (5 min) — last resort.
+3. **the transcript's mtime** against the who-needs-me reading's `LIVE_WINDOW` (5 min) — last resort.
 
 ⚠️ **Without limb 2 a worker inside a long tool call satisfies STUCK exactly** — a frozen
 transcript, no gate, and a live owning session are all true of a session that is demonstrably
