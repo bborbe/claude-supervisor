@@ -69,7 +69,7 @@ func sessionsDir() string {
 func VaultPageNames() (map[string]string, map[string]string) {
 	topics := map[string]string{}
 	goals := map[string]string{}
-	root := expandHome(envOr("OBSIDIAN_DIR", "~/Documents/Obsidian"))
+	root := expandHome(envOr("OBSIDIAN_DIR", "~/vaults"))
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return topics, goals

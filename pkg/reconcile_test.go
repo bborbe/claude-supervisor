@@ -393,6 +393,7 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		gomega.Expect(restarter.calls[0]["session_id"]).To(gomega.Equal("sid-1"))
 		gomega.Expect(restarter.calls[0]["mode"]).To(gomega.Equal("interactive"))
 		gomega.Expect(restarter.calls[0]["reason"]).To(gomega.Equal("mode-switch"))
+		gomega.Expect(restarter.calls[0]["prompt"]).To(gomega.Equal(""))
 		gomega.Expect(closer.calls).To(gomega.BeEmpty())
 		gomega.Expect(opener.rows).To(gomega.BeEmpty())
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("decision=switch"))
@@ -413,6 +414,7 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		gomega.Expect(restarter.calls).To(gomega.HaveLen(1))
 		gomega.Expect(restarter.calls[0]["mode"]).To(gomega.Equal("headless"))
 		gomega.Expect(restarter.calls[0]["session_id"]).To(gomega.Equal("sid-1"))
+		gomega.Expect(restarter.calls[0]["prompt"]).To(gomega.Equal(`/vault-cli:work-on-task "T"`))
 	})
 
 	ginkgo.It("passes a busy-target refusal through verbatim when the switch is refused", func() {

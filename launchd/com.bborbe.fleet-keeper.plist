@@ -47,7 +47,7 @@
       `claude-wrapper --restart-session … --restart-absent`, which needs `vault-cli` and `wezterm`;
       both are resolved by ABSOLUTE path inside the Go code (`pkg.FindVaultCLI`, the WezTerm
       locations), never from this PATH, so neither is added here. User-writable directories
-      (~/.local/bin, ~/Documents/workspaces/go/bin) would sit ahead of /usr/bin and let anything
+      (~/.local/bin, ~/code/go/bin) would sit ahead of /usr/bin and let anything
       dropped there shadow a system tool.
 
       Measured 2026-11-01, the cost of getting this list wrong: with `vault-cli` missing, the

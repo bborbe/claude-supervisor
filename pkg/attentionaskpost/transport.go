@@ -172,7 +172,7 @@ func DeliverToManager(ctx context.Context, managerSID, payload, reason, tag, wor
 func DeliverToManagerWith(ctx context.Context, deliver DeliverFunc, managerSID, payload, reason, tag, worker, dedupKey string) string {
 	address := managerSID
 	if address == "" {
-		address = FleetManagerSID()
+		address = FleetManagerSIDLive(ctx)
 	}
 	if address == "" {
 		return "no-address"

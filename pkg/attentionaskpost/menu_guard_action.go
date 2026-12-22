@@ -173,7 +173,7 @@ func TaskPageTitles() map[string]string {
 }
 
 func taskTitleTableForRoot() *taskTitleTable {
-	root := expandHome(envOr("OBSIDIAN_DIR", "~/Documents/Obsidian"))
+	root := expandHome(envOr("OBSIDIAN_DIR", "~/vaults"))
 	if cached, ok := taskTitleCache.Load(root); ok {
 		return cached.(*taskTitleTable)
 	}

@@ -398,7 +398,7 @@ var _ = ginkgo.Describe("the repo set", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(repos).To(gomega.HaveLen(2))
 		gomega.Expect(repos[0].Repo).To(gomega.Equal("bborbe/claude-supervisor"))
-		gomega.Expect(repos[0].Path).To(gomega.Equal("/home/op/Documents/workspaces/claude-supervisor"))
+		gomega.Expect(repos[0].Path).To(gomega.Equal("/home/op/code/claude-supervisor"))
 		gomega.Expect(repos[0].MaxAdditions).To(gomega.Equal(rebaseagent.MaxAdditionsDefault))
 		gomega.Expect(repos[0].MaxChangedFiles).To(gomega.Equal(rebaseagent.MaxChangedFilesDefault))
 	})

@@ -40,6 +40,6 @@ func spawnRouteGuardConfig() pkg.SpawnRouteGuardConfig {
 		SessionID:   os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		StateDir:    filepath.Join(home, ".claude", "state", "spawn-route-guard"),
 		RoleMapPath: filepath.Join(home, ".cache", "wezterm-role-map.json"),
-		VaultRoot:   filepath.Join(home, "Documents", "Obsidian"),
+		VaultRoot:   filepath.Join(home, "vaults"),
 	}
 }

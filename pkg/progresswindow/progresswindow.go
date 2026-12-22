@@ -186,7 +186,7 @@ func obsidianRoot() string {
 		return root
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "Documents", "Obsidian")
+	return filepath.Join(home, "vaults")
 }
 
 func findBasename(root, base string) []string {

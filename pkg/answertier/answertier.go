@@ -443,7 +443,7 @@ func ManagedByOwner(
 func DefaultVaultRoots() []string {
 	root := os.Getenv("OBSIDIAN_DIR")
 	if root == "" {
-		root = "~/Documents/Obsidian"
+		root = "~/vaults"
 	}
 	root = expandHome(root)
 	entries, err := os.ReadDir(root)
