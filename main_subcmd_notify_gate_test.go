@@ -25,12 +25,18 @@ var (
 	notifyGateBinaryErr      error
 )
 
+// notifyGateBinaryFromEnv is CLAUDE_WRAPPER_BIN as the test process started. It is read at
+// package init so a spec that mutates the variable mid-run cannot redirect this spec to
+// another binary: a bare `claude-wrapper` is not on PATH in CI, and on a machine with the
+// cask installed it would test the installed binary instead of this tree's.
+var notifyGateBinaryFromEnv = os.Getenv("CLAUDE_WRAPPER_BIN")
+
 // notifyGateBinaryPath resolves the claude-wrapper binary under test: CLAUDE_WRAPPER_BIN wins
 // (`make go-test` builds it from this tree), else the root package is built once.
 func notifyGateBinaryPath() (string, error) {
 	notifyGateBinaryOnce.Do(func() {
-		if value := os.Getenv("CLAUDE_WRAPPER_BIN"); value != "" {
-			notifyGateBinaryResolved = value
+		if notifyGateBinaryFromEnv != "" {
+			notifyGateBinaryResolved = notifyGateBinaryFromEnv
 			return
 		}
 		dir, err := os.MkdirTemp("", "notify-gate-wrapper-")
@@ -95,7 +101,10 @@ var _ = ginkgo.Describe("notify-gate subcommand", func() {
 			gomega.Eventually(exited, time.Second).Should(gomega.Receive())
 			gomega.Expect(time.Since(started)).To(gomega.BeNumerically("<", time.Second))
 			gomega.Expect(command.ProcessState).NotTo(gomega.BeNil())
-			gomega.Expect(command.ProcessState.ExitCode()).NotTo(gomega.Equal(0))
+			// > 0, not merely != 0: Go reports -1 when the default signal action killed the
+			// process, which means the signal arrived before the trap was installed and the
+			// spec never exercised the fix.
+			gomega.Expect(command.ProcessState.ExitCode()).To(gomega.BeNumerically(">", 0))
 		},
 		ginkgo.Entry("SIGINT", syscall.SIGINT),
 		ginkgo.Entry("SIGTERM", syscall.SIGTERM),
