@@ -43,6 +43,13 @@ type zeroTurnGuard struct {
 	// and the exit record can read the turn that actually closed.
 	closed  *zeroTurn
 	retries int
+	// adopted is the turn a previous daemon left open, rebuilt from the replayed
+	// stream when this process adopted the child. It is deliberately NOT in
+	// `open`: this process never wrote its prompt, so there is nothing to re-send
+	// and no FIFO position — but its assistant output must still be counted, or
+	// an adopted turn that produced a message reads as zero turns and the stop is
+	// logged as "ZERO assistant turns".
+	adopted *zeroTurn
 }
 
 // begin records a new turn at the tail of the queue. The count is per-turn, never
@@ -63,11 +70,39 @@ func (g *zeroTurnGuard) dropLast() {
 
 // recordAssistant counts one assistant message against the turn being processed,
 // which is the head of the queue: the child answers turns in the order it was
-// given them.
+// given them. With no turn of this process open, the message belongs to the
+// adopted turn the previous daemon left in flight.
 func (g *zeroTurnGuard) recordAssistant() {
 	if len(g.open) > 0 {
 		g.open[0].turns++
+		return
 	}
+	g.recordAdoptedAssistant()
+}
+
+// recordReplayedAssistant counts one replayed assistant message against the
+// adopted turn, unless this process has a turn of its own open: then the
+// replayed line is an earlier turn's history and must not count against it.
+func (g *zeroTurnGuard) recordReplayedAssistant() {
+	if len(g.open) > 0 {
+		return
+	}
+	g.recordAdoptedAssistant()
+}
+
+// recordAdoptedAssistant counts one assistant message against the adopted turn,
+// creating it on the first message of the replayed open turn.
+func (g *zeroTurnGuard) recordAdoptedAssistant() {
+	if g.adopted == nil {
+		g.adopted = &zeroTurn{}
+	}
+	g.adopted.turns++
+}
+
+// closeAdopted ends the adopted turn a replayed result closed, so the replay's
+// next assistant message starts a fresh one.
+func (g *zeroTurnGuard) closeAdopted() {
+	g.adopted = nil
 }
 
 // close pops the turn a result just closed and keeps it as the most recent one.
@@ -92,6 +127,9 @@ func (g *zeroTurnGuard) turns() int {
 	}
 	if g.closed != nil {
 		return g.closed.turns
+	}
+	if g.adopted != nil {
+		return g.adopted.turns
 	}
 	return 0
 }
@@ -118,12 +156,17 @@ func (c *child) applyAssistant(event map[string]any, replayed bool) {
 		c.session.Model = model
 		c.session.ModelSource = "assistant"
 	}
-	if replayed {
+	if model, _ := message["model"].(string); model == syntheticModel {
 		return
 	}
-	if model, _ := message["model"].(string); model != syntheticModel {
-		c.zeroTurns.recordAssistant()
+	if replayed {
+		// ⚠️ A replayed message is history, but on ADOPTION it is the only
+		// evidence of the turn the previous daemon left open — so it counts
+		// against the adopted turn, never against a turn this process wrote.
+		c.zeroTurns.recordReplayedAssistant()
+		return
 	}
+	c.zeroTurns.recordAssistant()
 }
 
 // retryZeroTurn re-sends the prompt of the turn that just closed when that turn

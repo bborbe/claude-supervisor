@@ -67,6 +67,9 @@ func (c *child) applyResumeNotification(event map[string]any) {
 func (c *child) applyResult(event map[string]any, replayed bool) {
 	c.session.State = StateIdle
 	if replayed {
+		// A replayed result closes the adopted turn the replay built up, so the
+		// next replayed assistant message starts a fresh one.
+		c.zeroTurns.closeAdopted()
 		return
 	}
 	if c.resumeNotificationPending {
