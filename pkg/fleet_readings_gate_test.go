@@ -41,11 +41,12 @@ import (
 //     CHANGE on an otherwise unchanged tree; `--save` promotes the check-time digest,
 //     ignores a stale pending, refuses with no pending, and the store is session-keyed.
 //
-// The subject is the surviving Python script, driven through its real CLI in an isolated
-// HOME and vault, so the test grades the script a manager round actually runs.
+// The subject is the Go subcommand `claude-wrapper fleet-readings-gate` (the port of the
+// deleted Python script), driven through its real CLI in an isolated HOME and vault, so
+// the test grades the command a manager round actually runs.
 
 const (
-	readingsGateScript   = "../scripts/fleet-readings-gate.py"
+	readingsGateCommand  = "fleet-readings-gate"
 	readingsGateNow      = "2026-12-10T12:00:00Z"
 	readingsGateSession  = "testsess"
 	readingsGateExitOK   = 0
@@ -179,14 +180,14 @@ func (f *readingsGateFixture) run(now string, extra ...string) (string, string, 
 		now = readingsGateNow
 	}
 	args := []string{
-		readingsGateScript,
+		readingsGateCommand,
 		"--tasks-dir", f.tasks,
 		"--vault", f.vault,
 		"--session", readingsGateSession,
 		"--now", now,
 	}
 	args = append(args, extra...)
-	command := exec.Command("python3", args...)
+	command := exec.Command(f.wrapper, args...)
 	command.Env = f.env()
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
@@ -241,7 +242,7 @@ func (f *readingsGateFixture) statePath() string {
 		"fleet-"+readingsGateSession+".json")
 }
 
-var _ = ginkgo.Describe("scripts/fleet-readings-gate.py contract", func() {
+var _ = ginkgo.Describe("claude-wrapper fleet-readings-gate contract", func() {
 	ginkgo.It("reports CHANGE on the first run and NOCHANGE after save", func() {
 		f := newReadingsGateFixture()
 		stdout, stderr, code := f.run("")
@@ -418,7 +419,7 @@ var _ = ginkgo.Describe("scripts/fleet-readings-gate.py contract", func() {
 
 	ginkgo.It("refuses an unreadable tasks dir with nothing on stdout", func() {
 		f := newReadingsGateFixture()
-		command := exec.Command("python3", readingsGateScript,
+		command := exec.Command(f.wrapper, readingsGateCommand,
 			"--tasks-dir", filepath.Join(f.root, "missing"),
 			"--vault", f.vault, "--session", readingsGateSession, "--now", readingsGateNow)
 		command.Env = f.env()
@@ -462,14 +463,14 @@ func (f *readingsGateFixture) runSession(session, now string, extra ...string) (
 		now = readingsGateNow
 	}
 	args := []string{
-		readingsGateScript,
+		readingsGateCommand,
 		"--tasks-dir", f.tasks,
 		"--vault", f.vault,
 		"--session", session,
 		"--now", now,
 	}
 	args = append(args, extra...)
-	command := exec.Command("python3", args...)
+	command := exec.Command(f.wrapper, args...)
 	command.Env = f.env()
 	var stdout, stderr bytes.Buffer
 	command.Stdout = &stdout
@@ -484,7 +485,7 @@ func (f *readingsGateFixture) runSession(session, now string, extra ...string) (
 	return stdout.String(), stderr.String(), code
 }
 
-var _ = ginkgo.Describe("scripts/fleet-readings-gate.py input classes and failure paths", func() {
+var _ = ginkgo.Describe("claude-wrapper fleet-readings-gate input classes and failure paths", func() {
 	ginkgo.It("moves when an approved row crosses the 30-minute approval bucket", func() {
 		f := newReadingsGateFixture()
 		f.writeTask("A Row",

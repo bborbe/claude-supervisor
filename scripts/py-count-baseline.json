@@ -1,9 +1,8 @@
 {
   "_note": "Production .py files in the tree this baseline was cut from. `make precommit` fails when the production .py count rises above `count` (counted over the tracked .py files of the checked-out tree, excluding any path with a `testdata/` segment). After a landed deletion run `make update-py-baseline` to tighten; never edit by hand.",
-  "count": 25,
+  "count": 24,
   "files": [
     "scripts/adopt-orphans.py",
-    "scripts/fleet-readings-gate.py",
     "scripts/liveness-oracle.py",
     "scripts/own-park-check.py",
     "scripts/owner.py",
