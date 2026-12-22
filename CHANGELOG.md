@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: **`scripts/ownership-claim.py` and its Python test are deleted — `claude-wrapper ownership-claim` (`pkg/ownershipclaim`) is the only implementation.** No live caller remained: its last live caller `scripts/adopt-orphans.py` was deleted on master, and `git grep -n 'ownership-claim' -- scripts/ Makefile launchd/ commands/ agents/ hooks/` hits only the script itself and the baseline; `scripts/py-count-baseline.json` regenerated (12 production `.py`). Change set: `scripts/ownership-claim.py` (deleted), `scripts/tests/test_ownership_claim.py` (deleted), `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
+
 ## v0.584.2
 
 - fix: **a mode switch to `headless` on a task row now carries the opening turn, so the interactive-to-headless switch lands for any task row.** `pkg/reconcile_surface.go` `switchRow` passes `prompt: /vault-cli:work-on-task "<name>"` when the wanted mode is `headless` on a task row — the same command the restart composes from the session's own task for an agent row, so a row whose role is not agent (e.g. `role: human`) switches instead of being refused `switch-refused` ("restart_session of a headless session requires `prompt`"). Goal and topic rows carry no prompt; a headless-to-interactive switch carries none either. Tests: `pkg/reconcile_test.go` (prompt on the headless switch, none on the interactive switch). Docs: `docs/reconcile-endpoint.md`. Change set: `pkg/reconcile_surface.go`, `pkg/reconcile_test.go`, `docs/reconcile-endpoint.md`, `CHANGELOG.md`. Task: 8a71a08f-52f4-4bc1-be37-a055506dac2c
