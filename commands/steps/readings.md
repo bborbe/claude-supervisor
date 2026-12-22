@@ -112,7 +112,7 @@ Every tick runs `claude-wrapper service-guard --apply` and prints its lines. Unl
 
 ## The keeper-census reading
 
-Every tick runs `python3 $P/keeper-census.py --vault "<vault>"` and prints its block. It is
+Every tick runs `claude-wrapper keeper-census --vault "<vault>"` and prints its block. It is
 the reading that asserts the fleet's invariant — **every live session has exactly one
 keeper** — against the contract in `docs/session-tiers.md` § Keep-alive, which is the single
 home of the rule set. It reads and never acts: it resumes nothing, closes nothing, adopts

@@ -910,7 +910,7 @@ def _capacity_term(plugin_root: str) -> str:
 def _keeper_episode_term(now_dt: datetime) -> str:
     """`keeper-census`'s re-ask clock, as an episode-day bucket.
 
-    ⚠️ A red census posts ONE card per episode-day: `keeper-census.py` stores the
+    ⚠️ A red census posts ONE card per episode-day: `claude-wrapper keeper-census` stores the
     episode's `since` and re-posts when `int((now - since) // 86400)` moves past the
     stored day. That boundary is crossed by the CLOCK, not by any field, so without
     this term a quiet round would skip the one round that re-asks — the same class as
