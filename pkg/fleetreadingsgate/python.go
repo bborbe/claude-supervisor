@@ -72,9 +72,12 @@ func pyOSError(err error, path string) *pyError {
 	}
 }
 
-func sha256Hex(text string) string {
-	sum := sha256.Sum256([]byte(text))
-	return hex.EncodeToString(sum[:])
+// pythonErrorName renders `refused: {type}: {msg}` for a collected failure.
+func pythonErrorName(err error) string {
+	if py, ok := errors.AsType[*pyError](err); ok {
+		return py.Class + ": " + py.Msg
+	}
+	return "RuntimeError: " + err.Error()
 }
 
 // encodeCompactJSON encodes a value as Python's `json.dumps` does for the child pipes:
@@ -238,7 +241,7 @@ func parseDT(raw string) *time.Time {
 	}
 	if len(value) == 10 {
 		t, err := time.ParseInLocation("2006-01-02", value, time.UTC)
-		if err != nil {
+		if err != nil || t.Year() < 1 {
 			return nil
 		}
 		return &t
@@ -265,6 +268,12 @@ func buildISOTime(match []string) *time.Time {
 	if match[6] != "" {
 		second, _ = strconv.Atoi(match[6])
 	}
+	// Python's datetime.fromisoformat rejects out-of-range fields; time.Date would
+	// silently normalise them (Feb 30 -> Mar 2, hour 25 -> next day), so validate first.
+	if year < 1 || year > 9999 || !validCalendarDate(year, month, day) ||
+		hour > 23 || minute > 59 || second > 59 {
+		return nil
+	}
 	nanos := 0
 	if match[7] != "" {
 		fraction := match[7]
@@ -290,10 +299,22 @@ func buildISOTime(match []string) *time.Time {
 		}
 		oh, _ := strconv.Atoi(normalized[1:3])
 		om, _ := strconv.Atoi(normalized[4:6])
+		if oh > 23 || om > 59 {
+			return nil
+		}
 		loc = time.FixedZone("", sign*(oh*3600+om*60))
 	}
 	t := time.Date(year, time.Month(month), day, hour, minute, second, nanos, loc)
 	return &t
+}
+
+// validCalendarDate reports whether year-month-day is a real calendar date.
+func validCalendarDate(year, month, day int) bool {
+	if month < 1 || month > 12 || day < 1 {
+		return false
+	}
+	last := time.Date(year, time.Month(month)+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	return day <= last
 }
 
 // pythonISOFormat renders a time like Python's `datetime.isoformat()`: microseconds only
@@ -328,10 +349,12 @@ func pythonStr(value any) string {
 	case json.Number:
 		return typed.String()
 	case float64:
-		if typed == math.Trunc(typed) {
-			return strconv.FormatInt(int64(typed), 10)
+		// Python's str(float) keeps the .0 on an integral float and uses the shortest
+		// round-trip form otherwise.
+		if typed == math.Trunc(typed) && math.Abs(typed) < 1e16 {
+			return strconv.FormatFloat(typed, 'f', 1, 64)
 		}
-		return strconv.FormatFloat(typed, 'f', -1, 64)
+		return strconv.FormatFloat(typed, 'g', -1, 64)
 	case int:
 		return strconv.Itoa(typed)
 	case int64:
@@ -360,11 +383,16 @@ func pythonMakedirs(path string) error {
 	}
 	parent := filepath.Dir(path)
 	if parent != path {
-		if err := pythonMakedirs(parent); err != nil {
-			return err
+		// Python's os.makedirs recurses only when the parent does not exist; an
+		// ancestor that is a file is left to the mkdir below, which yields
+		// NotADirectoryError naming `path` (not FileExistsError naming the parent).
+		if _, statErr := os.Stat(parent); statErr != nil {
+			if err := pythonMakedirs(parent); err != nil {
+				return err
+			}
 		}
 	}
-	if err := os.Mkdir(path, 0o750); err != nil {
+	if err := os.Mkdir(path, 0o777); err != nil { //nolint:gosec // Python's os.makedirs default mode (masked by umask)
 		if info, statErr := os.Stat(path); statErr == nil && info.IsDir() {
 			return nil
 		}

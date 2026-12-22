@@ -5,6 +5,8 @@
 package fleetreadingsgate
 
 import (
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -31,6 +33,14 @@ var _ = ginkgo.Describe("the Python-shaped helpers", func() {
 		ginkgo.Entry("empty", ""),
 		ginkgo.Entry("garbage", "not-a-date"),
 		ginkgo.Entry("bad month", "2026-13-10"),
+		ginkgo.Entry("feb 30", "2026-02-30"),
+		ginkgo.Entry("feb 29 non-leap", "2026-02-29"),
+		ginkgo.Entry("hour 25", "2026-12-10T25:00:00Z"),
+		ginkgo.Entry("minute 60", "2026-12-10T12:60:00Z"),
+		ginkgo.Entry("second 60", "2026-12-10T12:00:60Z"),
+		ginkgo.Entry("offset hour 25", "2026-12-10T12:00:00+25:00"),
+		ginkgo.Entry("offset minute 60", "2026-12-10T12:00:00+01:60"),
+		ginkgo.Entry("year zero", "0000-12-10"),
 	)
 
 	ginkgo.It("strips the churn frontmatter block and keeps the rest verbatim", func() {
@@ -59,6 +69,27 @@ var _ = ginkgo.Describe("the Python-shaped helpers", func() {
 	ginkgo.It("hashes terms order-independently and moves on any term", func() {
 		gomega.Expect(digestOf([]string{"a", "b"})).To(gomega.Equal(digestOf([]string{"b", "a"})))
 		gomega.Expect(digestOf([]string{"a"})).NotTo(gomega.Equal(digestOf([]string{"a", "b"})))
+	})
+
+	ginkgo.It("renders pythonStr values like Python's str()", func() {
+		gomega.Expect(pythonStr(nil)).To(gomega.Equal("None"))
+		gomega.Expect(pythonStr(true)).To(gomega.Equal("True"))
+		gomega.Expect(pythonStr("x")).To(gomega.Equal("x"))
+		gomega.Expect(pythonStr(6.0)).To(gomega.Equal("6.0"))
+		gomega.Expect(pythonStr(6.5)).To(gomega.Equal("6.5"))
+	})
+
+	ginkgo.It("pythonMakedirs matches os.makedirs errors and modes", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(pythonMakedirs(filepath.Join(root, "a", "b"))).To(gomega.Succeed())
+		file := filepath.Join(root, "file")
+		gomega.Expect(os.WriteFile(file, []byte("x"), 0o600)).To(gomega.Succeed())
+		err := pythonMakedirs(file)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(pythonErrorName(err)).To(gomega.ContainSubstring("FileExistsError"))
+		err = pythonMakedirs(filepath.Join(file, "child"))
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(pythonErrorName(err)).To(gomega.ContainSubstring("NotADirectoryError"))
 	})
 
 	ginkgo.It("formats timestamps like Python's isoformat", func() {

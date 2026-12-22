@@ -9,8 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
+
+	libtime "github.com/bborbe/time"
 )
+
+// clock is the wall clock seam; a test can replace it to pin pending-digest staleness.
+var clock = libtime.NewCurrentDateTime
 
 const (
 	// pendingMaxAge is how long a `--check`'s pending digest stays promotable. A
@@ -52,67 +56,6 @@ func legacyStateDir() string {
 	return expandUser("~/.claude/state/fleet-readings")
 }
 
-func defaultCache() string {
-	return expandUser("~/.claude/plugins/cache")
-}
-
-func defaultInstalled() string {
-	return expandUser("~/.claude/plugins/installed_plugins.json")
-}
-
-func serviceConfigPath() string {
-	return expandUser("~/.claude/state/service-guard.json")
-}
-
-func managerStateDir() string {
-	if value := os.Getenv("MANAGER_LIVENESS_STATE_DIR"); value != "" {
-		return expandUser(value)
-	}
-	return filepath.Join(xdgStateHome(), "claude-supervisor", "sweep-gate")
-}
-
-func legacyManagerStateDir() string {
-	if os.Getenv("MANAGER_LIVENESS_STATE_DIR") != "" {
-		return ""
-	}
-	return expandUser("~/.claude/state/sweep-gate")
-}
-
-func dismissedDir() string {
-	return expandUser("~/.claude/state/next-focus-dismissed")
-}
-
-func keeperCensusDir() string {
-	if value := os.Getenv("KEEPER_CENSUS_DIR"); value != "" {
-		return expandUser(value)
-	}
-	return filepath.Join(xdgStateHome(), "claude-supervisor", "keeper-census")
-}
-
-func keeperEpisodesPath() string {
-	return filepath.Join(keeperCensusDir(), "episodes.json")
-}
-
-func legacyKeeperEpisodesPath() string {
-	if os.Getenv("KEEPER_CENSUS_DIR") != "" {
-		return ""
-	}
-	return expandUser("~/.claude/state/keeper-census/episodes.json")
-}
-
-func sessionsDir() string {
-	if value := os.Getenv("SUPERVISOR_SESSIONS_DIR"); value != "" {
-		return expandUser(value)
-	}
-	return expandUser("~/.claude/sessions")
-}
-
-func goalDirs() []string  { return []string{"24 Goals", "23 Goals"} }
-func topicDirs() []string { return []string{"23 Topics", "22 Topics"} }
-func objectiveDirs() []string {
-	return []string{"22 Objectives"}
-}
-
 func defaultStatePath(session string) string {
 	slug := strings.TrimSpace(session)
 	if slug == "" {
@@ -152,7 +95,7 @@ func storedDigest(path string) *string {
 }
 
 func timestampNow() string {
-	return time.Now().UTC().Format("2006-01-02T15:04:05") + "+00:00"
+	return clock().Now().Time().UTC().Format("2006-01-02T15:04:05") + "+00:00"
 }
 
 // saveState mirrors `_save`: an atomic write of the sorted-key, two-space-indented
@@ -217,7 +160,7 @@ func pendingDigest(state string) *string {
 	if checkedAt == nil {
 		return nil
 	}
-	if time.Since(*checkedAt).Seconds() > pendingMaxAge {
+	if clock().Now().Time().Sub(*checkedAt).Seconds() > pendingMaxAge {
 		return nil
 	}
 	return &digest

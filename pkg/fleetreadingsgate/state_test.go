@@ -60,5 +60,7 @@ var _ = ginkgo.Describe("the digest store", func() {
 		gomega.Expect(defaultStatePath("bbbb")).To(gomega.HaveSuffix("fleet-bbbb.json"))
 		gomega.Expect(defaultStatePath("")).To(gomega.HaveSuffix("fleet-unkeyed.json"))
 		gomega.Expect(defaultStatePath("  ")).To(gomega.HaveSuffix("fleet-unkeyed.json"))
+		gomega.Expect(legacyStatePath("aaaa")).To(gomega.HaveSuffix("fleet-aaaa.json"))
+		gomega.Expect(legacyStatePath("")).To(gomega.HaveSuffix("fleet-unkeyed.json"))
 	})
 })
