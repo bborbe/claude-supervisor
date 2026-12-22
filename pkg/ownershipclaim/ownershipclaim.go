@@ -6,9 +6,12 @@
 // manager-facing CLI over the ownership-claim store — which manager has taken
 // a gated session off the fleet.
 //
-// Storage: `~/.claude/state/ownership-claims.json` (overridable with
-// `SUPERVISOR_OWNERSHIP_CLAIMS`), written under a sidecar flock with an atomic
-// tmp+rename. The store is shared with `pkg.FileClaimStore`; both write the
+// Storage: `$XDG_STATE_HOME/claude-supervisor/ownership-claims.json` (else
+// `~/.local/state/claude-supervisor/ownership-claims.json`), overridable with
+// `SUPERVISOR_OWNERSHIP_CLAIMS`, written under a sidecar flock with an atomic
+// tmp+rename. The pre-move `~/.claude/state/ownership-claims.json` is read as a
+// fallback when the moved store does not exist yet; writes always land at the
+// moved path. The store is shared with `pkg.FileClaimStore`; both write the
 // same shape (`json.dump(indent=2, sort_keys=True)` plus one newline).
 //
 // Subcommands: claim | release | list. Exit codes: 0 ok, 3 held by a live
@@ -32,6 +35,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Exit codes of the reference script. HELD is a verdict, not an error.
@@ -50,7 +55,7 @@ const (
 // test can pin the store, the registry, the clock and the manager id.
 type Deps struct {
 	// ClaimsPath is the store; empty resolves SUPERVISOR_OWNERSHIP_CLAIMS or
-	// ~/.claude/state/ownership-claims.json.
+	// $XDG_STATE_HOME/claude-supervisor/ownership-claims.json.
 	ClaimsPath string
 	// RegistryDir is Claude Code's session registry; empty resolves ~/.claude/sessions.
 	RegistryDir string
@@ -65,14 +70,34 @@ type Deps struct {
 	Stderr io.Writer
 }
 
+// defaultClaimsPath is the moved store's path, matching `scripts/ownership-claim.py`'s
+// `_DEFAULT_CLAIMS`: `$XDG_STATE_HOME/claude-supervisor/ownership-claims.json`,
+// else `~/.local/state/claude-supervisor/ownership-claims.json`.
+func defaultClaimsPath() string {
+	if dir := statehome.ServiceStateDir("ownership-claims.json"); dir != "" {
+		return dir
+	}
+	return filepath.Join(homeDir(), ".local", "state", "claude-supervisor", "ownership-claims.json")
+}
+
+// legacyClaimsPath is the pre-move store, read as a fallback when the moved
+// store does not exist yet. Writes always land at the moved path.
+func legacyClaimsPath() string {
+	return filepath.Join(homeDir(), ".claude", "state", "ownership-claims.json")
+}
+
+// resolveClaimsPath is the env override, else the moved default.
+func resolveClaimsPath(getenv func(string) string) string {
+	if claims := getenv("SUPERVISOR_OWNERSHIP_CLAIMS"); claims != "" {
+		return claims
+	}
+	return defaultClaimsPath()
+}
+
 // DefaultDeps resolves the paths the Python script resolves.
 func DefaultDeps(stdout, stderr io.Writer) Deps {
-	claims := os.Getenv("SUPERVISOR_OWNERSHIP_CLAIMS")
-	if claims == "" {
-		claims = filepath.Join(homeDir(), ".claude", "state", "ownership-claims.json")
-	}
 	return Deps{
-		ClaimsPath:  claims,
+		ClaimsPath:  resolveClaimsPath(os.Getenv),
 		RegistryDir: filepath.Join(homeDir(), ".claude", "sessions"),
 		Getenv:      os.Getenv,
 		Now:         time.Now,
@@ -96,11 +121,7 @@ func Run(ctx context.Context, argv []string, deps Deps) int {
 		deps.Stderr = io.Discard
 	}
 	if deps.ClaimsPath == "" {
-		claims := deps.Getenv("SUPERVISOR_OWNERSHIP_CLAIMS")
-		if claims == "" {
-			claims = filepath.Join(homeDir(), ".claude", "state", "ownership-claims.json")
-		}
-		deps.ClaimsPath = claims
+		deps.ClaimsPath = resolveClaimsPath(deps.Getenv)
 	}
 	if deps.RegistryDir == "" {
 		deps.RegistryDir = filepath.Join(homeDir(), ".claude", "sessions")
@@ -523,10 +544,17 @@ func parseFlags(ctx context.Context, args []string, allowed ...string) (map[stri
 }
 
 // readStore is the Python `_read`: an absent or malformed file reads as the
-// empty store, and a non-dict `claims` does too.
+// empty store, and a non-dict `claims` does too. When the moved store does not
+// exist yet, the pre-move store is read as a fallback so pre-move claims stay
+// visible; writes always land at the moved path.
 func readStore(path string) map[string]any {
 	empty := map[string]any{"version": json.Number("1"), "claims": map[string]any{}}
 	raw, err := os.ReadFile(path)
+	if err != nil && os.IsNotExist(err) && path == defaultClaimsPath() {
+		if legacy := legacyClaimsPath(); legacy != path {
+			raw, err = os.ReadFile(legacy)
+		}
+	}
 	if err != nil {
 		return empty
 	}
