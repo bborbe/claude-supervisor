@@ -511,8 +511,9 @@ class SessionLivenessTableTest(unittest.TestCase):
     flag-predicate anti-drift test above is the same control for the same reason.
 
     The instrument is the Go subcommand (`pkg/livenessoracle`, `claude-wrapper
-    liveness-oracle`) since `scripts/liveness-oracle.py` was deleted, so the constants are
-    read from the Go source rather than loaded as a Python module.
+    liveness-oracle`), so the constants are read from the Go source rather than loaded as
+    a Python module (`scripts/liveness-oracle.py` still exists until its last Python
+    caller, `scripts/keeper-census.py`, is deleted).
     """
 
     def setUp(self):

@@ -74,12 +74,12 @@ SITE_LIST = {
     # `claude-wrapper session-identity`), and the three-state contract is driven in Go by
     # `pkg/transportreadcheck` (`sessionidentity.Registry.Read`), so there is no Python
     # read left to enumerate.
-    # removed 2026-12-22 — `liveness-oracle.py` is deleted: its process-table read moved
-    # to Go (`pkg/livenessoracle`, `claude-wrapper liveness-oracle`), so there is no Python
-    # read left to enumerate.
-    # (The three-state contract it carried — `None` = unreadable, `[]` = read-and-empty —
-    # lives in the Go port; a collapsed `None` would still turn a wedged `ps` into
-    # permission to resume onto a live conversation.)
+    # removed 2026-12-22 — the `liveness-oracle.py` site is retired: its process-table
+    # read is now the Go `claude-wrapper liveness-oracle` (`pkg/livenessoracle`), and the
+    # script itself is deleted once its last Python caller (`scripts/keeper-census.py`,
+    # PR #2174) leaves. (The three-state contract it carried — `None` = unreadable, `[]` =
+    # read-and-empty — lives in the Go port; a collapsed `None` would still turn a wedged
+    # `ps` into permission to resume onto a live conversation.)
     # removed 2026-12-21 — `stop-probe.py` is deleted: its `gate_processes` read is the
     # Go port (`main_subcmd_stop_probe.go` `stopProbeGateProcesses`, `claude-wrapper
     # stop-probe`), and its three-state contract is driven in Go by `pkg/transportreadcheck`
