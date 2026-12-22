@@ -1,14 +1,14 @@
 ---
 description: Jump to a Claude Code session's WezTerm tab. Bare = newest session needing attention; or by tab id, tab:<N>, pane:<N>, or a title substring. The executor for the `/supervisor:jump <pane-id>` lines that the fleet-status, fleet-loop, goal-status and goal-loop commands print but never run — those commands are read-only by contract and must never mutate. **Managers always hand over `/supervisor:jump <pane-id>`, never a raw `activate-tab` line.**
 allowed-tools:
-  - Bash(python3:*)
+  - Bash(claude-wrapper:*)
 argument-hint: "[<tab-id> | tab:<N> | pane:<N> | <title substring>] [--list] [--dry-run]"
 ---
 
 Run exactly:
 
 ```bash
-python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/jump.py $ARGUMENTS
+claude-wrapper jump $ARGUMENTS
 ```
 
 Print the output verbatim. Do not add analysis, do not run `ListAgents`, do not message peers.
