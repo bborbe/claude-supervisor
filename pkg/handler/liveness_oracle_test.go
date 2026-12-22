@@ -61,6 +61,16 @@ type countingLister struct {
 	calls atomic.Int32
 }
 
+// countingPs counts the process-table reads one handler instance makes.
+type countingPs struct {
+	calls atomic.Int32
+}
+
+func (c *countingPs) Table(context.Context) (pkg.PsTable, error) {
+	c.calls.Add(1)
+	return pkg.PsTable{}, nil
+}
+
 // Dirs reports one project directory at a fixed mtime, so a second request would
 // find the cache warm.
 func (l *countingLister) Dirs(context.Context, string) ([]pkg.TranscriptDir, error) {
@@ -135,15 +145,15 @@ func triples(verdicts []pkg.OracleVerdictResult) []pkg.OracleVerdictResult {
 // flag, and one the registry calls live while the store disagrees.
 func fiveStateStore() (*stubRegistry, *stubHeartbeats) {
 	return &stubRegistry{
-			live: []pkg.RegistryEntry{{SessionID: "s3", PID: 4242}},
-		}, &stubHeartbeats{
-			rows: []pkg.HeartbeatRow{
-				{SessionID: "s1", Live: true, Source: "mcp-timer"},
-				{SessionID: "s2", Live: false, Source: "mcp-timer"},
-				{SessionID: "s4", Live: true, Source: "ws-event"},
-				{SessionID: "s5", Live: false, Source: "ws-event"},
-			},
-		}
+		live: []pkg.RegistryEntry{{SessionID: "s3", PID: 4242}},
+	}, &stubHeartbeats{
+		rows: []pkg.HeartbeatRow{
+			{SessionID: "s1", Live: true, Source: "mcp-timer"},
+			{SessionID: "s2", Live: false, Source: "mcp-timer"},
+			{SessionID: "s4", Live: true, Source: "ws-event"},
+			{SessionID: "s5", Live: false, Source: "ws-event"},
+		},
+	}
 }
 
 // decodeOracle reads the served verdicts.
@@ -197,6 +207,29 @@ var _ = Describe("LivenessOracle", func() {
 			liveErr: errors.Errorf(context.Background(), "registry down"),
 		}, &fakeSupervisor{}, &stubHeartbeats{}, &stubPs{}, &stubCluster{}, &stubTranscript{})
 		Expect(rec.Code).To(Equal(http.StatusInternalServerError))
+	})
+
+	It("shares one gathered request across requests inside the TTL and re-gathers after it", func() {
+		rows := []pkg.HeartbeatRow{{SessionID: "s1", Live: false, Source: "mcp-timer"}}
+		ps := &countingPs{}
+		h := handler.LivenessOracle(&stubRegistry{}, &fakeSupervisor{},
+			&stubHeartbeats{rows: rows}, ps, &stubCluster{}, &stubTranscript{})
+
+		serve := func() {
+			req := httptest.NewRequest(http.MethodGet, "/api/1.0/liveness/oracle", nil)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(http.StatusOK))
+			Expect(decodeOracle(rec)).To(HaveLen(1))
+		}
+		serve()
+		Expect(ps.calls.Load()).To(Equal(int32(1)))
+		serve()
+		Expect(ps.calls.Load()).To(Equal(int32(1)), "second request inside the TTL reuses the gather")
+
+		time.Sleep(pkg.DefaultOracleRequestCacheTTL + 100*time.Millisecond)
+		serve()
+		Expect(ps.calls.Load()).To(Equal(int32(2)), "a request after the TTL re-gathers")
 	})
 
 	It("lists the transcript tree once per request, not once per session id", func() {
