@@ -101,7 +101,7 @@ So a leftover `stopped: true` / `stop_date`, or a leftover `.stopped` file, **ho
 nothing for the tick on any kind** — the mark is inert *here*. It is NOT inert
 everywhere: the task tier's Python readers still honour the page pair (see
 `docs/fleet-surface.md` § *`stop` is not a close*), and the subject guards in
-`open-queue.py`, `adopt-orphans.py` and `close-worker.py` still read the `.stopped`
+`open-queue.py` and `adopt-orphans.py` still read the `.stopped`
 marker through `claude-wrapper manager-liveness --json`. Deleting the marker files and page fields is [[Cutover Sets running on
 Every Open Session and Deletes the .stopped Files]]'s job. (The keep-alive's own
 wake guard in `pkg/subject_state.go` reads the page's `running` first and falls

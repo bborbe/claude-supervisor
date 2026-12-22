@@ -381,7 +381,7 @@ The checks run in this order. The first that answers ends the call with nothing 
 | 9 | the session's pid joins to a pane, its sleep marker can be read, and the pane guard reads the pane as idle | `skip:no-pane` · `refused:pane-join-failed` · `refused:subject-state-unreadable` · the guard's verdict, verbatim (`skip:operator-ask`, `skip:spinner`, `skip:sleeping`, …) |
 | 10 | the park ledger can be read | `refused:ledger-unreadable` |
 | 11 | the pending record and the subject's `defer_date` are written (skipped when the subject keeps its own future date) | `refused:pending-record-failed` · `refused:defer-failed` |
-| 12 | `close-worker.py` closes the session | `refused:<its reason token>` · `refused:close-worker-error` · `refused:close-worker-unrunnable`, each with `; restore-failed` appended when the restore failed too |
+| 12 | `close-worker` closes the session | `refused:<its reason token>` · `refused:close-worker-error` · `refused:close-worker-unrunnable`, each with `; restore-failed` appended when the restore failed too |
 | — | all passed | `parked` |
 
 Notes on the checks:
@@ -405,7 +405,7 @@ Notes on the checks:
   drive is typing into, and a drive never types into one a park is closing. A request whose
   context ends while it is queued is an error (`500`), with nothing written.
 - **The whole park is bounded** (5 min, `DefaultParkTimeout`), from the moment the slot is
-  taken. It is larger than the drive's bound because it contains the close: `close-worker.py`
+  taken. It is larger than the drive's bound because it contains the close: `close-worker`
   alone is allowed three minutes. A close cut by the bound is
   `refused:close-worker-unrunnable`, and the restore then runs under a bound of its own (30 s)
   rather than the one that just passed.
@@ -441,7 +441,7 @@ census reports `parkWake`'s answer for a request that names no wake as `wake` on
 3. The subject is deferred to the wake through `vault-cli --vault <vault> <kind> defer --
    <subject> <RFC3339>`, the argv `pkg.VaultCLIDeferWriter` uses for the parked-row gate plus a
    `--`, so a title beginning with a dash is read as a name. The defer comes **before the
-   close** because `close-worker.py` refuses a goal or topic manager whose page is neither
+   close** because `close-worker` refuses a goal or topic manager whose page is neither
    terminal nor deferred to a future date: the date is what makes the close legal.
    - A defer that **reports failure** is not proof that nothing was written — a vault-cli killed
      by the deadline may have written first. The date is read back
@@ -469,7 +469,7 @@ census reports `parkWake`'s answer for a request that names no wake as `wake` on
    row from every tick until the date passes. It names the subject, the date and both errors,
    and the pending record is kept so the restore is tried again.
 
-**A successful close also stands the subject down.** `close-worker.py` writes the subject's
+**A successful close also stands the subject down.** `close-worker` writes the subject's
 `.stopped` stand-down marker when it closes a manager, so a parked subject carries one. Whether
 the manager the flagged tick reopens after the wake re-arms over that marker is verified live;
 nothing in this code checks or guarantees it.

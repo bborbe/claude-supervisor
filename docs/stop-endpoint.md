@@ -49,10 +49,10 @@ halfway. Every vault-cli call runs under that bound.
 
    An empty session from step 1 → `stopped`, no close.
 3. **Close** — first the daemon's own child table (`Supervisor.Get`), because
-   close-worker.py reads only the supervisor registry and refuses a
+   close-worker reads only the supervisor registry and refuses a
    wrapper-spawned headless child `unknown-session-id`, even one that has
    already exited. A session the table holds is closed here, with
-   close-worker.py's guard semantics and tokens:
+   close-worker's guard semantics and tokens:
 
    | Child reads | Result | Action |
    |---|---|---|
@@ -67,10 +67,10 @@ halfway. Every vault-cli call runs under that bound.
    session of a goal or topic page. Its live workers are the spawn ledger's rows
    whose `spawner_session_id` is the manager, joined with the same liveness
    verdicts the manager reapers read (registry, child table, heartbeats) — the
-   join close-worker.py's `live-workers` guard makes. An unreadable ledger or
+   join close-worker's `live-workers` guard makes. An unreadable ledger or
    liveness read refuses rather than closing on no evidence.
 
-   Not mirrored on this path: close-worker.py's `held-session` (an operator
+   Not mirrored on this path: close-worker's `held-session` (an operator
    `/supervisor:hold`) and `dirty-worktree` guards.
 
    The question is checked before the turn, so a child parked on a permission
@@ -81,7 +81,7 @@ halfway. Every vault-cli call runs under that bound.
    stop failure is `refused:close-worker-unrunnable`.
 
    A session the table does not hold (a tab session, another daemon's child)
-   goes to the closer — the in-process port of `close-worker.py` — through the
+   goes to the closer — the in-process port of `close-worker` — through the
    park's closer, with **one** of its guards dropped: the task gate. Exit 0 →
    `closed`. A refusal → `refused:<token>` with the closer's sentence as
    `detail`; a closer that could not run → `refused:close-worker-unrunnable`.
@@ -168,11 +168,11 @@ stays one line.
 
 ## Environment
 
-close-worker.py runs with the daemon's own environment; `pkg.ScriptRunner` takes
-no per-call environment, so `CLAUDE_CODE_SESSION_ID` is not stripped from it.
-That is safe on the assumption that the daemon itself runs outside any Claude
-Code session (launchd), so the variable is unset in its environment; a daemon
-started from inside a session would hand that session's id to the script.
+`close-worker` reads `CLAUDE_CODE_SESSION_ID` from the daemon's own environment
+(`managerfleet.NewEnvCloseDeps`); that is safe on the assumption that the daemon
+itself runs outside any Claude Code session (launchd), so the variable is unset
+in its environment; a daemon started from inside a session would hand that
+session's id to the close path.
 
 ## Idempotent
 
@@ -191,7 +191,7 @@ the stop stops holding a fleet slot.
 `CloseGuarded` is `Stop` without the `running` clear. It takes the same
 one-at-a-time slot as `Stop` (so it never closes a session a drive is typing
 into or a park is closing), then runs the same close path — the daemon's own
-child table first, then `close-worker.py` — so the same guards and the same
+child table first, then `close-worker` — so the same guards and the same
 refusal tokens apply:
 
 - `refused:gate-held` — parked on an unanswered permission or question;
