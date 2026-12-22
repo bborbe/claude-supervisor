@@ -44,20 +44,6 @@ flags. `vault/` is the scope input: one goal page (`claude_session_id` + `# Task
 five task pages, each stamped exactly as its real page is — including pane 260's, which is
 stamped only through a `- session_id:` metrics entry.
 
-## Replay
-
-```bash
-python3 scripts/tests/fixtures/gate-owner-foreign-goal/replay.py                # fixed build
-python3 scripts/tests/fixtures/gate-owner-foreign-goal/replay.py --scope off    # no scope input
-python3 scripts/tests/fixtures/gate-owner-foreign-goal/replay.py \
-  --script ~/.claude/plugins/cache/claude-supervisor/supervisor/<ver>/scripts/gate-owner-filter.py
-```
-
-⚠️ `--scope off` is not just "omit `--scope-vault`": that flag only overrides the default
-source, so omitting it still reads `vault-cli`'s config and resolves the live vaults. The
-runner passes `--no-scope` when the target copy has it, and omits both for a copy that
-predates the input.
-
 ## Readings
 
 Before (`6cb117fb`, the build the five firings came from):

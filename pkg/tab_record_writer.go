@@ -24,8 +24,11 @@ import (
 const (
 	// DefaultTabPollInterval is how often the hook files are stat-ed. A hook
 	// writes its file inside the turn, so the poll is what turns "the file
-	// changed" into a record within the contract's two-second bound.
-	DefaultTabPollInterval = 500 * time.Millisecond
+	// changed" into a record within the contract's two-second bound: one
+	// second of poll plus the refresh work stays inside it. Measured
+	// 2026-12-21 on v0.577.0 (240 s profile): TabRecordWriter 0.54 s, of which
+	// signature's three os.Stat per tracked tab every 500 ms is ~0.29 s.
+	DefaultTabPollInterval = time.Second
 	// DefaultTabAdoptInterval is how often the registry is read for a tab this
 	// writer has not adopted yet — a hand-opened tab, or one that opened after
 	// the daemon started.

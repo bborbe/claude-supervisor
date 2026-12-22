@@ -243,13 +243,14 @@ check: check-manager-allowlist check-topic-goal-row-legend
 
 # The plugin's hook windows are copies of attention-controller's one definition
 # (`pkg/windows/windows.json`) because a hook manifest is static JSON and cannot
-# import Go. This target reads the canonical file at the pinned release and fails
-# when the copies disagree, so a definition change without a plugin update is a
-# red check rather than a silent regression. Needs network: an unreadable
-# definition FAILS here (`WINDOWS_CHECK_OFFLINE=1` is the knowing opt-out).
+# import Go. This target runs the Go spec (`pkg/workerquestion/hookwindows_test.go`),
+# which reads the canonical file at the pinned release and fails when the copies
+# disagree, so a definition change without a plugin update is a red check rather
+# than a silent regression. Needs network: an unreadable definition FAILS here
+# (`WINDOWS_CHECK_OFFLINE=1` is the knowing opt-out).
 .PHONY: check-windows
 check-windows:
-	@python3 -m unittest discover -s scripts/tests -p "test_windows_definition.py" && echo "  hook windows match the shared definition"
+	@go test -count=1 ./pkg/workerquestion -run TestWorkerQuestion -args -ginkgo.focus="hook windows match the shared definition" && echo "  hook windows match the shared definition"
 
 # Two artifacts, one policy: `server/manager-allowlist.json` is what the server matches against,
 # `docs/permission-allowlist.md` is what a human reads. Without this check they drift silently and
