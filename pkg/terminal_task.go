@@ -363,7 +363,7 @@ func (c *child) closeHeadlessTurnEnd(ctx context.Context) {
 		log.Printf("agent %s: keeping worker — %s", c.id, reason)
 		return
 	}
-	c.stopHeadlessTurnEndLocked()
+	c.stopHeadlessTurnEnd()
 }
 
 // noteBackgroundKeepLocked arms the bound re-evaluation when the keep is the
@@ -377,9 +377,9 @@ func (c *child) noteBackgroundKeepLocked(ctx context.Context, reason string) {
 	}
 }
 
-// stopHeadlessTurnEndLocked commits the headless stop: kills the child and logs
+// stopHeadlessTurnEnd commits the headless stop: kills the child and logs
 // the outcome. The caller must hold c.mutex; this function releases it.
-func (c *child) stopHeadlessTurnEndLocked() {
+func (c *child) stopHeadlessTurnEnd() {
 	// A background task that outlived the bound is the one case where the keep
 	// reason exists but is refused — name it, so the stop below does not read as
 	// an ordinary idle close.

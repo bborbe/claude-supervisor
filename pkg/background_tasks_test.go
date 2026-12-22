@@ -77,8 +77,8 @@ var _ = ginkgo.Describe("background task keep", func() {
 		}, false)
 	}
 
-	// SC1: a turn end while a background agent is still running must keep the
-	// worker so the agent's result can reach it.
+	// A turn end while a background agent is still running keeps the worker so
+	// the agent's result can reach it.
 	ginkgo.It("keeps a headless worker while a background agent is outstanding", func() {
 		sink := captureLog()
 		backgroundChanged(taskEntry("agent-1", "local_agent", time.Now()))
@@ -91,7 +91,7 @@ var _ = ginkgo.Describe("background task keep", func() {
 		))
 	})
 
-	// SC2: once the background task list is empty, the turn end still stops the
+	// Once the background task list is empty, the turn end still stops the
 	// worker as before.
 	ginkgo.It("stops a headless worker once the background snapshot is empty", func() {
 		sink := captureLog()
@@ -105,7 +105,7 @@ var _ = ginkgo.Describe("background task keep", func() {
 		)
 	})
 
-	// SC2: a task_notification prunes the task from the outstanding set, because
+	// A task_notification prunes the task from the outstanding set, because
 	// a resumed CLI replays the old snapshot without emitting a fresh one.
 	ginkgo.It("stops a headless worker after its background task notifies completion", func() {
 		sink := captureLog()
@@ -124,7 +124,7 @@ var _ = ginkgo.Describe("background task keep", func() {
 		)
 	})
 
-	// SC3: a background task that never reports completion cannot keep the worker
+	// A background task that never reports completion cannot keep the worker
 	// alive past the bound — at a turn end after the bound the worker is stopped.
 	ginkgo.It("stops a headless worker once the background-task bound has expired", func() {
 		sink := captureLog()
@@ -138,7 +138,7 @@ var _ = ginkgo.Describe("background task keep", func() {
 		))
 	})
 
-	// SC3: a hung task that emits no further turn end cannot pin the worker — the
+	// A hung task that emits no further turn end cannot pin the worker — the
 	// keep arms a timer that re-evaluates at the bound and stops the worker.
 	ginkgo.It("stops a kept worker when the bound expires with the task still outstanding", func() {
 		sink := captureLog()
