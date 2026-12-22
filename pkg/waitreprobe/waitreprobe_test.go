@@ -161,6 +161,20 @@ var _ = ginkgo.Describe("wait-reprobe parity", func() {
 	})
 })
 
+var _ = ginkgo.Describe("no-python contract", func() {
+	ginkgo.It("runs with python3 absent from PATH", func() {
+		ginkgo.GinkgoT().Setenv("PATH", "")
+		deps := waitreprobe.Deps{
+			Runner: func([]string) ([]byte, error) { return []byte("[]"), nil },
+			Probe:  probeFor("merged"),
+		}
+		var stdout, stderr bytes.Buffer
+		code := waitreprobe.Run([]string{"render"}, &stdout, &stderr, deps)
+		gomega.Expect(code).To(gomega.Equal(0), stderr.String())
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("REPROBED"))
+	})
+})
+
 var _ = ginkgo.Describe("ReadWaits refusals", func() {
 	ginkgo.It("refuses a non-list body", func() {
 		_, err := waitreprobe.ReadWaits(func([]string) ([]byte, error) {

@@ -1,0 +1,40 @@
+# The row-state endpoint
+
+`GET /api/1.0/row-state?vault=<vault>&kind=<task|goal|topic>&name=<page title>` is the per-row session-state read. It reports the actual session state of one row — `no session`, `starting`, `live`, `closing`, `unknown` — plus the session's real type as `session_type` and its `pane` for a live session. vault-ui renders this answer as-is and derives no state of its own.
+
+## Request
+
+`GET /api/1.0/row-state?vault=<vault>&kind=task|goal|topic&name=<page title>`
+
+GET only, loopback only. A missing or unsafe vault or name, or a kind other than `task`, `goal` or `topic`, is a `400` (`{"error": {"code", "message"}}`) and nothing is read. A non-GET method is `405` with `Allow: GET`; a non-loopback caller is `403`.
+
+The page is read through `vault-cli --vault <vault> <kind> get -- <name> <key>` (`status`, `claude_session_id`, `running`, `defer_date`), the file itself rather than vault-api's cached row. `status` runs first and is the page-existence check.
+
+## The five states
+
+| State | Means |
+|---|---|
+| `no session` | the page records no `claude_session_id`, or its recorded session is proven ended (a non-live record exists). |
+| `starting` | a launch or resume of the recorded session is in flight: the launch state is `starting` or the child row is still `StateStarting`. |
+| `live` | a live liveness verdict names the recorded session and the page wants it running. |
+| `closing` | the recorded session is live and the page wants it closed: `running: false`, `status: hold`, or a `defer_date` beyond the auto-close floor. A refused close shows as `closing` and is retried. |
+| `unknown` | the state could not be measured: the registry could not be read, the launch state could not be read, or the recorded session has no claude-wrapper record at all (no registry entry, no child row, no heartbeat row). |
+
+The derivation is `DeriveRowSessionState` in `pkg/row_state.go`. The liveness verdicts are the same `LivenessVerdicts` the reconcile decision reads, so the board and the fleet cannot disagree about whether a row has a live session.
+
+## Response
+
+```json
+{
+  "vault": "v", "kind": "task", "name": "T",
+  "session_id": "<recorded id or empty>",
+  "state": "live",
+  "session_type": "headless",
+  "pane": "7",
+  "detail": "…"
+}
+```
+
+`session_type` is the session's real type: a wrapper child's own `mode` (`headless` or `interactive`), otherwise the registry entrypoint (`sdk-cli` is `headless`, anything else is `interactive`). `pane` is the WezTerm pane id for an interactive live session, resolved from the registry pid; it is empty for a headless session and when no pane is joined. `detail` is present only when the state is `unknown` (or a non-live session's measurement failed) and says why.
+
+A measurement failure — an unreadable page, registry, or vault — is a `200` carrying `state: unknown` with a `detail`, never a state the wrapper could not prove. A malformed request is the only `400`.
