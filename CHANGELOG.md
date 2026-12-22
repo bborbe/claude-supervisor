@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **an operator-flagged row counts as running even when its page says `running: false`, so neither the reconcile nudge nor the tick's auto-close pass closes its session.** Hold, a future `defer_date` and Force stop are unchanged; an agent-set or unrecorded flag and a `completed` or `aborted` page get no override. The auto-close pass re-reads the page before closing a `running: false` row, so a stale list row never closes a session. `task-standdown` and `goal-standdown` say when the flag keeps the row running.
+- feat: add `POST /api/1.0/row-states` — the batch row-state read. It answers many rows' actual session state in one call, reading each vault's rows once through the vault index (`ListVaultFields`, one request per vault+kind) and the liveness sources once for the whole batch, instead of spawning `vault-cli` per row. Interactive panes are resolved in one join call. Each row keeps the same five-state derivation as `GET /api/1.0/row-state` (`DeriveRowSessionState`), and the single-row route stays. Tests: `pkg/row_state_batch_test.go`, `pkg/handler/row_states_test.go`. Docs: `docs/row-state-endpoint.md`. Change set: `pkg/row_state_batch.go`, `pkg/row_state_batch_test.go`, `pkg/handler/row_states.go`, `pkg/handler/row_states_test.go`, `main.go`, `interaction_table_test.go`, `docs/row-state-endpoint.md`, `CHANGELOG.md`.
 
 ## v0.584.8
 
