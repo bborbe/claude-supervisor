@@ -255,3 +255,83 @@ var _ = ginkgo.Describe("HeartbeatPoster with a headless lookup", func() {
 		gomega.Eventually(func() int { return len(client.snapshot()) }).Should(gomega.Equal(1))
 	})
 })
+
+var _ = ginkgo.Describe("runRecordPoster re-post", func() {
+	newChild := func(writer *recordingSessionRecordWriter) (*child, context.CancelFunc, chan struct{}) {
+		ctx, cancel := context.WithCancel(context.Background())
+		c := &child{
+			id:           "abc",
+			ctx:          ctx,
+			tailDone:     make(chan struct{}),
+			session:      Session{ID: "abc", State: StateIdle, Mode: "headless", Role: RoleAgent},
+			recordWriter: writer,
+			recordQueue:  make(chan ObservedRecord, 1),
+			recordToken:  "tok",
+		}
+		done := make(chan struct{})
+		go func() { c.runRecordPoster(); close(done) }()
+		return c, cancel, done
+	}
+
+	ginkgo.It("re-posts a quiet child's unchanged record and stops when the session exits", func() {
+		previous := headlessRecordRepostInterval
+		headlessRecordRepostInterval = 20 * time.Millisecond
+		defer func() { headlessRecordRepostInterval = previous }()
+
+		writer := &recordingSessionRecordWriter{}
+		c, cancel, done := newChild(writer)
+		defer cancel()
+
+		gomega.Eventually(func() int { return len(writer.snapshot()) }, time.Second, 5*time.Millisecond).
+			Should(gomega.BeNumerically(">=", 3))
+
+		close(c.tailDone)
+		gomega.Eventually(done, time.Second).Should(gomega.BeClosed())
+		after := len(writer.snapshot())
+		gomega.Consistently(func() int { return len(writer.snapshot()) },
+			100*time.Millisecond, 10*time.Millisecond).Should(gomega.Equal(after))
+	})
+
+	// A re-post is a snapshot of NOW: it must carry the current question (nil once
+	// closed) and never bring back a question that has since closed.
+	ginkgo.It("re-posts the current state, never a closed question", func() {
+		previous := headlessRecordRepostInterval
+		headlessRecordRepostInterval = 20 * time.Millisecond
+		defer func() { headlessRecordRepostInterval = previous }()
+
+		writer := &recordingSessionRecordWriter{}
+		c, cancel, done := newChild(writer)
+		defer cancel()
+
+		c.mutex.Lock()
+		c.session.Question = &Question{ToolUseID: "tool-1", Kind: AnswerKindPermission}
+		c.mutex.Unlock()
+		c.publishRecord()
+		gomega.Eventually(func() []ObservedRecord {
+			return writer.snapshot()
+		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
+
+		c.mutex.Lock()
+		c.session.Question = nil
+		c.closed = &ObservedClosed{QuestionID: "tool-1", By: ObservedClosedByAnswer}
+		c.mutex.Unlock()
+		c.publishRecord()
+
+		gomega.Eventually(func() bool {
+			records := writer.snapshot()
+			last := records[len(records)-1]
+			return last.Question == nil && last.Closed != nil
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		// Every later re-post still carries the cleared question.
+		before := len(writer.snapshot())
+		gomega.Eventually(func() int { return len(writer.snapshot()) },
+			time.Second, 5*time.Millisecond).Should(gomega.BeNumerically(">", before+1))
+		for _, record := range writer.snapshot()[before:] {
+			gomega.Expect(record.Question).To(gomega.BeNil())
+		}
+
+		close(c.tailDone)
+		gomega.Eventually(done, time.Second).Should(gomega.BeClosed())
+	})
+})
