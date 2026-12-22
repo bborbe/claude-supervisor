@@ -706,6 +706,7 @@ func newFlaggedTick(
 	stall pkg.ProgressStallClock,
 	autoClose pkg.AutoCloser,
 	taskIndex *pkg.TaskIndexHolder,
+	shared *pkg.SharedIndexSnapshot,
 ) *pkg.FlaggedTick {
 	tick := &pkg.FlaggedTick{
 		// The index owns the predicate now: the tick asks vault-api which rows are
@@ -716,6 +717,8 @@ func newFlaggedTick(
 		Source: pkg.VaultAPIFlaggedRowsSource{
 			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 			Supervisor: supervisor,
+			// The census reads its anchors and fleet rows from this tick's refresh.
+			Shared: shared,
 			// The same holder the roster server reads, so the tick's one task read
 			// is what answers the resume guard's lookup.
 			TaskIndex:  taskIndex,
@@ -969,6 +972,7 @@ func startDaemonJobs(
 	census sessionCensusFlags,
 	censusDaily sessionCensusDailyFlags,
 	families []pkg.FamilyConfig,
+	shared *pkg.SharedIndexSnapshot,
 ) {
 	// One gate per family: the tick is a subject's only wake source, and a gate
 	// bound to one vault withholds every other vault's arms. Measured 2026-12-07:
@@ -986,7 +990,9 @@ func startDaemonJobs(
 	// it is the only thing that expires an item.
 	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
 	// The per-minute session census. One goroutine, every read bounded.
-	go startSessionCensus(ctx, census, libtime.NewCurrentDateTime(), supervisor, registry, heartbeats)
+	go startSessionCensus(
+		ctx, census, libtime.NewCurrentDateTime(), supervisor, registry, heartbeats, shared,
+	)
 	// The day-end idle census. One goroutine, sequential, every read bounded.
 	go startSessionCensusDaily(ctx, censusDaily, libtime.NewCurrentDateTime())
 }
@@ -999,8 +1005,9 @@ func startDaemonJobs(
 func startSessionCensus(
 	ctx context.Context, flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
 	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
+	shared *pkg.SharedIndexSnapshot,
 ) {
-	tick := newSessionCensusTick(flags, now, supervisor, registry, heartbeats)
+	tick := newSessionCensusTick(flags, now, supervisor, registry, heartbeats, shared)
 	if tick == nil {
 		log.Printf("session census disabled (--session-census-interval=%s)", *flags.interval)
 		return
@@ -1109,11 +1116,14 @@ type sessionCensusDeps struct {
 func newSessionCensusTick(
 	flags sessionCensusFlags, now libtime.CurrentDateTimeGetter,
 	supervisor pkg.ChildLister, registry pkg.SessionRegistry, heartbeats pkg.HeartbeatReader,
+	shared *pkg.SharedIndexSnapshot,
 ) *sessioncensus.Tick {
 	if *flags.interval <= 0 {
 		return nil
 	}
-	return newSessionCensusTickWith(flags, now, supervisor, registry, heartbeats, sessionCensusDeps{})
+	return newSessionCensusTickWith(
+		flags, now, supervisor, registry, heartbeats, shared, sessionCensusDeps{},
+	)
 }
 
 // newSessionCensusTickWith builds the production tick with optional overrides.
@@ -1128,13 +1138,17 @@ func newSessionCensusTickWith(
 	supervisor pkg.ChildLister,
 	registry pkg.SessionRegistry,
 	heartbeats pkg.HeartbeatReader,
+	shared *pkg.SharedIndexSnapshot,
 	deps sessionCensusDeps,
 ) *sessioncensus.Tick {
 	tick := &sessioncensus.Tick{
 		Source: sessioncensus.Source{
 			Registry: pkg.NewSessionRegistry(""),
 			Index:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
-			Now:      now,
+			// The flagged tick's refresh answers the index read while fresh; the
+			// direct ListFields read is the fallback.
+			Shared: shared,
+			Now:    now,
 		},
 		Tokens: &sessioncensus.TokenCounter{Now: now},
 		// The fleet family is read in-process from the Go flagged-rows source —
@@ -1147,7 +1161,8 @@ func newSessionCensusTickWith(
 				Heartbeats: heartbeats,
 				Registry:   registry,
 				Now:        now,
-				Waits:      &censusWaitReader{now: now},
+				Shared:     shared,
+				Waits:      &censusWaitReader{now: now, ttl: defaultCensusWaitTTL},
 			},
 		},
 		// The startup-kill counter reads the wrapper log incrementally: only the
@@ -1207,6 +1222,11 @@ type censusFleetRows struct {
 	Heartbeats pkg.HeartbeatReader
 	Registry   pkg.SessionRegistry
 	Now        libtime.CurrentDateTimeGetter
+	// Shared, when set, is the flagged tick's published snapshot. A fresh one
+	// answers the whole read without listing the index or reading a page; the
+	// declared-wait set is applied to its rows, so a parked row classifies
+	// `parked` exactly as a direct read does.
+	Shared *pkg.SharedIndexSnapshot
 	// Waits reads the declared-wait session-id set; nil uses a reader built for
 	// this call (the production wiring shares one across ticks).
 	Waits *censusWaitReader
@@ -1232,6 +1252,11 @@ func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
 		reader = &censusWaitReader{now: c.Now}
 	}
 	parked := reader.wait(ctx)
+	if _, sharedRows, _, ok := c.Shared.Load(
+		pkg.DefaultSharedIndexSnapshotMaxAge, c.now(),
+	); ok {
+		return keptFleetRows(sharedRows, parked), nil
+	}
 	rows, err := pkg.VaultAPIFlaggedRowsSource{
 		Client:     c.Client,
 		Supervisor: c.Supervisor,
@@ -1243,6 +1268,18 @@ func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
 	if err != nil {
 		return nil, err
 	}
+	return keptFleetRows(rows, parked), nil
+}
+
+// keptFleetRows keeps the classifier's eligible rows — the ones the census
+// family counts — and applies the declared-wait park signal to them.
+//
+// The shared snapshot was built by the flagged tick's source with no park gate
+// wired, so a non-LIVE row with a session id carries `resume`; a declared wait
+// on that session is exactly the input ResolveBranch turns into `parked`, and
+// `parked` sits after every LIVE branch and before `resume`, so rewriting only
+// `resume` reproduces the direct read's branch.
+func keptFleetRows(rows []pkg.FlaggedRow, parked map[string]bool) []pkg.FlaggedRow {
 	kept := make([]pkg.FlaggedRow, 0, len(rows))
 	for _, row := range rows {
 		if row.RowError != "" {
@@ -1251,26 +1288,53 @@ func (c censusFleetRows) Rows(ctx context.Context) ([]pkg.FlaggedRow, error) {
 		if !row.Flag || row.Deferred {
 			continue
 		}
+		if row.Branch == "resume" && parked[row.SessionID] {
+			row.Branch = "parked"
+		}
 		kept = append(kept, row)
 	}
-	return kept, nil
+	return kept
 }
+
+// now reads the injected clock, defaulting to the wall clock.
+func (c censusFleetRows) now() time.Time {
+	if c.Now == nil {
+		return time.Now()
+	}
+	return c.Now.Now().Time()
+}
+
+// defaultCensusWaitTTL is how long a completed declared-wait set serves the
+// census before the next directory scan.
+//
+// DeclaredWaitIDs lists the attention state directory and re-reads every log
+// whose size or mtime moved (measured 2026-12-21 on v0.577.0: 0.70 s of a 240 s
+// profile over four 60 s ticks, 0.57 s of it the directory scan). A declaration
+// changes only when a session writes a new `Stop` record, and the census
+// publishes a coverage count every 60 s, so a set a few minutes old is a
+// freshness a monitoring metric tolerates; the per-log candidate cache still
+// re-reads every changed log on the next scan.
+const defaultCensusWaitTTL = 5 * time.Minute
 
 // censusWaitReader reads the declared-wait session-id set for the census with
 // at most one read in flight. DeclaredWaitIDs takes no context and its cost
 // grows with the append-only attention logs, so a slow store must not stack one
 // abandoned reader per 60 s tick behind the fleet-rows bound: a caller arriving
 // while a read runs joins it instead of starting another, and on a context
-// deadline the last completed set is returned.
+// deadline the last completed set is returned. A completed set is reused for
+// ttl so the directory is scanned once per ttl instead of once per tick.
 type censusWaitReader struct {
 	// read returns the declared-wait session ids; nil uses
 	// declaredwait.DeclaredWaitIDs.
 	read func(declaredwait.Config) []string
-	// now supplies the clock for the config.
+	// now supplies the clock for the config and the TTL; nil disables the TTL.
 	now libtime.CurrentDateTimeGetter
+	// ttl is how long a completed set is reused; zero disables the reuse.
+	ttl time.Duration
 
 	mu       sync.Mutex
 	ids      map[string]bool
+	at       time.Time
 	inflight chan struct{}
 }
 
@@ -1279,6 +1343,11 @@ type censusWaitReader struct {
 // rather than failing the whole fleet family.
 func (r *censusWaitReader) wait(ctx context.Context) map[string]bool {
 	r.mu.Lock()
+	if r.freshLocked() {
+		ids := r.ids
+		r.mu.Unlock()
+		return orEmptySet(ids)
+	}
 	if done := r.inflight; done != nil {
 		last := r.ids
 		r.mu.Unlock()
@@ -1307,6 +1376,9 @@ func (r *censusWaitReader) wait(ctx context.Context) map[string]bool {
 		}
 		r.mu.Lock()
 		r.ids = ids
+		if r.now != nil {
+			r.at = r.now.Now().Time()
+		}
 		r.inflight = nil
 		close(done)
 		r.mu.Unlock()
@@ -1321,6 +1393,15 @@ func (r *censusWaitReader) wait(ctx context.Context) map[string]bool {
 		r.mu.Unlock()
 		return orEmptySet(last)
 	}
+}
+
+// freshLocked reports whether a completed set is still inside its TTL. The
+// caller holds r.mu.
+func (r *censusWaitReader) freshLocked() bool {
+	if r.ids == nil || r.ttl <= 0 || r.now == nil {
+		return false
+	}
+	return r.now.Now().Time().Sub(r.at) < r.ttl
 }
 
 // current returns the last completed set under the lock.
