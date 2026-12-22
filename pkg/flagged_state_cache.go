@@ -141,79 +141,121 @@ func (t *FlaggedTick) storeCloserEntry(path string, entry closerCacheEntry) {
 	t.closers[path] = entry
 }
 
-// cachedProjectTranscriptIndex returns the project transcript index, rebuilt
-// only when the projects root or any project directory's mtime moved.
+// transcriptDirState is one project directory's listing state: the directory
+// mtime read BEFORE the listing, the instant the listing started, and the
+// `<sid>.jsonl` base names it contributed to the index.
 //
-// Measured 2026-12-21 on the 240 s profile of v0.571.3: the per-tick index
-// build (buildProjectTranscriptIndex → os.ReadDir over every project directory)
-// was 0.07 s of the 1.14 s FlaggedTick.Run over three ticks. The index maps
-// `<sid>.jsonl` to its paths only; a transcript's own mtime is still stat'ed by
-// the caller that asks for it, so an appended transcript is seen on the tick
-// that asks about it.
+// The scannedAt guard is the same one the root carries: a directory whose mtime
+// is not strictly older than the listing that read it may have changed in the
+// same timestamp tick, which a coarse-grained filesystem cannot distinguish
+// from no change, so the next call re-lists it.
+type transcriptDirState struct {
+	mtime     time.Time
+	scannedAt time.Time
+	files     []string
+}
+
+// cachedProjectTranscriptIndex returns the project transcript index, refreshing
+// only the project directories whose mtime moved.
+//
+// Measured 2026-12-22 on the 300 s profile of v0.584.5: the per-tick index
+// build (buildProjectTranscriptListing → os.ReadDir over every project
+// directory) was 0.06 s of the 300 s window over three ticks, and a full
+// rebuild ran whenever ANY directory moved — one new transcript re-listed every
+// directory and rebuilt the whole 4,700-entry map. The index now keeps each
+// directory's listing and re-lists only the directory whose mtime moved; a
+// moved root (a project directory added or removed) still rebuilds everything.
+// The index maps `<sid>.jsonl` to its paths only; a transcript's own mtime is
+// still stat'ed by the caller that asks for it, so an appended transcript is
+// seen on the tick that asks about it.
 func (t *FlaggedTick) cachedProjectTranscriptIndex(dir string) projectTranscriptIndex {
 	t.transcriptIndexMu.Lock()
 	defer t.transcriptIndexMu.Unlock()
-	if t.transcriptIndexStale(dir) {
-		scannedAt := wallNow()
-		index, dirs, root, ok := buildProjectTranscriptListing(dir)
-		if !ok {
-			// A failed or partial listing is NOT cached: caching it would poison
-			// every later tick until the directory mtime moves. The partial index
-			// answers this call only, as the per-tick build did, and the next call
-			// retries.
-			return index
+	if t.transcriptIndex == nil || t.transcriptIndexDir != dir {
+		return t.rebuildTranscriptIndex(dir)
+	}
+	// A moved or unreadable root means a project directory was added or removed:
+	// only the full listing can learn which, so rebuild.
+	info, err := os.Stat(dir)
+	if err != nil || !info.ModTime().Equal(t.transcriptIndexRoot) ||
+		!info.ModTime().Before(t.transcriptIndexRootScannedAt) {
+		return t.rebuildTranscriptIndex(dir)
+	}
+	for sub, state := range t.transcriptIndexDirs {
+		subInfo, statErr := os.Stat(sub)
+		if statErr != nil {
+			// A vanished project directory is a root change, which was caught
+			// above; any other stat error is answered by the full rebuild, which
+			// records the failure rather than trusting the stale entries.
+			return t.rebuildTranscriptIndex(dir)
 		}
-		t.transcriptIndexScannedAt = scannedAt
-		t.transcriptIndex, t.transcriptIndexDirs, t.transcriptIndexRoot = index, dirs, root
-		t.transcriptIndexDir = dir
+		if subInfo.ModTime().Equal(state.mtime) && state.mtime.Before(state.scannedAt) {
+			continue
+		}
+		t.refreshTranscriptDir(sub)
 	}
 	return t.transcriptIndex
 }
 
-// transcriptIndexStale reports whether the cached index no longer matches the
-// disk: a different root, an unreadable root, any project directory whose mtime
-// moved (a transcript added or removed), or a recorded mtime that is not
-// strictly older than the scan — a change in the same timestamp tick as the
-// listing, which a coarse-grained filesystem cannot distinguish from no change.
-func (t *FlaggedTick) transcriptIndexStale(dir string) bool {
-	if t.transcriptIndex == nil || t.transcriptIndexDir != dir {
-		return true
+// rebuildTranscriptIndex lists the whole projects tree and caches the result.
+// A failed or partial listing is NOT cached: caching it would poison every later
+// tick until the directory mtime moves. The partial index answers this call
+// only, as the per-tick build did, and the next call retries.
+func (t *FlaggedTick) rebuildTranscriptIndex(dir string) projectTranscriptIndex {
+	scannedAt := wallNow()
+	index, dirs, root, ok := buildProjectTranscriptListing(dir, scannedAt)
+	if !ok {
+		return index
 	}
-	info, err := os.Stat(dir)
-	if err != nil || !info.ModTime().Equal(t.transcriptIndexRoot) ||
-		!info.ModTime().Before(t.transcriptIndexScannedAt) {
-		return true
+	t.transcriptIndexDir = dir
+	t.transcriptIndexRoot = root
+	t.transcriptIndexRootScannedAt = scannedAt
+	t.transcriptIndexDirs = dirs
+	t.transcriptIndex = index
+	return index
+}
+
+// refreshTranscriptDir re-lists one project directory whose mtime moved and
+// replaces its entries in the cached index. A failed stat or listing leaves the
+// directory's state untouched, so the next call retries it and the index keeps
+// answering with the last good listing meanwhile.
+func (t *FlaggedTick) refreshTranscriptDir(sub string) {
+	scannedAt := wallNow()
+	info, err := os.Stat(sub)
+	if err != nil {
+		return
 	}
-	for sub, modified := range t.transcriptIndexDirs {
-		subInfo, statErr := os.Stat(sub)
-		if statErr != nil || !subInfo.ModTime().Equal(modified) ||
-			!modified.Before(t.transcriptIndexScannedAt) {
-			return true
-		}
+	state, err := listTranscriptDir(sub, info.ModTime(), scannedAt)
+	if err != nil {
+		return
 	}
-	return false
+	removeTranscriptDirFromIndex(t.transcriptIndex, sub, t.transcriptIndexDirs[sub].files)
+	addTranscriptDirToIndex(t.transcriptIndex, sub, state.files)
+	t.transcriptIndexDirs[sub] = state
 }
 
 // buildProjectTranscriptListing lists every project directory once and returns
-// the paths-by-base index plus the mtimes it was built from. ok is false when
-// the root or any project directory could not be listed: the partial index is
-// still returned for the caller to use this once, but it must not be cached.
+// the paths-by-base index plus the per-directory state it was built from. ok is
+// false when the root or any project directory could not be listed: the partial
+// index is still returned for the caller to use this once, but it must not be
+// cached.
 //
 // Each directory's mtime is read BEFORE it is listed: a transcript added while
 // the listing is in progress moves the directory's mtime past the recorded
-// value, so the next scan sees the difference and rebuilds.
+// value, so the next scan sees the difference and re-lists it.
 func buildProjectTranscriptListing(
 	dir string,
-) (projectTranscriptIndex, map[string]time.Time, time.Time, bool) {
+	scannedAt time.Time,
+) (projectTranscriptIndex, map[string]transcriptDirState, time.Time, bool) {
 	index := projectTranscriptIndex{}
-	dirMtimes := map[string]time.Time{}
+	dirs := map[string]transcriptDirState{}
 	rootMtime := time.Time{}
 	if info, err := os.Stat(dir); err == nil {
 		rootMtime = info.ModTime()
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return index, dirMtimes, rootMtime, false
+		return index, dirs, rootMtime, false
 	}
 	ok := true
 	for _, entry := range entries {
@@ -222,19 +264,55 @@ func buildProjectTranscriptListing(
 		if statErr != nil || !info.IsDir() {
 			continue
 		}
-		dirMtimes[sub] = info.ModTime()
-		files, readErr := os.ReadDir(sub)
+		state, readErr := listTranscriptDir(sub, info.ModTime(), scannedAt)
 		if readErr != nil {
 			ok = false
 			continue
 		}
-		for _, file := range files {
-			name := file.Name()
-			if !strings.HasSuffix(name, ".jsonl") {
-				continue
-			}
-			index[name] = append(index[name], filepath.Join(sub, name))
+		dirs[sub] = state
+		addTranscriptDirToIndex(index, sub, state.files)
+	}
+	return index, dirs, rootMtime, ok
+}
+
+// listTranscriptDir lists the `.jsonl` base names of one project directory.
+func listTranscriptDir(sub string, modified, scannedAt time.Time) (transcriptDirState, error) {
+	entries, err := os.ReadDir(sub)
+	if err != nil {
+		return transcriptDirState{}, err
+	}
+	files := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasSuffix(name, ".jsonl") {
+			files = append(files, name)
 		}
 	}
-	return index, dirMtimes, rootMtime, ok
+	return transcriptDirState{mtime: modified, scannedAt: scannedAt, files: files}, nil
+}
+
+// addTranscriptDirToIndex appends one directory's paths to the index.
+func addTranscriptDirToIndex(index projectTranscriptIndex, sub string, files []string) {
+	for _, name := range files {
+		index[name] = append(index[name], filepath.Join(sub, name))
+	}
+}
+
+// removeTranscriptDirFromIndex drops one directory's paths from the index,
+// keeping the paths other directories contribute under the same base name.
+func removeTranscriptDirFromIndex(index projectTranscriptIndex, sub string, files []string) {
+	for _, name := range files {
+		paths := index[name]
+		kept := make([]string, 0, len(paths))
+		for _, path := range paths {
+			if filepath.Dir(path) != sub {
+				kept = append(kept, path)
+			}
+		}
+		if len(kept) == 0 {
+			delete(index, name)
+			continue
+		}
+		index[name] = kept
+	}
 }
