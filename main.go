@@ -1146,6 +1146,12 @@ func newMux(
 		Transcripts: pkg.NewTranscriptReader(now),
 		Joiner:      pkg.NewWeztermPaneJoiner(""),
 		Tabs:        pkg.NewTabClient(""),
+		SessionTabs: pkg.NewSessionTabs(
+			registry,
+			pkg.NewWeztermPaneDriver(""),
+			pkg.NewWeztermSessionTabTerminal(""),
+			pkg.ReadDtachSnapshot,
+		),
 		// The resume evidence on the batched activity route: the process table
 		// for holders and the spawn ledger for the session's origin. Both
 		// degrade to unknown on a read failure rather than to absent.
