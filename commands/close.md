@@ -42,7 +42,7 @@ close-worker <session-id>
 It is a Go binary, named bare and resolved from `PATH` (`~/.local/bin/close-worker`): no
 interpreter, no load path to resolve. It is installed by `make install-close-worker` in
 `bborbe/claude-supervisor` — a plugin update does NOT install it, so a missing binary is
-an install step, never a reason to fall back to `scripts/close-worker.py`.
+an install step, never a reason to fall back to a Python close script.
 
 `--dry-run` runs every guard and closes nothing — use it when the operator wants the
 verdict without the act.
