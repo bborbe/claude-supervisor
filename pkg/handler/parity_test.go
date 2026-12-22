@@ -39,6 +39,8 @@ var sessionActions = []string{
 	"activity",
 	"pane",
 	"jump",
+	"attach",
+	"detach",
 }
 
 // sequencerProbes carries, per sequencer-backed action, the request that

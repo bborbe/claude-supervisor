@@ -235,9 +235,12 @@ func (s *RowStateBatchSurface) fillPanes(
 	if len(pids) == 0 {
 		return
 	}
+	held := dtachHeld(ctx, s.Joiner, pids)
 	panes, err := s.Joiner.PanesForPIDs(ctx, pids)
 	if err != nil {
-		return
+		// A failed pane read leaves the panes empty; whether dtach holds a session
+		// does not depend on it.
+		panes = nil
 	}
 	for _, candidate := range candidates {
 		if candidate.entry == nil {
@@ -247,6 +250,7 @@ func (s *RowStateBatchSurface) fillPanes(
 			continue
 		}
 		results[candidate.index].Pane = panes[candidate.entry.PID]
+		results[candidate.index].Dtach = held[candidate.entry.PID]
 	}
 }
 

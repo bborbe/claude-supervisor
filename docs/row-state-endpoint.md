@@ -31,9 +31,12 @@ The derivation is `DeriveRowSessionState` in `pkg/row_state.go`. The liveness ve
   "state": "live",
   "session_type": "headless",
   "pane": "7",
+  "dtach": false,
   "detail": "…"
 }
 ```
+
+`dtach` is `true` when dtach holds an interactive live session, so its tab can be closed and opened again without ending it (see `session-tab-endpoints.md`); a failed process-table read leaves it `false`.
 
 `session_type` is the session's real type: a wrapper child's own `mode` (`headless` or `interactive`), otherwise the registry entrypoint (`sdk-cli` is `headless`, anything else is `interactive`). `pane` is the WezTerm pane id for an interactive live session, resolved from the registry pid; it is empty for a headless session and when no pane is joined. `detail` is present only when the state is `unknown` (or a non-live session's measurement failed) and says why.
 
