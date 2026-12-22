@@ -493,7 +493,8 @@ type HTTPVaultAPIClient struct {
 	HTTPClient *http.Client
 	// Timeout bounds one request. nil means DefaultVaultAPITimeout.
 	Timeout time.Duration
-	// listAllCalls counts the ListAll downloads this instance issued.
+	// listAllCalls counts the unfiltered row-set downloads this instance issued
+	// (ListAll and the ListFields projection — the same row SET, only narrower).
 	//
 	// ⚠️ It is incremented at the transport call, inside the fetch closure,
 	// deliberately: a counter kept above the read cache would report one logical
@@ -769,7 +770,15 @@ func (c HTTPVaultAPIClient) ListFieldsAt(
 	if !ok {
 		return nil, time.Time{}, errors.Wrapf(ctx, ErrVaultAPIUnavailable, "unknown kind %q", kind)
 	}
-	rows, at, err := c.cachedListRowsAt(ctx, segment+"?fields="+strings.Join(fields, ","), nil)
+	rows, at, err := c.cachedListRowsAt(
+		ctx,
+		segment+"?fields="+strings.Join(fields, ","),
+		func() {
+			if c.listAllCalls != nil {
+				c.listAllCalls.Add(1)
+			}
+		},
+	)
 	if err != nil {
 		// Fall back ONLY when vault-api says the projection is not implemented. A
 		// timeout, a 5xx or a transport error is a fault: falling back there
