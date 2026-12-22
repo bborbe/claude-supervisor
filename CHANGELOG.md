@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.583.3
 
 - perf: **the adopt tick's stand-down read is one projected all-vault read cached across ticks instead of a per-vault full-row re-list every tick.** `HTTPVaultAPIClient.ListStanddownRows` reads every row of one kind narrowed to `title,path,vault,running,running_set` — the task route takes the projection, goals and topics are read unfiltered because those routes refuse `fields` — decoding into `StanddownRow` (33 MB for 69,318 rows against 328 MB into `VaultAPIRow`), and `FileSubjectReader.Stopped` uses it when the page lister serves it, falling back to the previous `ListAll` / per-vault `ListVault` loop otherwise. `StanddownReadCache` (TTL `StanddownReadCacheTTL` 3 min, one entry per kind, errors never cached) is wired into the adopt tick through `NewAdoptFileSubjectReader`, so consecutive 2-minute ticks reuse the rows instead of paying a cold download of every vault's task list (1,017.44 MB of `(*FileSubjectReader).subjectPage` in the 150 s `alloc_space` profile on pid 30563, 2026-12-21). Change set: `pkg/vaultapi_standdown.go`, `pkg/standdown_read_cache.go`, `pkg/subject_reader.go`, `main_jobs.go`, `pkg/vaultapi_standdown_test.go`, `pkg/standdown_read_cache_test.go`, `pkg/subject_reader_test.go`, `CHANGELOG.md`. Task: 715cda42-91b6-499f-8caf-a51f409acb8f
 
