@@ -106,6 +106,13 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 		gomega.Expect(result.SessionType).To(gomega.Equal(RowSessionTypeHeadless))
 	})
 
+	ginkgo.It("reports live for an operator-flagged row whose page says running: false", func() {
+		row().Running, row().RunningSet, row().Flag, row().FlagSetBy = false, true, true, "operator"
+		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
+
+		gomega.Expect(serve().State).To(gomega.Equal(RowSessionStateLive))
+	})
+
 	ginkgo.It("reports starting for a child row that is still starting", func() {
 		children = []Session{{ID: "s1", State: StateStarting, Mode: string(RowSessionTypeHeadless)}}
 

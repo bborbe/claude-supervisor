@@ -4,7 +4,12 @@
 
 package pkg
 
-import "context"
+import (
+	"context"
+
+	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
+)
 
 // DeferredAutoCloseFloor is the smallest defer that counts as a wait the
 // operator meant, rather than one about to pass.
@@ -62,6 +67,83 @@ type StopAutoCloser interface {
 	CloseStopGuarded(ctx context.Context, kind, sessionID string) (result, detail string)
 }
 
+// The refusal tokens of a `running: false` close the fresh page did not confirm.
+const (
+	autoCloseRefusedPageChanged    = "refused:page-changed"
+	autoCloseRefusedPageUnreadable = "refused:page-unreadable"
+)
+
+// StoppedRowConfirmer re-reads one `running: false` row's page right before the
+// tick closes its session.
+//
+// The candidate set comes from vault-api's cached list, so a row the operator
+// flagged or started after that read still looks stopped in it. Closing on that
+// stale row would end a session the operator just asked for.
+type StoppedRowConfirmer interface {
+	// ConfirmStopped reports whether the page still asks for this row's session to
+	// close. An error means the page could not be read.
+	ConfirmStopped(ctx context.Context, row ClosableRow) (bool, error)
+}
+
+// WantedRowConfirmer re-reads one admitted row's page right before the tick opens
+// its session.
+//
+// The admitted set comes from vault-api's cached list, so a row the operator just
+// unflagged and stopped still looks wanted in it. Opening that stale row would
+// write `running: true` over the operator's stop.
+type WantedRowConfirmer interface {
+	// ConfirmWanted reports whether the page still asks for a session. An error
+	// means the page could not be read.
+	ConfirmWanted(ctx context.Context, row FlaggedRow) (bool, error)
+}
+
+// VaultCLIStoppedRowConfirmer confirms a stopped or a wanted row from the page
+// file itself, through the page read and the decision the reconcile endpoint uses.
+type VaultCLIStoppedRowConfirmer struct {
+	VaultCLI CommandRunner
+	// Now supplies the clock the defer check reads. Nil means wall clock.
+	Now libtime.CurrentDateTimeGetter
+}
+
+// ConfirmStopped implements StoppedRowConfirmer.
+func (c VaultCLIStoppedRowConfirmer) ConfirmStopped(
+	ctx context.Context, row ClosableRow,
+) (bool, error) {
+	page, err := readReconcilePage(ctx, c.VaultCLI, row.Vault, row.Kind, row.Name)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "confirm stopped %s %q", row.Kind, row.Name)
+	}
+	if page.SessionID != row.SessionID {
+		return false, nil
+	}
+	return DecideReconcile(ReconcileFacts{
+		Running:         page.Running,
+		RunningSet:      page.RunningSet,
+		OperatorFlagged: page.operatorFlagged(),
+		Terminal:        terminalTaskStatus(page.Status),
+		Actual:          RowActualLive,
+		HoldOrDeferred:  pageHoldOrDeferred(page, c.Now),
+	}) == ReconcileClose, nil
+}
+
+// ConfirmWanted implements WantedRowConfirmer.
+func (c VaultCLIStoppedRowConfirmer) ConfirmWanted(
+	ctx context.Context, row FlaggedRow,
+) (bool, error) {
+	page, err := readReconcilePage(ctx, c.VaultCLI, row.Vault, row.Kind, row.Name)
+	if err != nil {
+		return false, errors.Wrapf(ctx, err, "confirm wanted %s %q", row.Kind, row.Name)
+	}
+	return DecideReconcile(ReconcileFacts{
+		Running:         page.Running,
+		RunningSet:      page.RunningSet,
+		OperatorFlagged: page.operatorFlagged(),
+		Terminal:        terminalTaskStatus(page.Status),
+		Actual:          RowActualAbsent,
+		HoldOrDeferred:  pageHoldOrDeferred(page, c.Now),
+	}) == ReconcileOpen, nil
+}
+
 // closeHeldAndDeferred closes the live session of every held or beyond-floor
 // deferred row, through the Stop endpoint's own guards.
 //
@@ -116,14 +198,35 @@ func (t *FlaggedTick) closeHeldAndDeferredWith(ctx context.Context, snap Flagged
 
 // closeClosableRow closes one closable row's session through the guards its
 // reason calls for: a `running: false` row uses the Stop click's closer (the
-// page is still in progress), a held or deferred row uses the plain one.
+// page is still in progress), a held or deferred row uses the plain one. A
+// `running: false` row is closed only when its fresh page still says so.
 func (t *FlaggedTick) closeClosableRow(ctx context.Context, row ClosableRow) (string, string) {
-	if row.Reason == "stopped" {
-		if stopCloser, ok := t.AutoClose.(StopAutoCloser); ok {
-			return stopCloser.CloseStopGuarded(ctx, row.Kind, row.SessionID)
-		}
+	if row.Reason != "stopped" {
+		return t.AutoClose.CloseGuarded(ctx, row.Kind, row.SessionID)
+	}
+	if refusal, detail := t.confirmStopped(ctx, row); refusal != "" {
+		return refusal, detail
+	}
+	if stopCloser, ok := t.AutoClose.(StopAutoCloser); ok {
+		return stopCloser.CloseStopGuarded(ctx, row.Kind, row.SessionID)
 	}
 	return t.AutoClose.CloseGuarded(ctx, row.Kind, row.SessionID)
+}
+
+// confirmStopped re-reads a `running: false` row's page and answers the refusal
+// that keeps its session open, or an empty token when the close may go ahead.
+func (t *FlaggedTick) confirmStopped(ctx context.Context, row ClosableRow) (string, string) {
+	if t.StoppedRows == nil {
+		return autoCloseRefusedPageUnreadable, "no page confirmer is configured"
+	}
+	confirmed, err := t.StoppedRows.ConfirmStopped(ctx, row)
+	if err != nil {
+		return autoCloseRefusedPageUnreadable, err.Error()
+	}
+	if !confirmed {
+		return autoCloseRefusedPageChanged, "the page no longer asks this session to stop"
+	}
+	return "", ""
 }
 
 // closableRows answers the close pass's candidate set from the tick's snapshot

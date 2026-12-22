@@ -409,8 +409,8 @@ func stoodDown(ctx context.Context, cfg Config, branch, subject string) (bool, e
 		return false, nil
 	}
 	// A page with no `running` key is not a stand-down; only an explicit falsy
-	// value is.
-	if !doc.RunningSet {
+	// value is, and the operator's flag keeps the subject running even then.
+	if !doc.RunningSet || doc.OperatorFlagged {
 		return false, nil
 	}
 	return !doc.Running, nil

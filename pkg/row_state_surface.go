@@ -168,13 +168,25 @@ func (s *RowStateSurface) readPage(
 		DeferDate:  row.DeferDate,
 		Running:    row.Running,
 		RunningSet: row.RunningSet,
+		Flag:       rowFlag(row),
+		FlagSetBy:  row.FlagSetBy,
 	}, nil
 }
 
-// wantsClosed reports a page that asks its session to stop: `running: false`,
+// rowFlag maps the index row's parsed flag boolean to the text form the
+// reconcile rule reads (`flag: true`).
+func rowFlag(row VaultAPIRow) string {
+	if row.Flag {
+		return "true"
+	}
+	return "false"
+}
+
+// wantsClosed reports a page that asks its session to stop: `running: false`
+// without the operator's flag,
 // `status: hold`, or a defer beyond the auto-close floor.
 func (s *RowStateSurface) wantsClosed(page reconcilePage) bool {
-	if page.RunningSet && !page.Running {
+	if page.RunningSet && !page.Running && !page.operatorFlagged() {
 		return true
 	}
 	if page.Status == "hold" {

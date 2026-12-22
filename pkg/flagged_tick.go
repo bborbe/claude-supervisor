@@ -242,6 +242,9 @@ const (
 	// is still accounted for: the alternative is dropping it, which makes the
 	// counts under-report the fleet and leaves a row with no trace at all.
 	reasonUnconsidered = "unconsidered"
+	// reasonPageChanged marks a row the list admitted but whose fresh page no
+	// longer asks for a session.
+	reasonPageChanged = "page-changed"
 	// reasonForeignVault marks a row from a vault family this daemon does not
 	// serve. It is a SELECTION-level skip, not the open endpoint's
 	// `vault-mismatch` refusal: the row is never admitted to the open batch, so
@@ -619,6 +622,12 @@ type FlaggedTick struct {
 	// through the Stop endpoint's own guards. Nil disables the pass, which is what
 	// a test that predates it gets and what a daemon with no Stop surface gets.
 	AutoClose AutoCloser
+	// StoppedRows re-reads a `running: false` row's page before AutoClose closes
+	// it, so a stale list row never closes a session. Nil refuses that close.
+	StoppedRows StoppedRowConfirmer
+	// WantedRows re-reads an admitted row's page before it is opened, so a stale
+	// list row never undoes the operator's stop. Nil skips the re-read.
+	WantedRows WantedRowConfirmer
 	// Restarter runs a mode switch through the restart primitive — the same
 	// guarded kill+resume the reconcile endpoint uses — so a switch whose nudge
 	// was dropped, or was refused busy-target while the session was mid-turn,
@@ -1873,6 +1882,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 		// the read still reaches the open refusals.
 		pageFresh := !snap.ReadAt.IsZero() &&
 			now.Sub(snap.ReadAt) <= servedSetMaxAge(t.intervalOrDefault())
+		// Before the verdicts are published: a row dropped here is neither eligible
+		// nor in flight.
+		pending, pendingRetry = t.confirmWanted(ctx, pending, pendingRetry, gates, &result)
 		t.openPending(ctx, pending, pendingRetry, ended, now, pageFresh, &result)
 	}
 	// Publish the per-row verdicts now that the whole pass has run, so the
@@ -1948,6 +1960,51 @@ func (t *FlaggedTick) openPending(
 		}
 		t.recordOpenVerdict(ctx, row, retry[i], verdicts[j], ended, now, result)
 	}
+}
+
+// confirmWanted drops every admitted row whose page no longer asks for a session:
+// the admitting list is cached, and the operator may have stopped the row since.
+// A page that cannot be read is logged and kept, as before the re-read existed.
+func (t *FlaggedTick) confirmWanted(
+	ctx context.Context,
+	pending []FlaggedRow,
+	retry []bool,
+	gates map[string]openableGate,
+	result *FlaggedTickResult,
+) ([]FlaggedRow, []bool) {
+	if t.WantedRows == nil {
+		return pending, retry
+	}
+	rows := make([]FlaggedRow, 0, len(pending))
+	kept := make([]bool, 0, len(pending))
+	dropped := make([]bool, len(pending))
+	for i, row := range pending {
+		if ctx.Err() != nil {
+			break
+		}
+		wanted, err := t.WantedRows.ConfirmWanted(ctx, row)
+		if err != nil {
+			t.logf("flagged-tick: confirm wanted failed row=%s: %v", row.Key(), err)
+		} else if !wanted {
+			result.Skipped = append(result.Skipped, row.Key()+": "+reasonPageChanged)
+			gates[row.Key()] = openableGate{Reason: reasonPageChanged, Action: rowSkipped}
+			dropped[i] = true
+			continue
+		}
+		rows = append(rows, row)
+		kept = append(kept, retry[i])
+	}
+	if ctx.Err() != nil {
+		// The budget expired during the re-reads: name it on each row still admitted
+		// and open none on a page nobody re-read.
+		for i, row := range pending {
+			if !dropped[i] {
+				result.Refused = append(result.Refused, row.Key()+": "+reasonBodyBudgetExpired)
+			}
+		}
+		return nil, nil
+	}
+	return rows, kept
 }
 
 // ensureRunning sets `running: true` on an operator-flagged row that lacks it.
