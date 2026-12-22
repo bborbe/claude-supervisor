@@ -57,7 +57,7 @@ folded into the other.
 - **Never run the strip without an explicit request.** `--strip-task-links` is a separate
   opt-in; a state clear never implies it, and the two are reported as separate levels.
 - **The strip keeps a live session's link, by construction.** It probes each candidate's
-  `claude_session_id` through `liveness-oracle.py --check` and unlinks only on `ABSENT`;
+  `claude_session_id` through `claude-wrapper liveness-oracle --check` and unlinks only on `ABSENT`;
   `LIVE`, `UNKNOWN`, `AMBIGUOUS` and `MALFORMED` all keep the link. Do not "finish the job"
   by hand when the run reports a `kept` line — an unreadable probe is not evidence of death.
 - **Never remove a live process's registry entry.** The script stops sessions first and

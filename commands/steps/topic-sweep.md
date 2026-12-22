@@ -20,7 +20,7 @@ Rationale: `agents/topic-sweep-reader.md` is the plugin's canonical procedure fo
    **the topic manager's own session** from the topic page:
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/liveness-oracle.py --check <the topic page's claude_session_id>
+   claude-wrapper liveness-oracle --check <the topic page's claude_session_id>
    ```
 
    Record `<topic> → LIVE | ABSENT | UNKNOWN` — the reader's Manager cell and classification

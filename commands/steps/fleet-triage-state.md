@@ -285,7 +285,7 @@ turn never ended, so nothing was written to the transcript.
 registry file is keyed on the pid, so resolve the pair in one read:
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/liveness-oracle.py" --list --json
+claude-wrapper liveness-oracle --list --json
 ```
 
 It returns `sessionId` / `pid` / `status` together (`agents/goal-drive.md:123` owns that join);
@@ -315,7 +315,7 @@ below matches it exactly. Apply these signals only to a session that fails that 
 Signals — any one:
 
 - idle with a non-terminal task and open boxes,
-- a session `liveness-oracle.py --check <sid>` reports as `ABSENT` **and** that `ABSENT` is
+- a session `claude-wrapper liveness-oracle --check <sid>` reports as `ABSENT` **and** that `ABSENT` is
   corroborated by a registry pid, a transcript mtime or pane text — never on the `ABSENT` alone
   (§ 3.6, and `commands/steps/rules.md` § ABSENT-is-not-a-death-verdict) — whose task is
   `in_progress`,
@@ -475,7 +475,7 @@ A manager whose round exceeds its declared interval flaps `STALE` between arms w
 wrong. Measured 2026-11-04: a manager was reported lapsed twice in one hour; it had a pending
 wakeup the whole time, and one re-arm moved its observed period 963s → 1647s.
 
-⚠️ **`ABSENT` from `liveness-oracle.py --check` is not a death verdict either.** It returned
+⚠️ **`ABSENT` from `claude-wrapper liveness-oracle --check` is not a death verdict either.** It returned
 `ABSENT` on 2026-11-04 for two sessions that were demonstrably alive — registry pid present,
 transcript written minutes earlier, pane rendering. **Any lapsed / absent / unarmed verdict from
 a single probe is a hypothesis.** Corroborate it against a registry pid, a transcript mtime or

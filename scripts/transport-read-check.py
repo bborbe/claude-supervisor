@@ -78,13 +78,12 @@ SITE_LIST = {
     # `claude-wrapper session-identity`), and the three-state contract is driven in Go by
     # `pkg/transportreadcheck` (`sessionidentity.Registry.Read`), so there is no Python
     # read left to enumerate.
-    # added 2026-12-04 — `liveness-oracle.py`'s process-table read, the channel that licenses
-    # LIVE for a session a live pid holds while its record is missing or dead. It carries the
-    # three-state contract for the same reason as every other `ps` read here: `None` means the
-    # table could not be read (UNKNOWN, never ABSENT), `[]` means read-and-empty (the only
-    # shape that may reach ABSENT), and a list means a holder exists. Collapsing `None` into
-    # `[]` would turn a wedged `ps` into permission to resume onto a live conversation.
-    ("liveness-oracle.py", "_ps_table"),
+    # removed 2026-12-22 — the `liveness-oracle.py` site is retired: its process-table
+    # read is now the Go `claude-wrapper liveness-oracle` (`pkg/livenessoracle`), and the
+    # script itself is deleted once its last Python caller (`scripts/keeper-census.py`,
+    # PR #2174) leaves. (The three-state contract it carried — `None` = unreadable, `[]` =
+    # read-and-empty — lives in the Go port; a collapsed `None` would still turn a wedged
+    # `ps` into permission to resume onto a live conversation.)
     # removed 2026-12-21 — `stop-probe.py` is deleted: its `gate_processes` read is the
     # Go port (`main_subcmd_stop_probe.go` `stopProbeGateProcesses`, `claude-wrapper
     # stop-probe`), and its three-state contract is driven in Go by `pkg/transportreadcheck`
