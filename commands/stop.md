@@ -45,7 +45,7 @@ Run this section only when a name survives argument parsing. A bare call skips i
 3. **Ownership guard — refuse, never gate.**
 
    ```bash
-   python3 ${CLAUDE_PLUGIN_ROOT:-$HOME/.claude/plugins/marketplaces/claude-supervisor}/scripts/owner.py \
+   claude-wrapper owner \
      --session "${CLAUDE_CODE_SESSION_ID}" --subject "<name>" --branch "<goal|topic|task>" --vault "<vault-root>"
    ```
 

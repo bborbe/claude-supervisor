@@ -68,6 +68,48 @@ func payloadPath(subject string) string {
 	return filepath.Join(stateDir(), slug(subject)+".table")
 }
 
+// legacyPathFor returns the pre-move twin of a moved store file, or "" when the
+// store is overridden with MANAGER_PREDISPATCH_STATE_DIR or the path is not a
+// file of the moved default directory.
+func legacyPathFor(path string) string {
+	if _, ok := os.LookupEnv("MANAGER_PREDISPATCH_STATE_DIR"); ok {
+		return ""
+	}
+	if filepath.Dir(path) != stateDir() {
+		return ""
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return ""
+	}
+	return filepath.Join(home, ".claude", "state", "manager-predispatch", filepath.Base(path))
+}
+
+// readFileWithLegacy reads path, falling back to the pre-move
+// `~/.claude/state/manager-predispatch` file when the moved file does not exist
+// yet. Writes always land at the moved path.
+func readFileWithLegacy(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if err == nil || !os.IsNotExist(err) {
+		return data, err
+	}
+	if legacy := legacyPathFor(path); legacy != "" {
+		return os.ReadFile(legacy)
+	}
+	return data, err
+}
+
+// existsWithLegacy reports whether path or its pre-move twin exists.
+func existsWithLegacy(path string) bool {
+	if pathExists(path) {
+		return true
+	}
+	if legacy := legacyPathFor(path); legacy != "" {
+		return pathExists(legacy)
+	}
+	return false
+}
+
 func loopSnapshotPath(vault, subject string) string {
 	base := expandUser("~/Library/Application Support/attention-controller/sweep-gate-loop")
 	if value, ok := os.LookupEnv("SWEEP_GATE_BASE"); ok {

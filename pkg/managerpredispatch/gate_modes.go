@@ -291,7 +291,7 @@ func (e *gateEnv) frozenTree(vault, subject string, now float64, snapshot *gateS
 	}
 	recordPath := e.statePath(subject)
 	recordPresent := snapshot.prev.len() > 0
-	recordUnreadable := !recordPresent && pathExists(recordPath)
+	recordUnreadable := !recordPresent && existsWithLegacy(recordPath)
 	var quietSeconds *int
 	if newest != nil {
 		value := int(now - *newest)
@@ -455,9 +455,15 @@ func runSave(
 	}
 	table := ""
 	var renderedAt *string
-	if data, err := os.ReadFile(payloadFile); err == nil {
+	if data, err := readFileWithLegacy(payloadFile); err == nil {
 		table = string(data)
-		info, statErr := os.Stat(payloadFile)
+		statPath := payloadFile
+		if _, statErr := os.Stat(statPath); statErr != nil {
+			if legacy := legacyPathFor(payloadFile); legacy != "" {
+				statPath = legacy
+			}
+		}
+		info, statErr := os.Stat(statPath)
 		if statErr == nil {
 			stamp := pyTimeISO(float64(info.ModTime().UnixNano()) / 1e9)
 			renderedAt = &stamp
@@ -484,8 +490,8 @@ func runSave(
 	if bucketsFrom == "" {
 		bucketsFrom = env.bucketsPath(options.subject)
 	}
-	if options.buckets != "" || pathExists(bucketsFrom) {
-		data, err := os.ReadFile(bucketsFrom)
+	if options.buckets != "" || existsWithLegacy(bucketsFrom) {
+		data, err := readFileWithLegacy(bucketsFrom)
 		if err != nil {
 			fmt.Fprintf(stderr, "could not read bucket sets from %s: %s\n", pyRepr(bucketsFrom), err.Error())
 			return exitUsage
@@ -550,7 +556,7 @@ func runSave(
 }
 
 func stagedTrackedNamesFor(env *gateEnv, subject string) []string {
-	data, err := os.ReadFile(env.trackedPath(subject))
+	data, err := readFileWithLegacy(env.trackedPath(subject))
 	if err != nil {
 		return []string{}
 	}
