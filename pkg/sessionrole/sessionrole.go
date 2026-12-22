@@ -117,7 +117,7 @@ func NewReader(opts Options) *Reader {
 		reader.obsidianDir = os.Getenv("OBSIDIAN_DIR")
 	}
 	if reader.obsidianDir == "" {
-		reader.obsidianDir = "~/Documents/Obsidian"
+		reader.obsidianDir = "~/vaults"
 	}
 	if reader.client == nil {
 		transport := http.DefaultTransport.(*http.Transport).Clone()

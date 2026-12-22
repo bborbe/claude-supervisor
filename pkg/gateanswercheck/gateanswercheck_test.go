@@ -569,6 +569,54 @@ var _ = ginkgo.Describe("the approve branch", func() {
 		out := gateanswercheck.DecideApprove(input)
 		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
 	})
+
+	// The 2026-12-22 card shape (c098f4a8fb1517040246507ecf9c808b): stored risk `risk`,
+	// interrupt_class approve, target fleet, a command-approval key, and one recommended
+	// option `run it`. The fleet manager's answerer must leave it for the operator.
+	ginkgo.It("escalates a risk-class approve card for a fleet target — the 2026-12-22 card shape", func() {
+		item := card(func(m map[string]any) {
+			m["item_id"] = "c098f4a8fb1517040246507ecf9c808b"
+			m["risk"] = "risk"
+			m["target"] = "fleet"
+			m["dedup_key"] = "command-approval:2a29bb40242e0cd2bc83415c638306c3476558dd"
+			m["payload"] = "Validation of the atomic-signing fix:\n\n```\nbrew reinstall --cask claude-wrapper\n```\n\ncwd: `/work`"
+			m["options"] = []any{
+				map[string]any{"label": "run it", "recommended": true},
+				map[string]any{"label": "no"},
+			}
+		})
+		input := in(item)
+		input.GoalTitles = nil
+		input.IsFleetManager = true
+		out := gateanswercheck.DecideApprove(input)
+		gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+		gomega.Expect(out["why"]).To(gomega.ContainSubstring("risk"))
+	})
+
+	ginkgo.It("escalates a risk-class approve card whatever its target", func() {
+		goalOut := gateanswercheck.DecideApprove(in(card(func(m map[string]any) {
+			m["risk"] = "risk"
+		})))
+		gomega.Expect(goalOut["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+		gomega.Expect(goalOut["why"]).To(gomega.ContainSubstring("risk"))
+
+		topicInput := in(card(func(m map[string]any) {
+			m["risk"] = "risk"
+			m["target"] = "topic:My Topic"
+		}))
+		topicInput.GoalTitles = nil
+		topicInput.TopicTitles = []string{"My Topic"}
+		topicOut := gateanswercheck.DecideApprove(topicInput)
+		gomega.Expect(topicOut["verdict"]).To(gomega.Equal(gateanswercheck.Escalate))
+		gomega.Expect(topicOut["why"]).To(gomega.ContainSubstring("risk"))
+	})
+
+	ginkgo.It("keeps answering approve cards whose risk is absent or lower than risk", func() {
+		for _, risk := range []any{nil, "", "routine", "decision"} {
+			out := gateanswercheck.DecideApprove(in(card(func(m map[string]any) { m["risk"] = risk })))
+			gomega.Expect(out["verdict"]).To(gomega.Equal(gateanswercheck.Answerable), "risk %v", risk)
+		}
+	})
 })
 
 var _ = ginkgo.Describe("the ownership decision", func() {

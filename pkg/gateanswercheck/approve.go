@@ -109,6 +109,13 @@ func DecideApprove(in ApproveInput) map[string]any {
 		return out
 	}
 
+	// Risk class — a card whose stored `risk` reads `risk` is the operator's, whatever its
+	// target (fleet, goal or topic). A manager arm must not answer a risk-class approve card.
+	// Absent or lower values keep the clauses below deciding.
+	if risk, _ := in.Item["risk"].(string); risk == "risk" {
+		return done(Escalate, "risk-class card — left for the operator, whatever the target")
+	}
+
 	// Clause 2 — the target names this manager's OWN kinded subject.
 	target, _ := in.Item["target"].(string)
 	subjects := ManagerSubjectsFor(in.GoalTitles, in.TopicTitles, in.IsFleetManager)

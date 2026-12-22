@@ -263,7 +263,7 @@ func registerSessionCensusDailyFlags() sessionCensusDailyFlags {
 		once: flag.Bool("session-census-daily-once", false,
 			"render and write one day-end entry for the current local date and exit"),
 		goal: flag.String("session-census-daily-goal",
-			expandHome("~/Documents/Obsidian/private-personal/24 Goals/No Session Sits Idle Unnoticed and a Lapsed Manager Is Detected.md"),
+			expandHome("~/vaults/private-personal/24 Goals/No Session Sits Idle Unnoticed and a Lapsed Manager Is Detected.md"),
 			"the goal page the day-end entry is inserted into"),
 	}
 }

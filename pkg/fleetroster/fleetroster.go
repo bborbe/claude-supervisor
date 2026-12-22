@@ -96,7 +96,7 @@ type Config struct {
 	// then `~/.claude/projects`.
 	ProjectsDir string
 	// ObsidianDir is the root that CONTAINS the vaults (not a vault). Empty means
-	// `$OBSIDIAN_DIR`, then `~/Documents/Obsidian`.
+	// `$OBSIDIAN_DIR`, then `~/vaults`.
 	ObsidianDir string
 	// Endpoint is the attention store's base. Empty means `$ATTENTION_STORE_URL`,
 	// then `http://localhost:18080`.

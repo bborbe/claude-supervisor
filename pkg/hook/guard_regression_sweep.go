@@ -28,7 +28,7 @@ var regressionGoals = []regressionGoal{
 		Goal:  "Throughput Is Measured as Goals Delivered per Week at Bounded Operator Attention",
 		Slug:  "throughput-is-measured-as-goals-delivered-per-week-at-bounded-operator-attention",
 		Topic: "Development Pipeline Throughput",
-		Vault: "Documents/Obsidian/private-personal",
+		Vault: "vaults/private-personal",
 	},
 }
 

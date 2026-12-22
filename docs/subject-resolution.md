@@ -25,7 +25,7 @@ back into one.
 
 ## Resolve the vault first
 
-**From the session's cwd, never a default.** A session in `~/Documents/Obsidian/other-vault` named *Sample Task* must resolve `other-vault/23 Topics/Sample Task.md`, not the primary vault's.
+**From the session's cwd, never a default.** A session in `~/vaults/other-vault` named *Sample Task* must resolve `other-vault/23 Topics/Sample Task.md`, not the primary vault's.
 
 ```bash
 VAULT=$(vault-cli config list --output json | python3 -c "import json,sys,os;cwd=os.path.realpath(os.getcwd());print(next((v['name'] for v in json.load(sys.stdin) if os.path.realpath(os.path.expanduser(v['path']))==cwd),''))")

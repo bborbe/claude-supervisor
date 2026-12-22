@@ -55,7 +55,7 @@ const (
 )
 
 // defaultRoot is the vault root the Python read.
-const defaultRoot = "~/Documents/Obsidian"
+const defaultRoot = "~/vaults"
 
 // Result is one resolution. The field order is the Python's, because the CLI prints the
 // record and a reordered object reads as a different shape to anything parsing it.
@@ -284,7 +284,7 @@ func ResolveForSession(ctx context.Context, client VaultAPIClient, sessionID, ro
 		// A machine with no vault root at all has no tasks — that is `no-task`, not a
 		// failed scan. Only a root that exists but cannot be read is `scan-failed`.
 		// Without this split the gate refuses every card on any host without
-		// ~/Documents/Obsidian (CI, a fresh box), the fleet-wide outage in another costume.
+		// ~/vaults (CI, a fresh box), the fleet-wide outage in another costume.
 		if info, statErr := os.Stat(root); statErr != nil || !info.IsDir() {
 			reason := fmt.Sprintf("no vault root at %s", root)
 			return Result{Status: StatusNoTask, Reason: reason}

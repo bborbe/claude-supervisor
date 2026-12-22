@@ -92,7 +92,7 @@ the first — one inode. Resolve each match with `realpath` and keep one; a glob
 counts every event twice.
 
 ⚠️ **The worktree is derived, never read from `cwd`.** A transcript record's `cwd` is where the
-session was launched — a vault, `~/Documents/workspaces` — not the feature worktree it edits.
+session was launched — a vault, `~/code` — not the feature worktree it edits.
 The roots to probe are `git rev-parse --show-toplevel` of each path an Edit / Write /
 NotebookEdit call touched in the session up to the window's end — a session that edited an
 hour ago and commits now still has its root probed; the commit is still counted by its own

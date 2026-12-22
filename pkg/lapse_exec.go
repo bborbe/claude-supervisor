@@ -26,7 +26,7 @@ const (
 	// SupervisorScriptsDir is the marketplace clone holding the supervisor scripts.
 	SupervisorScriptsDir = "~/.claude/plugins/marketplaces/claude-supervisor/scripts"
 	// NotificationPublishScript is the vault's authenticated write path.
-	NotificationPublishScript = "~/Documents/Obsidian/private-personal/.claude/scripts/trading-api-write.sh"
+	NotificationPublishScript = "~/vaults/private-personal/.claude/scripts/trading-api-write.sh"
 	// NotificationPublishEndpoint is the escalation route the shell tick used.
 	NotificationPublishEndpoint = "/api/1.0/command/core-notification-v1/notification-publish?sync=true"
 )
