@@ -384,6 +384,7 @@ Every call between claude-supervisor and attention-controller is an HTTP route w
 | POST | /api/1.0/sessions/{sessionID}/message | attention-controller → claude-supervisor | Post a turn |
 | GET | /api/1.0/sweep/subjects | attention-controller → claude-supervisor | List sweep subjects |
 | GET | /api/1.0/sweep/verdict | attention-controller → claude-supervisor | Read a gate verdict |
+| POST | /api/1.0/sweep/wake | attention-controller → claude-supervisor | Wake a subject's manager (the Go wake; replaces the deleted `manager-wake.py`) |
 | GET | /api/1.0/panes | attention-controller → claude-supervisor | List panes |
 | POST | /api/1.0/panes/{paneID}/activate | attention-controller → claude-supervisor | Activate a pane |
 | POST | /api/1.0/panes/{paneID}/kill | attention-controller → claude-supervisor | Kill a pane |
