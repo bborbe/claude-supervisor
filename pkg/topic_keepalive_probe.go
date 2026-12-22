@@ -51,12 +51,21 @@ var sessionVerdictByExit = map[int]string{
 // prose mention do not count.
 var absentWord = regexp.MustCompile(`^ABSENT\b`)
 
+// scriptRunner is runScript's signature — the seam the session probe test
+// injects so the exit-code and ABSENT-corroboration rules are asserted without
+// spawning a child.
+type scriptRunner func(ctx context.Context, name string, args ...string) (string, string, int, error)
+
 // NewSessionLivenessProbe answers this binary's `liveness-oracle --check <id>`
 // subcommand.
 //
 // An unrunnable or hung probe is UNKNOWN, never ABSENT — the source's own rule,
 // and the one that keeps an I/O error from becoming permission to resume.
 func NewSessionLivenessProbe(script string) SessionLivenessProbe {
+	return newSessionLivenessProbe(script, runScript)
+}
+
+func newSessionLivenessProbe(script string, runner scriptRunner) SessionLivenessProbe {
 	_ = script
 	return func(ctx context.Context, sessionID string) (string, error) {
 		probeCtx, cancel := context.WithTimeout(ctx, topicProbeTimeout)
@@ -65,21 +74,28 @@ func NewSessionLivenessProbe(script string) SessionLivenessProbe {
 		if err != nil {
 			return SessionVerdictUnknown, nil
 		}
-		_, errText, code, err := runScript(
+		_, errText, code, err := runner(
 			probeCtx, wrapper, "liveness-oracle", "--check", sessionID,
 		)
 		if err != nil {
 			return SessionVerdictUnknown, nil
 		}
-		verdict := sessionVerdictByExit[code]
-		if verdict == "" {
-			return SessionVerdictUnknown, nil
-		}
-		if verdict == SessionVerdictAbsent && !anyLineMatches(errText, absentWord) {
-			return SessionVerdictUnknown, nil
-		}
-		return verdict, nil
+		return sessionVerdictFromExit(code, errText), nil
 	}
+}
+
+// sessionVerdictFromExit folds one probe exit code and its stderr into a session
+// verdict. The exit code wins over a contradictory stdout; ABSENT is believed
+// only when the instrument also says so in words.
+func sessionVerdictFromExit(code int, stderr string) string {
+	verdict := sessionVerdictByExit[code]
+	if verdict == "" {
+		return SessionVerdictUnknown
+	}
+	if verdict == SessionVerdictAbsent && !anyLineMatches(stderr, absentWord) {
+		return SessionVerdictUnknown
+	}
+	return verdict
 }
 
 // NewLoopStateProbe answers `manager-liveness --state --subject <s> --branch <b>`.
