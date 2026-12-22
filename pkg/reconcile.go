@@ -21,6 +21,21 @@ const (
 	RowActualUnknown RowActual = "unknown"
 )
 
+// RowMode is the mode a live session is actually running in, as the reconcile
+// decision compares it against the page's wanted `mode` — the same two-value
+// vocabulary as the page (`headless`, `interactive`), plus unknown when the
+// live session's mode could not be measured.
+type RowMode string
+
+const (
+	// RowModeHeadless is a headless child: no pane.
+	RowModeHeadless RowMode = "headless"
+	// RowModeInteractive is an interactive tab session.
+	RowModeInteractive RowMode = "interactive"
+	// RowModeUnknown means the live session's mode could not be measured.
+	RowModeUnknown RowMode = "unknown"
+)
+
 // ReconcileAction is what one row's wanted state asks the fleet to do.
 type ReconcileAction string
 
@@ -31,6 +46,10 @@ const (
 	// ReconcileClose means the page says the row should stop (or is held or
 	// deferred) and a session is live: close it through the close guards.
 	ReconcileClose ReconcileAction = "close"
+	// ReconcileSwitch means the page wants a live session and its `mode` differs
+	// from the live session's actual mode: switch it through the restart
+	// primitive, keeping the session id.
+	ReconcileSwitch ReconcileAction = "switch"
 	// ReconcileNoop means wanted and actual already agree, or the page states
 	// no wanted state, or the actual state is unknown.
 	ReconcileNoop ReconcileAction = "none"
@@ -54,6 +73,13 @@ type ReconcileFacts struct {
 	// `defer_date` beyond DeferredAutoCloseFloor. Such a row closes a live
 	// session and opens nothing.
 	HoldOrDeferred bool
+	// Mode is the page's `mode:` frontmatter value — the wanted mode, `headless`
+	// or `interactive`. Empty or any other value states no wanted mode.
+	Mode string
+	// ActualMode is the live session's actual mode. It is meaningful only when
+	// Actual is RowActualLive; RowModeUnknown or empty means the live session's
+	// mode could not be measured, so no switch is decided.
+	ActualMode RowMode
 }
 
 // DecideReconcile decides what one row's wanted state asks the fleet to do.
@@ -63,8 +89,9 @@ type ReconcileFacts struct {
 //  1. HoldOrDeferred — a live session closes; otherwise nothing. Hold and a
 //     future defer keep a row down whatever `running` says.
 //  2. No wanted state (`running` key absent) — nothing.
-//  3. `running: true` — open when the actual state is proven absent; nothing
-//     when live or unknown.
+//  3. `running: true` — open when the actual state is proven absent; switch a
+//     live session whose actual mode differs from the page's wanted `mode`;
+//     nothing when live and the modes agree, or when either is unknown.
 //  4. `running: false` — close a live session; nothing when none is live or the
 //     actual state is unknown.
 func DecideReconcile(facts ReconcileFacts) ReconcileAction {
@@ -81,10 +108,27 @@ func DecideReconcile(facts ReconcileFacts) ReconcileAction {
 		if facts.Actual == RowActualAbsent {
 			return ReconcileOpen
 		}
+		if facts.Actual == RowActualLive && modeSwitchWanted(facts) {
+			return ReconcileSwitch
+		}
 		return ReconcileNoop
 	}
 	if facts.Actual == RowActualLive {
 		return ReconcileClose
 	}
 	return ReconcileNoop
+}
+
+// modeSwitchWanted reports whether the page's wanted `mode` names a real mode,
+// the live session's actual mode is known, and the two differ.
+func modeSwitchWanted(facts ReconcileFacts) bool {
+	wanted := facts.Mode
+	if wanted != SpawnModeHeadless && wanted != SpawnModeInteractive {
+		return false
+	}
+	actual := facts.ActualMode
+	if actual != RowModeHeadless && actual != RowModeInteractive {
+		return false
+	}
+	return string(actual) != wanted
 }
