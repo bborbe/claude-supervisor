@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.583.0
 
 - feat: **the last three unowned Python test files are ported to Go and deleted — the production `.py` count drops from 61 to 58.** `scripts/tests/test_content_key.py`'s eleven content-key cases now live in `pkg/managerpredispatch/contentkey_test.go` (Ginkgo; exercised through `manager-predispatch --content-keys`), and `scripts/tests/test_windows_definition.py`'s four hook-window checks now live in `pkg/workerquestion/hookwindows_test.go`; `make check-windows` runs the Go spec instead of `python3 -m unittest`, and the `test_windows_definition.py` unittest line is gone. `scripts/tests/fixtures/gate-owner-foreign-goal/replay.py` had no caller beyond its README (`## Replay` block removed) and was deleted; `scripts/py-count-baseline.json` lowered by `make update-py-baseline`. Change set: `pkg/managerpredispatch/contentkey_test.go`, `pkg/workerquestion/hookwindows_test.go`, `Makefile`, `scripts/tests/fixtures/gate-owner-foreign-goal/README.md`, `scripts/py-count-baseline.json`, `scripts/tests/test_content_key.py` (deleted), `scripts/tests/test_windows_definition.py` (deleted), `scripts/tests/fixtures/gate-owner-foreign-goal/replay.py` (deleted), `CHANGELOG.md`. Task: df3efbb2-3a8a-4089-86f3-dc50bb704429
 
