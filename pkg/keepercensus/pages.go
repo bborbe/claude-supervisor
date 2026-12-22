@@ -5,13 +5,13 @@
 // Package keepercensus is the Go home of `scripts/keeper-census.py` — the fleet
 // round's keeper census (every live session has exactly one keeper).
 //
-// This file is slice 1: the page reads (`_read`, `frontmatter`, `scalar`, `links`,
-// `section_links`, `page_dirs`, `session_ids`, `scan`). The parity rows in
-// testdata/pages_golden.jsonl were captured from the Python by
-// testdata/capture_pages.py before the port existed.
+// This file is slice 1: the page reads (`_read`, `page_dirs`, `scan`) through
+// vault-api's typed rows. The parity rows in testdata/pages_golden.jsonl were
+// captured from the Python by testdata/capture_pages.py before the port existed.
 package keepercensus
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -19,8 +19,18 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
+	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// VaultAPI is the vault-api surface the census reads pages through: a vault's
+// topic, goal and task rows and a topic's declared goal members.
+// HTTPVaultAPIClient satisfies it.
+type VaultAPI interface {
+	ListVault(ctx context.Context, kind, vault string) ([]pkg.VaultAPIRow, error)
+	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
+}
 
 // Page directory names, newest naming first — the satellite vaults still carry
 // the pre-2026-09-13 layer names.
@@ -32,6 +42,17 @@ var (
 	// TaskDirs are the task page directories.
 	TaskDirs = []string{"25 Tasks", "24 Tasks"}
 )
+
+// pageKinds are the page kinds the census scans, in scan order, with the page
+// directories each kind lives under.
+var pageKinds = []struct {
+	kind string
+	dirs []string
+}{
+	{"topic", TopicDirs},
+	{"goal", GoalDirs},
+	{"task", TaskDirs},
+}
 
 // TerminalStatuses are the page statuses a census skips.
 var TerminalStatuses = map[string]bool{"completed": true, "aborted": true}
@@ -50,79 +71,16 @@ func Read(path string) string {
 	return string(raw)
 }
 
-var frontmatterRE = regexp.MustCompile(`(?s)\A---\r?\n(.*?)\r?\n---`)
-
-// Frontmatter returns the page's frontmatter block, or "" — a page with none
-// carries no session id either. The port of `keeper-census.py`'s `frontmatter()`.
-func Frontmatter(text string) string {
-	match := frontmatterRE.FindStringSubmatch(text)
-	if match == nil {
-		return ""
-	}
-	return match[1]
-}
-
-// Scalar returns the first value of a scalar frontmatter key, or "" when the key
-// is absent or holds a YAML null spelling — the port of `keeper-census.py`'s
-// `scalar()`.
-//
-// ⚠️ `[ \t]*`, never `\s*`: `\s` eats the newline, so an empty key would capture
-// the NEXT key as its value.
-func Scalar(fm, key string) string {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(.*)$`)
-	match := pattern.FindStringSubmatch(fm)
-	if match == nil {
-		return ""
-	}
-	value := strings.TrimSpace(match[1])
-	value = strings.Trim(value, `"`)
-	value = strings.Trim(value, `'`)
-	if nullValues[strings.ToLower(value)] {
-		return ""
-	}
-	return value
-}
-
 var linkTargetRE = regexp.MustCompile(`\[\[([^\]|#]+)`)
 
-// Links returns the wikilink targets of a list key — the port of
-// `keeper-census.py`'s `links()`. `goals:` goes through `goalsdeclaration.GoalNames`
-// instead.
-func Links(fm, key string) []string {
-	pattern := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(key) + `:[ \t]*(.*(?:\n[ \t-].*)*)`)
-	match := pattern.FindStringSubmatch(fm)
-	if match == nil {
-		return []string{}
-	}
-	matches := linkTargetRE.FindAllStringSubmatch(match[1], -1)
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		out = append(out, m[1])
-	}
-	return out
-}
-
-// SectionLinks returns the wikilinks of a `## <heading>` bullet list — the topic
-// page's declared goals. The port of `keeper-census.py`'s `section_links()`.
-//
-// The section ends at the next H1 or H2, or at EOF: a topic page carries `# Split`
-// sections after `## Goals`, and a `## Goals` that ends the file still declares.
-func SectionLinks(text, heading string) []string {
-	headingRE := regexp.MustCompile(`(?m)^## ` + regexp.QuoteMeta(heading) + `$`)
-	loc := headingRE.FindStringIndex(text)
-	if loc == nil {
-		return []string{}
-	}
-	rest := text[loc[1]:]
-	end := len(rest)
-	if term := regexp.MustCompile(`(?m)^#{1,2} `).FindStringIndex(rest); term != nil {
-		end = term[0]
-	}
-	itemRE := regexp.MustCompile(`(?m)^[ \t]*[-*][ \t]+\[\[([^\]|#]+)`)
-	matches := itemRE.FindAllStringSubmatch(rest[:end], -1)
-	out := make([]string, 0, len(matches))
-	for _, m := range matches {
-		out = append(out, m[1])
+// linkNames returns the wikilink targets of a list of frontmatter entries —
+// the `topics:` entries a vault-api row carries.
+func linkNames(entries []string) []string {
+	out := []string{}
+	for _, entry := range entries {
+		for _, match := range linkTargetRE.FindAllStringSubmatch(entry, -1) {
+			out = append(out, match[1])
+		}
 	}
 	return out
 }
@@ -144,47 +102,6 @@ func PageDirs(vault string) []string {
 	return out
 }
 
-// SessionIDs returns every session id the page records — `claude_session_id` plus
-// `metrics_sessions[].session_id` — sorted. The port of `keeper-census.py`'s
-// `session_ids()`.
-//
-// ⚠️ This is the JOIN (which live session is this page?), never an ownership read:
-// ownership is `VerdictOf`, and the manager a goal or topic page records is
-// `PageSessionID`. Do not let a second ownership decision grow here.
-func SessionIDs(fm string) []string {
-	ids := map[string]struct{}{}
-	if primary := Scalar(fm, "claude_session_id"); primary != "" {
-		ids[primary] = struct{}{}
-	}
-	inBlock := false
-	for line := range strings.SplitSeq(fm, "\n") {
-		line = strings.TrimRight(line, "\r")
-		if line != "" && line[0] != ' ' && line[0] != '\t' {
-			before, _, _ := strings.Cut(line, ":")
-			inBlock = strings.TrimSpace(before) == "metrics_sessions"
-			continue
-		}
-		if !inBlock {
-			continue
-		}
-		trimmed := strings.TrimLeft(strings.TrimSpace(line), "- ")
-		key, value, found := strings.Cut(trimmed, ":")
-		if !found || strings.TrimSpace(key) != "session_id" {
-			continue
-		}
-		value = strings.Trim(strings.TrimSpace(value), `'"`)
-		if value != "" && !nullValues[strings.ToLower(value)] {
-			ids[value] = struct{}{}
-		}
-	}
-	out := make([]string, 0, len(ids))
-	for id := range ids {
-		out = append(out, id)
-	}
-	sort.Strings(out)
-	return out
-}
-
 // PageKey identifies a page by kind and name.
 type PageKey struct {
 	Kind string
@@ -195,12 +112,14 @@ type PageKey struct {
 type Page struct {
 	Kind   string
 	Name   string
-	FM     string
 	Sids   []string
 	Status string
 	Phase  string
 	Goals  []string
 	Topics []string
+	// Row is the vault-api row the page was read from — the flag and defer
+	// predicates read its typed fields rather than the page's text.
+	Row pkg.VaultAPIRow
 }
 
 // ScanResult is what `Scan` returns.
@@ -214,84 +133,60 @@ type ScanResult struct {
 	GoalTopics     map[string][]string
 }
 
-// Scan reads every non-terminal page of `vault`, its session ids and the
-// topic→goal edges — the port of `keeper-census.py`'s `scan()`.
+// Scan reads every non-terminal page of `vault` through vault-api, its session
+// ids and the topic→goal edges — the port of `keeper-census.py`'s `scan()`.
 //
 // `ByName` indexes every non-terminal page ("no such page" must not read like "a
 // page with no session id"); `BySession` indexes only pages that record one.
-func Scan(vault string) ScanResult {
+func Scan(
+	ctx context.Context,
+	vault string,
+	client VaultAPI,
+	vaults pkg.VaultLister,
+) (ScanResult, error) {
 	result := ScanResult{
 		BySession:  map[string][]*Page{},
 		ByName:     map[PageKey]*Page{},
 		GoalTopics: map[string][]string{},
 	}
-	kinds := []struct {
-		kind string
-		dirs []string
-	}{
-		{"topic", TopicDirs},
-		{"goal", GoalDirs},
-		{"task", TaskDirs},
+	vaultConfig, err := pkg.VaultForPath(ctx, vaults, vault)
+	if err != nil {
+		return result, errors.Wrapf(ctx, err, "resolve vault %s", vault)
 	}
-	for _, kd := range kinds {
-		for _, dirname := range kd.dirs {
-			directory := filepath.Join(vault, dirname)
-			info, err := os.Stat(directory)
-			if err != nil || !info.IsDir() {
+	rowsByKind := map[string][]pkg.VaultAPIRow{}
+	for _, kd := range pageKinds {
+		rows, listErr := client.ListVault(ctx, kd.kind, vaultConfig.Name)
+		if listErr != nil {
+			return result, errors.Wrapf(
+				ctx, listErr, "list %s rows of vault %s", kd.kind, vaultConfig.Name,
+			)
+		}
+		rowsByKind[kd.kind] = rows
+	}
+	for _, kd := range pageKinds {
+		for _, row := range rowsInDir(rowsByKind[kd.kind], kd.dirs) {
+			page, ok := pageFromRow(kd.kind, row)
+			if !ok {
 				continue
 			}
-			entries, readErr := os.ReadDir(directory)
-			if readErr != nil {
-				continue
+			result.Pages = append(result.Pages, page)
+			key := PageKey{Kind: kd.kind, Name: page.Name}
+			if _, exists := result.ByName[key]; !exists {
+				result.ByName[key] = page
 			}
-			names := make([]string, 0, len(entries))
-			for _, entry := range entries {
-				names = append(names, entry.Name())
+			for _, sid := range page.Sids {
+				if _, seen := result.BySession[sid]; !seen {
+					result.BySessionOrder = append(result.BySessionOrder, sid)
+				}
+				result.BySession[sid] = append(result.BySession[sid], page)
 			}
-			sort.Strings(names)
-			for _, filename := range names {
-				if !strings.HasSuffix(filename, ".md") {
-					continue
+			if kd.kind == "topic" {
+				members, pageErr := client.Page(ctx, "topic", row.ID, vaultConfig.Name)
+				if pageErr != nil {
+					return result, errors.Wrapf(ctx, pageErr, "read topic %s", page.Name)
 				}
-				text := Read(filepath.Join(directory, filename))
-				fm := Frontmatter(text)
-				if TerminalStatuses[Scalar(fm, "status")] {
-					continue
-				}
-				ids := SessionIDs(fm)
-				page := &Page{
-					Kind:   kd.kind,
-					Name:   strings.TrimSuffix(filename, ".md"),
-					FM:     fm,
-					Sids:   ids,
-					Status: Scalar(fm, "status"),
-					Phase:  Scalar(fm, "phase"),
-					Goals:  []string{},
-					Topics: []string{},
-				}
-				if kd.kind == "task" {
-					if goals := goalsdeclaration.GoalNames(fm); goals != nil {
-						page.Goals = goals
-					}
-				}
-				if kd.kind == "goal" {
-					page.Topics = Links(fm, "topics")
-				}
-				result.Pages = append(result.Pages, page)
-				key := PageKey{Kind: kd.kind, Name: page.Name}
-				if _, ok := result.ByName[key]; !ok {
-					result.ByName[key] = page
-				}
-				for _, sid := range ids {
-					if _, seen := result.BySession[sid]; !seen {
-						result.BySessionOrder = append(result.BySessionOrder, sid)
-					}
-					result.BySession[sid] = append(result.BySession[sid], page)
-				}
-				if kd.kind == "topic" {
-					for _, goal := range SectionLinks(text, "Goals") {
-						result.GoalTopics[goal] = append(result.GoalTopics[goal], page.Name)
-					}
+				for _, goal := range members.Members {
+					result.GoalTopics[goal] = append(result.GoalTopics[goal], page.Name)
 				}
 			}
 		}
@@ -309,5 +204,108 @@ func Scan(vault string) ScanResult {
 			}
 		}
 	}
-	return result
+	return result, nil
+}
+
+// rowsInDir returns the rows whose page sits directly in one of the kind's page
+// directories, ordered by directory then page file name — the order a directory
+// walk produced. A row with no path is placed in the kind's first directory so
+// pageNameFromRow's title fallback can name it.
+func rowsInDir(rows []pkg.VaultAPIRow, dirs []string) []pkg.VaultAPIRow {
+	order := make(map[string]int, len(dirs))
+	for i, dir := range dirs {
+		order[dir] = i
+	}
+	out := make([]pkg.VaultAPIRow, 0, len(rows))
+	for _, row := range rows {
+		if _, ok := order[rowDir(row, dirs[0])]; ok {
+			out = append(out, row)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		leftDir := order[rowDir(out[i], dirs[0])]
+		rightDir := order[rowDir(out[j], dirs[0])]
+		if leftDir != rightDir {
+			return leftDir < rightDir
+		}
+		left := filepath.Base(filepath.FromSlash(out[i].Path))
+		right := filepath.Base(filepath.FromSlash(out[j].Path))
+		return left < right
+	})
+	return out
+}
+
+// rowDir is the vault-relative directory a row's page sits in; a row with no
+// path falls back to fallback. A leading slash is ignored.
+func rowDir(row pkg.VaultAPIRow, fallback string) string {
+	if row.Path == "" {
+		return fallback
+	}
+	path := strings.TrimPrefix(row.Path, "/")
+	return filepath.ToSlash(filepath.Clean(filepath.Dir(filepath.FromSlash(path))))
+}
+
+// pageNameFromRow is the page's filename without `.md`, falling back to the
+// row's title when the index serves no path — the same rule the other
+// row-keyed readers use.
+func pageNameFromRow(row pkg.VaultAPIRow) string {
+	if row.Path == "" {
+		return row.Title
+	}
+	return strings.TrimSuffix(filepath.Base(filepath.FromSlash(row.Path)), ".md")
+}
+
+// pageFromRow turns one vault-api row into the census's Page, or ok=false when
+// the page is terminal (skipped by the census).
+func pageFromRow(kind string, row pkg.VaultAPIRow) (*Page, bool) {
+	status := strings.TrimSpace(row.Status)
+	if TerminalStatuses[status] {
+		return nil, false
+	}
+	page := &Page{
+		Kind:   kind,
+		Name:   pageNameFromRow(row),
+		Sids:   sessionIDsFromRow(row),
+		Status: status,
+		Phase:  strings.TrimSpace(row.Phase),
+		Goals:  []string{},
+		Topics: []string{},
+		Row:    row,
+	}
+	if kind == "task" {
+		if goals := pkg.GoalNamesFromRow(row.Goals); goals != nil {
+			page.Goals = goals
+		}
+	}
+	if kind == "goal" {
+		page.Topics = linkNames(row.Topics)
+	}
+	return page, true
+}
+
+// sessionIDsFromRow returns every session id the page records — the row's
+// `claude_session_id` plus each `metrics_sessions` entry — sorted.
+//
+// ⚠️ This is the JOIN (which live session is this page?), never an ownership read:
+// ownership is `VerdictOf`, and the manager a goal or topic page records is
+// `pageSessionID`. Do not let a second ownership decision grow here.
+func sessionIDsFromRow(row pkg.VaultAPIRow) []string {
+	ids := map[string]struct{}{}
+	add := func(value string) {
+		value = strings.Trim(strings.TrimSpace(value), `'"`)
+		if value == "" || nullValues[strings.ToLower(value)] {
+			return
+		}
+		ids[value] = struct{}{}
+	}
+	add(row.SessionID)
+	for _, id := range row.MetricsSessions {
+		add(id)
+	}
+	out := make([]string, 0, len(ids))
+	for id := range ids {
+		out = append(out, id)
+	}
+	sort.Strings(out)
+	return out
 }
