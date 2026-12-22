@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // cdGitChainReason is the denial text. It names the rule heading in the Git
@@ -27,11 +29,6 @@ var (
 	cdChainHeredoc = regexp.MustCompile(`<<-?\s*['"]?([A-Za-z_][A-Za-z0-9_]*)['"]?`)
 	// cdChainShells names the wrappers unwrapShellC understands.
 	cdChainShells = map[string]bool{"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true}
-	// cdChainHarmlessRedirect matches the stderr redirections that write no file.
-	cdChainHarmlessRedirect = regexp.MustCompile(`(^|\s)2>(&1|\s*/dev/null)(\s|$)`)
-	// cdChainQuoting drops the quoting characters, so an option spelled with quotes
-	// is still read as the option git receives.
-	cdChainQuoting = strings.NewReplacer(`'`, "", `"`, "", `\`, "")
 )
 
 // cdChainKeywordPrefixes are peeled off a segment so a one-line loop body is
@@ -95,26 +92,27 @@ func chainOffence(command string) bool {
 	return false
 }
 
-// readOnlyGitSegment reports whether one git segment only reads. It is
-// conservative: an expansion, a file redirection, a background `&` or a refused
-// option makes the segment not read-only. `ls-remote` is left out because its
-// operand can name a command to run.
+// readOnlyGitSegment reports whether one git segment only reads. It judges the
+// words the shell would pass to git, so a segment whose words are not all known
+// up front is not read-only. `ls-remote` is left out because its operand can name
+// a command to run.
 func readOnlyGitSegment(segment string) bool {
-	text := cdChainHarmlessRedirect.ReplaceAllString(peelKeywords(segment), " ")
-	if strings.ContainsAny(text, "$`<>&") {
+	call, ok := parsePlainCall(peelKeywords(segment))
+	if !ok {
 		return false
 	}
-	args := strings.Fields(strings.TrimRight(cdChainQuoting.Replace(text), ") \t"))[1:]
+	words, ok := fixedGitWords(call.Args)
+	if !ok {
+		return false
+	}
+	args := words[1:]
 	if len(args) >= 2 && args[0] == "-C" {
-		if !wholeWord(strings.Fields(text)[2]) {
-			return false
-		}
 		args = args[2:]
 	}
 	if len(args) == 0 {
 		return false
 	}
-	subcommand, args := args[0], withoutTerminator(args[1:])
+	subcommand, args := args[0], args[1:]
 	switch subcommand {
 	case "tag":
 		return gitTagList(args)
@@ -132,24 +130,93 @@ func readOnlyGitSegment(segment string) bool {
 	return gitReadOnlyArgs(args)
 }
 
-// wholeWord reports whether a whitespace-separated field is one complete shell word.
-// An open quote or an escape means the word runs on into the next field, so the
-// field after a `-C` operand would not be the subcommand.
-func wholeWord(field string) bool {
-	return !strings.Contains(field, `\`) &&
-		strings.Count(field, `"`)%2 == 0 && strings.Count(field, `'`)%2 == 0
-}
-
-// withoutTerminator drops every `--`. With the quoting removed, a `--` may have
-// been part of a quoted word, so it must not end the option check.
-func withoutTerminator(args []string) []string {
-	var kept []string
-	for _, arg := range args {
-		if arg != "--" {
-			kept = append(kept, arg)
+// parsePlainCall parses a segment as one simple foreground command without
+// assignments, whose redirections write no file. The split leaves the closing
+// parenthesis of a subshell on its last segment, so a trailing one is dropped when
+// the segment does not parse with it.
+func parsePlainCall(segment string) (*syntax.CallExpr, bool) {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).
+		Parse(strings.NewReader(segment), "")
+	if err != nil {
+		inner, found := strings.CutSuffix(strings.TrimSpace(segment), ")")
+		if !found {
+			return nil, false
+		}
+		return parsePlainCall(inner)
+	}
+	if len(file.Stmts) != 1 || file.Stmts[0].Background || file.Stmts[0].Coprocess {
+		return nil, false
+	}
+	for _, redirect := range file.Stmts[0].Redirs {
+		if !discardsStderr(redirect) {
+			return nil, false
 		}
 	}
-	return kept
+	call, ok := file.Stmts[0].Cmd.(*syntax.CallExpr)
+	if !ok || len(call.Assigns) > 0 || len(call.Args) == 0 {
+		return nil, false
+	}
+	return call, true
+}
+
+// discardsStderr reports whether a redirection is `2>&1` or `2>/dev/null`.
+func discardsStderr(redirect *syntax.Redirect) bool {
+	if redirect.N == nil || redirect.N.Value != "2" {
+		return false
+	}
+	target, ok := literalWord(redirect.Word)
+	if !ok {
+		return false
+	}
+	return (redirect.Op == syntax.DplOut && target == "1") ||
+		(redirect.Op == syntax.RdrOut && target == "/dev/null")
+}
+
+// fixedGitWords renders the words of a git call, and reports false when the shell
+// could still change them: an expansion, a brace expansion, a glob that can match
+// an option, or any glob up to the subcommand, where an extra match shifts which
+// word git reads as the subcommand.
+func fixedGitWords(args []*syntax.Word) ([]string, bool) {
+	var words []string
+	for i, arg := range args {
+		value, ok := literalWord(arg)
+		if !ok || expandsBraces(arg) {
+			return nil, false
+		}
+		beforeSubcommand := i <= 1 || (words[1] == "-C" && i <= 3)
+		if hasUnquotedGlob(arg) &&
+			(beforeSubcommand || strings.ContainsAny(value[:1], "-*?[")) {
+			return nil, false
+		}
+		words = append(words, value)
+	}
+	return words, true
+}
+
+// expandsBraces reports whether the shell turns a word into several through
+// `{a,b}` or `{a..b}`. A single element such as `@{u}` stays as written, and the
+// return value of SplitBraces does not tell the two apart. The word is copied
+// because SplitBraces rewrites it.
+func expandsBraces(word *syntax.Word) bool {
+	split := &syntax.Word{Parts: append([]syntax.WordPart(nil), word.Parts...)}
+	syntax.SplitBraces(split)
+	for _, part := range split.Parts {
+		if _, ok := part.(*syntax.BraceExp); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// hasUnquotedGlob reports whether the shell can expand a word against file names.
+func hasUnquotedGlob(word *syntax.Word) bool {
+	for _, part := range word.Parts {
+		lit, ok := part.(*syntax.Lit)
+		if ok && strings.ContainsAny(lit.Value, "*?[") {
+			return true
+		}
+	}
+	return false
 }
 
 // splitTopLevel splits on && || |& ; | and newline, ignoring separators inside
