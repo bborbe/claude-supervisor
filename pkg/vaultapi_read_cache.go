@@ -103,15 +103,32 @@ func (c *VaultReadCache) Rows(
 	key string,
 	fetch func(context.Context) ([]VaultAPIRow, error),
 ) ([]VaultAPIRow, error) {
+	rows, _, err := c.RowsAt(ctx, key, fetch)
+	return rows, err
+}
+
+// RowsAt is Rows plus the instant the served rows were fetched: the fetch's
+// START for a miss, and the entry's own fetch start for a hit (and for a waiter
+// that joined another caller's fetch). A consumer that guards on a page's mtime
+// uses this instant so a row list is never trusted as newer than the read that
+// produced it — the 45 s TTL can otherwise serve rows fetched well before the
+// caller asked.
+func (c *VaultReadCache) RowsAt(
+	ctx context.Context,
+	key string,
+	fetch func(context.Context) ([]VaultAPIRow, error),
+) ([]VaultAPIRow, time.Time, error) {
 	if c == nil {
-		return fetch(ctx)
+		started := time.Now()
+		rows, err := fetch(ctx)
+		return rows, started, err
 	}
 	for {
 		c.mu.Lock()
 		if entry, ok := c.entries[key]; ok && c.now().Sub(entry.at) < c.ttl {
-			rows := entry.rows
+			rows, at := entry.rows, entry.at
 			c.mu.Unlock()
-			return rows, nil
+			return rows, at, nil
 		}
 		if ch, ok := c.inflight[key]; ok {
 			c.mu.Unlock()
@@ -119,32 +136,33 @@ func (c *VaultReadCache) Rows(
 			case <-ch:
 				continue
 			case <-ctx.Done():
-				return nil, errors.Wrapf(ctx, ctx.Err(), "waiting for vault-api read %s", key)
+				return nil, time.Time{}, errors.Wrapf(ctx, ctx.Err(), "waiting for vault-api read %s", key)
 			}
 		}
 		ch := make(chan struct{})
 		c.inflight[key] = ch
 		c.mu.Unlock()
 
+		started := c.now()
 		rows, err := fetch(ctx)
 
 		c.mu.Lock()
 		if err == nil {
-			c.storeLocked(key, rows)
+			c.storeLocked(key, rows, started)
 		}
 		delete(c.inflight, key)
 		close(ch)
 		c.mu.Unlock()
 		if err != nil {
-			return nil, err
+			return nil, time.Time{}, err
 		}
-		return rows, nil
+		return rows, started, nil
 	}
 }
 
-// storeLocked records one fetched row list, dropping expired entries and then
-// the oldest entry when the cache is full.
-func (c *VaultReadCache) storeLocked(key string, rows []VaultAPIRow) {
+// storeLocked records one fetched row list with the fetch's START time,
+// dropping expired entries and then the oldest entry when the cache is full.
+func (c *VaultReadCache) storeLocked(key string, rows []VaultAPIRow, at time.Time) {
 	now := c.now()
 	for k, entry := range c.entries {
 		if now.Sub(entry.at) >= c.ttl {
@@ -163,5 +181,5 @@ func (c *VaultReadCache) storeLocked(key string, rows []VaultAPIRow) {
 			delete(c.entries, oldestKey)
 		}
 	}
-	c.entries[key] = vaultReadCacheEntry{rows: rows, at: now}
+	c.entries[key] = vaultReadCacheEntry{rows: rows, at: at}
 }
