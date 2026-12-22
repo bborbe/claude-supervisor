@@ -213,28 +213,192 @@ func closerTailAdvance(
 // rules as lastCloserText: blank lines are dropped, an undecodable line makes
 // the tail unreadable, a `result` line moves the boundary, and an assistant
 // line carrying text becomes the newest closer candidate.
+// transcriptHead is the part of a transcript record consumeCloserLine reads
+// before deciding whether a line can hold a closer.
+//
+// ⚠️ **It omits `message` on purpose.** transcriptRecord carries `message` as a
+// json.RawMessage, so decoding a line into it copies the whole message value —
+// and in a 256 KB events window only 29 of 642 lines were `assistant` and none
+// `result`: the bytes were in `user` and `stream_event` lines the closer never
+// reads. A struct without the field skips the value without copying it.
+//
+// It fails on exactly the lines transcriptRecord failed on: `message` is a
+// json.RawMessage there, which accepts any valid JSON value, so the only fields
+// whose types can reject a line are the three string fields this struct carries.
+type transcriptHead struct {
+	Type      string `json:"type"`
+	Timestamp string `json:"timestamp"`
+	Result    string `json:"result"`
+}
+
+// closerLineMarkers are the words a line must contain to possibly be an
+// assistant or result record. A line with neither cannot carry a closer: the
+// record's own `type` value would have to be one of the two words.
+var closerLineMarkers = [][]byte{[]byte("assistant"), []byte("result")}
+
+// closerLineDecodable reports whether json.Unmarshal into transcriptRecord would
+// succeed, without allocating. It runs on the fast path for lines that cannot
+// be a closer record: those still have to be rejected when malformed or wrongly
+// typed, exactly as the full decode rejected them.
+//
+// transcriptRecord's fields are Type, Timestamp and Result (strings) and Message
+// (a json.RawMessage, which accepts any valid JSON value), so a line is rejected
+// iff it is not a well-formed JSON object (or null) or one of the three string
+// fields holds a non-string, non-null value.
+func closerLineDecodable(body []byte) bool {
+	i := skipJSONSpace(body, 0)
+	if i >= len(body) {
+		return false
+	}
+	if body[i] == 'n' {
+		next, ok := skipJSONNull(body, i)
+		return ok && skipJSONSpace(body, next) == len(body)
+	}
+	if body[i] != '{' {
+		return false
+	}
+	i = skipJSONSpace(body, i+1)
+	if i < len(body) && body[i] == '}' {
+		return skipJSONSpace(body, i+1) == len(body)
+	}
+	for {
+		if i >= len(body) || body[i] != '"' {
+			return false
+		}
+		key, next, ok := scanJSONStringRaw(body, i)
+		if !ok {
+			return false
+		}
+		i = skipJSONSpace(body, next)
+		if i >= len(body) || body[i] != ':' {
+			return false
+		}
+		i = skipJSONSpace(body, i+1)
+		if i >= len(body) {
+			return false
+		}
+		name := string(key)
+		if name == "type" || name == "timestamp" || name == "result" {
+			switch body[i] {
+			case '"':
+				_, next, ok := scanJSONStringRaw(body, i)
+				if !ok {
+					return false
+				}
+				i = next
+			case 'n':
+				next, ok := skipJSONNull(body, i)
+				if !ok {
+					return false
+				}
+				i = next
+			default:
+				return false
+			}
+		} else {
+			next, ok := skipCloserValue(body, i)
+			if !ok {
+				return false
+			}
+			i = next
+		}
+		i = skipJSONSpace(body, i)
+		if i >= len(body) {
+			return false
+		}
+		if body[i] == '}' {
+			return skipJSONSpace(body, i+1) == len(body)
+		}
+		if body[i] != ',' {
+			return false
+		}
+		i = skipJSONSpace(body, i+1)
+	}
+}
+
+// skipCloserValue skips one JSON value without allocating: the context-free
+// sibling of skipJSONValue for the closer line check.
+func skipCloserValue(body []byte, i int) (int, bool) {
+	if i >= len(body) {
+		return i, false
+	}
+	switch body[i] {
+	case '"':
+		_, next, ok := scanJSONStringRaw(body, i)
+		return next, ok
+	case '{', '[':
+		var backing [32]byte
+		closers := backing[:0]
+		for i < len(body) {
+			switch body[i] {
+			case '"':
+				_, next, ok := scanJSONStringRaw(body, i)
+				if !ok {
+					return i, false
+				}
+				i = next
+			case '{':
+				closers = append(closers, '}')
+				i++
+			case '[':
+				closers = append(closers, ']')
+				i++
+			case '}', ']':
+				if len(closers) == 0 || body[i] != closers[len(closers)-1] {
+					return i, false
+				}
+				closers = closers[:len(closers)-1]
+				i++
+				if len(closers) == 0 {
+					return i, true
+				}
+			default:
+				i++
+			}
+		}
+		return i, false
+	default:
+		start := i
+		for i < len(body) && !isJSONDelimiter(body[i]) {
+			i++
+		}
+		return i, i > start
+	}
+}
+
 func consumeCloserLine(state *closerTailState, line []byte, lineStart int64) {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 {
 		return
 	}
-	var record transcriptRecord
-	if json.Unmarshal(trimmed, &record) != nil {
+	if !bytes.Contains(trimmed, closerLineMarkers[0]) &&
+		!bytes.Contains(trimmed, closerLineMarkers[1]) {
+		// Not a closer record — but an undecodable or wrongly typed line still
+		// makes the tail unreadable, so the line is validated without
+		// allocating a record.
+		if !closerLineDecodable(trimmed) {
+			state.badOffsets = append(state.badOffsets, lineStart)
+		}
+		state.resultNewest = false
+		return
+	}
+	var head transcriptHead
+	if json.Unmarshal(trimmed, &head) != nil {
 		state.badOffsets = append(state.badOffsets, lineStart)
 		state.resultNewest = false
 		return
 	}
-	if record.Type == "result" {
+	if head.Type == "result" {
 		state.lastResultOffset = lineStart
 		state.resultNewest = true
 		state.resultText = ""
-		if strings.TrimSpace(record.Result) != "" {
-			state.resultText = record.Result
+		if strings.TrimSpace(head.Result) != "" {
+			state.resultText = head.Result
 		}
 		return
 	}
 	state.resultNewest = false
-	if record.Type != "assistant" {
+	if head.Type != "assistant" {
 		return
 	}
 	if text := assistantTextBytes(trimmed); strings.TrimSpace(text) != "" {

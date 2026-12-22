@@ -5,10 +5,15 @@
 package pkg
 
 import (
+	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"testing"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -221,4 +226,143 @@ var _ = ginkgo.Describe("the incremental closer tail cache", func() {
 		appendCloserLines(path, `{"type":"system","subtype":"status"}`+"\n")
 		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.BeEmpty())
 	})
+
+	// ⚠️ The closer line decode reads a head-only record (type, timestamp,
+	// result) so a line's `message` value is not copied. These lines pin that the
+	// head decode rejects exactly the lines the full record decode rejected:
+	// a non-string type, timestamp or result, and unparseable JSON.
+	ginkgo.It("matches the full-window read on malformed and wrong-typed lines", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "events.jsonl")
+		gomega.Expect(os.WriteFile(path, nil, 0o644)).To(gomega.Succeed())
+		tick := &FlaggedTick{}
+
+		appendCloserLines(path, `{"type":"assistant","message":{"content":[{"type":"text","text":"first"}]}}`+"\n")
+		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("first"))
+
+		badLines := []string{
+			`{"type":123}` + "\n",
+			`{"type":"assistant","timestamp":42,"message":{"content":[{"type":"text","text":"x"}]}}` + "\n",
+			`{"type":"system","result":false}` + "\n",
+			`{"type":"assistant","message":` + "\n",
+			`not json` + "\n",
+		}
+		for _, bad := range badLines {
+			appendCloserLines(path, bad)
+			// Both reads treat an undecodable line in the window as unreadable.
+			gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.BeEmpty())
+		}
+
+		// Push the bad lines out of the 256 KB window; a closer inside the
+		// window is read again and matches the full-window read.
+		filler := `{"type":"stream_event","event":{"text":"` + strings.Repeat("q", 20000) + `"}}` + "\n"
+		for range 16 {
+			appendCloserLines(path, filler)
+		}
+		appendCloserLines(path, `{"type":"assistant","message":{"content":[{"type":"text","text":"after"}]}}`+"\n")
+		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("after"))
+	})
+
+	// ⚠️ The window starts mid-record here: the partial first line is dropped by
+	// the full-window read and by the reset, and the advance must agree.
+	ginkgo.It("matches the full-window read when the window edge cuts a record", func() {
+		path := filepath.Join(ginkgo.GinkgoT().TempDir(), "events.jsonl")
+		gomega.Expect(os.WriteFile(path, nil, 0o644)).To(gomega.Succeed())
+		tick := &FlaggedTick{}
+
+		// ~200 KB of filler, then one ~100 KB record that the 256 KB window
+		// start lands inside, then the closer records.
+		filler := `{"type":"stream_event","event":{"text":"` + strings.Repeat("w", 20000) + `"}}` + "\n"
+		lines := make([]string, 0, 12)
+		for range 10 {
+			lines = append(lines, filler)
+		}
+		lines = append(
+			lines,
+			`{"type":"stream_event","event":{"text":"`+strings.Repeat("v", 100000)+`"}}`+"\n",
+			`{"type":"result","result":"edge-result"}`+"\n",
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"edge-closer"}]}}`+"\n",
+		)
+		appendCloserLines(path, lines...)
+		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("edge-closer"))
+
+		// Append across the window edge again and confirm both reads agree.
+		for range 8 {
+			appendCloserLines(path, filler)
+			expectCloserMatchesFullRead(tick, path)
+		}
+		appendCloserLines(path, `{"type":"assistant","message":{"content":[{"type":"text","text":"later"}]}}`+"\n")
+		gomega.Expect(expectCloserMatchesFullRead(tick, path)).To(gomega.Equal("later"))
+	})
 })
+
+// oldConsumeCloserLine is the previous full-record decode, kept as the
+// benchmark baseline for the head-only decode.
+func oldConsumeCloserLine(state *closerTailState, line []byte, lineStart int64) {
+	trimmed := bytes.TrimSpace(line)
+	if len(trimmed) == 0 {
+		return
+	}
+	var record transcriptRecord
+	if json.Unmarshal(trimmed, &record) != nil {
+		state.badOffsets = append(state.badOffsets, lineStart)
+		state.resultNewest = false
+		return
+	}
+	if record.Type == "result" {
+		state.lastResultOffset = lineStart
+		state.resultNewest = true
+		state.resultText = ""
+		if strings.TrimSpace(record.Result) != "" {
+			state.resultText = record.Result
+		}
+		return
+	}
+	state.resultNewest = false
+	if record.Type != "assistant" {
+		return
+	}
+	if text := assistantTextBytes(trimmed); strings.TrimSpace(text) != "" {
+		state.lastAssistantOffset = lineStart
+		state.assistantText = text
+	}
+}
+
+// BenchmarkConsumeCloserWindow measures one 256 KB window parse against the
+// previous full-record decode on a real events file (CLOSER_BENCH_EVENTS).
+func BenchmarkConsumeCloserWindow(b *testing.B) {
+	path := os.Getenv("CLOSER_BENCH_EVENTS")
+	if path == "" {
+		b.Skip("set CLOSER_BENCH_EVENTS to an events.jsonl path")
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if len(body) > int(reapcloser.WindowBytes) {
+		body = body[len(body)-int(reapcloser.WindowBytes):]
+	}
+	if i := bytes.IndexByte(body, '\n'); i >= 0 {
+		body = body[i+1:]
+	}
+	lines := bytes.Split(body, []byte("\n"))
+	b.Run("head", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			state := newCloserTailState()
+			var off int64
+			for _, line := range lines {
+				consumeCloserLine(state, line, off)
+				off += int64(len(line)) + 1
+			}
+		}
+	})
+	b.Run("old", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			state := newCloserTailState()
+			var off int64
+			for _, line := range lines {
+				oldConsumeCloserLine(state, line, off)
+				off += int64(len(line)) + 1
+			}
+		}
+	})
+}
