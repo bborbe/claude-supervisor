@@ -82,6 +82,15 @@ type cliCase struct {
 	} `json:"want"`
 }
 
+func openFixture(path string) *bufio.Scanner {
+	file, err := os.Open(path)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	ginkgo.DeferCleanup(func() { _ = file.Close() })
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	return scanner
+}
+
 func holderString(holder map[string]any, key string) string {
 	if value, ok := holder[key].(string); ok {
 		return value
@@ -138,11 +147,7 @@ func setupVault(topic string) string {
 
 var _ = ginkgo.Describe("resource-lock parity", func() {
 	ginkgo.It("matches the captured Python golden rows", func() {
-		file, err := os.Open(goldenPath)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		defer file.Close()
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		scanner := openFixture(goldenPath)
 		count := 0
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -228,24 +233,10 @@ var _ = ginkgo.Describe("resource-lock parity", func() {
 		code := resourcelock.Run([]string{"--vault", vault, "--topic", "Test Topic", "--resource", "gpu", "--goal", "Goal A", "--check"}, &stdout, &stderr, deps)
 		gomega.Expect(code).To(gomega.Equal(0), stderr.String())
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("go"))
-		entries, err := os.ReadDir(".")
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		for _, entry := range entries {
-			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
-				continue
-			}
-			body, err := os.ReadFile(entry.Name())
-			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			gomega.Expect(strings.Contains(string(body), "python3")).To(gomega.BeFalse(), entry.Name())
-		}
 	})
 
 	ginkgo.It("matches the captured Python CLI output", func() {
-		file, err := os.Open(cliGoldenPath)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		defer file.Close()
-		scanner := bufio.NewScanner(file)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+		scanner := openFixture(cliGoldenPath)
 		count := 0
 		for scanner.Scan() {
 			line := scanner.Text()

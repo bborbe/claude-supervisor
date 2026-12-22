@@ -3,22 +3,9 @@
 // license that can be found in the LICENSE file.
 
 // Package resourcelock is the Go port of `scripts/resource-lock.py` — the
-// topic-page resource lock: declare a shared resource on a topic page, and let
-// goal managers take it exclusively before starting or nudging a worker.
-//
-// `docs/resource-locks.md` is the prose home of the declaration format and the
-// check behaviour. This package is the one implementation of both: the parser
-// that reads a topic page's `# Resource Locks` section, and the `show` /
-// `check` / `acquire` / `release` verbs that decide whether a goal may start or
-// nudge a worker that uses the resource.
-//
-// ⚠️ A holder whose session is not `LIVE` is stale and reclaimable. The read is
-// the same liveness instrument the ownership resolver uses (in-process
-// `pkg.NewInProcessSessionLivenessProbe`), so the lock and the manager tree
-// cannot disagree about whether a session is alive. A liveness read that fails
-// is **not** a stale lock — it is `cannot-tell` for the holder and the lock is
-// treated as held, never stolen on a read that did not answer.
-//
+// topic-page resource lock. A holder whose session is not `LIVE` is stale and
+// reclaimable via the in-process `pkg.NewInProcessSessionLivenessProbe`; a
+// liveness read that fails is `cannot-tell`, never a stale lock.
 // Verdicts: go · wait · not-declared · cannot-tell.
 package resourcelock
 
@@ -45,7 +32,6 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/ownership"
 )
 
-// Verdicts.
 const (
 	CannotTell  = "cannot-tell"
 	Go          = "go"
@@ -72,8 +58,7 @@ type Lock struct {
 	Order     []string
 }
 
-// Locks is the parsed `# Resource Locks` section, keeping document order in
-// Slugs (Python's dict insertion order).
+// Locks is the parsed `# Resource Locks` section; Slugs keeps document order.
 type Locks struct {
 	BySlug map[string]*Lock
 	Slugs  []string
@@ -84,16 +69,14 @@ type Deps struct {
 	// SessionVerdict returns the liveness word (LIVE / ABSENT / UNKNOWN /
 	// AMBIGUOUS / MALFORMED) for a session. nil uses the in-process oracle.
 	SessionVerdict func(ctx context.Context, sessionID string) (string, error)
-	// DeclaringTopic resolves a goal's declaring topic. nil uses
-	// ownership.DeclaringTopic.
+	// DeclaringTopic resolves a goal's declaring topic. nil uses ownership.DeclaringTopic.
 	DeclaringTopic func(vault, goal string) (string, string)
 }
 
 // expandUser expands a leading `~/` against the home directory (os.path.expanduser).
 func expandUser(path string) string {
 	if path == "~" || strings.HasPrefix(path, "~/") {
-		home, err := os.UserHomeDir()
-		if err == nil {
+		if home, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(home, strings.TrimPrefix(path, "~"))
 		}
 	}
@@ -105,8 +88,7 @@ func slug(value string) string {
 	return strings.Trim(slugRe.ReplaceAllString(strings.ToLower(value), "-"), "-")
 }
 
-// StateDir is the holder store directory: RESOURCE_LOCK_DIR when set, otherwise
-// `$XDG_STATE_HOME/claude-supervisor/resource-locks` (default `~/.local/state`).
+// StateDir is RESOURCE_LOCK_DIR or `$XDG_STATE_HOME/claude-supervisor/resource-locks`.
 func StateDir() string {
 	if override := os.Getenv("RESOURCE_LOCK_DIR"); override != "" {
 		return expandUser(override)
@@ -131,18 +113,10 @@ func realpath(path string) string {
 
 // LockPath is the holder file for one (vault, topic, resource).
 func LockPath(vault, topic, resource string) string {
-	return filepath.Join(
-		StateDir(),
-		slug(filepath.Base(realpath(vault))),
-		slug(topic),
-		slug(resource)+".json",
-	)
+	return filepath.Join(StateDir(), slug(filepath.Base(realpath(vault))), slug(topic), slug(resource)+".json")
 }
 
-// legacyLockPath is the pre-move lock path, read as a fallback when the moved
-// lock does not exist yet. Empty when RESOURCE_LOCK_DIR overrides the store (an
-// explicit override gets no fallback) or the default store already is the
-// legacy location.
+// legacyLockPath is the pre-move lock path fallback; empty under a RESOURCE_LOCK_DIR override.
 func legacyLockPath(vault, topic, resource string) string {
 	if os.Getenv("RESOURCE_LOCK_DIR") != "" {
 		return ""
@@ -151,18 +125,10 @@ func legacyLockPath(vault, topic, resource string) string {
 	if legacyDir == StateDir() {
 		return ""
 	}
-	return filepath.Join(
-		legacyDir,
-		slug(filepath.Base(realpath(vault))),
-		slug(topic),
-		slug(resource)+".json",
-	)
+	return filepath.Join(legacyDir, slug(filepath.Base(realpath(vault))), slug(topic), slug(resource)+".json")
 }
 
-// withLock serializes acquire/release for one resource with an exclusive file
-// lock. The check-then-write/unlink is not atomic on its own: two processes can
-// both read a stale holder and both unlink-and-claim, granting one lock to two
-// goals. The flock makes the whole critical section exclusive across processes.
+// withLock serializes acquire/release for one resource with an exclusive file lock.
 func withLock(vault, topic, resource string, fn func() (string, map[string]any)) (string, map[string]any) {
 	path := LockPath(vault, topic, resource) + ".lock"
 	//nolint:gosec // matches the Python's makedirs default; the lock dir is under the state root.
@@ -180,18 +146,14 @@ func withLock(vault, topic, resource string, fn func() (string, map[string]any))
 	return fn()
 }
 
-// defaultSessionVerdict answers the session liveness word from the in-process
-// oracle — the same instrument the ownership resolver uses.
 func defaultSessionVerdict() func(ctx context.Context, sessionID string) (string, error) {
 	return pkg.NewInProcessSessionLivenessProbe(
 		pkg.DefaultOracleProbeSources("", libtime.NewCurrentDateTime()),
 	)
 }
 
-// livenessFn returns true when LIVE, false when ABSENT, and an error when the
-// probe cannot decide. UNKNOWN / AMBIGUOUS / MALFORMED are errors, never false:
-// mapping them to "not live" would treat a live holder as stale and steal the
-// lock exactly when the instrument is down.
+// livenessFn returns true when LIVE, false when ABSENT, and an error otherwise
+// (UNKNOWN / AMBIGUOUS / MALFORMED are errors, never false).
 func livenessFn(deps Deps) func(sessionID string) (bool, error) {
 	verdictFn := deps.SessionVerdict
 	if verdictFn == nil {
@@ -216,8 +178,7 @@ func livenessFn(deps Deps) func(sessionID string) (bool, error) {
 	}
 }
 
-// topicPagePath is the topic page by exact basename under the vault's topics
-// folders, or "".
+// topicPagePath is the topic page by exact basename under the vault's topics folders, or "".
 func topicPagePath(vault, topic string) string {
 	for _, root := range []string{"23 Topics", "22 Topics", "Topics", "topics"} {
 		base := filepath.Join(vault, root)
@@ -234,7 +195,6 @@ func topicPagePath(vault, topic string) string {
 	return ""
 }
 
-// lockParser is the line-by-line state of ParseLocks.
 type lockParser struct {
 	locks     *Locks
 	inSection bool
@@ -248,12 +208,10 @@ func (p *lockParser) line(raw string) {
 		p.heading(len(heading[1]), strings.TrimSpace(heading[2]))
 		return
 	}
-	if !p.inSection || p.current == nil {
-		return
+	if p.inSection && p.current != nil {
+		p.body(line)
 	}
-	p.body(line)
 }
-
 func (p *lockParser) heading(level int, title string) {
 	if level == 1 {
 		p.inSection = strings.EqualFold(title, "resource locks")
@@ -272,7 +230,6 @@ func (p *lockParser) heading(level int, title string) {
 	}
 	p.inOrder = false
 }
-
 func (p *lockParser) body(line string) {
 	if match := resourceRe.FindStringSubmatch(line); match != nil {
 		if trimmed := strings.TrimSpace(match[1]); trimmed != "" {
@@ -291,12 +248,9 @@ func (p *lockParser) body(line string) {
 		p.inOrder = true
 		return
 	}
-	if p.inOrder {
-		p.orderLine(line)
+	if !p.inOrder {
+		return
 	}
-}
-
-func (p *lockParser) orderLine(line string) {
 	if match := itemRe.FindStringSubmatch(line); match != nil {
 		if link := linkRe.FindStringSubmatch(match[1]); link != nil {
 			p.current.Order = append(p.current.Order, strings.TrimSpace(link[1]))
@@ -308,9 +262,7 @@ func (p *lockParser) orderLine(line string) {
 	}
 }
 
-// ParseLocks reads the `# Resource Locks` section into a slug-keyed map. Returns
-// empty when the section is absent; a section with no `## ` block declares
-// nothing.
+// ParseLocks reads the `# Resource Locks` section into a slug-keyed map (empty when absent).
 func ParseLocks(text string) *Locks {
 	parser := &lockParser{locks: &Locks{BySlug: map[string]*Lock{}}}
 	for _, raw := range strings.Split(text, "\n") {
@@ -319,8 +271,7 @@ func ParseLocks(text string) *Locks {
 	return parser.locks
 }
 
-// readLocks returns (locks, reason): the parsed section, or nil with why it
-// could not be read.
+// readLocks returns (locks, reason): the parsed section, or nil with why it could not be read.
 func readLocks(vault, topic string) (*Locks, string) {
 	path := topicPagePath(vault, topic)
 	if path == "" {
@@ -333,8 +284,7 @@ func readLocks(vault, topic string) (*Locks, string) {
 	return ParseLocks(string(data)), ""
 }
 
-// readHolder reads the holder record, falling back to the legacy lock path when
-// the moved lock does not exist.
+// readHolder reads the holder record, falling back to the legacy lock path.
 func readHolder(vault, topic, resource string) map[string]any {
 	path := LockPath(vault, topic, resource)
 	if _, err := os.Stat(path); err != nil {
@@ -355,8 +305,7 @@ func readHolder(vault, topic, resource string) map[string]any {
 	return holder
 }
 
-// marshalHolder renders the holder record the way Python's
-// `json.dump(holder, indent=2, sort_keys=True)` does.
+// marshalHolder renders the holder the way `json.dump(holder, indent=2, sort_keys=True)` does.
 func marshalHolder(holder map[string]any) ([]byte, error) {
 	var buf bytes.Buffer
 	encoder := json.NewEncoder(&buf)
@@ -389,10 +338,7 @@ func writeHolder(vault, topic, resource string, holder map[string]any) error {
 
 // clearHolder removes the moved and legacy holder files.
 func clearHolder(vault, topic, resource string) {
-	for _, path := range []string{
-		LockPath(vault, topic, resource),
-		legacyLockPath(vault, topic, resource),
-	} {
+	for _, path := range []string{LockPath(vault, topic, resource), legacyLockPath(vault, topic, resource)} {
 		if path == "" {
 			continue
 		}
@@ -402,8 +348,6 @@ func clearHolder(vault, topic, resource string) {
 	}
 }
 
-// heldVerdict is `wait` for a live holder, `go` for a stale one, `cannot-tell`
-// when liveness is unreadable.
 func heldVerdict(holder map[string]any, liveness func(string) (bool, error)) string {
 	live, err := liveness(stringValue(holder["holder_session"]))
 	if err != nil {
@@ -414,14 +358,12 @@ func heldVerdict(holder map[string]any, liveness func(string) (bool, error)) str
 	}
 	return Go
 }
-
 func stringValue(value any) string {
 	if text, ok := value.(string); ok {
 		return text
 	}
 	return ""
 }
-
 func utcNow() string {
 	return time.Now().UTC().Format("2006-01-02T15:04:05-07:00")
 }
@@ -460,10 +402,7 @@ func Acquire(vault, topic, resource, goal, session string, liveness func(string)
 	})
 }
 
-// acquireLocked claims the lock. The claim is atomic: O_CREAT|O_EXCL claims the
-// file, so two managers that both read a free lock cannot both win — the loser
-// re-reads and sees the winner's holder. A stale holder is removed and retried
-// once.
+// acquireLocked claims the lock atomically via O_CREAT|O_EXCL; a stale holder is removed and retried once.
 func acquireLocked(vault, topic, resource, goal, session string, liveness func(string) (bool, error)) (string, map[string]any) {
 	verdict, holder := Check(vault, topic, resource, goal, liveness)
 	if verdict == NotDeclared || verdict == CannotTell {
@@ -472,19 +411,17 @@ func acquireLocked(vault, topic, resource, goal, session string, liveness func(s
 	if verdict == Wait {
 		return "held", holder
 	}
-	if isNonExclusive(vault, topic, resource) {
-		// a non-exclusive resource documents an order, it takes no lock
-		return "acquired", map[string]any{}
+	if locks, _ := readLocks(vault, topic); locks != nil {
+		if lock, ok := locks.BySlug[resource]; ok && !lock.Exclusive {
+			return "acquired", map[string]any{} // documents an order, takes no lock
+		}
 	}
 	path := LockPath(vault, topic, resource)
 	//nolint:gosec // matches the Python's makedirs default; the holder dir is under the state root.
 	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	fresh := map[string]any{
-		"holder_goal":    goal,
-		"holder_session": session,
-		"resource":       resource,
-		"topic":          topic,
-		"acquired_at":    utcNow(),
+		"holder_goal": goal, "holder_session": session, "resource": resource,
+		"topic": topic, "acquired_at": utcNow(),
 	}
 	payload, err := marshalHolder(fresh)
 	if err != nil {
@@ -498,17 +435,6 @@ func acquireLocked(vault, topic, resource, goal, session string, liveness func(s
 	return "held", readHolder(vault, topic, resource)
 }
 
-func isNonExclusive(vault, topic, resource string) bool {
-	locks, _ := readLocks(vault, topic)
-	if locks == nil {
-		return false
-	}
-	lock, ok := locks.BySlug[resource]
-	return ok && !lock.Exclusive
-}
-
-// tryClaim attempts one O_CREAT|O_EXCL claim. done=false means retry the loop
-// (a stale or corrupt holder was removed).
 func tryClaim(vault, topic, resource, goal, session string, liveness func(string) (bool, error), path string, payload []byte, fresh map[string]any) (bool, string, map[string]any) {
 	//nolint:gosec // matches the Python's os.open(path, O_CREAT|O_EXCL|O_WRONLY, 0o644).
 	file, openErr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
@@ -522,12 +448,10 @@ func tryClaim(vault, topic, resource, goal, session string, liveness func(string
 	}
 	return true, "acquired", fresh
 }
-
 func resolveExistingClaim(vault, topic, resource, goal, session string, liveness func(string) (bool, error), path string) (bool, string, map[string]any) {
 	holder := readHolder(vault, topic, resource)
 	if len(holder) == 0 {
-		// a file exists (O_EXCL failed) yet reads as no holder → corrupt; drop it
-		_ = os.Remove(path)
+		_ = os.Remove(path) // a file exists yet reads as no holder → corrupt; drop it
 		return false, "", nil
 	}
 	if stringValue(holder["holder_goal"]) == goal {
@@ -540,16 +464,13 @@ func resolveExistingClaim(vault, topic, resource, goal, session string, liveness
 	if v == CannotTell {
 		return true, CannotTell, holder
 	}
-	current := readHolder(vault, topic, resource)
-	if !holdersEqual(current, holder) {
+	if !holdersEqual(readHolder(vault, topic, resource), holder) {
 		return false, "", nil // changed under us — re-evaluate the claim next loop
 	}
 	_ = os.Remove(path)
 	return false, "", nil
 }
 
-// refreshHolderSession updates the same goal's session id so a restarted goal
-// manager is the holder.
 func refreshHolderSession(vault, topic, resource string, holder map[string]any, session string) map[string]any {
 	if stringValue(holder["holder_session"]) == session {
 		return holder
@@ -563,14 +484,10 @@ func refreshHolderSession(vault, topic, resource string, holder map[string]any, 
 	_ = writeHolder(vault, topic, resource, refreshed)
 	return refreshed
 }
-
 func holdersEqual(left, right map[string]any) bool {
 	leftJSON, leftErr := json.Marshal(left)
 	rightJSON, rightErr := json.Marshal(right)
-	if leftErr != nil || rightErr != nil {
-		return false
-	}
-	return bytes.Equal(leftJSON, rightJSON)
+	return leftErr == nil && rightErr == nil && bytes.Equal(leftJSON, rightJSON)
 }
 
 // Release releases the lock if goal holds it.
@@ -580,7 +497,6 @@ func Release(vault, topic, resource, goal string) (string, map[string]any) {
 		if len(holder) == 0 || stringValue(holder["holder_goal"]) != goal {
 			return "not-holder", holder
 		}
-		// verify identity before unlink so a concurrent re-acquire is not removed
 		current := readHolder(vault, topic, resource)
 		if !holdersEqual(current, holder) {
 			return "not-holder", current
@@ -607,7 +523,6 @@ func Show(vault, topic string) ([]string, int) {
 	}
 	return lines, 0
 }
-
 func showLock(vault, topic, key string, lock *Lock) []string {
 	holder := readHolder(vault, topic, key)
 	lines := []string{fmt.Sprintf("resource: %s", lock.Resource)}
@@ -622,19 +537,15 @@ func showLock(vault, topic, key string, lock *Lock) []string {
 		lines = append(lines, "order: (none)")
 	}
 	if len(holder) > 0 && stringValue(holder["holder_goal"]) != "" {
-		lines = append(lines, fmt.Sprintf(
-			"holder: %s/%s",
-			stringValue(holder["holder_goal"]),
-			stringValue(holder["holder_session"]),
-		))
+		lines = append(lines, fmt.Sprintf("holder: %s/%s",
+			stringValue(holder["holder_goal"]), stringValue(holder["holder_session"])))
 	} else {
 		lines = append(lines, "holder: none")
 	}
 	return lines
 }
 
-// AcquireAll acquires every resource; on a partial failure it releases what was
-// taken (no leak).
+// AcquireAll acquires every resource; a partial failure releases what was taken.
 func AcquireAll(vault, topic string, resources []string, goal, session string, liveness func(string) (bool, error)) (string, map[string]any) {
 	taken := make([]string, 0, len(resources))
 	for _, resource := range resources {
@@ -651,9 +562,7 @@ func AcquireAll(vault, topic string, resources []string, goal, session string, l
 	return "acquired", map[string]any{}
 }
 
-// ResolveGoal returns (topic, resources, reason) — the resources goal is declared
-// on. The declaring topic comes through the ownership resolver and the resources
-// whose `Order` names the goal.
+// ResolveGoal returns (topic, resources, reason) via the ownership resolver.
 func ResolveGoal(vault, goal string, deps Deps) (string, []string, string) {
 	declaringTopic := deps.DeclaringTopic
 	if declaringTopic == nil {
@@ -666,8 +575,7 @@ func ResolveGoal(vault, goal string, deps Deps) (string, []string, string) {
 		return "", []string{}, fmt.Sprintf("declaring topic unreadable: %s", reason)
 	}
 	if topic == "" {
-		// no topic declares the goal → no lock applies (proceed unlocked)
-		return "", []string{}, ""
+		return "", []string{}, "" // no declaring topic → no lock applies (proceed unlocked)
 	}
 	locks, readReason := readLocks(vault, topic)
 	if locks == nil {
@@ -676,23 +584,16 @@ func ResolveGoal(vault, goal string, deps Deps) (string, []string, string) {
 	want := strings.ToLower(strings.TrimSpace(goal))
 	resources := make([]string, 0)
 	for _, key := range locks.Slugs {
-		if lockNamesGoal(locks.BySlug[key], want) {
-			resources = append(resources, key)
+		for _, candidate := range locks.BySlug[key].Order {
+			if strings.ToLower(strings.TrimSpace(candidate)) == want {
+				resources = append(resources, key)
+				break
+			}
 		}
 	}
 	return topic, resources, ""
 }
 
-func lockNamesGoal(lock *Lock, want string) bool {
-	for _, candidate := range lock.Order {
-		if strings.ToLower(strings.TrimSpace(candidate)) == want {
-			return true
-		}
-	}
-	return false
-}
-
-// targets resolves an explicit resource, or resolves from the goal.
 func targets(vault, topic, resource, goal string, deps Deps) (string, []string, string) {
 	if topic != "" && resource != "" {
 		return topic, []string{slug(resource)}, ""
@@ -704,15 +605,8 @@ func targets(vault, topic, resource, goal string, deps Deps) (string, []string, 
 }
 
 type args struct {
-	vault    string
-	topic    string
-	resource string
-	goal     string
-	session  string
-	show     bool
-	check    bool
-	acquire  bool
-	release  bool
+	vault, topic, resource, goal, session string
+	show, check, acquire, release         bool
 }
 
 func topUsage() string {
@@ -721,7 +615,6 @@ func topUsage() string {
 		"                        [--session SESSION] [--show] [--check] [--acquire]\n" +
 		"                        [--release]\n"
 }
-
 func topHelp() string {
 	return topUsage() +
 		"\n" +
@@ -741,7 +634,6 @@ func topHelp() string {
 		"  --release            release the resource held by --goal\n"
 }
 
-// parseArgs reads the flags with argparse's contract.
 func parseArgs(argv []string, stdout, stderr io.Writer) (args, int, bool) {
 	parsed := args{}
 	for i := 0; i < len(argv); i++ {
@@ -756,7 +648,10 @@ func parseArgs(argv []string, stdout, stderr io.Writer) (args, int, bool) {
 			fmt.Fprintf(stderr, "%s: error: argument %s: expected one argument\n", programName, missing)
 			return parsed, 2, true
 		}
-		if consumed || parseBoolFlag(&parsed, arg) {
+		if consumed {
+			continue
+		}
+		if flagBool(&parsed, arg) {
 			continue
 		}
 		_, _ = io.WriteString(stderr, topUsage())
@@ -770,15 +665,11 @@ func parseArgs(argv []string, stdout, stderr io.Writer) (args, int, bool) {
 	}
 	return parsed, 0, false
 }
-
 func parseValueFlag(parsed *args, argv []string, index *int) (consumed bool, missing string) {
 	arg := argv[*index]
 	targets := map[string]*string{
-		"--vault":    &parsed.vault,
-		"--topic":    &parsed.topic,
-		"--resource": &parsed.resource,
-		"--goal":     &parsed.goal,
-		"--session":  &parsed.session,
+		"--vault": &parsed.vault, "--topic": &parsed.topic, "--resource": &parsed.resource,
+		"--goal": &parsed.goal, "--session": &parsed.session,
 	}
 	for flag, target := range targets {
 		if arg == flag {
@@ -796,8 +687,7 @@ func parseValueFlag(parsed *args, argv []string, index *int) (consumed bool, mis
 	}
 	return false, ""
 }
-
-func parseBoolFlag(parsed *args, arg string) bool {
+func flagBool(parsed *args, arg string) bool {
 	switch arg {
 	case "--show":
 		parsed.show = true
@@ -840,7 +730,6 @@ func Run(argv []string, stdout, stderr io.Writer, deps Deps) int {
 	}
 	return runRelease(parsed, topic, resources, stdout)
 }
-
 func runShow(parsed args, stdout, stderr io.Writer) int {
 	if parsed.topic == "" {
 		fmt.Fprintln(stderr, programName+" --show needs --topic")
@@ -884,7 +773,6 @@ func runCheck(parsed args, topic string, resources []string, stdout io.Writer, l
 	fmt.Fprintln(stdout, Go)
 	return 0
 }
-
 func runAcquire(parsed args, topic string, resources []string, stdout, stderr io.Writer, liveness func(string) (bool, error)) int {
 	if parsed.session == "" {
 		fmt.Fprintln(stderr, programName+" --acquire needs --session")
@@ -906,7 +794,6 @@ func runAcquire(parsed args, topic string, resources []string, stdout, stderr io
 	fmt.Fprintln(stdout, "acquired")
 	return 0
 }
-
 func runRelease(parsed args, topic string, resources []string, stdout io.Writer) int {
 	results := make([]outcome, 0, len(resources))
 	for _, resource := range resources {
