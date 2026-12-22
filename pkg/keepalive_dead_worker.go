@@ -75,6 +75,10 @@ type DeadWorkerProcedure struct {
 	// Act performs the verdict's act. A `resume` opens the worker by task through
 	// the open surface (see NewKeepaliveAct).
 	Act func(ctx context.Context, verdict string, decision LapsedManagerDecision) error
+	// Fresh re-checks the ONE session's liveness immediately before the act.
+	// The per-tick snapshot only selects candidates; a resume needs the fresh
+	// verdict to still be ABSENT. nil skips the re-check; the wiring MUST set it.
+	Fresh SessionLivenessProbe
 	// Logf receives one line per row this procedure skipped or failed on. nil
 	// means log.Printf. ⚠️ The tick writes ONE effect line per procedure, so a
 	// row that failed while another row resumed would otherwise leave no trace —
@@ -186,6 +190,9 @@ func (p *DeadWorkerProcedure) tryResume(
 	}
 	if skip != nil {
 		return false, skip, nil
+	}
+	if ok, freshSkip := confirmFreshLiveness(ctx, p.Fresh, decision.SessionID, SessionVerdictAbsent); !ok {
+		return false, freshSkip, nil
 	}
 	// The subject is the task page and the branch is the tier token `topic` — the
 	// branch only names the claim file. Both the vault PATH and the subject are
