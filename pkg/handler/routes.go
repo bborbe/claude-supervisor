@@ -65,6 +65,9 @@ type SessionExtras struct {
 	Joiner pkg.PaneJoiner
 	// Tabs focuses a pane on a jump.
 	Tabs pkg.TabClient
+	// SessionTabs opens and closes the tab of a running session on an attach or a
+	// detach. Nil makes both routes answer 503.
+	SessionTabs pkg.SessionTabs
 	// PS reads the process table for the resume evidence's process-holder
 	// check. Nil degrades local_process to unknown.
 	PS pkg.PsReader
@@ -210,7 +213,7 @@ func childRoutes(
 }
 
 // sessionReadRoutes is the per-session read surface the board uses instead of
-// its own filesystem reads: activity, pane resolve and jump.
+// its own filesystem reads: activity, pane resolve, jump, attach and detach.
 func sessionReadRoutes(extras SessionExtras) []Route {
 	return []Route{
 		{
@@ -245,6 +248,28 @@ func sessionReadRoutes(extras SessionExtras) []Route {
 			},
 			// Focuses an existing pane; writes to wezterm, never to the child.
 			SequencerFree: "focuses an existing pane; writes to wezterm, never to the child",
+		},
+		{
+			Action: "attach",
+			Handle: func(
+				ctx context.Context, resp http.ResponseWriter, req *http.Request,
+				id string, _ string,
+			) {
+				handleAttach(ctx, resp, req, id, extras)
+			},
+			// Opens or focuses a tab on the session's dtach socket; runs no turn.
+			SequencerFree: "opens or focuses a wezterm tab; writes nothing to the child",
+		},
+		{
+			Action: "detach",
+			Handle: func(
+				ctx context.Context, resp http.ResponseWriter, req *http.Request,
+				id string, _ string,
+			) {
+				handleDetach(ctx, resp, req, id, extras)
+			},
+			// Closes a dtach client's tab; the session behind it keeps running.
+			SequencerFree: "closes a wezterm tab; writes nothing to the child",
 		},
 	}
 }

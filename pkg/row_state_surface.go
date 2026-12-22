@@ -36,7 +36,10 @@ type RowStateResult struct {
 	State       RowSessionState `json:"state"`
 	SessionType RowSessionType  `json:"session_type"`
 	Pane        string          `json:"pane"`
-	Detail      string          `json:"detail,omitempty"`
+	// Dtach is true when dtach holds the session, so its tab can be closed and
+	// opened again without ending it. Filled with Pane, for interactive sessions.
+	Dtach  bool   `json:"dtach"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // RowStateSurface serves the per-row session-state read: one row's recorded
@@ -125,11 +128,11 @@ func (s *RowStateSurface) Serve(
 		return result, nil
 	}
 	facts := RowStateFacts{
-		SessionID:    page.SessionID,
-		WantsClosed:  s.wantsClosed(page),
-		LaunchState:  s.launchState(ctx, page.SessionID),
-		Verdict:      verdictForID(verdicts, page.SessionID),
-		Child:        childForID(children, page.SessionID),
+		SessionID:     page.SessionID,
+		WantsClosed:   s.wantsClosed(page),
+		LaunchState:   s.launchState(ctx, page.SessionID),
+		Verdict:       verdictForID(verdicts, page.SessionID),
+		Child:         childForID(children, page.SessionID),
 		RegistryEntry: s.registryEntry(ctx, page.SessionID),
 	}
 	state, sessionType := DeriveRowSessionState(facts)
@@ -138,6 +141,10 @@ func (s *RowStateSurface) Serve(
 	if state == RowSessionStateLive || state == RowSessionStateClosing ||
 		state == RowSessionStateStarting {
 		result.Pane = s.paneFor(ctx, sessionType, facts.RegistryEntry)
+		if sessionType == RowSessionTypeInteractive && facts.RegistryEntry != nil {
+			pid := facts.RegistryEntry.PID
+			result.Dtach = dtachHeld(ctx, s.Joiner, []int{pid})[pid]
+		}
 	}
 	return result, nil
 }

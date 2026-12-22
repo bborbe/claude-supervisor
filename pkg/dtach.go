@@ -213,6 +213,21 @@ func (s DtachSnapshot) ClientTTYForSocket(socket string) string {
 	return ""
 }
 
+// clientTTYs returns the bare tty of every client attached to socket. dtach
+// mirrors clients, so one session can show in several terminals at once.
+func (s DtachSnapshot) clientTTYs(socket string) []string {
+	var ttys []string
+	for _, proc := range s {
+		if proc.TTY == "" || proc.TTY == "??" {
+			continue
+		}
+		if ParseDtachSocket(proc.Args) == socket {
+			ttys = append(ttys, strings.TrimPrefix(proc.TTY, "/dev/"))
+		}
+	}
+	return ttys
+}
+
 // DtachSessionMaps is the dtach join precomputed for every pid, tty and socket in one
 // snapshot — the JSON shape `claude-wrapper dtach-sessions` prints for its callers.
 //
