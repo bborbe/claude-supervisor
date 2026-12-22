@@ -412,8 +412,14 @@ func (s *supervisor) postExitedRecord(ctx context.Context, record SessionRecord)
 			return
 		}
 	}
+	// ⚠️ The exited post carries the same role the live posts did. Without it a
+	// dead session's last record has no role while its ledger row reads `agent`,
+	// so the session-record comparison counts it as a `ledger.role` disagreement
+	// for the whole freshness window — one burst per dead session in the store
+	// on every daemon restart.
 	if err := s.recordWriter.Post(ctx, record.RecordToken, ObservedRecord{
 		SessionID:   record.ID,
+		Role:        ObservedRoleFor(RoleOrDefault(record.Options.Role)),
 		SessionType: exitedSessionType(record),
 		Activity:    ObservedActivityExited,
 	}); err != nil {
