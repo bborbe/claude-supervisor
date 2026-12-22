@@ -177,8 +177,14 @@ func (l LiveVerdictLiveness) ActualMode(
 			return RowModeUnknown, errors.Wrap(ctx, err, "read live registry entries failed")
 		}
 		for _, entry := range live {
-			if entry.SessionID == sessionID {
-				return modeFromEntrypoint(entry.Entrypoint), nil
+			if entry.SessionID != sessionID {
+				continue
+			}
+			// An entrypoint the registry cannot map (an entry older than the
+			// field) falls through to the child table rather than shadowing a
+			// known child mode with unknown.
+			if mode := modeFromEntrypoint(entry.Entrypoint); mode != RowModeUnknown {
+				return mode, nil
 			}
 		}
 	}

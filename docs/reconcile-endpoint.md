@@ -89,8 +89,10 @@ first and is the page-existence check; a failed read is
   `POST /api/1.0/restart` and the `restart_session` MCP tool run): kill the
   session's process and resume the same session id in the page's wanted mode.
   The restart's own guards apply — a busy session is refused
-  `refused:busy-target`, not killed, and the next nudge or tick retries, which
-  is how a headless-to-interactive switch waits for the current turn to end. The
+  `refused:busy-target`, not killed, and the next nudge retries, which
+  is how a headless-to-interactive switch waits for the current turn to end. (The
+  flagged tick's reconcile facts do not carry the mode yet, so a busy refusal is
+  retried by a nudge, not by the tick.) The
   restart reply is the result's detail. The page is not written: the card
   already wrote `mode`.
 - **none** — nothing runs.

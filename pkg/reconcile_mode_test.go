@@ -86,6 +86,35 @@ var _ = ginkgo.Describe("LiveVerdictLiveness.ActualMode", func() {
 		gomega.Expect(mode).To(gomega.Equal(RowModeHeadless))
 	})
 
+	ginkgo.It("falls through to the child table when the registry entrypoint is unknown", func() {
+		liveness := LiveVerdictLiveness{
+			Registry: reconcileModeRegistry{entries: []RegistryEntry{{
+				PID: 1, SessionID: "sid-1", Entrypoint: "",
+			}}},
+			Children: func(context.Context) ([]Session, error) {
+				return []Session{{ID: "sid-1", Mode: SpawnModeInteractive}}, nil
+			},
+		}
+
+		mode, err := liveness.ActualMode(ctx, "task", "T", "sid-1")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(mode).To(gomega.Equal(RowModeInteractive))
+	})
+
+	ginkgo.It("returns the children error so the surface refuses liveness-unreadable", func() {
+		liveness := LiveVerdictLiveness{
+			Registry: reconcileModeRegistry{},
+			Children: func(context.Context) ([]Session, error) {
+				return nil, errors.New("children unreadable")
+			},
+		}
+
+		_, err := liveness.ActualMode(ctx, "task", "T", "sid-1")
+
+		gomega.Expect(err).NotTo(gomega.BeNil())
+	})
+
 	ginkgo.It("answers unknown when neither source names the session", func() {
 		liveness := LiveVerdictLiveness{
 			Registry: reconcileModeRegistry{entries: []RegistryEntry{{
