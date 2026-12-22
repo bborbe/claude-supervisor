@@ -6,11 +6,15 @@ package fleetsessions
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // TaskIndexCache memoises BuildTaskIndex while the pages it walked are unchanged
@@ -43,6 +47,87 @@ type TaskIndexCache struct {
 	// rebuilds counts how many times the index was rebuilt from the page list,
 	// for /debug/task-index so a refresh can be proven to have happened.
 	rebuilds atomic.Int64
+	// Shared, when set, is the flagged tick's published vault-api index. A
+	// single-session lookup answers from it without listing the page directories
+	// when the snapshot is fresh and the page is unchanged since its read; every
+	// miss or stale page falls back to the walk, so a task created or re-stamped
+	// since the last refresh is still found.
+	Shared *pkg.SharedIndexSnapshot
+	// Config is the walk configuration TaskOf falls back to. The zero value
+	// resolves the operator's own vault root.
+	Config Config
+	// now is the clock the shared snapshot age is read with; nil means time.Now.
+	now func() time.Time
+}
+
+// TaskOf returns one session's task page meta without building the whole index
+// when the shared snapshot can answer it.
+//
+// A fresh snapshot holds the page when the session was stamped before its read
+// and the page has not changed since (mtime not after the snapshot's read time).
+// Anything else — no snapshot, no matching row, more than one matching row, a
+// page that moved or changed — falls back to Index, which lists and re-reads
+// the changed pages, so the answer never comes from a stale page.
+func (c *TaskIndexCache) TaskOf(ctx context.Context, sessionID string) (TaskMeta, bool) {
+	if task, ok := c.sharedTask(sessionID); ok {
+		return task, true
+	}
+	index := c.Index(ctx, c.Config)
+	task, ok := index.Meta[sessionID]
+	return task, ok
+}
+
+// sharedTask answers sessionID from the shared snapshot when it can prove the
+// page is current.
+func (c *TaskIndexCache) sharedTask(sessionID string) (TaskMeta, bool) {
+	if c == nil || c.Shared == nil || sessionID == "" {
+		return TaskMeta{}, false
+	}
+	index, _, at, ok := c.Shared.Load(pkg.DefaultSharedIndexSnapshotMaxAge, c.clock())
+	if !ok {
+		return TaskMeta{}, false
+	}
+	var matched *pkg.VaultAPIRow
+	for i := range index["task"] {
+		if index["task"][i].SessionID != sessionID {
+			continue
+		}
+		if matched != nil {
+			// Two pages claim the session; the walk's first-wins order decides,
+			// so let it.
+			return TaskMeta{}, false
+		}
+		matched = &index["task"][i]
+	}
+	if matched == nil || matched.Path == "" || matched.Vault == "" {
+		return TaskMeta{}, false
+	}
+	path := filepath.Join(obsidianDir(c.Config.ObsidianDir), matched.Vault, matched.Path)
+	info, err := os.Stat(path)
+	if err != nil || info.ModTime().After(at) {
+		// A page written after the snapshot's read may already carry a different
+		// session or state; the walk re-reads it.
+		return TaskMeta{}, false
+	}
+	title := matched.Title
+	if title == "" {
+		title = strings.TrimSuffix(filepath.Base(path), ".md")
+	}
+	return TaskMeta{
+		Title:     title,
+		Path:      path,
+		Status:    matched.Status,
+		Phase:     matched.Phase,
+		DeferDate: matched.DeferDate,
+	}, true
+}
+
+// clock reads the injected clock, defaulting to the wall clock.
+func (c *TaskIndexCache) clock() time.Time {
+	if c != nil && c.now != nil {
+		return c.now()
+	}
+	return time.Now()
 }
 
 // cachedPage is one page's parsed state keyed by its (name, size, mtime). A

@@ -9,10 +9,12 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 )
 
@@ -320,5 +322,126 @@ claude_session_id: `+id+`
 			gomega.Expect(second.Meta[id].Status).To(gomega.Equal("in_progress"))
 		}
 		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(2)))
+	})
+})
+
+var _ = ginkgo.Describe("TaskIndexCache.TaskOf: the shared snapshot fast path", func() {
+	const sid = "589ae29d-8ae3-4007-9c0b-65f11ff3355d"
+
+	newConfig := func(root string) fleetsessions.Config {
+		return fleetsessions.Config{
+			ObsidianDir: root,
+			VaultDirs: map[string][]string{
+				filepath.Join(root, "private-personal"): {"25 Tasks"},
+			},
+		}
+	}
+
+	ginkgo.It("answers from the shared snapshot without walking the page directories", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{
+			"task": {{
+				Title: "Ship the Thing", Status: "in_progress", Vault: "private-personal",
+				Path: "25 Tasks/Ship the Thing.md", SessionID: sid,
+			}},
+		}, nil, time.Now().Add(time.Second))
+
+		walks := 0
+		cfg := newConfig(root)
+		cfg.ReadVaultDirs = func(context.Context) map[string][]string {
+			walks++
+			return cfg.VaultDirs
+		}
+		cache := fleetsessions.NewTaskIndexCache()
+		cache.Shared = shared
+		cache.Config = cfg
+
+		task, ok := cache.TaskOf(context.Background(), sid)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(task.Title).To(gomega.Equal("Ship the Thing"))
+		gomega.Expect(task.Path).To(gomega.Equal(
+			filepath.Join(root, "private-personal", "25 Tasks", "Ship the Thing.md"),
+		))
+		gomega.Expect(walks).To(gomega.Equal(0))
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(0)))
+	})
+
+	ginkgo.It("falls back to the walk when the page changed after the snapshot read", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{
+			"task": {{
+				Title: "Stale Title", Status: "next", Vault: "private-personal",
+				Path: "25 Tasks/Ship the Thing.md", SessionID: sid,
+			}},
+		}, nil, time.Now().Add(-time.Minute))
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cache.Shared = shared
+		cache.Config = newConfig(root)
+
+		task, ok := cache.TaskOf(context.Background(), sid)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(task.Title).To(gomega.Equal("Ship the Thing"))
+		gomega.Expect(task.Status).To(gomega.Equal("in_progress"))
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
+	})
+
+	ginkgo.It("falls back to the walk when the snapshot does not hold the session", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{
+			"task": {{Title: "Other", Vault: "private-personal", Path: "25 Tasks/Other.md"}},
+		}, nil, time.Now().Add(time.Second))
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cache.Shared = shared
+		cache.Config = newConfig(root)
+
+		task, ok := cache.TaskOf(context.Background(), sid)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(task.Title).To(gomega.Equal("Ship the Thing"))
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
+	})
+
+	ginkgo.It("falls back to the walk when two task rows claim the session", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: `+sid+`
+---
+`)
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.VaultAPIRow{
+			"task": {
+				{Title: "A", Vault: "private-personal", Path: "25 Tasks/A.md", SessionID: sid},
+				{Title: "B", Vault: "private-personal", Path: "25 Tasks/B.md", SessionID: sid},
+			},
+		}, nil, time.Now().Add(time.Second))
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cache.Shared = shared
+		cache.Config = newConfig(root)
+
+		task, ok := cache.TaskOf(context.Background(), sid)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(task.Title).To(gomega.Equal("Ship the Thing"))
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
 	})
 })

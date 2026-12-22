@@ -514,7 +514,7 @@ var indexFieldsByKind = map[string][]string{
 	"task": {
 		"id", "title", "status", "vault", "claude_session_id",
 		"goals", "defer_date", "flag", "role", "mode",
-		"running", "running_set",
+		"running", "running_set", "path",
 	},
 	"goal": {
 		"title", "status", "vault", "claude_session_id",

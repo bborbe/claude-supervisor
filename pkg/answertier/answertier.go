@@ -86,6 +86,11 @@ type Verdict struct {
 type Inputs struct {
 	// TaskIndex returns the session → task index. nil reads fleetsessions.BuildTaskIndex.
 	TaskIndex func(context.Context) fleetsessions.Index
+	// TaskOf returns one session's task page meta without building the whole
+	// index. nil falls back to the TaskIndex lookup. Set by the daemon, which
+	// answers a worker's own page from the flagged tick's shared index snapshot
+	// and falls back to the cached walk on a miss.
+	TaskOf func(context.Context, string) (fleetsessions.TaskMeta, bool)
 	// Roots are the vault roots. nil reads every directory under OBSIDIAN_DIR.
 	Roots []string
 	// IndexFor returns the vault index for one vault root. nil reads
@@ -298,39 +303,10 @@ func Resolve(
 	if ctx.Err() != nil {
 		return TierCannotTell, "", "the answer-tier probe was cut short by the probe deadline"
 	}
-	index := taskIndexOf(ctx, inputs)
-	if _, found := index.Meta[worker]; !found {
-		// No task file: no goal and no topic name it. The spawn ledger is the one
-		// edge that still answers who opened it — a freshly spawned worker hits this
-		// branch while its task page still names its predecessor.
-		rows := ledgerOf(ctx, inputs)
-		// A ledger read cut short by the probe deadline is a READ FAILURE, not an
-		// empty ledger: falling through to fleet here would hand the park to the
-		// Fleet Manager over a live goal manager and refuse the legitimate answerer.
-		if ctx.Err() != nil {
-			return TierCannotTell, "", "the spawn ledger read was cut short by the probe deadline"
-		}
-		// Read liveness only when the ledger actually carries rows: an empty or
-		// unreadable ledger answers fleet without a second store to consult.
-		spawner := ""
-		if len(rows) > 0 {
-			spawner = SpawnerSession(worker, livenessOf(ctx, inputs), rows)
-		}
-		if spawner != "" {
-			return TierSpawner, spawner, fmt.Sprintf(
-				"the worker has no task file, but the spawn ledger names %s as the manager that opened it",
-				spawner,
-			)
-		}
-		// No ledger row, no spawner on the row, an unreadable ledger, or a dead
-		// spawner: the fleet owns it, exactly as before the ledger was read.
-		sid := FleetManagerSession(registry)
-		if sid == "" {
-			return TierCannotTell, "", "the worker has no task file and no Fleet Manager is registered"
-		}
-		return TierFleet, sid, "the worker has no task file, so no goal or topic owns it"
+	task, found := taskOf(ctx, worker, inputs)
+	if !found {
+		return unanchoredTier(ctx, worker, registry, inputs)
 	}
-	task := index.Meta[worker]
 	vault := VaultRootFor(task.Path, rootsOf(inputs))
 	if vault == "" {
 		return TierCannotTell, "", "the worker's task file is outside every vault"
@@ -480,6 +456,55 @@ func DefaultVaultRoots() []string {
 		}
 	}
 	return out
+}
+
+// unanchoredTier resolves the tier for a worker with no task page.
+//
+// No task file: no goal and no topic name it. The spawn ledger is the one edge
+// that still answers who opened it — a freshly spawned worker hits this branch
+// while its task page still names its predecessor.
+func unanchoredTier(
+	ctx context.Context,
+	worker string,
+	registry fleetboard.Registry,
+	inputs Inputs,
+) (tier, expected, reason string) {
+	rows := ledgerOf(ctx, inputs)
+	// A ledger read cut short by the probe deadline is a READ FAILURE, not an
+	// empty ledger: falling through to fleet here would hand the park to the
+	// Fleet Manager over a live goal manager and refuse the legitimate answerer.
+	if ctx.Err() != nil {
+		return TierCannotTell, "", "the spawn ledger read was cut short by the probe deadline"
+	}
+	// Read liveness only when the ledger actually carries rows: an empty or
+	// unreadable ledger answers fleet without a second store to consult.
+	spawner := ""
+	if len(rows) > 0 {
+		spawner = SpawnerSession(worker, livenessOf(ctx, inputs), rows)
+	}
+	if spawner != "" {
+		return TierSpawner, spawner, fmt.Sprintf(
+			"the worker has no task file, but the spawn ledger names %s as the manager that opened it",
+			spawner,
+		)
+	}
+	// No ledger row, no spawner on the row, an unreadable ledger, or a dead
+	// spawner: the fleet owns it, exactly as before the ledger was read.
+	sid := FleetManagerSession(registry)
+	if sid == "" {
+		return TierCannotTell, "", "the worker has no task file and no Fleet Manager is registered"
+	}
+	return TierFleet, sid, "the worker has no task file, so no goal or topic owns it"
+}
+
+// taskOf returns the worker's task page meta: the injected single-session
+// lookup when set, else the whole-index lookup.
+func taskOf(ctx context.Context, sessionID string, inputs Inputs) (fleetsessions.TaskMeta, bool) {
+	if inputs.TaskOf != nil {
+		return inputs.TaskOf(ctx, sessionID)
+	}
+	task, ok := taskIndexOf(ctx, inputs).Meta[sessionID]
+	return task, ok
 }
 
 // taskIndexOf returns the injected task index, or the live one.

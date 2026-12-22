@@ -790,3 +790,53 @@ func fixtureGoalsSectionMembers(text string) []string {
 	}
 	return out
 }
+
+var _ = ginkgo.Describe("Resolve: TaskOf replaces the whole-index lookup", func() {
+	var f *fixture
+
+	ginkgo.BeforeEach(func() {
+		f = newFixture()
+	})
+
+	ginkgo.It("resolves from TaskOf without building the task index", func() {
+		indexCalls := 0
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			indexCalls++
+			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
+		}
+		inputs.TaskOf = func(_ context.Context, sessionID string) (fleetsessions.TaskMeta, bool) {
+			if sessionID != "w-task" {
+				return fleetsessions.TaskMeta{}, false
+			}
+			return fleetsessions.TaskMeta{
+				Title: "Task One",
+				Path:  filepath.Join(f.vault, "25 Tasks", "Task One.md"),
+			}, true
+		}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-task", "goal-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Allowed).To(gomega.BeTrue())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierGoal))
+		gomega.Expect(indexCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("falls to the ledger path when TaskOf reports no page", func() {
+		indexCalls := 0
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			indexCalls++
+			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
+		}
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskMeta, bool) {
+			return fleetsessions.TaskMeta{}, false
+		}
+		verdict, _ := answertier.VerdictOf(
+			context.Background(), "w-missing", "fleet-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
+		gomega.Expect(indexCalls).To(gomega.Equal(0))
+	})
+})

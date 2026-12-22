@@ -1324,6 +1324,10 @@ func startFleetFaces(
 	// ParkWake, the roster server and board delivery resolve the same vault
 	// pages, so they read one index instead of building one each.
 	taskIndexCache := fleetsessions.NewTaskIndexCache()
+	// The answer-tier resolver answers a worker's own page from the flagged
+	// tick's shared index snapshot when it is fresh and the page is unchanged,
+	// instead of walking every vault page directory per question.
+	taskIndexCache.Shared = shared
 	startBoardDelivery(supervisor, decider, attentionURL, sessions, taskIndexCache)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
