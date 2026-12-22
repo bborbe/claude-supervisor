@@ -15,6 +15,8 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- chore: **`scripts/restart-precheck.py` and `scripts/who-needs-me.py` and their Python tests are deleted — `claude-wrapper restart-precheck` and `claude-wrapper who-needs-me` are the only implementations.** `claude-wrapper restart-precheck <session-id> [--sessions-dir DIR]` wires `pkg/managerfleet.RunPrecheck` with the script's argv, defaults and exit codes; `commands/restart.md`, `commands/worker-restart.md` and the prose references in `commands/` and `agents/` re-point at the Go verbs; `scripts/transport-read-check.py` retires the `wnm`/`restart-precheck` site entries; the Python-parity tests comparing against the deleted scripts are removed, and the `scripts/who-needs-me.py` ownership-grep exemption is dropped; `scripts/py-count-baseline.json` tightened 12 → 8.
+
 - chore: **`scripts/ownership-claim.py` and its Python test are deleted — `claude-wrapper ownership-claim` (`pkg/ownershipclaim`) is the only implementation.** No live caller remained: its last live caller `scripts/adopt-orphans.py` was deleted on master, and `git grep -n 'ownership-claim' -- scripts/ Makefile launchd/ commands/ agents/ hooks/` hits only the script itself and the baseline; `scripts/py-count-baseline.json` regenerated (12 production `.py`). Change set: `scripts/ownership-claim.py` (deleted), `scripts/tests/test_ownership_claim.py` (deleted), `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 31a2b84e-fa7b-4e34-8a65-8c51851afd6c
 
 ## v0.584.2
