@@ -214,7 +214,18 @@ func DefaultDeps() Deps {
 		wnmSessionsDir = sessionsDir
 	}
 	obsidianRoot := homeDir("Documents", "Obsidian")
-	visitedPath := homeDir(".claude", "state", "jump-visited.json")
+	// VISITED_PATH moved off the shared ~/.claude/state root: JUMP_VISITED_PATH wins,
+	// else $XDG_STATE_HOME (or ~/.local/state)/claude-supervisor/jump-visited.json.
+	visitedPath := os.Getenv("JUMP_VISITED_PATH")
+	if visitedPath == "" {
+		stateHome := os.Getenv("XDG_STATE_HOME")
+		if stateHome == "" {
+			stateHome = filepath.Join(home, ".local", "state")
+		}
+		visitedPath = filepath.Join(stateHome, "claude-supervisor", "jump-visited.json")
+	} else if strings.HasPrefix(visitedPath, "~/") {
+		visitedPath = filepath.Join(home, visitedPath[2:])
+	}
 
 	getenv := os.Getenv
 	wrapperGet := defaultWrapperGet(getenv)
