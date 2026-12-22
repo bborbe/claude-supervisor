@@ -7,6 +7,9 @@ package pkg
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -31,6 +34,11 @@ type sessionTabWorld struct {
 	deadClient bool
 	// endsWithTab makes closing a pane end the session as well.
 	endsWithTab bool
+	// endsOnOpen makes the session end while its new tab is being opened.
+	endsOnOpen bool
+	// opening, when set, is signalled on every open, which then waits for proceed.
+	opening chan struct{}
+	proceed chan struct{}
 }
 
 func (w *sessionTabWorld) snapshot(context.Context) (DtachSnapshot, error) {
@@ -53,6 +61,10 @@ func (w *sessionTabWorld) Activate(_ context.Context, paneID int) error {
 }
 
 func (w *sessionTabWorld) OpenClient(_ context.Context, socket string) (int, error) {
+	if w.opening != nil {
+		w.opening <- struct{}{}
+		<-w.proceed
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.opened++
@@ -63,10 +75,16 @@ func (w *sessionTabWorld) OpenClient(_ context.Context, socket string) (int, err
 			PID: 9000 + w.opened, PPID: 1, TTY: "ttys100", Args: "dtach -a " + socket + " -r ctrl_l",
 		})
 	}
+	if w.endsOnOpen {
+		w.procs = DtachSnapshot{}
+	}
 	return paneID, nil
 }
 
-func (w *sessionTabWorld) ClosePane(_ context.Context, paneID int) error {
+func (w *sessionTabWorld) ClosePane(ctx context.Context, paneID int) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.closed = append(w.closed, paneID)
@@ -160,6 +178,8 @@ var _ = ginkgo.Describe("SessionTabs", func() {
 		})
 
 		ginkgo.It("opens one tab for concurrent requests", func() {
+			world.opening = make(chan struct{}, 8)
+			world.proceed = make(chan struct{})
 			var wg sync.WaitGroup
 			results := make([]*SessionTabAttachResult, 8)
 			for i := range results {
@@ -172,6 +192,10 @@ var _ = ginkgo.Describe("SessionTabs", func() {
 					results[i] = result
 				}()
 			}
+			<-world.opening
+			// One open is held in the middle; without the lock the others join it.
+			gomega.Consistently(world.opening, 100*time.Millisecond).ShouldNot(gomega.Receive())
+			close(world.proceed)
 			wg.Wait()
 
 			gomega.Expect(world.opened).To(gomega.Equal(1))
@@ -206,6 +230,49 @@ var _ = ginkgo.Describe("SessionTabs", func() {
 			expectRefusal(err, SessionTabNotDtach)
 		})
 
+		ginkgo.It("closes the new tab when the session ends meanwhile, and calls it a failure", func() {
+			world.endsOnOpen = true
+
+			_, err := tabs.Attach(ctx, "s1")
+
+			var refused *SessionTabRefusedError
+			gomega.Expect(errors.As(err, &refused)).To(gomega.BeFalse())
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("not running any more")))
+			gomega.Expect(world.closed).To(gomega.Equal([]int{101}))
+		})
+
+		ginkgo.It("finishes the open tab when the caller disconnects", func() {
+			world.opening = make(chan struct{}, 1)
+			world.proceed = make(chan struct{})
+			callerCtx, cancel := context.WithCancel(ctx)
+			go func() {
+				<-world.opening
+				cancel()
+				close(world.proceed)
+			}()
+
+			result, err := tabs.Attach(callerCtx, "s1")
+
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(result.PaneID).To(gomega.Equal(101))
+		})
+
+		ginkgo.It("refuses a pid that another program has taken over", func() {
+			world.procs = DtachSnapshot{server, {PID: 42, PPID: 41, TTY: "ttys050", Args: "/bin/zsh -l"}}
+			_, err := tabs.Attach(ctx, "s1")
+			expectRefusal(err, SessionTabGone)
+		})
+
+		ginkgo.It("prefers the process dtach holds when two carry the session", func() {
+			registry.entries = []RegistryEntry{{SessionID: "s1", PID: 60}, {SessionID: "s1", PID: 42}}
+			world.procs = append(world.procs, DtachProc{PID: 60, PPID: 2, TTY: "??", Args: "claude"})
+
+			result, err := tabs.Attach(ctx, "s1")
+
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(result.Opened).To(gomega.BeTrue())
+		})
+
 		ginkgo.It("closes the new tab when it does not attach", func() {
 			world.deadClient = true
 
@@ -223,6 +290,10 @@ var _ = ginkgo.Describe("SessionTabs", func() {
 			world.panes = []PaneRecord{
 				{PaneID: 7, TTYName: "/dev/ttys010"}, {PaneID: 8, TTYName: "/dev/ttys011"},
 			}
+			// Another session's client, on its own socket.
+			world.procs = append(world.procs, DtachProc{
+				PID: 53, PPID: 2, TTY: "ttys011", Args: "dtach -a /tmp/cc-detach-501/cc-8.sock -r ctrl_l",
+			})
 
 			closed, err := tabs.Detach(ctx, "s1")
 
@@ -243,6 +314,21 @@ var _ = ginkgo.Describe("SessionTabs", func() {
 			gomega.Expect(err.Error()).To(gomega.ContainSubstring("dtach"))
 		})
 
+		ginkgo.It("never closes the parent's tab for a claude started inside its shell", func() {
+			registry.entries = append(registry.entries, RegistryEntry{SessionID: "child", PID: 45})
+			world.procs = append(
+				world.procs, client,
+				DtachProc{PID: 44, PPID: 42, TTY: "ttys050", Args: "/bin/zsh -c claude -p hi"},
+				DtachProc{PID: 45, PPID: 44, TTY: "ttys050", Args: "claude -p hi"},
+			)
+			world.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys010"}}
+
+			_, err := tabs.Detach(ctx, "child")
+
+			expectRefusal(err, SessionTabNotDtach)
+			gomega.Expect(world.panes).To(gomega.HaveLen(1))
+		})
+
 		ginkgo.It("refuses a session no tab shows", func() {
 			_, err := tabs.Detach(ctx, "s1")
 			expectRefusal(err, SessionTabNoPane)
@@ -255,7 +341,9 @@ var _ = ginkgo.Describe("SessionTabs", func() {
 
 			_, err := tabs.Detach(ctx, "s1")
 
-			gomega.Expect(err).To(gomega.HaveOccurred())
+			var refused *SessionTabRefusedError
+			gomega.Expect(errors.As(err, &refused)).To(gomega.BeFalse(), "a closed tab is no refusal")
+			gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("not running any more")))
 		})
 	})
 })
@@ -276,3 +364,72 @@ var _ = ginkgo.Describe("weztermPaneJoiner DtachHeldPIDs", func() {
 		gomega.Expect(dtachHeld(context.Background(), &fakeJoiner{}, []int{1})).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("weztermSessionTabTerminal", func() {
+	var log string
+	var terminal SessionTabTerminal
+
+	ginkgo.BeforeEach(func() {
+		log = filepath.Join(ginkgo.GinkgoT().TempDir(), "argv")
+		terminal = NewWeztermSessionTabTerminal(writeFakeBinary(
+			"#!/bin/sh\necho \"$@\" >> " + log + "\n" +
+				"case \"$*\" in *spawn*) echo 77;; *99*) echo 'no such pane' >&2; exit 1;; esac\n",
+		))
+	})
+
+	argv := func() string {
+		raw, err := os.ReadFile(log)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		return strings.TrimSpace(string(raw))
+	}
+
+	ginkgo.It("attaches a client and never starts a session", func() {
+		if _, err := resolveDtachBinary(); err != nil {
+			ginkgo.Skip("dtach is not installed")
+		}
+		paneID, err := terminal.OpenClient(context.Background(), sessionTabSocket)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(paneID).To(gomega.Equal(77))
+		gomega.Expect(argv()).To(gomega.MatchRegexp(
+			`^cli --no-auto-start spawn -- \S*dtach -a ` + sessionTabSocket + ` -r ctrl_l$`))
+	})
+
+	ginkgo.It("closes a pane with a bare kill-pane and reports why it failed", func() {
+		gomega.Expect(terminal.ClosePane(context.Background(), 7)).To(gomega.Succeed())
+		gomega.Expect(argv()).To(gomega.Equal("cli --no-auto-start kill-pane --pane-id 7"))
+		gomega.Expect(terminal.ClosePane(context.Background(), 99)).
+			To(gomega.MatchError(gomega.ContainSubstring("no such pane")))
+	})
+})
+
+var _ = ginkgo.Describe("row state dtach", func() {
+	ginkgo.It("is carried per row by the single and the batch read", func() {
+		joiner := &dtachJoiner{fakeJoiner: fakeJoiner{panes: map[int]string{42: "7"}}, held: map[int]bool{42: true}}
+		single := &RowStateSurface{Joiner: joiner}
+		gomega.Expect(single.dtachFor(context.Background(), RowSessionTypeInteractive, &RegistryEntry{PID: 42})).
+			To(gomega.BeTrue())
+		gomega.Expect(single.dtachFor(context.Background(), RowSessionTypeHeadless, &RegistryEntry{PID: 42})).
+			To(gomega.BeFalse())
+
+		batch := &RowStateBatchSurface{Joiner: joiner}
+		rows := []RowStateResult{
+			{SessionType: RowSessionTypeInteractive}, {SessionType: RowSessionTypeInteractive},
+		}
+		batch.fillPanes(context.Background(), rows, []rowStatePaneCandidate{
+			{index: 0, entry: &RegistryEntry{PID: 42}}, {index: 1, entry: &RegistryEntry{PID: 43}},
+		})
+		gomega.Expect(rows[0].Dtach).To(gomega.BeTrue())
+		gomega.Expect(rows[0].Pane).To(gomega.Equal("7"))
+		gomega.Expect(rows[1].Dtach).To(gomega.BeFalse())
+	})
+})
+
+// dtachJoiner is a fakeJoiner that also answers which pids dtach holds.
+type dtachJoiner struct {
+	fakeJoiner
+	held map[int]bool
+}
+
+func (j *dtachJoiner) DtachHeldPIDs(context.Context, []int) (map[int]bool, error) {
+	return j.held, nil
+}

@@ -213,6 +213,33 @@ func (s DtachSnapshot) ClientTTYForSocket(socket string) string {
 	return ""
 }
 
+// isClaude reports whether the process is a Claude Code CLI.
+func (p DtachProc) isClaude() bool {
+	words := strings.Fields(p.Args)
+	return len(words) > 0 && filepath.Base(words[0]) == "claude"
+}
+
+// holdingSocket returns the dtach socket that holds pid's own session, "" when
+// none does.
+//
+// ⚠️ Stricter than SocketForPID, which answers for anything below a dtach server.
+// A claude started from another session's shell sits below that session's dtach
+// too, and must not be taken for it: the walk stops at the first claude above.
+func holdingSocket(byPID map[int]DtachProc, pid int) string {
+	cur := byPID[pid]
+	for range dtachAncestorHops {
+		parent, ok := byPID[cur.PPID]
+		if !ok || cur.PPID <= 1 || parent.isClaude() {
+			return ""
+		}
+		if socket := ParseDtachSocket(parent.Args); socket != "" {
+			return socket
+		}
+		cur = parent
+	}
+	return ""
+}
+
 // clientTTYs returns the bare tty of every client attached to socket. dtach
 // mirrors clients, so one session can show in several terminals at once.
 func (s DtachSnapshot) clientTTYs(socket string) []string {

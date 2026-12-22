@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,9 @@ const (
 	sessionTabWait = 5 * time.Second
 	// sessionTabPoll is how often the process table is re-read while waiting.
 	sessionTabPoll = 200 * time.Millisecond
+	// sessionTabReadTimeout bounds one full read of where a session shows, so a
+	// wedged WezTerm cannot hold the session's lock.
+	sessionTabReadTimeout = 15 * time.Second
 	// sessionTabCallTimeout bounds one `wezterm cli` call made here.
 	sessionTabCallTimeout = 10 * time.Second
 )
@@ -159,21 +163,34 @@ func (s *sessionTabs) Attach(
 			Reason: "the session is already open in another terminal (" + view.otherTTY + ")",
 		}
 	}
-	paneID, err := s.terminal.OpenClient(ctx, view.socket)
+	return s.open(ctx, sessionID, view.socket)
+}
+
+// open spawns the client tab and waits until it shows the session.
+//
+// It runs on a context the caller cannot cancel: a client that disconnects while
+// the tab is being opened would otherwise leave a tab nobody accounts for. Every
+// step is bounded on its own.
+func (s *sessionTabs) open(
+	ctx context.Context,
+	sessionID, socket string,
+) (*SessionTabAttachResult, error) {
+	ctx = context.WithoutCancel(ctx)
+	paneID, err := s.terminal.OpenClient(ctx, socket)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "open a tab for session %s", sessionID)
 	}
 	attached, err := s.waitFor(ctx, sessionID, func(view *sessionTabView) bool {
-		return containsPane(view.panes, paneID)
+		return slices.Contains(view.panes, paneID)
 	})
-	if err != nil {
-		return nil, err
-	}
-	if !attached {
+	if err != nil || !attached {
 		// Never leave a dead tab behind. The pane is this call's own, and closing it
 		// can end nothing but the client inside it.
 		if closeErr := s.terminal.ClosePane(ctx, paneID); closeErr != nil {
-			glog.V(2).Infof("close unattached pane %d failed: %v", paneID, closeErr)
+			glog.Warningf("close unattached pane %d of session %s failed: %v", paneID, sessionID, closeErr)
+		}
+		if err != nil {
+			return nil, failedNotRefused(ctx, err, "the new tab did not attach")
 		}
 		return nil, errors.Errorf(
 			ctx, "pane %d did not attach to session %s within %s", paneID, sessionID, s.wait,
@@ -208,23 +225,35 @@ func (s *sessionTabs) Detach(ctx context.Context, sessionID string) ([]int, erro
 			Reason: "no WezTerm tab shows the session",
 		}
 	}
+	// From here on something has changed, so the outcome is worth learning even
+	// when the caller is gone.
+	ctx = context.WithoutCancel(ctx)
 	for _, paneID := range view.panes {
 		if err := s.terminal.ClosePane(ctx, paneID); err != nil {
 			return nil, errors.Wrapf(ctx, err, "close pane %d of session %s", paneID, sessionID)
 		}
 	}
-	// view reports a session whose process is gone as a refusal, so a detach that
-	// ended the session surfaces here as an error, never as a success.
 	gone, err := s.waitFor(ctx, sessionID, func(view *sessionTabView) bool {
 		return len(view.panes) == 0
 	})
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "check session %s after closing its tab", sessionID)
+		return nil, failedNotRefused(ctx, err, "the tab is closed, but the session could not be confirmed")
 	}
 	if !gone {
 		return nil, errors.Errorf(ctx, "the tab of session %s is still open after %s", sessionID, s.wait)
 	}
 	return view.panes, nil
+}
+
+// failedNotRefused turns an error met after something was changed into a plain
+// failure. A refusal promises that nothing changed, so a session that ended in
+// between must not be answered as one.
+func failedNotRefused(ctx context.Context, err error, what string) error {
+	var refused *SessionTabRefusedError
+	if errors.As(err, &refused) {
+		return errors.Errorf(ctx, "%s: %s", what, refused.Reason)
+	}
+	return errors.Wrap(ctx, err, what)
 }
 
 // waitFor re-reads the session's view until done accepts it or the wait elapses.
@@ -253,45 +282,56 @@ func (s *sessionTabs) waitFor(
 	}
 }
 
-// view reads the registry, the process table and the pane list, uncached: a
+// view reads the registry, the pane list and the process table, uncached: a
 // decision to open or close a tab must not rest on a reading seconds old.
+//
+// The process table is read LAST. The pane list can take long on a busy WezTerm,
+// and a tty freed meanwhile may be reused: with a pane list older than the
+// process table, a pane id that is gone fails to close, while the other order
+// could match a stranger's new pane.
 //
 // dtach is read from the process tree, never from CC_DETACHED: that variable is
 // inherited, and named sessions that had no dtach above them.
 func (s *sessionTabs) view(ctx context.Context, sessionID string) (*sessionTabView, error) {
-	entries, err := s.registry.Entries(ctx)
+	ctx, cancel := context.WithTimeout(ctx, sessionTabReadTimeout)
+	defer cancel()
+	entries, err := freshEntries(ctx, s.registry)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read session registry")
+	}
+	panes, err := s.panes.List(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "list panes")
 	}
 	snapshot, err := s.readSnapshot(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read process table")
 	}
 	running := snapshot.byPID()
-	pid := 0
+	var claude *DtachProc
+	socket := ""
 	for _, entry := range entries {
-		if entry.SessionID != sessionID {
+		proc, ok := running[entry.PID]
+		// The pid alone proves nothing: a killed session leaves its registry file,
+		// and its pid can belong to any program by now.
+		if entry.SessionID != sessionID || !ok || !proc.isClaude() {
 			continue
 		}
-		if _, ok := running[entry.PID]; ok {
-			pid = entry.PID
-			break
+		held := holdingSocket(running, entry.PID)
+		if claude == nil || (socket == "" && held != "") {
+			claude, socket = &proc, held
 		}
 	}
-	if pid == 0 {
+	if claude == nil {
 		return nil, &SessionTabRefusedError{
 			Token:  SessionTabGone,
 			Reason: "the session is not running any more",
 		}
 	}
-	panes, err := s.panes.List(ctx)
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "list panes")
-	}
-	view := &sessionTabView{socket: snapshot.SocketForPID(pid)}
-	ttys := []string{strings.TrimPrefix(running[pid].TTY, "/dev/")}
-	if view.socket != "" {
-		ttys = snapshot.clientTTYs(view.socket)
+	view := &sessionTabView{socket: socket}
+	ttys := []string{strings.TrimPrefix(claude.TTY, "/dev/")}
+	if socket != "" {
+		ttys = snapshot.clientTTYs(socket)
 	}
 	view.panes, view.otherTTY = matchPanes(panes, ttys)
 	return view, nil
@@ -319,15 +359,6 @@ func matchPanes(panes []PaneRecord, ttys []string) ([]int, string) {
 	return ids, other
 }
 
-func containsPane(panes []int, paneID int) bool {
-	for _, candidate := range panes {
-		if candidate == paneID {
-			return true
-		}
-	}
-	return false
-}
-
 // NewWeztermSessionTabTerminal creates the terminal half over the wezterm binary.
 // bin defaults to "wezterm" when empty.
 func NewWeztermSessionTabTerminal(bin string) SessionTabTerminal {
@@ -349,7 +380,7 @@ type weztermSessionTabTerminal struct {
 func (t *weztermSessionTabTerminal) OpenClient(ctx context.Context, socket string) (int, error) {
 	dtach, err := resolveDtachBinary()
 	if err != nil {
-		return 0, err
+		return 0, errors.Wrap(ctx, err, "find dtach")
 	}
 	out, err := t.run(ctx, "spawn", "--", dtach, "-a", socket, "-r", "ctrl_l")
 	if err != nil {
@@ -381,6 +412,12 @@ func (t *weztermSessionTabTerminal) run(ctx context.Context, args ...string) (st
 		callCtx, binary, append([]string{"cli", "--no-auto-start"}, args...)...,
 	).Output()
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) {
+			return "", errors.Wrapf(
+				ctx, err, "wezterm cli %s failed: %s", args[0], strings.TrimSpace(string(exit.Stderr)),
+			)
+		}
 		return "", errors.Wrapf(ctx, err, "wezterm cli %s failed", args[0])
 	}
 	return string(out), nil

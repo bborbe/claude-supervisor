@@ -141,10 +141,7 @@ func (s *RowStateSurface) Serve(
 	if state == RowSessionStateLive || state == RowSessionStateClosing ||
 		state == RowSessionStateStarting {
 		result.Pane = s.paneFor(ctx, sessionType, facts.RegistryEntry)
-		if sessionType == RowSessionTypeInteractive && facts.RegistryEntry != nil {
-			pid := facts.RegistryEntry.PID
-			result.Dtach = dtachHeld(ctx, s.Joiner, []int{pid})[pid]
-		}
+		result.Dtach = s.dtachFor(ctx, sessionType, facts.RegistryEntry)
 	}
 	return result, nil
 }
@@ -277,6 +274,16 @@ func (s *RowStateSurface) paneFor(
 		return ""
 	}
 	return panes[entry.PID]
+}
+
+// dtachFor reports whether dtach holds an interactive live session.
+func (s *RowStateSurface) dtachFor(
+	ctx context.Context, sessionType RowSessionType, entry *RegistryEntry,
+) bool {
+	if sessionType != RowSessionTypeInteractive || entry == nil {
+		return false
+	}
+	return dtachHeld(ctx, s.Joiner, []int{entry.PID})[entry.PID]
 }
 
 // vaultByName resolves the configured vault the request names.

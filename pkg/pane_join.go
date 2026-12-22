@@ -277,7 +277,7 @@ func JoinDtachPanes(
 // DtachHolder is the optional half of a PaneJoiner that also knows which
 // sessions dtach holds.
 type DtachHolder interface {
-	// DtachHeldPIDs returns the subset of pids that run under a dtach server.
+	// DtachHeldPIDs returns the subset of pids whose own session dtach holds.
 	DtachHeldPIDs(ctx context.Context, pids []int) (map[int]bool, error)
 }
 
@@ -290,9 +290,12 @@ func (j *weztermPaneJoiner) DtachHeldPIDs(
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read process table for dtach sessions failed")
 	}
+	running := snapshot.byPID()
 	held := make(map[int]bool, len(pids))
 	for _, pid := range pids {
-		if snapshot.SocketForPID(pid) != "" {
+		// The same two checks an attach and a detach make, so a board never offers
+		// what they would refuse.
+		if running[pid].isClaude() && holdingSocket(running, pid) != "" {
 			held[pid] = true
 		}
 	}
