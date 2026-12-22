@@ -1,9 +1,10 @@
 # The reconcile endpoint
 
-`POST /api/1.0/reconcile` is the vault-ui card's session-toggle nudge. The card
-writes only the page's `running` field through vault-api and then calls this
-route; the route reads the page's wanted state (`running`), compares it with the
-row's actual session state and closes, opens or leaves the row alone.
+`POST /api/1.0/reconcile` is the vault-ui card's session-control nudge. The card
+writes only the page's wanted state (`running`, `mode`) through vault-api and
+then calls this route; the route reads the page's wanted state, compares it with
+the row's actual session state and closes, opens, switches or leaves the row
+alone.
 
 The decision is one shared function — `DecideReconcile` in `pkg/reconcile.go` —
 that the flagged tick also runs: its reopen decision (`decision` in
@@ -42,20 +43,23 @@ row would show the pre-write value for up to the read-cache TTL. `status` runs
 first and is the page-existence check; a failed read is
 `refused:page-unreadable`.
 
-`DecideReconcile` takes four facts and returns `open`, `close` or `none`, first
-match wins:
+`DecideReconcile` takes five facts and returns `open`, `close`, `switch` or
+`none`, first match wins:
 
 | Fact | Value |
 |---|---|
 | `Running` / `RunningSet` | the page's `running:` frontmatter value, and whether the page carries the key |
 | `Actual` | `live`, `absent` or `unknown` — the liveness verdicts for the row's recorded session (or, for a goal or topic with no recorded session, a live manager by name) |
 | `HoldOrDeferred` | `status: hold`, or a `defer_date` beyond `DeferredAutoCloseFloor` |
+| `Mode` | the page's `mode:` frontmatter value — the wanted mode, `headless` or `interactive` |
+| `ActualMode` | the live session's actual mode — the registry entry's entrypoint (`cli` = interactive, `sdk-cli` = headless), else the child table's `mode`; `unknown` when neither names it |
 
 1. `HoldOrDeferred` → `close` when a session is live, otherwise `none`. Hold and
    a future defer keep a row down whatever `running` says.
 2. No `running` key → `none`. An absent key is not a stand-down.
-3. `running: true` → `open` when `Actual` is `absent`; `none` when live or
-   unknown.
+3. `running: true` → `open` when `Actual` is `absent`; `switch` when `Actual` is
+   `live` and both `Mode` and `ActualMode` are known modes and differ; `none`
+   when live and they agree, or either is unknown.
 4. `running: false` → `close` when `Actual` is `live`; `none` otherwise.
 
 ## What each action runs
@@ -81,6 +85,14 @@ match wins:
   stale value. It does not consult the tick's `recently-spawned` ledger guard,
   so an operator toggle is never held for 90 minutes; the open decision's own
   park guard still refuses a sleeping row `refused:parked`.
+- **switch** — `Restarter.RestartSession` (`pkg/restart_http.go`, the same verb
+  `POST /api/1.0/restart` and the `restart_session` MCP tool run): kill the
+  session's process and resume the same session id in the page's wanted mode.
+  The restart's own guards apply — a busy session is refused
+  `refused:busy-target`, not killed, and the next nudge or tick retries, which
+  is how a headless-to-interactive switch waits for the current turn to end. The
+  restart reply is the result's detail. The page is not written: the card
+  already wrote `mode`.
 - **none** — nothing runs.
 
 The tick's side is the same function: the reopen decision admits a row when
@@ -98,8 +110,9 @@ Every well-formed request that gets its turn is `200`:
 {
   "vault": "v", "kind": "task", "name": "T",
   "running": true, "running_set": true, "session_id": "<sid or empty>",
-  "action": "open | close | none",
-  "result": "opened | closed | noop | refused:<token>",
+  "mode": "<page mode or omitted>", "actual_mode": "<measured mode or omitted>",
+  "action": "open | close | switch | none",
+  "result": "opened | closed | switched | noop | refused:<token>",
   "detail": "…",
   "forced": true
 }
@@ -123,7 +136,7 @@ route's own:
 Every reconcile writes one line to the daemon log:
 
 ```
-job=reconcile action=reconcile vault=<v> kind=<k> name="<page>" session=<sid or -> running=<true|false|unset> force=<true|false> decision=<open|close|none> result=<result> detail="<first 200 chars>"
+job=reconcile action=reconcile vault=<v> kind=<k> name="<page>" session=<sid or -> running=<true|false|unset> mode=<page mode or -> actual_mode=<measured mode or -> force=<true|false> decision=<open|close|switch|none> result=<result> detail="<first 200 chars>"
 ```
 
 `force=true` marks a request that carried the one-shot `now` flag; its detail
