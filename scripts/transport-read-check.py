@@ -102,16 +102,10 @@ SITE_LIST = {
     # Go port (`pkg/closeidletab` `parentPID` / `pkg/stalledtabs` `parentPid`), driven in
     # Go by `pkg/transportreadcheck`; the script is deleted, so there is no Python read
     # left to enumerate.
-    # added 2026-10-20 — `close-worker.py`'s pane teardown (`wezterm cli kill-pane`).
-    # ⚠️ It is an ACTION, not a read, exactly like `reload_pane` above: it returns an exit
-    # code and reports every failure rather than collapsing one into an empty result, so
-    # it is enumerated so the mechanism and this list agree, and is deliberately not
-    # driven into the three states below. The pane JOIN it depends on is now the Go
-    # `claude-wrapper jump --pane-join` (`pkg/jump`), pinned by that package's golden
-    # specs.
-    # Retires with the script: the entry stays while `scripts/close-worker.py` is in the
-    # tree and is removed in the deletion PR with the Go port.
-    ("close-worker.py", "main"),
+    # removed 2026-12-22 — `close-worker.py` and its test are deleted: the close path
+    # is the Go `close-worker` binary (`pkg/closeworker` / `pkg/managerfleet`), whose
+    # pane teardown is `KillPane` in `pkg/managerfleet/terminate.go`, so there is no
+    # Python read left to enumerate.
     ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
     # removed 2026-12-17 — the who-needs-my-help sweep is ported to Go
     # (`pkg/whoneedsmyhelp`, `claude-wrapper who-needs-my-help`): its pane-viewport
