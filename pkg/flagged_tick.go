@@ -1977,6 +1977,7 @@ func (t *FlaggedTick) confirmWanted(
 	}
 	rows := make([]FlaggedRow, 0, len(pending))
 	kept := make([]bool, 0, len(pending))
+	dropped := make([]bool, len(pending))
 	for i, row := range pending {
 		if ctx.Err() != nil {
 			break
@@ -1987,6 +1988,7 @@ func (t *FlaggedTick) confirmWanted(
 		} else if !wanted {
 			result.Skipped = append(result.Skipped, row.Key()+": "+reasonPageChanged)
 			gates[row.Key()] = openableGate{Reason: reasonPageChanged, Action: rowSkipped}
+			dropped[i] = true
 			continue
 		}
 		rows = append(rows, row)
@@ -1995,8 +1997,8 @@ func (t *FlaggedTick) confirmWanted(
 	if ctx.Err() != nil {
 		// The budget expired during the re-reads: name it on each row still admitted
 		// and open none on a page nobody re-read.
-		for _, row := range pending {
-			if gates[row.Key()].Reason != reasonPageChanged {
+		for i, row := range pending {
+			if !dropped[i] {
 				result.Refused = append(result.Refused, row.Key()+": "+reasonBodyBudgetExpired)
 			}
 		}

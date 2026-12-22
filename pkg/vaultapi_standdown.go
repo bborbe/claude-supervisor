@@ -27,6 +27,7 @@ type StanddownRow struct {
 	Flag       bool   `json:"flag"`
 	FlagSetBy  string `json:"flag_set_by"`
 	Status     string `json:"status"`
+	DeferDate  string `json:"defer_date"`
 }
 
 // StanddownRowLister is the optional half of a page lister that reads every row
@@ -44,7 +45,7 @@ type StanddownRowLister interface {
 // does not name, and both lists are small (measured 2026-12-22: goals 355 KB,
 // topics 20 KB against 29.7 MB for the projected task list).
 var standdownRowFields = []string{
-	"title", "path", "vault", "running", "running_set", "flag", "flag_set_by", "status",
+	"title", "path", "vault", "running", "running_set", "flag", "flag_set_by", "status", "defer_date",
 }
 
 // ListStanddownRows returns every row of one kind, narrowed to the fields the

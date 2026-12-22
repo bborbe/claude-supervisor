@@ -425,7 +425,8 @@ func pagePath(subject, vault, kind string) (string, bool) {
 // subjectPageRunningFalse reports whether the subject's own-tier page carries
 // `running: false` — the only stand-down signal. A missing page, an unreadable
 // page, or an absent/unparseable `running` is NOT a stand-down, and neither is
-// `running: false` on an unfinished operator-flagged page: the flag keeps the row running.
+// `running: false` on an unfinished operator-flagged page: the flag keeps the row
+// running, unless the page is on hold or deferred past now.
 func subjectPageRunningFalse(subject, vault, kind string) bool {
 	page, found := pagePath(subject, vault, kind)
 	if !found {
@@ -442,7 +443,12 @@ func subjectPageRunningFalse(subject, vault, kind string) bool {
 	}
 	flag, _ := frontmatterValue(text, "flag")
 	setBy, _ := frontmatterValue(text, "flag_set_by")
-	if status, _ := frontmatterValue(text, "status"); status == "completed" || status == "aborted" {
+	switch status, _ := frontmatterValue(text, "status"); status {
+	case "completed", "aborted", "hold":
+		return true
+	}
+	if deferDate, _ := frontmatterValue(text, "defer_date"); sweepgate.IsDeferred(
+		time.Now(), sweepgate.Task{DeferDate: deferDate}) {
 		return true
 	}
 	return !sweepgate.OperatorFlaggedValue(flag, setBy)

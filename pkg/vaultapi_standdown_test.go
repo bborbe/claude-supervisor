@@ -55,7 +55,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient ListStanddownRows", func() {
 		gomega.Expect(rows[0].RunningSet).To(gomega.BeTrue())
 		gomega.Expect(rows[0].Running).To(gomega.BeFalse())
 		gomega.Expect(paths).To(gomega.Equal([]string{
-			"/api/v1/tasks?fields=title,path,vault,running,running_set,flag,flag_set_by,status",
+			"/api/v1/tasks?fields=title,path,vault,running,running_set,flag,flag_set_by,status,defer_date",
 		}))
 	})
 
@@ -91,7 +91,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient ListStanddownRows", func() {
 		gomega.Expect(rows).To(gomega.HaveLen(1))
 		gomega.Expect(rows[0].Title).To(gomega.Equal("A Task"))
 		gomega.Expect(paths).To(gomega.Equal([]string{
-			"/api/v1/tasks?fields=title,path,vault,running,running_set,flag,flag_set_by,status",
+			"/api/v1/tasks?fields=title,path,vault,running,running_set,flag,flag_set_by,status,defer_date",
 			"/api/v1/tasks?",
 		}))
 	})

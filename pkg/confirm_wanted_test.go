@@ -85,6 +85,21 @@ var _ = ginkgo.Describe("the tick re-reads an admitted row's page before opening
 		gomega.Expect(result.Refused[1]).To(gomega.HaveSuffix(reasonBodyBudgetExpired))
 	})
 
+	ginkgo.It("accounts for every row when the tick is cancelled after a drop", func() {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		tick := &FlaggedTick{WantedRows: cancellingConfirmer{cancel: cancel}}
+		result := &FlaggedTickResult{}
+		// One session on two pages: both rows share the session's key.
+		rows, _ := tick.confirmWanted(ctx, []FlaggedRow{
+			{Kind: "task", Vault: "v", Name: "A", SessionID: "s1"},
+			{Kind: "goal", Vault: "v", Name: "B", SessionID: "s1"},
+		}, []bool{false, false}, map[string]openableGate{}, result)
+		gomega.Expect(rows).To(gomega.BeEmpty())
+		gomega.Expect(result.Skipped).To(gomega.HaveLen(1))
+		gomega.Expect(result.Refused).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("reports a dropped row as waiting, not as running or openable", func() {
 		row := rowWith("agent", SpawnModeHeadless, "Row")
 		row.SessionID, row.Liveness, row.Flag, row.Provenance = "s1", "ABSENT", true, ProvenanceOperator
@@ -122,6 +137,14 @@ var _ = ginkgo.Describe("the tick re-reads an admitted row's page before opening
 		gomega.Expect(closer.stopCalls).To(gomega.BeEmpty())
 	})
 })
+
+// cancellingConfirmer drops the row it is asked about and ends the tick's budget.
+type cancellingConfirmer struct{ cancel context.CancelFunc }
+
+func (c cancellingConfirmer) ConfirmWanted(context.Context, FlaggedRow) (bool, error) {
+	c.cancel()
+	return false, nil
+}
 
 // rowCountingExecutor counts the rows it is asked to open.
 type rowCountingExecutor struct {

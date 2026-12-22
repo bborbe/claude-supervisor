@@ -305,6 +305,26 @@ var _ = ginkgo.Describe("FileSubjectReader narrow stand-down read", func() {
 		gomega.Expect(stopped).To(gomega.BeFalse())
 	})
 
+	ginkgo.DescribeTable("reads an operator-flagged task that is held or deferred as stopped",
+		func(status, deferDate string) {
+			pages := &narrowPages{rows: map[string][]StanddownRow{
+				OpenKindTask: {{
+					Title: "Personal Work", Vault: "v2", RunningSet: true, Status: status,
+					Flag: true, FlagSetBy: "operator", DeferDate: deferDate,
+				}},
+			}}
+			reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+				fixedVaultLister{vaults: []Vault{{Name: "v2"}}}, pages)
+
+			_, stopped, err := reader.Stopped(ctx, "personal work")
+
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(stopped).To(gomega.BeTrue())
+		},
+		ginkgo.Entry("on hold", "hold", ""),
+		ginkgo.Entry("deferred to the future", "in_progress", "2999-01-01"),
+	)
+
 	ginkgo.It("ignores a narrow row that never carried a running key", func() {
 		pages := &narrowPages{rows: map[string][]StanddownRow{
 			OpenKindTask: {{Title: "Personal Work", Vault: "v2"}},

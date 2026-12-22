@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 )
@@ -162,7 +163,7 @@ func (r *FileSubjectReader) Stopped(
 					ctx, pageErr, "read %s page %q in %s", kind, subject, vault.Name,
 				)
 			}
-			if page.Found && pageSaysNotRunning(page.Fields) {
+			if page.Found && pageStoodDown(page.Fields, time.Now()) {
 				return page.Path, true, nil
 			}
 		}
@@ -186,7 +187,7 @@ func standdownPageFromRows(
 			continue
 		}
 		page := openPageFromRow(byName[rows[i].Vault], kind, rows[i])
-		if pageSaysNotRunning(page.Fields) {
+		if pageStoodDown(page.Fields, time.Now()) {
 			return page, true
 		}
 	}
@@ -227,7 +228,7 @@ func standdownPageFromStanddownRows(
 			Path:   openPagePath(byName[rows[i].Vault], rows[i].Path),
 			Fields: standdownFieldsFromRow(rows[i]),
 		}
-		if pageSaysNotRunning(page.Fields) {
+		if pageStoodDown(page.Fields, time.Now()) {
 			return page, true
 		}
 	}
@@ -241,6 +242,7 @@ func standdownFieldsFromRow(row StanddownRow) map[string]string {
 	fields := map[string]string{"flag": strconv.FormatBool(row.Flag)}
 	setFieldIfPresent(fields, "flag_set_by", row.FlagSetBy)
 	setFieldIfPresent(fields, "status", row.Status)
+	setFieldIfPresent(fields, "defer_date", row.DeferDate)
 	if row.RunningSet {
 		fields["running"] = strconv.FormatBool(row.Running)
 	}

@@ -32,6 +32,17 @@ func TestSubjectStoppedReadsTheOperatorFlag(t *testing.T) {
 			t.Errorf("flag_set_by=%s: SubjectStopped = %v, want %v", setBy, got, want)
 		}
 	}
+	for extra, want := range map[string]bool{
+		"status: hold": true, "defer_date: 2999-01-01": true, "defer_date: 2020-01-01": false,
+	} {
+		page := "---\nrunning: false\nflag: true\nflag_set_by: operator\n" + extra + "\n---\n"
+		if err := os.WriteFile(filepath.Join(folder, "Goal A.md"), []byte(page), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := SubjectStopped(vault, "Goal A", "goal"); got != want {
+			t.Errorf("%s: SubjectStopped = %v, want %v", extra, got, want)
+		}
+	}
 	finished := "---\nstatus: completed\nrunning: false\nflag: true\nflag_set_by: operator\n---\n"
 	if err := os.WriteFile(filepath.Join(folder, "Goal A.md"), []byte(finished), 0o600); err != nil {
 		t.Fatal(err)

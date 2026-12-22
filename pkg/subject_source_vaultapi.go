@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 
@@ -116,7 +117,7 @@ func (s *VaultAPISubjectSource) Page(
 		Status:           row.Status,
 		Running:          row.Running,
 		RunningSet:       row.RunningSet,
-		OperatorFlagged:  FlagLiftsStandDown(row.Status, row.Flag, row.FlagSetBy),
+		OperatorFlagged:  FlagLiftsStandDown(row.Status, row.Flag, row.FlagSetBy, row.DeferDate, time.Now()),
 		QuietCheckExempt: row.QuietCheckExempt,
 		Body:             page.Body,
 		Members:          page.Members,

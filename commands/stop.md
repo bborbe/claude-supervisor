@@ -66,7 +66,7 @@ Run this section only when a name survives argument parsing. A bare call skips i
    vault-cli --vault "<vault-name>" <task|goal|topic> set -- "<name>" running false
    ```
 
-   ⚠️ **An operator-flagged page keeps running.** Read `flag`, `flag_set_by` and `status` with `vault-cli … get`. When `flag` is `true`, `flag_set_by` is `operator` or `legacy` and the page is not `completed`/`aborted`, `running: false` stops nothing: report `⚠ still running — the operator's flag keeps <name> open; unflag, defer or hold it to stop it`, never a plain success. Never clear the flag yourself.
+   ⚠️ **An operator-flagged page keeps running.** Read `flag`, `flag_set_by`, `status` and `defer_date` with `vault-cli … get`. When `flag` is `true`, `flag_set_by` is `operator` or `legacy` and the page is not `completed`/`aborted`/`hold` or deferred past now, `running: false` stops nothing: report `⚠ still running — the operator's flag keeps <name> open; unflag, defer or hold it to stop it`, never a plain success. Never clear the flag yourself.
 
    Report it as `✓ running: false — <name>`. No `stopped`/`stop_date` page field is written — `running: false` is the whole page write. ⚠️ A write failure here is reported, never swallowed: the stop has not taken effect for the reopen path if the field was not written.
 

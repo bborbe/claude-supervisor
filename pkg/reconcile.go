@@ -6,6 +6,9 @@ package pkg
 
 import (
 	"strings"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // RowActual is the actual state of one row's session, as the reconcile
@@ -119,14 +122,26 @@ func flagKeepsRunning(fields map[string]string) bool {
 
 // FlagLiftsStandDown reports whether the operator's flag lifts the stand-down a
 // page's `running: false` states. It is for readers that take `running: false`
-// alone as "stood down" and do not look at hold: a row on hold stays down.
-func FlagLiftsStandDown(status string, flag bool, setBy string) bool {
-	return strings.TrimSpace(status) != "hold" && FlagKeepsRunning(status, flag, setBy)
+// alone as "stood down" and look at neither hold nor `defer_date` themselves: a
+// row on hold, or deferred past now, stays down.
+func FlagLiftsStandDown(status string, flag bool, setBy, deferDate string, now time.Time) bool {
+	return FlagKeepsRunning(status, flag, setBy) && !heldOrDeferred(status, deferDate, now)
 }
 
-// flagLiftsStandDown is FlagLiftsStandDown for a page read as text fields.
-func flagLiftsStandDown(fields map[string]string) bool {
-	return strings.TrimSpace(fields["status"]) != "hold" && flagKeepsRunning(fields)
+// heldOrDeferred reports a page on hold or deferred past now.
+func heldOrDeferred(status, deferDate string, now time.Time) bool {
+	return strings.TrimSpace(status) == "hold" ||
+		sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: strings.TrimSpace(deferDate)})
+}
+
+// pageStoodDown reports a page read as text fields that says `running: false` with
+// nothing lifting it: FlagLiftsStandDown for such a page.
+func pageStoodDown(fields map[string]string, now time.Time) bool {
+	raw, ok := fields["running"]
+	if !ok || !runningSaysStopped(raw) {
+		return false
+	}
+	return !flagKeepsRunning(fields) || heldOrDeferred(fields["status"], fields["defer_date"], now)
 }
 
 // wantedRunning folds the page's `running` key and the operator's flag into the

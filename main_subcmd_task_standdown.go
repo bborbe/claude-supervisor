@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
@@ -222,7 +223,8 @@ var leafFieldReader = func(ctx context.Context, title, key, vault string) (strin
 // warnFlagKeepsRunning says on errOut when the page just stood down carries the
 // operator's flag: such a row counts as running although its page now says
 // `running: false`. The stand-down never touches the flag, so without this line the
-// caller would read `stopped` on a row that keeps its session. The verdict on stdout
+// caller would read `stopped` on a row that keeps its session. A row on hold or
+// deferred past now stays down, so it gets no such line. The verdict on stdout
 // is unchanged. An unreadable flag is reported, never guessed.
 func warnFlagKeepsRunning(
 	ctx context.Context,
@@ -238,8 +240,12 @@ func warnFlagKeepsRunning(
 		if err == nil {
 			status, err = read(ctx, name, "status", vault)
 		}
-		if err == nil && status != "completed" && status != "aborted" &&
-			sweepgate.OperatorFlaggedValue(flagValue, setBy) {
+		var deferDate string
+		if err == nil {
+			deferDate, err = read(ctx, name, "defer_date", vault)
+		}
+		if err == nil && pkg.FlagLiftsStandDown(
+			status, sweepgate.OperatorFlaggedValue(flagValue, setBy), setBy, deferDate, time.Now()) {
 			fmt.Fprintf(errOut,
 				"%s: the operator's flag keeps %s %q running: `running: false` is written, but the session is not closed and a closed one is reopened until the operator removes the flag\n",
 				verb, kind, name)

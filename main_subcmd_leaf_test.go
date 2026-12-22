@@ -179,7 +179,7 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 		})
 
 		ginkgo.DescribeTable("--session says when the operator's flag keeps the row running",
-			func(setBy, status string, wantNote bool) {
+			func(setBy, status, deferDate string, wantNote bool) {
 				previousIndex := leafTaskIndex
 				leafTaskIndex = func(context.Context) map[string]fleetsessions.TaskMeta {
 					return map[string]fleetsessions.TaskMeta{
@@ -198,7 +198,7 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 				ginkgo.DeferCleanup(func() { leafFieldWriter = previousWriter })
 				leafFieldReader = func(_ context.Context, _, key, _ string) (string, error) {
 					return map[string]string{
-						"flag": "true", "flag_set_by": setBy, "status": status,
+						"flag": "true", "flag_set_by": setBy, "status": status, "defer_date": deferDate,
 					}[key], nil
 				}
 
@@ -211,9 +211,12 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 				gomega.Expect(strings.Contains(errOut.String(), "operator's flag keeps task")).
 					To(gomega.Equal(wantNote))
 			},
-			ginkgo.Entry("operator flag", "operator", "in_progress", true),
-			ginkgo.Entry("agent flag", "agent", "in_progress", false),
-			ginkgo.Entry("operator flag on a finished task", "operator", "completed", false),
+			ginkgo.Entry("operator flag", "operator", "in_progress", "", true),
+			ginkgo.Entry("agent flag", "agent", "in_progress", "", false),
+			ginkgo.Entry("operator flag on a finished task", "operator", "completed", "", false),
+			ginkgo.Entry("operator flag on a held task", "operator", "hold", "", false),
+			ginkgo.Entry("operator flag on a deferred task", "operator", "in_progress", "2999-01-01", false),
+			ginkgo.Entry("operator flag on a task whose defer passed", "operator", "in_progress", "2020-01-01", true),
 		)
 
 		ginkgo.It("goal-standdown says when the operator's flag keeps the goal running", func() {
