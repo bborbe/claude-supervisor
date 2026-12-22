@@ -51,6 +51,12 @@ type LedgerRow struct {
 	// SpawnerSessionID is the session that started this one — the join that makes
 	// a worker spawned by another session visible here at all.
 	SpawnerSessionID string `json:"spawner_session_id"`
+	// SpawnerLess marks a row spawned by a caller that has NO session to record —
+	// the daemon's flagged tick. It lets the ownership check tell "no spawner"
+	// from "spawner unknown": an empty SpawnerSessionID without this marker is
+	// unattributed, not spawner-less. `omitempty` keeps every other row's wire
+	// shape unchanged.
+	SpawnerLess bool `json:"spawner_less,omitempty"`
 	// ParentSessionID is the file ledger's legacy spelling of the same edge; the
 	// adopt helper falls back to it when SpawnerSessionID is empty. `omitempty`
 	// is load-bearing: `ledgerClient.Post` marshals this struct onto the wire,
@@ -285,6 +291,13 @@ func (c *ledgerClient) Post(
 	}
 	if row.SpawnerSessionID == "" {
 		row.SpawnerSessionID = spawnerSessionID
+	}
+	if row.SpawnerSessionID == "" && row.ModeSource == modeSourceFlaggedTick {
+		// The flagged tick is the daemon itself (`callerSessionIDFor` returns ""
+		// for it), so an empty spawner here is spawner-less by construction, not
+		// unknown. Mark it explicitly so the ownership check can tell the two
+		// apart instead of failing both closed as "names no spawner".
+		row.SpawnerLess = true
 	}
 	if row.SpawnedAt == "" {
 		row.SpawnedAt = c.now.Now().Time().UTC().Format(time.RFC3339)
