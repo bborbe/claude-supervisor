@@ -1,4 +1,0 @@
-{
-  "body": "{\"panes\": [{\"pane_id\": 5, \"window_id\": 3, \"title\": \"Five\", \"is_active\": true, \"tab_id\": 1, \"tty_name\": \"/dev/ttys001\"}, {\"pane_id\": 6, \"window_id\": 3, \"title\": \"Six\", \"is_active\": false, \"tab_id\": 1}]}",
-  "status": 200
-}

@@ -136,11 +136,12 @@ def dtach_maps(ps_stdout):
     }
 
 
+RECORDS = []
+
+
 def write(case, given, golden):
-    path = OUT / case
-    path.mkdir(parents=True, exist_ok=True)
-    (path / "input.json").write_text(json.dumps(given, indent=2, sort_keys=True) + "\n")
-    (path / "golden.json").write_text(json.dumps(golden, indent=2, sort_keys=True) + "\n")
+    group, name = case.split("/", 1)
+    RECORDS.append({"group": group, "case": name, "input": given, "golden": golden})
     print(f"  {case}: {json.dumps(golden, sort_keys=True)[:100]}")
 
 
@@ -986,6 +987,9 @@ def main():
     ):
         print(capture.__name__)
         capture()
+    records = sorted(RECORDS, key=lambda r: (r["group"], r["case"]))
+    (OUT / "fixtures.jsonl").write_text("".join(
+        json.dumps(r, separators=(",", ":"), sort_keys=True) + "\n" for r in records))
 
 
 if __name__ == "__main__":

@@ -5,13 +5,13 @@
 package jump_test
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
 	"time"
 
@@ -29,24 +29,53 @@ func TestJump(t *testing.T) {
 
 const goldenRoot = "../../testdata/jump"
 
-func caseDirs(group string) []string {
-	entries, err := os.ReadDir(filepath.Join(goldenRoot, group))
-	Expect(err).NotTo(HaveOccurred())
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
-	Expect(names).NotTo(BeEmpty(), "no golden cases under %s", group)
-	return names
+// fixtureCase is one row of testdata/jump/fixtures.jsonl, captured from the Python
+// reference by testdata/jump/capture.py.
+type fixtureCase struct {
+	Group  string          `json:"group"`
+	Case   string          `json:"case"`
+	Input  json.RawMessage `json:"input"`
+	Golden json.RawMessage `json:"golden"`
 }
 
-func readJSON(path string, out any) {
-	raw, err := os.ReadFile(path)
-	Expect(err).NotTo(HaveOccurred(), path)
-	Expect(json.Unmarshal(raw, out)).To(Succeed(), path)
+var fixturesByGroup = loadFixtures()
+
+func loadFixtures() map[string][]fixtureCase {
+	file, err := os.Open(filepath.Join(goldenRoot, "fixtures.jsonl"))
+	if err != nil {
+		panic(err)
+	}
+	defer func() { _ = file.Close() }()
+	out := map[string][]fixtureCase{}
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var c fixtureCase
+		if err := json.Unmarshal(line, &c); err != nil {
+			panic(err)
+		}
+		out[c.Group] = append(out[c.Group], c)
+	}
+	if err := scanner.Err(); err != nil {
+		panic(err)
+	}
+	return out
+}
+
+func cases(group string) []fixtureCase {
+	list := fixturesByGroup[group]
+	Expect(list).NotTo(BeEmpty(), "no golden cases for %s", group)
+	return list
+}
+
+func decode[T any](raw json.RawMessage, what string) T {
+	var out T
+	Expect(json.Unmarshal(raw, &out)).To(Succeed(), what)
+	return out
 }
 
 func paneMapOf(panes []jump.Pane) jump.PaneMap {
@@ -57,17 +86,14 @@ func tabList(tabs *jump.Tabs) []map[string]any {
 	out := make([]map[string]any, 0)
 	for _, tid := range tabs.IDs() {
 		tab, _ := tabs.Get(tid)
-		paneIDs := make([]string, len(tab.PaneIDs))
-		copy(paneIDs, tab.PaneIDs)
 		var window any
 		if tab.WindowID != nil {
 			window = *tab.WindowID
 		}
+		paneIDs := make([]string, len(tab.PaneIDs))
+		copy(paneIDs, tab.PaneIDs)
 		out = append(out, map[string]any{
-			"tab_id":    tid,
-			"window_id": window,
-			"title":     tab.Title,
-			"pane_ids":  paneIDs,
+			"tab_id": tid, "window_id": window, "title": tab.Title, "pane_ids": paneIDs,
 		})
 	}
 	return out
@@ -75,44 +101,39 @@ func tabList(tabs *jump.Tabs) []map[string]any {
 
 var _ = Describe("clean_title", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("clean_title") {
-			var input struct {
+		for _, c := range cases("clean_title") {
+			in := decode[struct {
 				Title string `json:"title"`
-			}
-			var want string
-			readJSON(filepath.Join(goldenRoot, "clean_title", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "clean_title", name, "golden.json"), &want)
-			Expect(jump.CleanTitle(input.Title)).To(Equal(want), "case %s", name)
+			}](c.Input, c.Case)
+			Expect(jump.CleanTitle(in.Title)).To(Equal(decode[string](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("build_tabs", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("build_tabs") {
-			var input struct {
+		for _, c := range cases("build_tabs") {
+			in := decode[struct {
 				Panes []jump.Pane `json:"panes"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Tabs []struct {
 					TabID    int      `json:"tab_id"`
 					WindowID *int     `json:"window_id"`
 					Title    string   `json:"title"`
 					PaneIDs  []string `json:"pane_ids"`
 				} `json:"tabs"`
-			}
-			readJSON(filepath.Join(goldenRoot, "build_tabs", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "build_tabs", name, "golden.json"), &want)
-			got := tabList(jump.BuildTabs(paneMapOf(input.Panes)))
-			Expect(got).To(HaveLen(len(want.Tabs)), "case %s", name)
+			}](c.Golden, c.Case)
+			got := tabList(jump.BuildTabs(paneMapOf(in.Panes)))
+			Expect(got).To(HaveLen(len(want.Tabs)), c.Case)
 			for i, w := range want.Tabs {
-				Expect(got[i]["tab_id"]).To(Equal(w.TabID), "case %s tab %d", name, i)
-				Expect(got[i]["title"]).To(Equal(w.Title), "case %s tab %d", name, i)
-				Expect(got[i]["pane_ids"]).To(Equal(w.PaneIDs), "case %s tab %d", name, i)
+				Expect(got[i]["tab_id"]).To(Equal(w.TabID), c.Case)
+				Expect(got[i]["title"]).To(Equal(w.Title), c.Case)
+				Expect(got[i]["pane_ids"]).To(Equal(w.PaneIDs), c.Case)
 				if w.WindowID == nil {
-					Expect(got[i]["window_id"]).To(BeNil(), "case %s tab %d", name, i)
+					Expect(got[i]["window_id"]).To(BeNil(), c.Case)
 				} else {
-					Expect(got[i]["window_id"]).To(Equal(*w.WindowID), "case %s tab %d", name, i)
+					Expect(got[i]["window_id"]).To(Equal(*w.WindowID), c.Case)
 				}
 			}
 		}
@@ -121,101 +142,89 @@ var _ = Describe("build_tabs", func() {
 
 var _ = Describe("wrapper_base", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("wrapper_base") {
-			var input struct {
+		for _, c := range cases("wrapper_base") {
+			in := decode[struct {
 				Env *string `json:"env"`
-			}
-			var want string
-			readJSON(filepath.Join(goldenRoot, "wrapper_base", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "wrapper_base", name, "golden.json"), &want)
+			}](c.Input, c.Case)
 			getenv := func(key string) string {
-				if key == "SUPERVISOR_WRAPPER_URL" && input.Env != nil {
-					return *input.Env
+				if key == "SUPERVISOR_WRAPPER_URL" && in.Env != nil {
+					return *in.Env
 				}
 				return ""
 			}
-			Expect(jump.WrapperBase(getenv)).To(Equal(want), "case %s", name)
+			Expect(jump.WrapperBase(getenv)).To(Equal(decode[string](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("wezterm_panes", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("wezterm_panes") {
-			var input struct {
+		for _, c := range cases("wezterm_panes") {
+			in := decode[struct {
 				Status int    `json:"status"`
 				Body   string `json:"body"`
-			}
-			var want map[string]jump.Pane
-			readJSON(filepath.Join(goldenRoot, "wezterm_panes", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "wezterm_panes", name, "golden.json"), &want)
-			deps := jump.Deps{
-				WrapperGet: func(string, time.Duration) (int, string, error) {
-					return input.Status, input.Body, nil
-				},
-			}
+			}](c.Input, c.Case)
+			want := decode[map[string]jump.Pane](c.Golden, c.Case)
+			deps := jump.Deps{WrapperGet: func(string, time.Duration) (int, string, error) {
+				return in.Status, in.Body, nil
+			}}
 			got, ok := jump.WeztermPanes(deps)
 			if want == nil {
-				Expect(ok).To(BeFalse(), "case %s", name)
+				Expect(ok).To(BeFalse(), c.Case)
 				continue
 			}
-			Expect(ok).To(BeTrue(), "case %s", name)
+			Expect(ok).To(BeTrue(), c.Case)
+			Expect(got.Len()).To(Equal(len(want)), c.Case)
 			for id, pane := range want {
 				gotPane, exists := got.Get(id)
-				Expect(exists).To(BeTrue(), "case %s pane %s", name, id)
-				Expect(gotPane).To(Equal(pane), "case %s pane %s", name, id)
+				Expect(exists).To(BeTrue(), "%s pane %s", c.Case, id)
+				Expect(gotPane).To(Equal(pane), "%s pane %s", c.Case, id)
 			}
-			Expect(got.Len()).To(Equal(len(want)), "case %s", name)
 		}
 	})
 })
 
 var _ = Describe("current_window", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("current_window") {
-			var input struct {
+		for _, c := range cases("current_window") {
+			in := decode[struct {
 				Env    map[string]string `json:"env"`
 				Status int               `json:"status"`
 				Body   string            `json:"body"`
-			}
-			var want *int
-			readJSON(filepath.Join(goldenRoot, "current_window", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "current_window", name, "golden.json"), &want)
+			}](c.Input, c.Case)
 			deps := jump.Deps{
-				Getenv: func(key string) string { return input.Env[key] },
+				Getenv: func(key string) string { return in.Env[key] },
 				WrapperGet: func(string, time.Duration) (int, string, error) {
-					return input.Status, input.Body, nil
+					return in.Status, in.Body, nil
 				},
 			}
-			Expect(jump.CurrentWindow(deps)).To(Equal(want), "case %s", name)
+			Expect(jump.CurrentWindow(deps)).To(Equal(decode[*int](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("raise_pane", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("raise_pane") {
-			var input struct {
+		for _, c := range cases("raise_pane") {
+			in := decode[struct {
 				Panes   []jump.Pane `json:"panes"`
 				PaneID  string      `json:"pane_id"`
 				WriteOK bool        `json:"write_ok"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Raised bool `json:"raised"`
 				Writes []struct {
 					Path string `json:"path"`
 					Data string `json:"data"`
 				} `json:"writes"`
 				AppCalls [][]string `json:"app_calls"`
-			}
-			readJSON(filepath.Join(goldenRoot, "raise_pane", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "raise_pane", name, "golden.json"), &want)
+			}](c.Golden, c.Case)
 			writes := make([]map[string]string, 0)
 			appCalls := make([][]string, 0)
 			deps := jump.Deps{
 				GoOS: "darwin",
 				WriteTTY: func(tty string, payload []byte) error {
-					if !input.WriteOK {
+					if !in.WriteOK {
 						return errors.New("write failed")
 					}
 					writes = append(writes, map[string]string{"path": tty, "data": string(payload)})
@@ -223,55 +232,50 @@ var _ = Describe("raise_pane", func() {
 				},
 				RaiseApp: func() { appCalls = append(appCalls, []string{"open", "-a", "WezTerm"}) },
 			}
-			raised := jump.RaisePane(input.PaneID, paneMapOf(input.Panes), deps)
-			Expect(raised).To(Equal(want.Raised), "case %s", name)
-			Expect(writes).To(HaveLen(len(want.Writes)), "case %s writes", name)
+			Expect(jump.RaisePane(in.PaneID, paneMapOf(in.Panes), deps)).To(Equal(want.Raised), c.Case)
+			Expect(writes).To(HaveLen(len(want.Writes)), c.Case)
 			for i, w := range want.Writes {
-				Expect(writes[i]).To(Equal(map[string]string{"path": w.Path, "data": w.Data}), "case %s write %d", name, i)
+				Expect(writes[i]).To(Equal(map[string]string{"path": w.Path, "data": w.Data}), c.Case)
 			}
-			Expect(len(appCalls)).To(Equal(len(want.AppCalls)), "case %s app calls", name)
+			Expect(appCalls).To(HaveLen(len(want.AppCalls)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("tab_focus_pane", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("tab_focus_pane") {
-			var input struct {
+		for _, c := range cases("tab_focus_pane") {
+			in := decode[struct {
 				Panes []jump.Pane `json:"panes"`
 				TabID int         `json:"tab_id"`
-			}
-			var want string
-			readJSON(filepath.Join(goldenRoot, "tab_focus_pane", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "tab_focus_pane", name, "golden.json"), &want)
-			pmap := paneMapOf(input.Panes)
-			Expect(jump.TabFocusPane(input.TabID, jump.BuildTabs(pmap), pmap)).To(Equal(want), "case %s", name)
+			}](c.Input, c.Case)
+			pmap := paneMapOf(in.Panes)
+			Expect(jump.TabFocusPane(in.TabID, jump.BuildTabs(pmap), pmap)).
+				To(Equal(decode[string](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("activate_tab", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("activate_tab") {
-			var input struct {
+		for _, c := range cases("activate_tab") {
+			in := decode[struct {
 				Panes   []jump.Pane `json:"panes"`
 				TabID   int         `json:"tab_id"`
 				DryRun  bool        `json:"dry_run"`
 				RaiseOK bool        `json:"raise_ok"`
 				Status  int         `json:"status"`
 				Raises  bool        `json:"raises"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				RC    int      `json:"rc"`
 				Calls []string `json:"calls"`
-			}
-			readJSON(filepath.Join(goldenRoot, "activate_tab", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "activate_tab", name, "golden.json"), &want)
+			}](c.Golden, c.Case)
 			calls := make([]string, 0)
 			deps := jump.Deps{
 				GoOS: "darwin",
 				WriteTTY: func(string, []byte) error {
-					if !input.RaiseOK {
+					if !in.RaiseOK {
 						return errors.New("no tty write")
 					}
 					return nil
@@ -279,36 +283,34 @@ var _ = Describe("activate_tab", func() {
 				RaiseApp: func() {},
 				WrapperPost: func(path string, _ time.Duration) (int, string, error) {
 					calls = append(calls, path)
-					if input.Raises {
+					if in.Raises {
 						return 0, "", errors.New("transport failed")
 					}
-					return input.Status, "", nil
+					return in.Status, "", nil
 				},
 			}
-			pmap := paneMapOf(input.Panes)
-			rc := jump.ActivateTab(input.TabID, jump.BuildTabs(pmap), input.DryRun, pmap, deps)
-			Expect(rc).To(Equal(want.RC), "case %s", name)
-			Expect(calls).To(Equal(want.Calls), "case %s calls", name)
+			pmap := paneMapOf(in.Panes)
+			rc := jump.ActivateTab(in.TabID, jump.BuildTabs(pmap), in.DryRun, pmap, deps)
+			Expect(rc).To(Equal(want.RC), c.Case)
+			Expect(calls).To(Equal(want.Calls), c.Case)
 		}
 	})
 })
 
 var _ = Describe("pane_sessions", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("pane_sessions") {
-			var input struct {
+		for _, c := range cases("pane_sessions") {
+			in := decode[struct {
 				Panes    []jump.Pane               `json:"panes"`
 				Registry map[string]map[string]any `json:"registry"`
 				PSStdout *string                   `json:"ps_stdout"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Map     map[string]string `json:"map"`
 				PSCalls int               `json:"ps_calls"`
-			}
-			readJSON(filepath.Join(goldenRoot, "pane_sessions", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "pane_sessions", name, "golden.json"), &want)
+			}](c.Golden, c.Case)
 			dir := GinkgoT().TempDir()
-			for filename, content := range input.Registry {
+			for filename, content := range in.Registry {
 				raw, err := json.Marshal(content)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(os.WriteFile(filepath.Join(dir, filename), raw, 0o600)).To(Succeed())
@@ -318,69 +320,64 @@ var _ = Describe("pane_sessions", func() {
 				SessionsDir: dir,
 				PS: func() (string, bool) {
 					psCalls++
-					if input.PSStdout == nil {
+					if in.PSStdout == nil {
 						return "", false
 					}
-					return *input.PSStdout, true
+					return *in.PSStdout, true
 				},
 			}
-			got, ok := jump.PaneSessions(paneMapOf(input.Panes), deps)
-			Expect(psCalls).To(Equal(want.PSCalls), "case %s ps calls", name)
+			got, ok := jump.PaneSessions(paneMapOf(in.Panes), deps)
+			Expect(psCalls).To(Equal(want.PSCalls), c.Case)
 			if want.Map == nil {
-				Expect(ok).To(BeFalse(), "case %s", name)
+				Expect(ok).To(BeFalse(), c.Case)
 				continue
 			}
-			Expect(ok).To(BeTrue(), "case %s", name)
-			Expect(got).To(Equal(want.Map), "case %s", name)
+			Expect(ok).To(BeTrue(), c.Case)
+			Expect(got).To(Equal(want.Map), c.Case)
 		}
 	})
 })
 
 var _ = Describe("pane_join", func() {
 	It("returns the same pane→session map as the scripts/jump.py golden output", func() {
-		for _, name := range caseDirs("pane_sessions") {
-			var input struct {
+		for _, c := range cases("pane_sessions") {
+			in := decode[struct {
 				Panes    []jump.Pane               `json:"panes"`
 				Registry map[string]map[string]any `json:"registry"`
 				PSStdout *string                   `json:"ps_stdout"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Map map[string]string `json:"map"`
-			}
-			readJSON(filepath.Join(goldenRoot, "pane_sessions", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "pane_sessions", name, "golden.json"), &want)
+			}](c.Golden, c.Case)
 			dir := GinkgoT().TempDir()
-			for filename, content := range input.Registry {
+			for filename, content := range in.Registry {
 				raw, err := json.Marshal(content)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(os.WriteFile(filepath.Join(dir, filename), raw, 0o600)).To(Succeed())
 			}
-			pmap := paneMapOf(input.Panes)
+			pmap := paneMapOf(in.Panes)
 			deps := jump.Deps{
 				SessionsDir: dir,
 				ListPanes:   func() (jump.PaneMap, bool) { return pmap, true },
 				PS: func() (string, bool) {
-					if input.PSStdout == nil {
+					if in.PSStdout == nil {
 						return "", false
 					}
-					return *input.PSStdout, true
+					return *in.PSStdout, true
 				},
 			}
-			// Every session in the golden map resolves to its pane through PaneJoinFor.
 			for pane, sid := range want.Map {
 				join := jump.PaneJoinFor(sid, deps)
-				Expect(join.WeztermOK).To(BeTrue(), "case %s", name)
-				Expect(join.PSOK).To(BeTrue(), "case %s", name)
-				Expect(join.Pane).NotTo(BeNil(), "case %s session %s", name, sid)
-				Expect(*join.Pane).To(Equal(pane), "case %s session %s", name, sid)
+				Expect(join.WeztermOK).To(BeTrue(), c.Case)
+				Expect(join.PSOK).To(BeTrue(), c.Case)
+				Expect(join.Pane).NotTo(BeNil(), "%s session %s", c.Case, sid)
+				Expect(*join.Pane).To(Equal(pane), "%s session %s", c.Case, sid)
 			}
-			// An unknown session resolves to no pane (nil, not a wrong one).
 			unknown := jump.PaneJoinFor("no-such-session", deps)
-			Expect(unknown.Pane).To(BeNil(), "case %s unknown session", name)
-			// The unreadable states keep their flags.
-			if input.PSStdout == nil {
-				Expect(unknown.PSOK).To(BeFalse(), "case %s ps flag", name)
-				Expect(unknown.WeztermOK).To(BeTrue(), "case %s wezterm flag", name)
+			Expect(unknown.Pane).To(BeNil(), c.Case)
+			if in.PSStdout == nil {
+				Expect(unknown.PSOK).To(BeFalse(), c.Case)
+				Expect(unknown.WeztermOK).To(BeTrue(), c.Case)
 			}
 		}
 	})
@@ -400,23 +397,19 @@ var _ = Describe("main --pane-join", func() {
 			PS: func() (string, bool) { return "101 1 ttys042 claude\n", true },
 		}
 		var out, errOut bytes.Buffer
-		rc := jump.Main([]string{"--pane-join", "sid-101"}, &out, &errOut, deps)
-		Expect(rc).To(Equal(0))
+		Expect(jump.Main([]string{"--pane-join", "sid-101"}, &out, &errOut, deps)).To(Equal(0))
 		Expect(out.String()).To(Equal("{\"wezterm_ok\":true,\"ps_ok\":true,\"pane\":\"238\"}\n"))
-
-		// An unreadable pane list keeps wezterm_ok false.
 		deps.ListPanes = func() (jump.PaneMap, bool) { return jump.PaneMap{}, false }
 		out.Reset()
-		rc = jump.Main([]string{"--pane-join", "sid-101"}, &out, &errOut, deps)
-		Expect(rc).To(Equal(0))
+		Expect(jump.Main([]string{"--pane-join", "sid-101"}, &out, &errOut, deps)).To(Equal(0))
 		Expect(out.String()).To(Equal("{\"wezterm_ok\":false,\"ps_ok\":false,\"pane\":null}\n"))
 	})
 })
 
 var _ = Describe("attention_queue", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("attention_queue") {
-			var input struct {
+		for _, c := range cases("attention_queue") {
+			in := decode[struct {
 				Records    []wnmsurface.Record `json:"records"`
 				Panes      []jump.Pane         `json:"panes"`
 				LiveIDs    []string            `json:"live_ids"`
@@ -424,8 +417,8 @@ var _ = Describe("attention_queue", func() {
 				TaskStatus map[string]string   `json:"task_status"`
 				Me         *string             `json:"me"`
 				Owners     map[string]string   `json:"owners"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Records []struct {
 					SessionID string  `json:"session_id"`
 					Pane      string  `json:"pane"`
@@ -434,53 +427,50 @@ var _ = Describe("attention_queue", func() {
 					TS        float64 `json:"ts"`
 				} `json:"records"`
 				Stderr string `json:"stderr"`
-			}
-			readJSON(filepath.Join(goldenRoot, "attention_queue", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "attention_queue", name, "golden.json"), &want)
-
+			}](c.Golden, c.Case)
 			deps := jump.Deps{
 				Getenv: func(key string) string {
-					if key == "WEZTERM_PANE" && input.Me != nil {
-						return *input.Me
+					if key == "WEZTERM_PANE" && in.Me != nil {
+						return *in.Me
 					}
 					return ""
 				},
 				ProjectsDir: GinkgoT().TempDir(),
-				LoadNeeds:   func() []wnmsurface.Record { return input.Records },
+				LoadNeeds:   func() []wnmsurface.Record { return in.Records },
 				LiveSessionIDs: func() (map[string]struct{}, bool) {
-					if input.LiveIDs == nil {
+					if in.LiveIDs == nil {
 						return nil, false
 					}
-					set := make(map[string]struct{}, len(input.LiveIDs))
-					for _, id := range input.LiveIDs {
+					set := make(map[string]struct{}, len(in.LiveIDs))
+					for _, id := range in.LiveIDs {
 						set[id] = struct{}{}
 					}
 					return set, true
 				},
 				TranscriptAge: func(sid string) time.Duration {
-					return time.Duration(input.Ages[sid] * float64(time.Second))
+					return time.Duration(in.Ages[sid] * float64(time.Second))
 				},
 				PostedCloser: func(string) string { return "" },
 				TaskStatus: func(rec wnmsurface.Record) string {
-					return input.TaskStatus[rec.Pane]
+					return in.TaskStatus[rec.Pane]
 				},
 				PaneSessionsFn: func(jump.PaneMap) (map[string]string, bool) {
-					if input.Owners == nil {
+					if in.Owners == nil {
 						return nil, false
 					}
-					return input.Owners, true
+					return in.Owners, true
 				},
 			}
 			var errOut bytes.Buffer
-			got := jump.AttentionQueue(context.Background(), paneMapOf(input.Panes), deps, &errOut)
-			Expect(errOut.String()).To(Equal(want.Stderr), "case %s stderr", name)
-			Expect(got).To(HaveLen(len(want.Records)), "case %s", name)
+			got := jump.AttentionQueue(context.Background(), paneMapOf(in.Panes), deps, &errOut)
+			Expect(errOut.String()).To(Equal(want.Stderr), c.Case)
+			Expect(got).To(HaveLen(len(want.Records)), c.Case)
 			for i, rec := range got {
-				Expect(rec.SessionID).To(Equal(want.Records[i].SessionID), "case %s rec %d", name, i)
-				Expect(rec.Pane).To(Equal(want.Records[i].Pane), "case %s rec %d", name, i)
-				Expect(rec.Kind).To(Equal(want.Records[i].Kind), "case %s rec %d", name, i)
-				Expect(rec.Detail).To(Equal(want.Records[i].Detail), "case %s rec %d", name, i)
-				Expect(rec.TS).To(Equal(want.Records[i].TS), "case %s rec %d", name, i)
+				Expect(rec.SessionID).To(Equal(want.Records[i].SessionID), c.Case)
+				Expect(rec.Pane).To(Equal(want.Records[i].Pane), c.Case)
+				Expect(rec.Kind).To(Equal(want.Records[i].Kind), c.Case)
+				Expect(rec.Detail).To(Equal(want.Records[i].Detail), c.Case)
+				Expect(rec.TS).To(Equal(want.Records[i].TS), c.Case)
 			}
 		}
 	})
@@ -488,15 +478,12 @@ var _ = Describe("attention_queue", func() {
 
 var _ = Describe("load_visited", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("load_visited") {
-			var input struct {
+		for _, c := range cases("load_visited") {
+			in := decode[struct {
 				File any `json:"file"`
-			}
-			var want map[string]float64
-			readJSON(filepath.Join(goldenRoot, "load_visited", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "load_visited", name, "golden.json"), &want)
+			}](c.Input, c.Case)
 			path := filepath.Join(GinkgoT().TempDir(), "visited.json")
-			switch value := input.File.(type) {
+			switch value := in.File.(type) {
 			case nil:
 			case string:
 				Expect(os.WriteFile(path, []byte(value), 0o600)).To(Succeed())
@@ -505,157 +492,146 @@ var _ = Describe("load_visited", func() {
 				Expect(err).NotTo(HaveOccurred())
 				Expect(os.WriteFile(path, raw, 0o600)).To(Succeed())
 			}
-			Expect(jump.LoadVisited(jump.Deps{VisitedPath: path})).To(Equal(want), "case %s", name)
+			Expect(jump.LoadVisited(jump.Deps{VisitedPath: path})).
+				To(Equal(decode[map[string]float64](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("record_visit", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("record_visit") {
-			var input struct {
+		for _, c := range cases("record_visit") {
+			in := decode[struct {
 				Visited map[string]float64 `json:"visited"`
 				Sid     *string            `json:"sid"`
 				Now     float64            `json:"now"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Visited map[string]float64 `json:"visited"`
 				File    map[string]float64 `json:"file"`
-			}
-			readJSON(filepath.Join(goldenRoot, "record_visit", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "record_visit", name, "golden.json"), &want)
+			}](c.Golden, c.Case)
 			path := filepath.Join(GinkgoT().TempDir(), "visited.json")
 			deps := jump.Deps{
 				VisitedPath: path,
-				Now:         func() time.Time { return time.Unix(0, int64(input.Now*1e9)) },
+				Now:         func() time.Time { return time.Unix(0, int64(in.Now*1e9)) },
 			}
 			visited := map[string]float64{}
-			for k, v := range input.Visited {
+			for k, v := range in.Visited {
 				visited[k] = v
 			}
 			sid := ""
-			if input.Sid != nil {
-				sid = *input.Sid
+			if in.Sid != nil {
+				sid = *in.Sid
 			}
 			jump.RecordVisit(sid, visited, deps)
-			Expect(visited).To(Equal(want.Visited), "case %s visited", name)
+			Expect(visited).To(Equal(want.Visited), c.Case)
 			if want.File == nil {
 				_, err := os.Stat(path)
-				Expect(os.IsNotExist(err)).To(BeTrue(), "case %s file should not exist", name)
+				Expect(os.IsNotExist(err)).To(BeTrue(), c.Case)
 				continue
 			}
-			var stored map[string]float64
 			raw, err := os.ReadFile(path)
 			Expect(err).NotTo(HaveOccurred())
+			var stored map[string]float64
 			Expect(json.Unmarshal(raw, &stored)).To(Succeed())
-			Expect(stored).To(Equal(want.File), "case %s file", name)
+			Expect(stored).To(Equal(want.File), c.Case)
 		}
 	})
 })
 
 var _ = Describe("is_fresh", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("is_fresh") {
-			var input struct {
+		for _, c := range cases("is_fresh") {
+			in := decode[struct {
 				Rec       wnmsurface.Record  `json:"rec"`
 				Visited   map[string]float64 `json:"visited"`
 				CooldownS float64            `json:"cooldown_s"`
 				Now       float64            `json:"now"`
-			}
-			var want bool
-			readJSON(filepath.Join(goldenRoot, "is_fresh", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "is_fresh", name, "golden.json"), &want)
+			}](c.Input, c.Case)
 			got := jump.IsFresh(
-				input.Rec, input.Visited,
-				time.Duration(input.CooldownS*float64(time.Second)),
-				time.Unix(0, int64(input.Now*1e9)),
+				in.Rec, in.Visited,
+				time.Duration(in.CooldownS*float64(time.Second)),
+				time.Unix(0, int64(in.Now*1e9)),
 			)
-			Expect(got).To(Equal(want), "case %s", name)
+			Expect(got).To(Equal(decode[bool](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("pick_next", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("pick_next") {
-			var input struct {
+		for _, c := range cases("pick_next") {
+			in := decode[struct {
 				Queue     []wnmsurface.Record `json:"queue"`
 				Visited   map[string]float64  `json:"visited"`
 				CooldownS float64             `json:"cooldown_s"`
 				Now       float64             `json:"now"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Picked  *string `json:"picked"`
 				Skipped int     `json:"skipped"`
-			}
-			readJSON(filepath.Join(goldenRoot, "pick_next", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "pick_next", name, "golden.json"), &want)
-			if len(input.Queue) == 0 {
-				Expect(want.Picked).To(BeNil(), "case %s", name)
+			}](c.Golden, c.Case)
+			if len(in.Queue) == 0 {
+				Expect(want.Picked).To(BeNil(), c.Case)
 				continue
 			}
 			rec, skipped := jump.PickNext(
-				input.Queue, input.Visited,
-				time.Duration(input.CooldownS*float64(time.Second)),
-				time.Unix(0, int64(input.Now*1e9)),
+				in.Queue, in.Visited,
+				time.Duration(in.CooldownS*float64(time.Second)),
+				time.Unix(0, int64(in.Now*1e9)),
 			)
-			Expect(skipped).To(Equal(want.Skipped), "case %s", name)
-			Expect(rec.SessionID).To(Equal(*want.Picked), "case %s", name)
+			Expect(skipped).To(Equal(want.Skipped), c.Case)
+			Expect(rec.SessionID).To(Equal(*want.Picked), c.Case)
 		}
 	})
 })
 
 var _ = Describe("resolve_number", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("resolve_number") {
-			var input struct {
+		for _, c := range cases("resolve_number") {
+			in := decode[struct {
 				N     int         `json:"n"`
 				Panes []jump.Pane `json:"panes"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				Kind  *string `json:"kind"`
 				ID    *int    `json:"id"`
 				Error *string `json:"error"`
-			}
-			readJSON(filepath.Join(goldenRoot, "resolve_number", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "resolve_number", name, "golden.json"), &want)
-			pmap := paneMapOf(input.Panes)
-			kind, id, errMsg := jump.ResolveNumber(input.N, jump.BuildTabs(pmap), pmap)
+			}](c.Golden, c.Case)
+			pmap := paneMapOf(in.Panes)
+			kind, id, errMsg := jump.ResolveNumber(in.N, jump.BuildTabs(pmap), pmap)
 			if want.Kind == nil {
-				Expect(kind).To(BeEmpty(), "case %s", name)
-				Expect(want.Error).NotTo(BeNil())
-				Expect(errMsg).To(Equal(*want.Error), "case %s", name)
+				Expect(kind).To(BeEmpty(), c.Case)
+				Expect(errMsg).To(Equal(*want.Error), c.Case)
 				continue
 			}
-			Expect(kind).To(Equal(*want.Kind), "case %s", name)
-			Expect(id).To(Equal(*want.ID), "case %s", name)
-			Expect(errMsg).To(BeEmpty(), "case %s", name)
+			Expect(kind).To(Equal(*want.Kind), c.Case)
+			Expect(id).To(Equal(*want.ID), c.Case)
+			Expect(errMsg).To(BeEmpty(), c.Case)
 		}
 	})
 })
 
 var _ = Describe("activate_pane_by_id", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("activate_pane_by_id") {
-			var input struct {
+		for _, c := range cases("activate_pane_by_id") {
+			in := decode[struct {
 				Panes      []jump.Pane `json:"panes"`
 				Pane       string      `json:"pane"`
 				DryRun     bool        `json:"dry_run"`
 				RaiseOK    bool        `json:"raise_ok"`
 				PostRaises bool        `json:"post_raises"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				RC     int      `json:"rc"`
 				Stdout string   `json:"stdout"`
 				Calls  []string `json:"calls"`
-			}
-			readJSON(filepath.Join(goldenRoot, "activate_pane_by_id", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "activate_pane_by_id", name, "golden.json"), &want)
+			}](c.Golden, c.Case)
 			calls := make([]string, 0)
 			deps := jump.Deps{
 				GoOS: "darwin",
 				WriteTTY: func(string, []byte) error {
-					if !input.RaiseOK {
+					if !in.RaiseOK {
 						return errors.New("no tty write")
 					}
 					return nil
@@ -663,116 +639,102 @@ var _ = Describe("activate_pane_by_id", func() {
 				RaiseApp: func() {},
 				WrapperPost: func(path string, _ time.Duration) (int, string, error) {
 					calls = append(calls, path)
-					if input.PostRaises {
+					if in.PostRaises {
 						return 0, "", errors.New("transport failed")
 					}
 					return 200, "", nil
 				},
 			}
-			pmap := paneMapOf(input.Panes)
+			pmap := paneMapOf(in.Panes)
 			var out bytes.Buffer
-			rc := jump.ActivatePaneByID(input.Pane, jump.BuildTabs(pmap), pmap, input.DryRun, &out, deps)
-			Expect(rc).To(Equal(want.RC), "case %s", name)
-			Expect(out.String()).To(Equal(want.Stdout), "case %s stdout", name)
-			Expect(calls).To(Equal(want.Calls), "case %s calls", name)
+			rc := jump.ActivatePaneByID(in.Pane, jump.BuildTabs(pmap), pmap, in.DryRun, &out, deps)
+			Expect(rc).To(Equal(want.RC), c.Case)
+			Expect(out.String()).To(Equal(want.Stdout), c.Case)
+			Expect(calls).To(Equal(want.Calls), c.Case)
 		}
 	})
 })
 
 var _ = Describe("resolve_name", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("resolve_name") {
-			var input struct {
+		for _, c := range cases("resolve_name") {
+			in := decode[struct {
 				Panes []jump.Pane `json:"panes"`
 				Name  string      `json:"name"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				TID   *int    `json:"tid"`
 				Error *string `json:"error"`
-			}
-			readJSON(filepath.Join(goldenRoot, "resolve_name", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "resolve_name", name, "golden.json"), &want)
-			pmap := paneMapOf(input.Panes)
-			tid, errMsg := jump.ResolveName(input.Name, jump.BuildTabs(pmap))
+			}](c.Golden, c.Case)
+			pmap := paneMapOf(in.Panes)
+			tid, errMsg := jump.ResolveName(in.Name, jump.BuildTabs(pmap))
 			if want.TID == nil {
-				Expect(tid).To(BeNil(), "case %s", name)
-				Expect(want.Error).NotTo(BeNil())
-				Expect(errMsg).To(Equal(*want.Error), "case %s", name)
+				Expect(tid).To(BeNil(), c.Case)
+				Expect(errMsg).To(Equal(*want.Error), c.Case)
 				continue
 			}
-			Expect(tid).NotTo(BeNil(), "case %s", name)
-			Expect(*tid).To(Equal(*want.TID), "case %s", name)
+			Expect(tid).NotTo(BeNil(), c.Case)
+			Expect(*tid).To(Equal(*want.TID), c.Case)
 		}
 	})
 })
 
 var _ = Describe("looks_like_session_ref", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("looks_like_session_ref") {
-			var input struct {
+		for _, c := range cases("looks_like_session_ref") {
+			in := decode[struct {
 				Target string `json:"target"`
-			}
-			var want bool
-			readJSON(filepath.Join(goldenRoot, "looks_like_session_ref", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "looks_like_session_ref", name, "golden.json"), &want)
-			Expect(jump.LooksLikeSessionRef(input.Target)).To(Equal(want), "case %s", name)
+			}](c.Input, c.Case)
+			Expect(jump.LooksLikeSessionRef(in.Target)).To(Equal(decode[bool](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("resolve_session_ref", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("resolve_session_ref") {
-			var input struct {
+		for _, c := range cases("resolve_session_ref") {
+			in := decode[struct {
 				Sessions map[string]map[string]any `json:"sessions"`
 				Panes    []jump.Pane               `json:"panes"`
 				Ref      string                    `json:"ref"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				TID   *int    `json:"tid"`
 				Error *string `json:"error"`
-			}
-			readJSON(filepath.Join(goldenRoot, "resolve_session_ref", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "resolve_session_ref", name, "golden.json"), &want)
+			}](c.Golden, c.Case)
 			dir := GinkgoT().TempDir()
-			for filename, content := range input.Sessions {
+			for filename, content := range in.Sessions {
 				raw, err := json.Marshal(content)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(os.WriteFile(filepath.Join(dir, filename), raw, 0o600)).To(Succeed())
 			}
-			pmap := paneMapOf(input.Panes)
-			tid, errMsg := jump.ResolveSessionRef(input.Ref, jump.BuildTabs(pmap), jump.Deps{SessionsDir: dir})
+			pmap := paneMapOf(in.Panes)
+			tid, errMsg := jump.ResolveSessionRef(in.Ref, jump.BuildTabs(pmap), jump.Deps{SessionsDir: dir})
 			if want.TID == nil {
-				Expect(tid).To(BeNil(), "case %s", name)
-				Expect(want.Error).NotTo(BeNil())
-				Expect(errMsg).To(Equal(*want.Error), "case %s", name)
+				Expect(tid).To(BeNil(), c.Case)
+				Expect(errMsg).To(Equal(*want.Error), c.Case)
 				continue
 			}
-			Expect(tid).NotTo(BeNil(), "case %s", name)
-			Expect(*tid).To(Equal(*want.TID), "case %s", name)
+			Expect(tid).NotTo(BeNil(), c.Case)
+			Expect(*tid).To(Equal(*want.TID), c.Case)
 		}
 	})
 })
 
 var _ = Describe("report", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("report") {
-			var input struct {
+		for _, c := range cases("report") {
+			in := decode[struct {
 				Panes         []jump.Pane `json:"panes"`
 				TabID         int         `json:"tab_id"`
 				DryRun        bool        `json:"dry_run"`
 				Raised        bool        `json:"raised"`
 				CurrentWindow *int        `json:"current_window"`
-			}
-			var want string
-			readJSON(filepath.Join(goldenRoot, "report", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "report", name, "golden.json"), &want)
-
+			}](c.Input, c.Case)
 			env := map[string]string{}
 			body := "{}"
-			if input.CurrentWindow != nil {
-				// Make the calling pane (999) sit in the captured current window.
-				probe := map[string]any{"pane_id": 999, "window_id": *input.CurrentWindow}
+			if in.CurrentWindow != nil {
+				probe := map[string]any{"pane_id": 999, "window_id": *in.CurrentWindow}
 				raw, err := json.Marshal(map[string]any{"panes": []any{probe}})
 				Expect(err).NotTo(HaveOccurred())
 				body = string(raw)
@@ -784,38 +746,34 @@ var _ = Describe("report", func() {
 					return 200, body, nil
 				},
 			}
-			pmap := paneMapOf(input.Panes)
+			pmap := paneMapOf(in.Panes)
 			var out bytes.Buffer
-			jump.Report(input.TabID, jump.BuildTabs(pmap), input.DryRun, input.Raised, &out, deps)
-			Expect(out.String()).To(Equal(want), "case %s", name)
+			jump.Report(in.TabID, jump.BuildTabs(pmap), in.DryRun, in.Raised, &out, deps)
+			Expect(out.String()).To(Equal(decode[string](c.Golden, c.Case)), c.Case)
 		}
 	})
 })
 
 var _ = Describe("main", func() {
 	It("matches every captured case", func() {
-		for _, name := range caseDirs("main") {
-			var input struct {
+		for _, c := range cases("main") {
+			in := decode[struct {
 				Argv          []string            `json:"argv"`
 				Panes         []jump.Pane         `json:"panes"`
 				Pmap          map[string]any      `json:"pmap"`
 				Queue         []wnmsurface.Record `json:"queue"`
 				VisitedExists *bool               `json:"visited_exists"`
-			}
-			var want struct {
+			}](c.Input, c.Case)
+			want := decode[struct {
 				RC      int      `json:"rc"`
 				Stdout  string   `json:"stdout"`
 				Stderr  string   `json:"stderr"`
 				Posts   []string `json:"posts"`
 				Removed *bool    `json:"removed"`
-			}
-			readJSON(filepath.Join(goldenRoot, "main", name, "input.json"), &input)
-			readJSON(filepath.Join(goldenRoot, "main", name, "golden.json"), &want)
-
-			dir := GinkgoT().TempDir()
-			visitedPath := filepath.Join(dir, "jump-visited.json")
-			if input.VisitedExists != nil {
-				if *input.VisitedExists {
+			}](c.Golden, c.Case)
+			visitedPath := filepath.Join(GinkgoT().TempDir(), "jump-visited.json")
+			if in.VisitedExists != nil {
+				if *in.VisitedExists {
 					Expect(os.WriteFile(visitedPath, []byte(`{"sid": 1.0}`), 0o600)).To(Succeed())
 				}
 				deps := jump.Deps{
@@ -824,28 +782,21 @@ var _ = Describe("main", func() {
 					Now:         func() time.Time { return time.Unix(1700000000, 0) },
 				}
 				var out, errOut bytes.Buffer
-				rc := jump.Main(input.Argv, &out, &errOut, deps)
-				Expect(rc).To(Equal(want.RC), "case %s", name)
-				Expect(out.String()).To(Equal(want.Stdout), "case %s stdout", name)
-				Expect(errOut.String()).To(Equal(want.Stderr), "case %s stderr", name)
+				Expect(jump.Main(in.Argv, &out, &errOut, deps)).To(Equal(want.RC), c.Case)
+				Expect(out.String()).To(Equal(want.Stdout), c.Case)
+				Expect(errOut.String()).To(Equal(want.Stderr), c.Case)
 				_, statErr := os.Stat(visitedPath)
-				Expect(os.IsNotExist(statErr)).To(BeTrue(), "case %s removed", name)
+				Expect(os.IsNotExist(statErr)).To(BeTrue(), c.Case)
 				continue
 			}
-
 			posts := make([]string, 0)
-			var listOK bool
-			var listPanes jump.PaneMap
-			if input.Pmap != nil {
-				listPanes = paneMapOf(input.Panes)
-				listOK = true
-			}
-			projectsDir := GinkgoT().TempDir()
+			listPanes := paneMapOf(in.Panes)
+			listOK := in.Pmap != nil
 			deps := jump.Deps{
-				Getenv:      func(key string) string { return "" },
+				Getenv:      func(string) string { return "" },
 				Now:         func() time.Time { return time.Unix(1700000000, 0) },
 				VisitedPath: visitedPath,
-				ProjectsDir: projectsDir,
+				ProjectsDir: GinkgoT().TempDir(),
 				SessionsDir: GinkgoT().TempDir(),
 				ListPanes:   func() (jump.PaneMap, bool) { return listPanes, listOK },
 				WrapperGet: func(string, time.Duration) (int, string, error) {
@@ -857,17 +808,16 @@ var _ = Describe("main", func() {
 				},
 				WriteTTY:       func(string, []byte) error { return nil },
 				RaiseApp:       func() {},
-				LoadNeeds:      func() []wnmsurface.Record { return input.Queue },
+				LoadNeeds:      func() []wnmsurface.Record { return in.Queue },
 				LiveSessionIDs: func() (map[string]struct{}, bool) { return map[string]struct{}{}, true },
 				TranscriptAge:  func(string) time.Duration { return 0 },
 				PostedCloser:   func(string) string { return "" },
 			}
 			var out, errOut bytes.Buffer
-			rc := jump.Main(input.Argv, &out, &errOut, deps)
-			Expect(rc).To(Equal(want.RC), "case %s", name)
-			Expect(out.String()).To(Equal(want.Stdout), "case %s stdout", name)
-			Expect(errOut.String()).To(Equal(want.Stderr), "case %s stderr", name)
-			Expect(posts).To(Equal(want.Posts), "case %s posts", name)
+			Expect(jump.Main(in.Argv, &out, &errOut, deps)).To(Equal(want.RC), c.Case)
+			Expect(out.String()).To(Equal(want.Stdout), c.Case)
+			Expect(errOut.String()).To(Equal(want.Stderr), c.Case)
+			Expect(posts).To(Equal(want.Posts), c.Case)
 		}
 	})
 })

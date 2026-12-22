@@ -1,5 +1,0 @@
-{
-  "error": "\u274c 8 is ambiguous \u2014 tab 8 is 'Tab Eight', but pane 8 is 'Eight-Pane' (tab 9).\n   Use `jump tab:8` for the tab, or `jump pane:8` for the pane.",
-  "id": null,
-  "kind": null
-}
