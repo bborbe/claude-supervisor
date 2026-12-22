@@ -20,6 +20,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/permissiontier"
 	"github.com/bborbe/claude-supervisor/pkg/sessionscope"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 var sessionTokenRe = regexp.MustCompile(`^(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
@@ -251,8 +252,26 @@ func envOr(key, fallback string) string {
 	return fallback
 }
 
+// defaultSessionHoldsPath resolves the hold store the reader opens: the moved
+// `$XDG_STATE_HOME/claude-supervisor/session-holds.json` when it exists, else
+// the pre-move `~/.claude/state/session-holds.json`, else the moved path.
+func defaultSessionHoldsPath() string {
+	current := statehome.ServiceStateDir("session-holds.json")
+	if current == "" {
+		return filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+	}
+	if _, err := os.Stat(current); err == nil {
+		return current
+	}
+	legacy := filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return current
+}
+
 func readHolds() map[string]bool {
-	path := confinedPath("SUPERVISOR_SESSION_HOLDS", filepath.Join(homeDir(), ".claude", "state", "session-holds.json"))
+	path := confinedPath("SUPERVISOR_SESSION_HOLDS", defaultSessionHoldsPath())
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
