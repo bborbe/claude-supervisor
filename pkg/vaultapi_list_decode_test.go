@@ -86,6 +86,15 @@ var _ = ginkgo.Describe("vault-api list decode", func() {
 		gomega.Expect(rows[0].ID).To(gomega.Equal("a"))
 	})
 
+	ginkgo.It("accepts trailing whitespace after the envelope", func() {
+		body = "{\"items\":[{\"id\":\"a\",\"title\":\"Only\"}],\"total\":1}\n"
+
+		rows, err := client.ListAll(ctx, "task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].ID).To(gomega.Equal("a"))
+	})
+
 	ginkgo.It("returns an empty slice when items is null", func() {
 		body = `{"items":null,"total":0}`
 
