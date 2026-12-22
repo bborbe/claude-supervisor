@@ -311,6 +311,30 @@ var _ = ginkgo.Describe("flagged tick: caps during a controller outage", func() 
 		gomega.Expect(result.LiveCountSource).To(gomega.Equal("registry"))
 		gomega.Expect(result.Line()).To(gomega.ContainSubstring("live_count_source=registry"))
 	})
+
+	ginkgo.It("reports ledger from the tick's own ledger read, reading the ledger once", func() {
+		ctx := context.Background()
+		ledger := &ledgerReadCounter{rosterLedger: rosterLedger{rows: []LedgerRow{{
+			SessionID: "s1", Status: "completed",
+		}}}}
+		caps := testCaps(
+			ledger,
+			&heartbeatReadCounter{stubHeartbeats: stubHeartbeats{}},
+			"",
+			ginkgo.GinkgoT().TempDir(),
+		)
+		caps.registry = &registryReadCounter{capsRegistry: capsRegistry{live: []RegistryEntry{{SessionID: "s1"}}}}
+		row := rowWith("agent", SpawnModeHeadless, "flagged-row")
+		tick := newTick(staticSource{rows: []FlaggedRow{row}}, &recordingReopener{}, caps)
+		tick.Ledger = ledger
+
+		result := tick.tickFromRows(ctx, []FlaggedRow{row})
+
+		gomega.Expect(result.LiveCountSource).To(gomega.Equal("ledger"))
+		// Two reads: the tick's own and the admission census's fresh read for the
+		// opened row. The old LiveCountSource added a third full census read.
+		gomega.Expect(ledger.rowsCalls).To(gomega.Equal(2))
+	})
 })
 
 // The tick path must leave the endpoint's bind in its own line. A criterion that

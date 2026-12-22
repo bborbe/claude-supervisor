@@ -396,6 +396,12 @@ type liveCountSourceReporter interface {
 	LiveCountSource(ctx context.Context) string
 }
 
+// liveCountSourceWithLedgerReporter is the reporter that reuses the tick's own
+// ledger read instead of paying a second one inside the census.
+type liveCountSourceWithLedgerReporter interface {
+	LiveCountSourceWithLedger(ctx context.Context, ledgerOK bool) string
+}
+
 // Line renders the summary line a tick writes.
 //
 // `rows=` is the field the liveness measurement pairs against a reaper close: a
@@ -1757,17 +1763,21 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// reader must be able to tell an operator-set row (opened, no marker of its own)
 	// from an agent-set or unattributed one (refused) in the same line.
 	countProvenance(&result, ordered)
-	// Named once per tick, before any refusal: a `caps refused` row is
-	// undiagnosable without it.
-	if reporter, ok := t.Caps.(liveCountSourceReporter); ok {
-		result.LiveCountSource = reporter.LiveCountSource(ctx)
-	}
 	result.RowsSource = t.RowsSource
 	result.Family = t.familyLabel()
-	// One ledger read serves both the recently-spawned guard and the resume-delay
-	// measurement: two reads of the same store in one tick could disagree, and the
-	// measurement would then describe a fleet state the decision never saw.
-	ledger := t.ledgerRows(ctx)
+	// One ledger read serves the recently-spawned guard, the resume-delay
+	// measurement and the `live_count_source=` diagnostic: two reads of the same
+	// store in one tick could disagree, the measurement would describe a fleet
+	// state the decision never saw, and the census's own ledger read was the
+	// expensive half of that diagnostic.
+	ledger, ledgerOK := t.ledgerRowsOK(ctx)
+	// Named once per tick, before any refusal: a `caps refused` row is
+	// undiagnosable without it.
+	if reporter, ok := t.Caps.(liveCountSourceWithLedgerReporter); ok {
+		result.LiveCountSource = reporter.LiveCountSourceWithLedger(ctx, ledgerOK)
+	} else if reporter, ok := t.Caps.(liveCountSourceReporter); ok {
+		result.LiveCountSource = reporter.LiveCountSource(ctx)
+	}
 	recent := recentlySpawned(ledger)
 	// The child table answers when the ledger cannot, so a controller outage does
 	// not empty the double-open guard.
