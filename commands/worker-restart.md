@@ -9,7 +9,7 @@ allowed-tools:
   - Bash(ls:*)
   - Bash(sort:*)
   - Bash(tail:*)
-  - Bash(~/.claude/plugins/cache/claude-supervisor/supervisor/*/scripts/restart-precheck.py:*)
+  - Bash(claude-wrapper restart-precheck:*)
   - Bash(claude-wrapper --restart-session:*)
 ---
 

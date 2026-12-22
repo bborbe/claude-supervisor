@@ -180,7 +180,7 @@ commands/restart.md                              restart ONE named session, work
 commands/worker-restart.md                       DEPRECATED alias for commands/restart.md
 commands/close.md                                close ONE finished session — eight guards, never a resume
 commands/slash.md                                run one allowlisted slash command (`/effort`, `/model`, `/reload-plugins` …) in named sessions or `--all`, through `fleet_slash_command`
-scripts/restart-precheck.py                      its read-only pre-kill probe: worktree, transcript, cause of death
+claude-wrapper restart-precheck                  its read-only pre-kill probe: worktree, transcript, cause of death (Go port in `pkg/managerfleet`; the former `scripts/restart-precheck.py` is deleted)
 claude-wrapper restart-worker                    the guard library the close/reap/precheck scripts share — `--dry-run` refusal probe plus the JSON query verbs (entries, resolve-owned, find-target, held-reason); Go port of `scripts/restart-worker.py` (deleted); the kill+resume is `claude-wrapper --restart-session`
 claude-wrapper resolve-launcher                      the resume's launcher + chip, resolved by code — Go port carrying `restart-worker.py`'s `resume_role`/`resolve_launcher` and `manager-launcher.py`'s resolve; the open endpoint applies the same rule in code (`commands/open.md` is a thin caller)
 commands/open.md                                 resolve a name → jump / resume / spawn (manager-only)
@@ -210,7 +210,7 @@ claude-wrapper approved-not-started             the approved-but-unstarted readi
 pkg/adopt_tick.go                                adopts an exited manager's live workers into the ownership-claim store — successor-by-subject, else the tick session (in-process in the wrapper's tick; the former `scripts/adopt-orphans.py` is deleted)
 claude-wrapper session-scope                     that arm's durable ownership input — which goal a session belongs to, from the vault's page stamps (not a live store) (`pkg/sessionscope`)
 commands/read-guides.md                          load every guide in docs/
-scripts/{jump,who-needs-me}.py                   their helpers
+claude-wrapper {jump,who-needs-me}               their helpers (`pkg/jump`, `pkg/whoneedsme`; the former scripts are deleted)
 claude-wrapper service-guard                     the fleet round's standing resource guard (fifth reading, router row 15) — `phys_footprint` + CPU per launchd service against `~/.claude/state/service-guard.json`; `--apply` reopens the owning row on a breach, never restarts
 claude-wrapper keeper-census                     the sixth reading (router row 15) — every live session's keeper tier and every page's, against `docs/session-tiers.md` § Keep-alive; names each unkept / double-kept row and exits 1, posts one card per red episode, never acts (`pkg/keepercensus`; the former scripts/keeper-census.py is deleted)
 scripts/declared-wait.py                         the shared `⏰ Ends:` reader — one home for the slot `fleet-board.py`, `manager-predispatch` and the fleet sweep all key on (the "fourth definition of idle" guard)

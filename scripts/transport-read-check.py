@@ -106,15 +106,19 @@ SITE_LIST = {
     # is the Go `close-worker` binary (`pkg/closeworker` / `pkg/managerfleet`), whose
     # pane teardown is `KillPane` in `pkg/managerfleet/terminate.go`, so there is no
     # Python read left to enumerate.
-    ("who-needs-me.py", "main"), ("who-needs-me.py", "wezterm_panes"),
+    # removed 2026-12-22 — `who-needs-me.py` is deleted: its function surface is
+    # `pkg/wnmsurface` and its `--jump` argument path is `claude-wrapper who-needs-me`,
+    # so there is no Python read left to enumerate.
     # removed 2026-12-17 — the who-needs-my-help sweep is ported to Go
     # (`pkg/whoneedsmyhelp`, `claude-wrapper who-needs-my-help`): its pane-viewport
     # read (`wezterm cli get-text`, three-state `None` on failure) is Go now, so
     # there is no Python read left to enumerate and no replacement to point at —
     # the deletion is the fix, exactly as with `manager-wake.py` above.
     # in-repo callers that hold no transport call of their own
-    ("who-needs-me.py", "panes"),          # present pre-audit only; deleted by this change
-    ("who-needs-me.py", "pane_for"), ("who-needs-me.py", "live_pane_ids"),
+    # removed 2026-12-22 — `who-needs-me.py`'s `panes`, `pane_for` and `live_pane_ids`
+    # reads left with the script; their Go homes are `pkg/wnmsurface` (`WeztermPanes`,
+    # `LiveIDs`, `Load`) and `pkg/sweepgate.PaneFor`, driven in Go by
+    # `pkg/transportreadcheck` / `pkg/sweepgate` golden specs.
     # removed 2026-12-19 — the delivery drill is a Go subcommand now
     # (`pkg/senddeliverydrill`, `claude-wrapper send-delivery-drill`); its Python
     # script and this entry were deleted together, so no Python transport read
@@ -175,13 +179,9 @@ SITE_LIST = {
     # list entry naming a file that still exists but is unlisted fails, and one naming
     # a deleted file would degrade silently through the `load_module` helper.
 
-    # added 2026-11-20 — `restart-precheck.py`'s `pid_for_session`, the reach half's pid
-    # lookup: it asks whether a `claude` process carries `--resume <sid>`, and returns
-    # `None` when the read fails, so the report prints `pid: unknown` rather than inventing
-    # one. Same conservative-refusal shape as `_pid_alive` above — enumerated for
-    # mechanism/list agreement, deliberately NOT driven into the three states, because its
-    # broken answer is `unknown`, not an empty read.
-    ("restart-precheck.py", "pid_for_session"),
+    # removed 2026-12-22 — `restart-precheck.py` is deleted: its `pid_for_session` read
+    # is `pkg/managerfleet.PidForSession`, and the CLI is `claude-wrapper
+    # restart-precheck`; no Python read remains to enumerate.
 }
 
 
@@ -214,8 +214,6 @@ def _empty(*_a, **_k):
 # container unconditionally: both would satisfy the broken and healthy-empty
 # assertions while breaking every working read.
 POPULATED = {
-    ("wnm", "wezterm_panes"): '[{"pane_id": "204", "title": "t"}]',
-    ("wnm", "live_pane_ids"): '[{"pane_id": "204", "title": "t"}]',
     ("ng", "panes"): '[{"pane_id": 874, "window_id": 11, "title": "✳ t"}]',
     ("dm", "_pane_read"): "\u276f\u00a0",
 }
@@ -264,7 +262,7 @@ def probe(mod, fn_name, broken, args=(), stdout=None):
     else:
         runner = lambda *_a, _s=stdout, **_k: _Proc(stdout=_s, returncode=0)
     mod.subprocess = _SubprocessStub(runner)
-    # who-needs-me.py reads panes through the
+    # the who-needs-me reader reads panes through the
     # claude-wrapper HTTP pane route (GET /api/1.0/panes), not a wezterm subprocess.
     # Stub that seam too, with the same three answers wrapped in the route's envelope.
     wrapper_attr = None
@@ -304,7 +302,6 @@ def main():
     mods = {
         n: load_module(os.path.join(scripts, f), f"chk_{n.replace('-', '_')}")
         for n, f in (
-            ("wnm", "who-needs-me.py"),
                     ("ng", "notify-gate.py"),
         )
     }
@@ -319,7 +316,7 @@ def main():
 
     # --- the accessors: broken must be `None`, never an empty container ---------
     accessors = [
-        ("wnm", "wezterm_panes", ()), ("wnm", "live_pane_ids", ()),
+        # removed 2026-12-22 — `who-needs-me.py`'s accessors left with the script.
         ("ng", "panes", ()),
         # removed 2026-12-21 — `restart-worker.py`'s `panes` and `parent_pid` accessors
         # left with the script; the guard half is `pkg/restartworker` /
@@ -358,14 +355,7 @@ def main():
         )
 
     # --- the wrapper this audit deletes: present ⇒ it must still not collapse ----
-    wnm = mods["wnm"]
-    if wnm is not None and hasattr(wnm, "panes"):
-        _ok, value = probe(wnm, "panes", broken=True)
-        expect(
-            "wnm.panes broken (deleted by this audit)",
-            value is None,
-            f"returned {value!r} — the lossy wrapper is still present and collapsing",
-        )
+    # removed 2026-12-22 — `who-needs-me.py` is deleted; its Go readers are driven in Go.
 
     # --- healthy-empty must stay a real answer, not become a failure ------------
     for key, fn, fn_args in accessors:
@@ -394,50 +384,7 @@ def main():
             "the read is broken on the working path",
         )
 
-    # --- `is_live` keeps the row when the pane map is unreadable ----------------
-    if wnm is not None and hasattr(wnm, "is_live"):
-        rec = {"session_id": "s", "pane": "204"}
-        # A raise counts as a failure, not an abort: the pre-audit `is_live` does
-        # `pane not in pmap` unguarded, so `None` raises TypeError there — which is
-        # the defect, and the check must survive it to report it.
-        try:
-            keeps_none = wnm.is_live(rec, None, None) is True
-            drops_empty = wnm.is_live(rec, {}, None) is False
-            raised = ""
-        except Exception as exc:
-            keeps_none, drops_empty = False, False
-            raised = f"raised {type(exc).__name__}: {exc}"
-        expect(
-            "wnm.is_live(None pmap)",
-            keeps_none,
-            raised or "dropped a row on an unreadable pane map — a broken read became a false zero",
-        )
-        expect(
-            "wnm.is_live({} pmap)",
-            drops_empty,
-            "kept a row on a readable empty map — the real empty answer stopped filtering",
-        )
-
-    # --- `pane_for` must not call a healthy-empty fleet unreadable --------------
-    if wnm is not None and hasattr(wnm, "pane_for"):
-        original_panes = wnm.wezterm_panes
-        original_registry = wnm.read_registry
-        wnm.wezterm_panes = lambda: {}
-        wnm.read_registry = lambda *a, **k: {"aaaaaaaa-1111": "Session A"}
-        err = io.StringIO()
-        try:
-            with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-                wnm.pane_for("aaaaaaaa")
-        except Exception:
-            pass
-        finally:
-            wnm.wezterm_panes = original_panes
-            wnm.read_registry = original_registry
-        expect(
-            "wnm.pane_for healthy-empty",
-            "unreadable" not in err.getvalue(),
-            f"reported a reachable empty fleet as unreadable: {err.getvalue().strip()!r}",
-        )
+    # removed 2026-12-22 — the `is_live` and `pane_for` checks left with `who-needs-me.py`.
 
     tree = os.path.abspath(args.tree)
     if failures:
