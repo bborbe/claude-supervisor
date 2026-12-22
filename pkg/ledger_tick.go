@@ -29,9 +29,29 @@ type LedgerTickReader interface {
 // is a capacity, never a limit.
 const ledgerTickPrealloc = 2048
 
-// TickRows reads the ledger into the narrow tick shape.
+// ledgerTickProjectionQuery is the closed tick projection attention-controller
+// serves (`?fields=` naming exactly the five fields isLedgerTickField decodes).
+// It shrinks the tick's minute read from the ~8.6 MB whole array to a few
+// hundred KB, so the scan no longer walks the `result` payloads it never reads.
+const ledgerTickProjectionQuery = "?fields=session_id,label,status,spawned_at,ended_at"
+
+// TickRows reads the ledger into the narrow tick shape, asking for the tick
+// projection first and falling back to the whole array when the controller
+// refuses the projection (a controller that predates it answers 400). Any other
+// failure is returned as-is: a 500 or a network error would fail the fallback
+// too, and retrying would only pay a second round trip.
 func (c *ledgerClient) TickRows(ctx context.Context) ([]LedgerRow, error) {
-	return readLedgerTickRows(ctx, c.httpClient, c.baseURL, LedgerPath)
+	rows, status, err := readLedgerTickRows(
+		ctx, c.httpClient, c.baseURL, LedgerPath+ledgerTickProjectionQuery,
+	)
+	if err == nil {
+		return rows, nil
+	}
+	if status != http.StatusBadRequest {
+		return nil, err
+	}
+	rows, _, err = readLedgerTickRows(ctx, c.httpClient, c.baseURL, LedgerPath)
+	return rows, err
 }
 
 // TickRows serves the flagged tick from the snapshot while it is fresh and from
@@ -60,33 +80,33 @@ func readLedgerTickRows(
 	httpClient *http.Client,
 	baseURL string,
 	path string,
-) ([]LedgerRow, error) {
+) ([]LedgerRow, int, error) {
 	if baseURL == "" {
-		return nil, errors.Errorf(ctx, "no attention-controller endpoint configured")
+		return nil, 0, errors.Errorf(ctx, "no attention-controller endpoint configured")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+path, nil)
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "build %s request failed", path)
+		return nil, 0, errors.Wrapf(ctx, err, "build %s request failed", path)
 	}
 	request.Header.Set("Accept", "application/json")
 	resp, err := httpClient.Do(request)
 	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "read %s failed", path)
+		return nil, 0, errors.Wrapf(ctx, err, "read %s failed", path)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, errors.Errorf(ctx, "%s read answered %d", path, resp.StatusCode)
+		return nil, resp.StatusCode, errors.Errorf(ctx, "%s read answered %d", path, resp.StatusCode)
 	}
 	buf := takeLedgerTickBody()
 	_, readErr := buf.ReadFrom(resp.Body)
 	if readErr != nil {
 		putLedgerTickBody(buf)
-		return nil, errors.Wrapf(ctx, readErr, "read %s failed", path)
+		return nil, resp.StatusCode, errors.Wrapf(ctx, readErr, "read %s failed", path)
 	}
 	rows, scanErr := scanLedgerTickRows(ctx, buf.Bytes())
 	putLedgerTickBody(buf)
 	if scanErr != nil {
-		return nil, errors.Wrapf(ctx, scanErr, "decode %s failed", path)
+		return nil, resp.StatusCode, errors.Wrapf(ctx, scanErr, "decode %s failed", path)
 	}
-	return rows, nil
+	return rows, resp.StatusCode, nil
 }
