@@ -22,6 +22,12 @@ var terminalAnchorStatuses = map[string]bool{
 	"aborted":   true,
 }
 
+// anchorRowFields is the projection AnchoredSessions asks vault-api for: the
+// session a row names and its status, the only two fields it reads. The unfiltered
+// full rows cost 0.41 s of the v0.584.0 300 s profile in HTTPVaultAPIClient.get
+// (JSON decode of every field).
+var anchorRowFields = []string{"claude_session_id", "status"}
+
 // AnchorReader answers which sessions a page anchors.
 //
 // The wake text says "take the next unchecked subtask on your anchored task", so
@@ -41,9 +47,11 @@ type VaultAPIAnchorReader struct {
 
 // AnchoredSessions returns every anchored session id.
 //
-// It reads ListAll, not List: an anchored goal or topic is usually not itself
+// It reads ListFields, not List: an anchored goal or topic is usually not itself
 // eligible to open, so the filtered rows would answer "nothing anchors this" for
-// every manager session — the exact opposite of the truth.
+// every manager session — the exact opposite of the truth. The projection keeps
+// the same unfiltered row SET (anchorRowFields) and drops the fields this check
+// never reads.
 //
 // ⚠️ A nil client, an empty index and a read error all return an error or nil
 // rather than an empty set. An empty set is a legitimate answer ("nothing anchors
@@ -60,7 +68,7 @@ func (r VaultAPIAnchorReader) AnchoredSessions(
 	anchored := map[string]bool{}
 	rows := 0
 	for _, kind := range anchorKinds {
-		items, err := r.Client.ListAll(ctx, kind)
+		items, err := r.Client.ListFields(ctx, kind, anchorRowFields)
 		if err != nil {
 			return nil, errors.Wrapf(ctx, err, "list %s rows for the anchor check", kind)
 		}

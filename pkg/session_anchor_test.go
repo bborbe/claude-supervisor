@@ -64,4 +64,39 @@ var _ = ginkgo.Describe("VaultAPIAnchorReader", func() {
 		_, err := VaultAPIAnchorReader{}.AnchoredSessions(context.Background())
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
+
+	// The check reads two fields (the session a row names and its status); the
+	// unfiltered full rows were the expensive download. The fake blanks any field
+	// the projection did not name, so a missing field would drop the anchor.
+	ginkgo.It("asks for the minimal projection rather than the whole row", func() {
+		asked := map[string][]string{}
+		reader := VaultAPIAnchorReader{Client: recordingFieldsVaultAPI{
+			fakeVaultAPI: fakeVaultAPI{all: map[string][]VaultAPIRow{
+				"goal": {{ID: "g1", SessionID: "s1", Status: "in_progress"}},
+			}},
+			asked: asked,
+		}}
+
+		anchored, err := reader.AnchoredSessions(context.Background())
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(anchored).To(gomega.HaveKey("s1"))
+		for _, kind := range []string{"task", "goal", "topic"} {
+			gomega.Expect(asked[kind]).To(gomega.Equal([]string{"claude_session_id", "status"}))
+		}
+	})
 })
+
+// recordingFieldsVaultAPI records the field lists ListFields was asked for, so a
+// spec can pin the projection the reader requests.
+type recordingFieldsVaultAPI struct {
+	fakeVaultAPI
+	asked map[string][]string
+}
+
+func (r recordingFieldsVaultAPI) ListFields(
+	ctx context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	r.asked[kind] = append([]string(nil), fields...)
+	return r.fakeVaultAPI.ListFields(ctx, kind, fields)
+}
