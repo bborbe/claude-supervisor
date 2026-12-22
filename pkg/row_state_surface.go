@@ -36,7 +36,10 @@ type RowStateResult struct {
 	State       RowSessionState `json:"state"`
 	SessionType RowSessionType  `json:"session_type"`
 	Pane        string          `json:"pane"`
-	Detail      string          `json:"detail,omitempty"`
+	// Dtach is true when dtach holds the session, so its tab can be closed and
+	// opened again without ending it. Filled with Pane, for interactive sessions.
+	Dtach  bool   `json:"dtach"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // RowStateSurface serves the per-row session-state read: one row's recorded
@@ -138,6 +141,7 @@ func (s *RowStateSurface) Serve(
 	if state == RowSessionStateLive || state == RowSessionStateClosing ||
 		state == RowSessionStateStarting {
 		result.Pane = s.paneFor(ctx, sessionType, facts.RegistryEntry)
+		result.Dtach = s.dtachFor(ctx, sessionType, facts.RegistryEntry)
 	}
 	return result, nil
 }
@@ -282,6 +286,16 @@ func (s *RowStateSurface) paneFor(
 		return ""
 	}
 	return panes[entry.PID]
+}
+
+// dtachFor reports whether dtach holds an interactive live session.
+func (s *RowStateSurface) dtachFor(
+	ctx context.Context, sessionType RowSessionType, entry *RegistryEntry,
+) bool {
+	if sessionType != RowSessionTypeInteractive || entry == nil {
+		return false
+	}
+	return dtachHeld(ctx, s.Joiner, []int{entry.PID})[entry.PID]
 }
 
 // vaultByName resolves the configured vault the request names.
