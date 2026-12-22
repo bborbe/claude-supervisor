@@ -242,9 +242,9 @@ func UnclaimableVaultRoots(ctx context.Context) ([]string, error) {
 		}
 		// ⚠️ Resolve to the real path before anything else, exactly as the Python's
 		// `os.path.realpath` did. Two configured vaults that resolve to the same
-		// directory (a symlink and its target, or the `~/Documents/Obsidian/Personal`
-		// alias) must count once: keyed on the configured path they would be scanned
-		// twice, double-counting every unclaimable row in the digest.
+		// directory (a symlink and its target) must count once: keyed on the configured
+		// path they would be scanned twice, double-counting every unclaimable row in
+		// the digest.
 		if resolved, err := filepath.EvalSymlinks(path); err == nil {
 			path = resolved
 		}

@@ -59,9 +59,9 @@ func maybeRunExpiredDefer(ctx context.Context) {
 // home-directory path.
 func expiredDeferDefaultRoots() []string {
 	return []string{
-		expandHome("~/Documents/Obsidian/private-personal/25 Tasks"),
-		expandHome("~/Documents/Obsidian/private-agent/tasks"),
-		expandHome("~/Documents/Obsidian/seibert-personal/25 Tasks"),
+		expandHome("~/vaults/private-personal/25 Tasks"),
+		expandHome("~/vaults/private-agent/tasks"),
+		expandHome("~/vaults/seibert-personal/25 Tasks"),
 	}
 }
 
