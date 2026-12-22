@@ -416,7 +416,7 @@ func (s *ReconcileSurface) reconcile(
 	case ReconcileOpen:
 		s.openRow(ctx, request, page, &result)
 	case ReconcileSwitch:
-		s.switchRow(ctx, sessionID, page.Mode, &result)
+		s.switchRow(ctx, request, sessionID, page.Mode, &result)
 	default:
 		result.Detail = reconcileNoopDetail(facts, actual)
 	}
@@ -471,7 +471,8 @@ func (s *ReconcileSurface) closeRow(
 // session is refused `busy-target` and the next nudge or tick retries, which is
 // how a headless-to-interactive switch waits for the current turn to end.
 func (s *ReconcileSurface) switchRow(
-	ctx context.Context, sessionID, wantedMode string, result *ReconcileResult,
+	ctx context.Context, request ReconcileRequestBody, sessionID, wantedMode string,
+	result *ReconcileResult,
 ) {
 	if sessionID == "" {
 		result.Detail = "no claude_session_id recorded: nothing live to switch"
@@ -482,14 +483,18 @@ func (s *ReconcileSurface) switchRow(
 		result.Detail = "no restarter is configured"
 		return
 	}
-	args, err := json.Marshal(restartSessionArgs{
+	body := restartSessionArgs{
 		SessionID: sessionID,
 		Mode:      wantedMode,
 		Reason:    "mode-switch",
 		// The board's mode write is the operator's own act, the same as the
 		// restart route's caller: it may cross the soft/hard spawn caps.
 		OperatorNamed: true,
-	})
+	}
+	if wantedMode == SpawnModeHeadless {
+		body.Prompt = modeSwitchPrompt(request)
+	}
+	args, err := json.Marshal(body)
 	if err != nil {
 		result.Result = "refused:switch-args"
 		result.Detail = err.Error()
@@ -503,6 +508,18 @@ func (s *ReconcileSurface) switchRow(
 	}
 	result.Result = ReconcileResultSwitched
 	result.Detail = truncateRunes(strings.TrimSpace(string(out)), maxReconcileLogDetail)
+}
+
+// modeSwitchPrompt is the opening turn a headless resume carries: the same
+// work-on command the restart composes from a session's own task, so a task
+// row switched to headless continues its task — also when the row's role is not
+// agent and the restart's own composition refuses (restartPrompt composes only
+// for agent rows). Goal and topic rows carry no task prompt.
+func modeSwitchPrompt(request ReconcileRequestBody) string {
+	if request.Kind != OpenKindTask {
+		return ""
+	}
+	return `/vault-cli:work-on-task "` + request.Name + `"`
 }
 
 // restartRefusalToken extracts the refusal token from a restart error: the
