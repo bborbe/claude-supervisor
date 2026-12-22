@@ -111,7 +111,7 @@ func FindVaultCLI() string {
 		candidates = append(candidates, filepath.Join(gopath, "bin", "vault-cli"))
 	}
 	candidates = append(candidates,
-		"~/Documents/workspaces/go/bin/vault-cli",
+		"~/code/go/bin/vault-cli",
 		"~/go/bin/vault-cli",
 		"/opt/homebrew/bin/vault-cli",
 		"/usr/local/bin/vault-cli",

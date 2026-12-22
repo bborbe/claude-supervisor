@@ -598,7 +598,7 @@ func VaultRoot(vault, obsidianDir string) string {
 	}
 	root := obsidianDir
 	if root == "" {
-		root = "~/Documents/Obsidian"
+		root = "~/vaults"
 	}
 	return filepath.Join(expandHome(root), vault)
 }
