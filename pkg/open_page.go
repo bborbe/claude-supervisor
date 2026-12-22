@@ -88,6 +88,7 @@ func openPageFieldsFromRow(row VaultAPIRow) map[string]string {
 	fields := map[string]string{"flag": strconv.FormatBool(row.Flag)}
 	setFieldIfPresent(fields, "flag_set_by", row.FlagSetBy)
 	setFieldIfPresent(fields, "claude_session_id", row.SessionID)
+	setFieldIfPresent(fields, "status", row.Status)
 	setFieldIfPresent(fields, "role", row.Role)
 	setFieldIfPresent(fields, "mode", row.Mode)
 	// `defer_date` is read by the park reader: without it a deferred goal or topic
@@ -103,9 +104,8 @@ func openPageFieldsFromRow(row VaultAPIRow) map[string]string {
 }
 
 // openPageFieldsFromTaskRow renders a task's list projection as the same scalar
-// map a goal's or topic's row produces, plus the four task-only values the open
-// decision and the park reader consult: `status`, `goal_loop`, `target` and
-// `shipping`.
+// map a goal's or topic's row produces, plus the three task-only values the open
+// decision consults: `goal_loop`, `target` and `shipping`.
 //
 // The booleans are written only when true because every reader compares them to
 // the string "true": an absent key and "false" are the same answer, and leaving
@@ -113,7 +113,6 @@ func openPageFieldsFromRow(row VaultAPIRow) map[string]string {
 // that never declared the field.
 func openPageFieldsFromTaskRow(row VaultAPIRow) map[string]string {
 	fields := openPageFieldsFromRow(row)
-	setFieldIfPresent(fields, "status", row.Status)
 	if row.GoalLoop {
 		fields["goal_loop"] = "true"
 	}
