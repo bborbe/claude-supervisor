@@ -579,7 +579,7 @@ var _ = ginkgo.Describe("the approve branch", func() {
 			m["risk"] = "risk"
 			m["target"] = "fleet"
 			m["dedup_key"] = "command-approval:2a29bb40242e0cd2bc83415c638306c3476558dd"
-			m["payload"] = "Validation of the atomic-signing fix:\n\n```\nbrew reinstall --cask claude-wrapper\n```\n\ncwd: `/Users/bborbe`"
+			m["payload"] = "Validation of the atomic-signing fix:\n\n```\nbrew reinstall --cask claude-wrapper\n```\n\ncwd: `/work`"
 			m["options"] = []any{
 				map[string]any{"label": "run it", "recommended": true},
 				map[string]any{"label": "no"},
