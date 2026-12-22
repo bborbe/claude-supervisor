@@ -1,0 +1,178 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"encoding/json"
+	"os"
+	"strings"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// Ported from the former scripts/tests Python suite (this file pins the same contract).
+//
+// hooks/hooks.json carries the whole session-state contract — which Claude Code event
+// means which state — and nothing else in the repo reads it. A swap of two arguments
+// inverts every session's reported state and passes every other test in the suite.
+
+const (
+	hooksManifestPath = "../hooks/hooks.json"
+	// The state hook now runs the Go subcommand, so the marker matches the SUBCOMMAND
+	// NAME inside the args rather than a script path.
+	hooksStateScript = "heartbeat-state"
+)
+
+// hooksExpected is the mapping this file exists to pin: a turn STARTING is `busy`, a
+// turn ENDING is `idle`, an open prompt is `waiting-on-operator`, and a finished
+// session clears its own record so the directory does not grow forever.
+var hooksExpected = map[string]string{
+	"UserPromptSubmit": "busy",
+	"Stop":             "idle",
+	"Notification":     "waiting-on-operator",
+	"SessionEnd":       "clear",
+}
+
+type hooksManifest struct {
+	Hooks map[string][]hooksGroup `json:"hooks"`
+}
+
+type hooksGroup struct {
+	Hooks []hooksEntry `json:"hooks"`
+}
+
+type hooksEntry struct {
+	Type    string          `json:"type"`
+	Command string          `json:"command"`
+	Args    []string        `json:"args"`
+	Timeout json.RawMessage `json:"timeout"`
+}
+
+func readHooksManifest() hooksManifest {
+	body, err := os.ReadFile(hooksManifestPath)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var manifest hooksManifest
+	gomega.Expect(json.Unmarshal(body, &manifest)).To(gomega.Succeed())
+	return manifest
+}
+
+// hooksStateArgFor returns the state argument the manifest passes for an event, or ""
+// when it passes none.
+func hooksStateArgFor(manifest hooksManifest, event string) string {
+	for _, group := range manifest.Hooks[event] {
+		for _, hook := range group.Hooks {
+			found := false
+			for _, arg := range hook.Args {
+				if strings.Contains(arg, hooksStateScript) {
+					found = true
+				}
+			}
+			if found && len(hook.Args) > 0 {
+				return hook.Args[len(hook.Args)-1]
+			}
+		}
+	}
+	return ""
+}
+
+var _ = ginkgo.Describe("hooks/hooks.json manifest contract", func() {
+	var manifest hooksManifest
+
+	ginkgo.BeforeEach(func() {
+		manifest = readHooksManifest()
+		gomega.Expect(manifest.Hooks).NotTo(gomega.BeEmpty())
+	})
+
+	ginkgo.It("maps every state event to its intended state", func() {
+		for event, expected := range hooksExpected {
+			gomega.Expect(hooksStateArgFor(manifest, event)).To(gomega.Equal(expected),
+				"%s must record %q — a swap here inverts every session's state", event, expected)
+		}
+	})
+
+	ginkgo.It("wires no other event to a state record", func() {
+		for event := range manifest.Hooks {
+			if _, ok := hooksExpected[event]; ok {
+				continue
+			}
+			gomega.Expect(hooksStateArgFor(manifest, event)).To(gomega.BeEmpty(),
+				"%s must not write a state record", event)
+		}
+	})
+
+	ginkgo.It("runs the state hook as the claude-wrapper subcommand", func() {
+		for event := range hooksExpected {
+			for _, group := range manifest.Hooks[event] {
+				for _, hook := range group.Hooks {
+					if hooksStateArgFor(manifest, event) == "" {
+						continue
+					}
+					named := false
+					for _, arg := range hook.Args {
+						if strings.Contains(arg, hooksStateScript) {
+							named = true
+						}
+					}
+					if !named {
+						continue
+					}
+					gomega.Expect(hook.Command).To(gomega.Equal("claude-wrapper"),
+						"%s must run the wrapper, got: %s", event, hook.Command)
+					gomega.Expect(hook.Args).NotTo(gomega.BeEmpty(), "%s names no args", event)
+					gomega.Expect(hook.Args[0]).To(gomega.Equal(hooksStateScript),
+						"%s must name the %s subcommand first, got: %v", event, hooksStateScript, hook.Args)
+				}
+			}
+		}
+	})
+
+	ginkgo.It("gives every state hook a bounded numeric timeout", func() {
+		for event := range hooksExpected {
+			for _, group := range manifest.Hooks[event] {
+				for _, hook := range group.Hooks {
+					named := false
+					for _, arg := range hook.Args {
+						if strings.Contains(arg, hooksStateScript) {
+							named = true
+						}
+					}
+					if !named {
+						continue
+					}
+					gomega.Expect(len(hook.Timeout)).NotTo(gomega.BeZero(), "%s has no timeout", event)
+					var timeout any
+					gomega.Expect(json.Unmarshal(hook.Timeout, &timeout)).To(gomega.Succeed())
+					seconds, ok := timeout.(float64)
+					gomega.Expect(ok).To(gomega.BeTrue(), "%s's timeout is not a number", event)
+					gomega.Expect(seconds).To(gomega.BeNumerically("<=", 30),
+						"%s's timeout is too long", event)
+				}
+			}
+		}
+	})
+
+	ginkgo.It("runs the Go permission-answer hook and not a python poller", func() {
+		groups := manifest.Hooks["PermissionRequest"]
+		gomega.Expect(groups).NotTo(gomega.BeEmpty(), "the PermissionRequest hook group is gone")
+		var commands []string
+		for _, group := range groups {
+			for _, hook := range group.Hooks {
+				commands = append(commands, hook.Command)
+			}
+		}
+		gomega.Expect(commands).To(gomega.HaveLen(1),
+			"expected exactly one PermissionRequest command, got %v", commands)
+		command := commands[0]
+		gomega.Expect(command).To(gomega.ContainSubstring("attention-controller-permission-answer-hook"),
+			"the permission relay must run the Go hook, got: %s", command)
+		gomega.Expect(command).NotTo(gomega.ContainSubstring("python3"),
+			"the permission relay must not be a python poll: %s", command)
+		gomega.Expect(command).NotTo(gomega.ContainSubstring(".py"),
+			"the permission relay must not name a script: %s", command)
+		gomega.Expect(command).To(gomega.ContainSubstring("exit 0"),
+			"the permission relay must fail open when the binary is absent: %s", command)
+	})
+})
