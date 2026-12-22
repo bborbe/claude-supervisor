@@ -1619,6 +1619,14 @@ type child struct {
 	// question that closed" alongside "the question open now", and a single slot
 	// could hold only one of them.
 	closed *ObservedClosed
+	// lastRecord is the newest record published (queued) for this child.
+	//
+	// The tailer publishes after EVERY event line, and a streaming turn emits one
+	// line per delta while its state stays `busy` — the same record hundreds of
+	// times a minute. publishRecord compares against this so only a real state
+	// change is posted at once; unchanged events are not posted at all, and the
+	// periodic re-post keeps the record fresh. Guarded by c.mutex.
+	lastRecord *ObservedRecord
 }
 
 func (c *child) snapshot() *Session {
