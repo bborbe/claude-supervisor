@@ -1119,6 +1119,50 @@ func (c *spawnCaps) LiveCountSource(ctx context.Context) string {
 	return source
 }
 
+// LiveCountSourceWithLedger is LiveCountSource for a tick that has already read
+// the ledger: ledgerOK replaces the census's own ledger read — the expensive
+// channel, `IdentityRows` 0.04 s of the 0.06 s LiveCountSource on the v0.584.5
+// 300 s profile — and the children read is skipped because source() never reads
+// it. Only the liveness probes the answer actually depends on run: the registry
+// when it answers, the heartbeats only when it does not.
+func (c *spawnCaps) LiveCountSourceWithLedger(ctx context.Context, ledgerOK bool) string {
+	if cached, ok := c.sharedLiveCountSource(); ok {
+		return cached
+	}
+	source := c.liveCountSource(ctx, ledgerOK)
+	c.storeLiveCountSource(source)
+	return source
+}
+
+// liveCountSource answers liveCensus.source() from the channel probes it reads,
+// without the census's live-set aggregation. It mirrors source() exactly: none
+// when neither liveness channel answers, else ledger when the ledger answered,
+// else registry, else heartbeat.
+func (c *spawnCaps) liveCountSource(ctx context.Context, ledgerOK bool) string {
+	registryOK := false
+	if c.registry != nil {
+		if _, err := c.registry.Live(ctx); err == nil {
+			registryOK = true
+		}
+	}
+	heartbeatOK := false
+	if !registryOK && c.heartbeats != nil {
+		if _, err := c.heartbeats.Rows(ctx); err == nil {
+			heartbeatOK = true
+		}
+	}
+	if !registryOK && !heartbeatOK {
+		return "none"
+	}
+	if ledgerOK {
+		return "ledger"
+	}
+	if registryOK {
+		return "registry"
+	}
+	return "heartbeat"
+}
+
 // sharedLiveCountSource returns the recently computed source while it is fresh
 // enough to share across back-to-back family ticks.
 //
