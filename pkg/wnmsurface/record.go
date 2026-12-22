@@ -53,6 +53,13 @@ type Record struct {
 	// `datetime.timestamp()`, and `_transcript_mtime` returns
 	// `os.path.getmtime` — an int64 field would fail to decode every real row.
 	TS float64 `json:"ts"`
+	// Cwd is the session's working directory as the event carried it, "" when
+	// absent. `name_of()` renders its basename when the pane is gone.
+	Cwd string `json:"cwd"`
+	// SessionName is the name the watcher's enrichment record carried, "" when
+	// absent. `name_of()` falls back to it when the registry cannot speak for the
+	// session.
+	SessionName string `json:"session_name"`
 }
 
 // UnmarshalJSON decodes a row the way the reference reads one.
@@ -124,6 +131,11 @@ type Config struct {
 	// matches against. nil (or a read error) resolves every link to "not found",
 	// which keeps the record an open gate rather than suppressing it.
 	TaskStatusFetcher closerstatus.Fetcher
+	// CloserCache memoises transcript closer reads per session within one run — the
+	// reference's per-run `_BLOCKS_CACHE`, which keeps a 60k-record attention feed
+	// from re-reading the same session's transcript once per record. nil disables
+	// memoisation.
+	CloserCache map[string]string
 }
 
 // Pane is one entry of the pane list.

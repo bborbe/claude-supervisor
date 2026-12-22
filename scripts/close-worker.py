@@ -10,9 +10,9 @@ every finished tab waited for the operator (`commands/steps/rules.md`).
 owning-pid rule and the `refuse()` contract are Go now — `claude-wrapper restart-worker`
 (the `restart-worker.py` guard library this script used to import); the worktree probe, the
 occupancy count and the cause-of-death classifier are imported from
-`restart-precheck.py`; the pane→session join is imported from `jump.py`. What this file
-adds is only what none of them answers: *is the target's task finished, and where is its
-pane.*
+`restart-precheck.py`; the pane→session join is the Go `claude-wrapper jump --pane-join`
+(the port of `jump.py`). What this file adds is only what none of them answers: *is the
+target's task finished, and where is its pane.*
 
 Eight refusals, each exit 1 with a stable reason token as the first line of output:
 
@@ -1405,24 +1405,42 @@ def held_task_gate(tasks, today):
     return None
 
 
-def pane_for_session(jump, session_id):
-    """`(pane_id, pmap)` for this session, `(None, pmap)` when it has no identifiable pane.
+def _pane_join(session_id):
+    """`claude-wrapper jump --pane-join <sid>` as a dict, or None when the call failed.
 
-    The join is `jump.py`'s, not a second copy of it: registry pid → tty (`ps`) and
+    The join is the Go port of `jump.py`'s: registry pid → tty (`ps`) / dtach socket,
     wezterm pane → tty is the only mapping the fleet has, and a second one would drift
     silently — both would keep returning a pane id.
     """
-    pmap = jump.wezterm_panes()
-    if pmap is None:
+    try:
+        proc = subprocess.run(
+            [CLAUDE_WRAPPER, "jump", "--pane-join", session_id],
+            capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if proc.returncode != 0 or not (proc.stdout or "").strip():
+        return None
+    try:
+        return json.loads(proc.stdout)
+    except ValueError:
+        return None
+
+
+def pane_for_session(session_id):
+    """`(pane_id, pmap)` for this session, `(None, pmap)` when it has no identifiable pane.
+
+    `pmap` is None only when the pane list itself was unreadable; otherwise a dict
+    (empty is enough for the callers, which only test `is None`).
+    """
+    join = _pane_join(session_id)
+    if join is None or not join.get("wezterm_ok"):
         return None, None
-    by_pane = jump.pane_sessions(pmap)
-    if by_pane is None:
-        return None, pmap
-    matches = [pane for pane, sid in by_pane.items() if sid == session_id]
-    return (matches[0] if len(matches) == 1 else None), pmap
+    if not join.get("ps_ok"):
+        return None, {}
+    return join.get("pane"), {}
 
 
-def tab_kill(jump, session_id, pane, runner=None):
+def tab_kill(session_id, pane, runner=None):
     """Re-resolve the pane, then kill it. `0` on a close, `1` on a refusal.
 
     ⚠️ **Re-resolve immediately before the kill.** `pane` comes from a `wezterm cli list`
@@ -1439,7 +1457,7 @@ def tab_kill(jump, session_id, pane, runner=None):
 
     `runner` is a seam for the test only; production passes `subprocess.run`.
     """
-    fresh_pane, fresh_pmap = pane_for_session(jump, session_id)
+    fresh_pane, fresh_pmap = pane_for_session(session_id)
     if fresh_pane != pane:
         why = (
             "wezterm cli list unavailable" if fresh_pmap is None
@@ -1534,7 +1552,6 @@ def main():
 
     precheck = load_sibling("restart-precheck.py")
     wnm = load_sibling("who-needs-me.py")
-    jump = load_sibling("jump.py")
 
     entries = registry_entries(args.sessions_dir or SESSIONS_DIR)
     if entries is None:
@@ -1779,7 +1796,7 @@ def main():
     # what authorises it.
     pane = None
     if not headless:
-        pane, pmap = pane_for_session(jump, sid)
+        pane, pmap = pane_for_session(sid)
         if pane is None:
             # An operational failure, not one of the target refusals: the session resolved and
             # every guard passed, the pane simply could not be identified. Reported under an
@@ -1868,7 +1885,7 @@ def main():
             marker = write_deliberate_end_marker(sid)
             if marker:
                 print(f"   🛑 stop reset epoch: {marker}")
-        rc = tab_kill(jump, sid, pane)
+        rc = tab_kill(sid, pane)
         if rc != 0:
             return rc
 
