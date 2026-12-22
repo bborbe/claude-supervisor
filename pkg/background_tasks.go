@@ -68,7 +68,7 @@ func (c *child) applyBackgroundTasksChanged(event map[string]any) {
 			task.startedAt = startedAt
 		}
 		if task.startedAt.IsZero() {
-			task.startedAt = c.clockNow()
+			task.startedAt = c.now.Now().Time()
 		}
 		tasks[id] = task
 	}
@@ -147,7 +147,7 @@ func (c *child) backgroundBoundExpiredLocked() (bool, time.Duration) {
 	if !ok {
 		return false, 0
 	}
-	age := c.clockNow().Sub(oldest)
+	age := c.now.Now().Time().Sub(oldest)
 	return age >= backgroundTaskKeepBound, age
 }
 
@@ -168,15 +168,6 @@ func (c *child) oldestBackgroundTaskStartLocked() (time.Time, bool) {
 	return oldest, found
 }
 
-// clockNow is the child's clock, falling back to the wall clock for a child
-// built without one (tests that never touch time).
-func (c *child) clockNow() time.Time {
-	if c.now != nil {
-		return c.now.Now().Time()
-	}
-	return time.Now()
-}
-
 // armBackgroundBoundLocked arms the bound re-evaluation when the child is kept
 // for a background task. Without it a task that hangs after the turn closed —
 // even one that keeps emitting progress events, which reset the idle reaper's
@@ -190,7 +181,7 @@ func (c *child) armBackgroundBoundLocked(ctx context.Context) {
 	if !ok {
 		return
 	}
-	remaining := backgroundTaskKeepBound - c.clockNow().Sub(oldest)
+	remaining := backgroundTaskKeepBound - c.now.Now().Time().Sub(oldest)
 	if remaining <= 0 {
 		return
 	}
