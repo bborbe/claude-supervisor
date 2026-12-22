@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.584.6
+
+- **fix** — 2c1c3e5 flagged tick retries a dropped or busy-refused mode switch
+
 ## v0.584.5
 
 - fix: **the two-minute flagged tick carries the page's wanted mode and the live session's actual mode, so a mode switch whose reconcile nudge was dropped — or refused `busy-target` while the session was mid-turn — lands on a later tick through the same restart guards.** `pkg/reconcile_surface.go` extracts `switchSessionMode` (the shared `Restarter.RestartSession` call with the `mode-switch` reason, `OperatorNamed: true`, and the headless work-on prompt for task rows) and `modeSwitchPromptFor`, used by both `switchRow` and the tick. `pkg/flagged_tick.go` adds `Restarter` and `ModeLiveness` (`LiveVerdictLiveness`) fields, passes `row.Mode` and the measured `ActualMode` into `reconcileFactsForDecision` / `decision`, and on `ReconcileSwitch` runs `switchModeRow` — one `flagged-tick mode-switch` log line, skip the row, no retry inside one tick; the read-only `/api/1.0/openable` path reports `mode-switch` without calling the restarter. `main_jobs.go` / `main.go` wire the same `rosterServer` restarter and liveness sources the reconcile endpoint uses. Tests: `pkg/flagged_tick_mode_switch_test.go` (dropped nudge, busy-refused then retry, headless prompt, agreeing/unknown modes, read-only path). Docs: `docs/reconcile-endpoint.md`. Task: 8a71a08f-52f4-4bc1-be37-a055506dac2c
