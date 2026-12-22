@@ -428,3 +428,207 @@ var _ = ginkgo.Describe("scripts/fleet-readings-gate.py contract", func() {
 		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "stdout=%s", stdout)
 	})
 })
+
+// runSession executes the gate CLI for an explicit session id.
+func (f *readingsGateFixture) runSession(session, now string, extra ...string) (string, string, int) {
+	if now == "" {
+		now = readingsGateNow
+	}
+	args := []string{
+		readingsGateScript,
+		"--tasks-dir", f.tasks,
+		"--vault", f.vault,
+		"--session", session,
+		"--now", now,
+	}
+	args = append(args, extra...)
+	command := exec.Command("python3", args...)
+	command.Env = f.env()
+	var stdout, stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	err := command.Run()
+	code := 0
+	if err != nil {
+		exitErr, ok := err.(*exec.ExitError)
+		gomega.Expect(ok).To(gomega.BeTrue(), "gate failed to run: %v stderr=%s", err, stderr.String())
+		code = exitErr.ExitCode()
+	}
+	return stdout.String(), stderr.String(), code
+}
+
+var _ = ginkgo.Describe("scripts/fleet-readings-gate.py input classes and failure paths", func() {
+	ginkgo.It("moves when an approved row crosses the 30-minute approval bucket", func() {
+		f := newReadingsGateFixture()
+		f.writeTask("A Row",
+			"status: in_progress\nphase: execution\napproved_at: 2026-12-10T11:40:00Z\n", "Body text.")
+		f.baseline()
+		stdout, _, code := f.run("2026-12-10T12:40:00Z")
+		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "stdout=%s", stdout)
+	})
+
+	ginkgo.It("does not bucket an unapproved row as the clock moves", func() {
+		f := newReadingsGateFixture()
+		f.baseline()
+		stdout, _, code := f.run("2026-12-10T12:40:00Z")
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "stdout=%s", stdout)
+	})
+
+	ginkgo.It("moves when a page's session-id set moves", func() {
+		f := newReadingsGateFixture()
+		f.writePage(f.goals, "A Goal",
+			"status: in_progress\nmetrics_sessions:\n    - session_id: s1\n      started_at: \"2026-12-10\"\n",
+			"body\n")
+		f.expectChangeAfter(func() {
+			f.writePage(f.goals, "A Goal",
+				"status: in_progress\nmetrics_sessions:\n    - session_id: s1\n      started_at: \"2026-12-10\"\n    - session_id: s2\n      started_at: \"2026-12-11\"\n",
+				"body\n")
+		})
+	})
+
+	ginkgo.It("moves when a manager sleeps and when the sleep expires", func() {
+		f := newReadingsGateFixture()
+		managerDir := filepath.Join(f.home, ".claude", "state", "sweep-gate")
+		gomega.Expect(os.MkdirAll(managerDir, 0o750)).To(gomega.Succeed())
+		f.baseline()
+		sleeping := filepath.Join(managerDir, "some-goal.sleeping")
+		gomega.Expect(os.WriteFile(sleeping, []byte("2026-12-10T13:00:00Z\n"), 0o600)).To(gomega.Succeed())
+		stdout, _, code := f.run("")
+		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "sleeping move stdout=%s", stdout)
+		// Baseline the sleeping state, then let the clock pass the expiry: sleeping 1 -> 0.
+		stdout, stderr, code := f.run("", "--save")
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "save stdout=%s stderr=%s", stdout, stderr)
+		stdout, _, code = f.run("2026-12-10T13:05:00Z")
+		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "expiry stdout=%s", stdout)
+	})
+
+	ginkgo.It("does not move on the cadence interval alone", func() {
+		f := newReadingsGateFixture()
+		managerDir := filepath.Join(f.home, ".claude", "state", "sweep-gate")
+		gomega.Expect(os.MkdirAll(managerDir, 0o750)).To(gomega.Succeed())
+		cadence := filepath.Join(managerDir, "some-goal.cadence")
+		gomega.Expect(os.WriteFile(cadence, []byte("900\n"), 0o600)).To(gomega.Succeed())
+		f.expectNoChangeAfter(func() {
+			gomega.Expect(os.WriteFile(cadence, []byte("1200\n"), 0o600)).To(gomega.Succeed())
+		})
+	})
+
+	ginkgo.It("hashes only the keeper episode day counter, not its item or since", func() {
+		f := newReadingsGateFixture()
+		episodes := filepath.Join(f.home, ".claude", "state", "keeper-census", "episodes.json")
+		gomega.Expect(os.MkdirAll(filepath.Dir(episodes), 0o750)).To(gomega.Succeed())
+		writeEpisodes := func(since int64, item string) {
+			body, err := json.Marshal(map[string]any{"red": map[string]any{"since": since, "item": item}})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(os.WriteFile(episodes, body, 0o600)).To(gomega.Succeed())
+		}
+		writeEpisodes(1796900000, "x")
+		f.baseline()
+		writeEpisodes(1796900000, "y")
+		stdout, code := f.check()
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "item change stdout=%s", stdout)
+		writeEpisodes(1796900500, "x")
+		stdout, code = f.check()
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "same-day since change stdout=%s", stdout)
+	})
+
+	ginkgo.It("moves when the loaded plugin version moves", func() {
+		f := newReadingsGateFixture()
+		marker := func(version string) {
+			dir := filepath.Join(f.home, ".claude", "plugins", "cache", "claude-supervisor",
+				"supervisor", version, ".in_use")
+			gomega.Expect(os.MkdirAll(dir, 0o750)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(filepath.Join(dir, strconv.Itoa(os.Getpid())), nil, 0o600)).To(gomega.Succeed())
+		}
+		marker("0.442.1")
+		f.baseline()
+		marker("0.443.0")
+		stdout, _, code := f.run("")
+		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "stdout=%s", stdout)
+	})
+
+	ginkgo.It("moves when a session's entrypoint moves", func() {
+		f := newReadingsGateFixture()
+		f.expectChangeAfter(func() {
+			f.writeSession("1.json", "11111111-2222-3333-4444-555555555555", "sdk-cli")
+		})
+	})
+
+	ginkgo.It("moves when the alert firing set moves", func() {
+		f := newReadingsGateFixture()
+		script := filepath.Join(f.vault, ".claude", "scripts", "prometheus-alerts.sh")
+		gomega.Expect(os.MkdirAll(filepath.Dir(script), 0o750)).To(gomega.Succeed())
+		writeScript := func(body string) {
+			gomega.Expect(os.WriteFile(script, []byte(body), 0o700)).To(gomega.Succeed())
+		}
+		writeScript("#!/bin/bash\necho 'Total active alerts: 0'\n")
+		f.baseline()
+		writeScript("#!/bin/bash\necho 'Total active alerts: 2'\necho 'Alert A firing'\necho 'Alert B firing'\n")
+		stdout, _, code := f.run("")
+		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "stdout=%s", stdout)
+	})
+
+	ginkgo.It("reads the legacy digest when the default store has none", func() {
+		f := newReadingsGateFixture()
+		f.baseline()
+		legacy := filepath.Join(f.home, ".claude", "state", "fleet-readings", "fleet-"+readingsGateSession+".json")
+		gomega.Expect(os.MkdirAll(filepath.Dir(legacy), 0o750)).To(gomega.Succeed())
+		body, err := os.ReadFile(f.statePath())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(legacy, body, 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Remove(f.statePath())).To(gomega.Succeed())
+		stdout, code := f.check()
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "stdout=%s", stdout)
+	})
+
+	ginkgo.It("ignores a stale pending on --save", func() {
+		f := newReadingsGateFixture()
+		pending := f.statePath() + ".pending"
+		gomega.Expect(os.MkdirAll(filepath.Dir(pending), 0o750)).To(gomega.Succeed())
+		body := `{"digest":"` + strings.Repeat("a", 64) + `","checked_at":"2020-01-01T00:00:00+00:00"}`
+		gomega.Expect(os.WriteFile(pending, []byte(body), 0o600)).To(gomega.Succeed())
+		stdout, stderr, code := f.run("", "--save")
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "stdout=%s stderr=%s", stdout, stderr)
+		gomega.Expect(stderr).To(gomega.ContainSubstring("stale pending ignored"))
+	})
+
+	ginkgo.It("clears a leftover pending when the check fails", func() {
+		f := newReadingsGateFixture()
+		pending := f.statePath() + ".pending"
+		gomega.Expect(os.MkdirAll(filepath.Dir(pending), 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(pending, []byte(`{"digest":"x"}`), 0o600)).To(gomega.Succeed())
+		// A refused collect (an unreadable task page makes collect_inputs raise) is what
+		// clears a leftover pending; the early missing-tasks-dir refusal returns before
+		// the collect and leaves it alone.
+		unreadable := filepath.Join(f.tasks, "Unreadable.md")
+		gomega.Expect(os.WriteFile(unreadable, []byte("---\nstatus: in_progress\n---\n"), 0o000)).To(gomega.Succeed())
+		stdout, stderr, code := f.run("")
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitFail), "stdout=%s stderr=%s", stdout, stderr)
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+		_, statErr := os.Stat(pending)
+		gomega.Expect(os.IsNotExist(statErr)).To(gomega.BeTrue(), "pending should be cleared")
+	})
+
+	ginkgo.It("refuses with exit 2 when the state dir cannot be written", func() {
+		f := newReadingsGateFixture()
+		stateDir := filepath.Join(f.home, ".local", "state", "claude-supervisor")
+		gomega.Expect(os.MkdirAll(stateDir, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(stateDir, "fleet-readings"), []byte("x"), 0o600)).To(gomega.Succeed())
+		stdout, stderr, code := f.run("")
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitFail), "stdout=%s stderr=%s", stdout, stderr)
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+		gomega.Expect(stderr).To(gomega.ContainSubstring("cannot write pending digest"))
+	})
+
+	ginkgo.It("keys the digest store by session", func() {
+		f := newReadingsGateFixture()
+		stdout, _, code := f.runSession("session-a", "")
+		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "stdout=%s", stdout)
+		stdout, stderr, code := f.runSession("session-a", "", "--save")
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "save stderr=%s", stderr)
+		stdout, _, code = f.runSession("session-a", "")
+		gomega.Expect(code).To(gomega.Equal(readingsGateExitOK), "same session stdout=%s", stdout)
+		stdout, _, code = f.runSession("session-b", "")
+		gomega.Expect(code).To(gomega.Equal(readingsGateChange), "other session stdout=%s", stdout)
+	})
+})
