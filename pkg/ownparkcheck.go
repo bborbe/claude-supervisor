@@ -46,7 +46,7 @@ func OwnParkVerdict(selfID, workerSessionID string, ledger SpawnLedger) (bool, s
 	spawner := SpawnerOf(row)
 	if spawner == "" {
 		if SpawnerLessOf(row) {
-			return false, "spawner-less session: no spawner edge (row marked spawner_less)"
+			return false, "spawner-less session: no spawner edge (spawner_less or flagged-tick)"
 		}
 		return false, "ledger row names no spawner"
 	}
@@ -56,15 +56,21 @@ func OwnParkVerdict(selfID, workerSessionID string, ledger SpawnLedger) (bool, s
 	return true, "spawned by this session"
 }
 
-// SpawnerLessOf reports whether the row is explicitly marked spawner-less — the
-// flagged tick, which has no caller session to record. An empty spawner on a row
-// WITHOUT this marker stays "spawner unknown" and keeps failing closed.
+// SpawnerLessOf reports whether the row is spawner-less: the flagged tick has no
+// caller session to record. A new row carries the explicit `spawner_less`
+// marker; a pre-fix row is derived from `mode_source: flagged-tick` with an
+// empty spawner, so the historical rows classify the same way without a
+// backfill. An empty spawner on a row that is neither stays "spawner unknown"
+// and keeps failing closed.
 func SpawnerLessOf(row SpawnLedgerRow) bool {
 	if row == nil {
 		return false
 	}
-	marked, ok := row["spawner_less"].(bool)
-	return ok && marked
+	if marked, ok := row["spawner_less"].(bool); ok && marked {
+		return true
+	}
+	modeSource, _ := row["mode_source"].(string)
+	return modeSource == modeSourceFlaggedTick && SpawnerOf(row) == ""
 }
 
 // SpawnerOf returns the spawn edge of one ledger row under either spelling.

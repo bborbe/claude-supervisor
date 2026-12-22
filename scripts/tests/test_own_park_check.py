@@ -72,8 +72,30 @@ class Verdict(unittest.TestCase):
         )
         self.assertFalse(own)
         self.assertEqual(
-            reason, "spawner-less session: no spawner edge (row marked spawner_less)"
+            reason, "spawner-less session: no spawner edge (spawner_less or flagged-tick)"
         )
+
+    def test_pre_fix_flagged_tick_row_derives_spawner_less(self):
+        # Pre-fix producers carry mode_source flagged-tick with no marker and
+        # must classify spawner-less without a backfill.
+        own, reason = opc.verdict(
+            SELF,
+            WORKER,
+            {WORKER: {"spawner_session_id": "", "mode_source": "flagged-tick"}},
+        )
+        self.assertFalse(own)
+        self.assertEqual(
+            reason, "spawner-less session: no spawner edge (spawner_less or flagged-tick)"
+        )
+
+    def test_non_flagged_tick_empty_spawner_stays_unknown(self):
+        # Negative control: an empty spawner that is neither marked nor
+        # flagged-tick is spawner-unknown and keeps failing closed.
+        own, reason = opc.verdict(
+            SELF, WORKER, {WORKER: {"spawner_session_id": "", "mode_source": "open"}}
+        )
+        self.assertFalse(own)
+        self.assertEqual(reason, "ledger row names no spawner")
 
     def test_unmarked_spawner_less_false_stays_unknown(self):
         own, reason = opc.verdict(

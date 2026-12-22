@@ -90,8 +90,11 @@ def _spawn_verdict(self_id, worker_sid, ledger):
         return False, "no spawn-ledger row for this worker"
     spawner = spawner_of(row)
     if not spawner:
-        if row.get("spawner_less") is True:
-            return False, "spawner-less session: no spawner edge (row marked spawner_less)"
+        # A new row carries the explicit spawner_less marker; a pre-fix
+        # flagged-tick row is derived from mode_source so the historical rows
+        # classify the same way without a backfill.
+        if row.get("spawner_less") is True or row.get("mode_source") == "flagged-tick":
+            return False, "spawner-less session: no spawner edge (spawner_less or flagged-tick)"
         return False, "ledger row names no spawner"
     if spawner != self_id:
         return False, "spawned by %s, not this session" % spawner[:8]
