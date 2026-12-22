@@ -6,13 +6,13 @@ user-invocable: false
 
 # Attention watchers
 
-When: every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; admit first (`gate-admit.py`), then dispatch
+When: every tick — no `Monitor` to arm: the wake arrives as an `attention gate: <item-id>` line typed into this pane by `attention-controller`'s wake job; admit via `claude-wrapper gate-admit`, then dispatch
 
   - **The push arrives; there is no arm to place.** `attention-controller`'s wake job watches the store and types `attention gate: <item-id> (<session>): <label>` straight into this pane — one line per newly-gated session, and `attention cleared: <sid8>` when a gate leaves the set. ⚠️ **That line IS the wake: no `Monitor`, no poller, no ownership-filter process.** The ownership filtering it replaced — peer drop, dead-manager keep, the `foreign-goal` and `role-human` exclusions, and the fleet routing of unowned rows — now runs in-process in that job, which is why a manager is woken for its own workers and not for another goal's. ⚠️ **A manager that arms nothing is not deaf:** the line is typed into the pane, so it wakes the model directly; a `Monitor` on top would be a second reader of the same signal.
 
-  - **On every feed line carrying an `hst:<item-id>` token — or a pane-typed `attention gate: <item-id>` line — ADMIT each token first (`scripts/gate-admit.py`), then dispatch the gate answerer IMMEDIATELY for every token that admits — in the turn that line woke, never at the next round:**
+  - **On every feed line carrying an `hst:<item-id>` token — or a pane-typed `attention gate: <item-id>` line — ADMIT each token first (`claude-wrapper gate-admit`), then dispatch the gate answerer IMMEDIATELY for every token that admits — in the turn that line woke, never at the next round:**
 
-    ⚠️ **Admission is a program, not a judgement, and it runs before the dispatch — that is the whole point of it.** Run `scripts/gate-admit.py <token>` once per token on the line. It prints exactly one verdict and exits 0 only on `admit`:
+    ⚠️ **Admission is a program, not a judgement, and it runs before the dispatch — that is the whole point of it.** Run `claude-wrapper gate-admit <token>` once per token on the line. It prints exactly one verdict and exits 0 only on `admit`:
 
     | verdict | what to do |
     |---|---|
