@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,6 +50,10 @@ func ParseArgs(argv []string, errOut io.Writer) (Args, int, bool) {
 			i++
 			args.SessionsDir = argv[i]
 		default:
+			if strings.HasPrefix(argv[i], "--sessions-dir=") {
+				args.SessionsDir = strings.TrimPrefix(argv[i], "--sessions-dir=")
+				continue
+			}
 			if strings.HasPrefix(argv[i], "--") {
 				fmt.Fprintf(errOut, "reap-idle-headless: unrecognized arguments: %s\n", argv[i])
 				return args, 2, false
@@ -270,8 +275,8 @@ func closeSession(
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return refuse(out, "ambiguous-pid", fmt.Sprintf(
-			"the registry entry changed during the guards (pid %d → %v); nothing was signalled",
-			pid, nil))
+			"the registry entry changed during the guards (pid %d → %s); nothing was signalled",
+			pid, pyStr(nil)))
 	}
 	var fresh map[string]any
 	if !decodeJSON(raw, &fresh) {
@@ -341,17 +346,23 @@ func closeSession(
 		return 0
 	}
 	if d.PidAlive(pid) {
-		if err := d.Signal(pid); err != nil {
+		if err := d.Signal(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
 			fmt.Fprintf(out, "❌ error: cannot signal pid %d: %v\n", pid, err)
 			return 1
 		}
 	}
 	waited := time.Duration(0)
 	for waited < ExitDeadline && d.PidAlive(pid) {
+		if ctx.Err() != nil {
+			break
+		}
 		d.Sleep(200 * time.Millisecond)
 		waited += 200 * time.Millisecond
 	}
 	for waited < ExitDeadline {
+		if ctx.Err() != nil {
+			break
+		}
 		if _, err := os.Stat(path); os.IsNotExist(err) {
 			break
 		}
@@ -428,4 +439,40 @@ func decodeJSON(raw []byte, out any) bool {
 	}
 	var extra any
 	return dec.Decode(&extra) == io.EOF
+}
+
+// ToolMarkerWindowSeconds is `close_worker.TOOL_MARKER_WINDOW`: how recent an
+// open tool marker must be to count as work in flight.
+const ToolMarkerWindowSeconds = 1200.0
+
+// InFlightTool is `close_worker.in_flight_tool`: an open tool marker younger
+// than ToolMarkerWindowSeconds names the tool; nil when none is in flight.
+func InFlightTool(attentionDir, sessionID string, now float64) *string {
+	body, err := os.ReadFile(filepath.Join(attentionDir, sessionID+".tool.json"))
+	if err != nil {
+		return nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	var rec map[string]any
+	if dec.Decode(&rec) != nil {
+		return nil
+	}
+	if state, _ := rec["state"].(string); state != "open" {
+		return nil
+	}
+	age := ToolMarkerWindowSeconds
+	if ts, ok := numberValue(rec["ts"]); ok {
+		age = now - ts
+	}
+	if age >= ToolMarkerWindowSeconds {
+		return nil
+	}
+	tool := "tool"
+	if v, ok := rec["tool"].(string); ok && v != "" {
+		tool = v
+	} else if v, ok := rec["detail"].(string); ok && v != "" {
+		tool = v
+	}
+	return &tool
 }

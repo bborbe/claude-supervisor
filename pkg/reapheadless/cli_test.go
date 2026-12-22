@@ -44,6 +44,13 @@ var _ = ginkgo.Describe("CLI", func() {
 			gomega.Expect(errOut.String()).To(gomega.ContainSubstring("pass at least one session id, or --all"))
 		})
 
+		ginkgo.It("accepts --sessions-dir=DIR", func() {
+			var errOut bytes.Buffer
+			args, _, ok := ParseArgs([]string{"--sessions-dir=/x", "s1"}, &errOut)
+			gomega.Expect(ok).To(gomega.BeTrue())
+			gomega.Expect(args.SessionsDir).To(gomega.Equal("/x"))
+		})
+
 		ginkgo.It("exits 2 on an unknown flag", func() {
 			var errOut bytes.Buffer
 			_, code, ok := ParseArgs([]string{"--bogus", "s1"}, &errOut)
@@ -81,5 +88,27 @@ var _ = ginkgo.Describe("CLI", func() {
 			gomega.Expect(code).To(gomega.Equal(1))
 			gomega.Expect(out.String()).To(gomega.HavePrefix("unknown-session-id\n"))
 		})
+	})
+})
+
+var _ = ginkgo.Describe("InFlightTool", func() {
+	ginkgo.It("returns the tool for an open marker inside the window", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		body := `{"state":"open","ts":1797847000,"tool":"Bash"}`
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "s1.tool.json"), []byte(body), 0o644)).To(gomega.Succeed())
+		tool := InFlightTool(dir, "s1", 1797847200)
+		gomega.Expect(tool).NotTo(gomega.BeNil())
+		gomega.Expect(*tool).To(gomega.Equal("Bash"))
+	})
+
+	ginkgo.It("returns nil past the window, when closed, and when absent", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		body := `{"state":"open","ts":1797845000,"tool":"Bash"}`
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "s1.tool.json"), []byte(body), 0o644)).To(gomega.Succeed())
+		gomega.Expect(InFlightTool(dir, "s1", 1797847200)).To(gomega.BeNil())
+		body = `{"state":"closed","ts":1797847199,"tool":"Bash"}`
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "s2.tool.json"), []byte(body), 0o644)).To(gomega.Succeed())
+		gomega.Expect(InFlightTool(dir, "s2", 1797847200)).To(gomega.BeNil())
+		gomega.Expect(InFlightTool(dir, "missing", 1797847200)).To(gomega.BeNil())
 	})
 })
