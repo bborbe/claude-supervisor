@@ -899,9 +899,9 @@ var _ = ginkgo.Describe("restartSession cwd after a vault move", func() {
 			gomega.Expect(spawner.called).To(gomega.BeTrue())
 			gomega.Expect(spawner.request.Cwd).To(gomega.Equal(newCwd))
 		},
-		ginkgo.Entry("transcript first cwd under ~/Documents/Obsidian", "/Users/bborbe/Documents/Obsidian/private-personal", "/Users/bborbe/vaults/private-personal"),
-		ginkgo.Entry("transcript first cwd under ~/Documents/Assistant", "/Users/bborbe/Documents/Assistant/Personal", "/Users/bborbe/assistants/Personal"),
-		ginkgo.Entry("transcript first cwd under ~/Documents/workspaces", "/Users/bborbe/Documents/workspaces/scripts", "/Users/bborbe/code/scripts"),
+		ginkgo.Entry("transcript first cwd under the old Obsidian root", "/old/Documents/Obsidian/private-personal", "/new/vaults/private-personal"),
+		ginkgo.Entry("transcript first cwd under the old Assistant root", "/old/Documents/Assistant/Personal", "/new/assistants/Personal"),
+		ginkgo.Entry("transcript first cwd under the old workspaces root", "/old/Documents/workspaces/scripts", "/new/code/scripts"),
 	)
 
 	ginkgo.It("keeps the ledger row cwd when the registry entry carries none", func() {
