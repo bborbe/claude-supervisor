@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // Refusal tokens the dry-run probe prints, matching `scripts/restart-worker.py`.
@@ -244,6 +245,24 @@ func recordStatus(data map[string]any) string {
 	return strings.TrimSpace(fmt.Sprint(raw))
 }
 
+// defaultHoldsReadPath resolves the hold store the dry-run probe reads: the
+// moved `$XDG_STATE_HOME/claude-supervisor/session-holds.json` when it exists,
+// else the pre-move `~/.claude/state/session-holds.json`, else the moved path.
+func defaultHoldsReadPath() string {
+	current := statehome.ServiceStateDir("session-holds.json")
+	if current == "" {
+		return filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+	}
+	if _, err := os.Stat(current); err == nil {
+		return current
+	}
+	legacy := filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return current
+}
+
 // heldReason reads the hold's reason for sessionID from the holds store, or "" when the
 // session is not held. A missing or corrupt store reads as nothing held, matching the
 // script's fail-open direction.
@@ -253,7 +272,7 @@ func heldReason(sessionID string) string {
 	}
 	path, set := os.LookupEnv("SUPERVISOR_SESSION_HOLDS")
 	if !set {
-		path = filepath.Join(homeDir(), ".claude", "state", "session-holds.json")
+		path = defaultHoldsReadPath()
 	}
 	if strings.HasPrefix(path, "~") {
 		if path == "~" {
