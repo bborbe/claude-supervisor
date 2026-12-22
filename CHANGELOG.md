@@ -8,8 +8,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.586.0
+
+- **feat** — 5040293 attach and detach the WezTerm tab of a running session
+- **fix** — c9a9431 act only on the session's own claude and leave no stray tab
+
 ## Unreleased
 
+- fix: **a restart resolves the session's cwd from its live registry entry instead of the spawn-ledger row's spawn-time cwd.** `restartRowFields` (`pkg/restart.go`) started from the live registry entry's cwd and then overrode it with the spawn-ledger row's `cwd`; a session spawned before a directory move still carries the old cwd in its ledger row, so the restart resolved its launcher against a path under no configured vault and refused `launcher-unresolved` (session `0bde0732`, whose registry entry and process cwd were the new vault path while its ledger row still named the pre-move Documents path). The live registry cwd now wins; the ledger cwd is the fallback only when the registry entry carries none. No old-root mapping in code. Tests: `pkg/restart_test.go` (`restartSession cwd after a vault move`: a pre-move session with the ledger row cwd under each of the three old roots restarts at its live registry cwd; the ledger cwd is kept when the registry entry carries none). Change set: `pkg/restart.go`, `pkg/restart_test.go`, `CHANGELOG.md`. Task: eee6861a-d103-45fe-bbd7-1cf007c8e8a1
 - perf: **the flagged tick's closer tail decodes an assistant line's `message` alone instead of copying the whole message into a `json.RawMessage` first.** Measured 2026-12-22 on the v14-retake 300 s profile of v0.585.0 (pid 18811): `FlaggedTick.Run` 0.20 s over 5 ticks, `cachedLastCloser` 0.09 s → `refreshCloserEntry` 0.08 → `consumeCloserLine` 0.06 → `assistantTextBytes` 0.05 (`json.Unmarshal` into `transcriptRecord` then `messageBody`, copying the message twice) with `closerTailReset` 0.05 (GC assist `tryDeferToSpanScan` 0.03, `mallocgc` 0.03). After the head decode has validated `type`/`timestamp`/`result`, `consumeCloserLine` now calls `assistantMessageText`, which decodes only `message` into `messageBody` (no RawMessage copy); `assistantTextBytes` shares `messageBodyText`. Benchmark `BenchmarkConsumeCloserWindow/head` (1000x): d330ce75 window 0.293 ms, 21.3 KB, 125 allocs → 0.252 ms, 8.8 KB, 95 allocs; 57dd812d 0.620 ms, 19.6 KB, 124 allocs → 0.597 ms, 5.8 KB, 85 allocs. Tests: parity table `assistantMessageText matches assistantTextBytes on decodable lines` (mixed blocks, empty/missing/null/wrong-typed message, uppercase key); closer specs ok. Change set: `pkg/flagged_closer_tail.go`, `pkg/parked_closer.go`, `pkg/flagged_closer_tail_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
 
 ## v0.585.0
