@@ -385,3 +385,50 @@ func BenchmarkConsumeCloserWindow(b *testing.B) {
 		}
 	})
 }
+
+// closerLineDecodable stands in for json.Unmarshal into transcriptRecord on the
+// fast path, so it must accept and reject exactly the lines the full decode
+// does. The malformed-JSON entries are the ones a hand-rolled scanner accepted
+// while json.Unmarshal rejected them.
+var _ = ginkgo.DescribeTable("closerLineDecodable matches json.Unmarshal into transcriptRecord",
+	func(line string) {
+		var record transcriptRecord
+		want := json.Unmarshal([]byte(line), &record) == nil
+		gomega.Expect(closerLineDecodable([]byte(line))).To(gomega.Equal(want))
+	},
+	ginkgo.Entry("valid object", `{"type":"user","timestamp":"x","message":{"content":[]}}`),
+	ginkgo.Entry("valid with unknown field", `{"a":"ok","b":2}`),
+	ginkgo.Entry("empty object", `{}`),
+	ginkgo.Entry("null", `null`),
+	ginkgo.Entry("null with whitespace", "  null  "),
+	ginkgo.Entry("string field null", `{"type":null}`),
+	ginkgo.Entry("escaped valid surrogate", `{"a":"\ud800"}`),
+	ginkgo.Entry("invalid utf8 in string", "{\"a\":\"\xff\"}"),
+	ginkgo.Entry("case-insensitive wrong type", `{"TYPE":123}`),
+	ginkgo.Entry("escaped key wrong type", `{"\u0074ype":123}`),
+	ginkgo.Entry("unicode fold key wrong type", `{"Tİmeſtamp":123}`),
+	ginkgo.Entry("wrong type number", `{"type":123}`),
+	ginkgo.Entry("wrong type bool", `{"type":true}`),
+	ginkgo.Entry("wrong type array", `{"result":[1]}`),
+	ginkgo.Entry("message accepts any value", `{"message":123}`),
+	ginkgo.Entry("message array", `{"message":[1,{"a":2}]}`),
+	ginkgo.Entry("invalid escape", `{"a":"\q"}`),
+	ginkgo.Entry("raw tab in string", "{\"a\":\"\t\"}"),
+	ginkgo.Entry("leading zero number", `{"a":01}`),
+	ginkgo.Entry("trailing comma", `{"a":1,}`),
+	ginkgo.Entry("dangling minus", `{"a":-}`),
+	ginkgo.Entry("dangling exponent", `{"a":1e}`),
+	ginkgo.Entry("short unicode escape", `{"a":"\u12"}`),
+	ginkgo.Entry("nested malformed number", `{"a":{"b":01}}`),
+	ginkgo.Entry("nested trailing comma", `{"a":[1,2,]}`),
+	ginkgo.Entry("bad literal", `{"a":tru}`),
+	ginkgo.Entry("truncated literal", `{"a":nul}`),
+	ginkgo.Entry("top-level number", `123`),
+	ginkgo.Entry("top-level array", `[]`),
+	ginkgo.Entry("top-level string", `"x"`),
+	ginkgo.Entry("top-level true", `true`),
+	ginkgo.Entry("trailing garbage", `{"a":1} x`),
+	ginkgo.Entry("truncated object", `{"a":1`),
+	ginkgo.Entry("empty", ``),
+	ginkgo.Entry("not json", `not json`),
+)

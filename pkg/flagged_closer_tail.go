@@ -237,99 +237,90 @@ type transcriptHead struct {
 var closerLineMarkers = [][]byte{[]byte("assistant"), []byte("result")}
 
 // closerLineDecodable reports whether json.Unmarshal into transcriptRecord would
-// succeed, without allocating. It runs on the fast path for lines that cannot
-// be a closer record: those still have to be rejected when malformed or wrongly
-// typed, exactly as the full decode rejected them.
+// succeed. It runs on the fast path for lines that cannot be a closer record:
+// those still have to be rejected when malformed or wrongly typed, exactly as
+// the full decode rejected them.
 //
 // transcriptRecord's fields are Type, Timestamp and Result (strings) and Message
 // (a json.RawMessage, which accepts any valid JSON value), so a line is rejected
-// iff it is not a well-formed JSON object (or null) or one of the three string
-// fields holds a non-string, non-null value.
+// iff it is not well-formed JSON, is not an object (null is a no-op for a
+// struct), or one of the three string fields holds a non-string, non-null value.
+// The syntax check is json.Valid rather than a hand-rolled scanner: a hand
+// scanner accepted invalid escapes, raw control characters and malformed
+// numbers that json.Unmarshal rejects, which broke parity on malformed lines.
+// Only the field-type check below is hand-written, over a body json.Valid has
+// already proved well-formed.
 func closerLineDecodable(body []byte) bool {
-	i := skipJSONSpace(body, 0)
-	if i >= len(body) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
 		return false
 	}
-	if body[i] == 'n' {
-		next, ok := skipJSONNull(body, i)
-		return ok && skipJSONSpace(body, next) == len(body)
-	}
-	if body[i] != '{' {
+	if !json.Valid(trimmed) {
 		return false
 	}
-	i = skipJSONSpace(body, i+1)
-	if i < len(body) && body[i] == '}' {
-		return skipJSONSpace(body, i+1) == len(body)
+	if trimmed[0] == 'n' {
+		return true
 	}
-	for {
-		if i >= len(body) || body[i] != '"' {
-			return false
-		}
-		key, next, ok := scanJSONStringRaw(body, i)
+	if trimmed[0] != '{' {
+		return false
+	}
+	i := skipJSONSpace(trimmed, 1)
+	if i < len(trimmed) && trimmed[i] == '}' {
+		return true
+	}
+	for i < len(trimmed) {
+		key, next, ok := scanJSONStringRaw(trimmed, i)
 		if !ok {
 			return false
 		}
-		i = skipJSONSpace(body, next)
-		if i >= len(body) || body[i] != ':' {
+		i = skipJSONSpace(trimmed, next)
+		if i >= len(trimmed) || trimmed[i] != ':' {
 			return false
 		}
-		i = skipJSONSpace(body, i+1)
-		if i >= len(body) {
+		i = skipJSONSpace(trimmed, i+1)
+		if i >= len(trimmed) {
 			return false
 		}
-		name := closerFieldName(key)
-		if name == "type" || name == "timestamp" || name == "result" {
-			switch body[i] {
-			case '"':
-				_, next, ok := scanJSONStringRaw(body, i)
-				if !ok {
-					return false
-				}
-				i = next
-			case 'n':
-				next, ok := skipJSONNull(body, i)
-				if !ok {
-					return false
-				}
-				i = next
-			default:
-				return false
-			}
-		} else {
-			next, ok := skipCloserValue(body, i)
-			if !ok {
-				return false
-			}
-			i = next
-		}
-		i = skipJSONSpace(body, i)
-		if i >= len(body) {
+		if closerKnownField(key) && trimmed[i] != '"' && trimmed[i] != 'n' {
 			return false
 		}
-		if body[i] == '}' {
-			return skipJSONSpace(body, i+1) == len(body)
-		}
-		if body[i] != ',' {
+		next, ok = skipCloserValue(trimmed, i)
+		if !ok {
 			return false
 		}
-		i = skipJSONSpace(body, i+1)
+		i = skipJSONSpace(trimmed, next)
+		if i >= len(trimmed) {
+			return false
+		}
+		if trimmed[i] == '}' {
+			return skipJSONSpace(trimmed, i+1) == len(trimmed)
+		}
+		if trimmed[i] != ',' {
+			return false
+		}
+		i = skipJSONSpace(trimmed, i+1)
 	}
+	return false
 }
 
-// closerFieldName returns a top-level JSON key as encoding/json matches it
-// against a struct field: escapes decoded and the name lowercased, because
-// json.Unmarshal matches field names case-insensitively. A raw byte compare
-// would miss `{"Type":123}` or `{"\u0074ype":123}`, which the full decode
-// rejects but the fast path must reject too.
-func closerFieldName(raw []byte) string {
-	name := string(raw)
-	if bytes.IndexByte(raw, '\\') >= 0 {
-		var decoded string
-		if json.Unmarshal(append(append([]byte{'"'}, raw...), '"'), &decoded) == nil {
-			name = decoded
-		}
+// closerKnownField reports whether a top-level key names one of transcriptRecord's
+// string fields, matched the way encoding/json matches a struct field: Unicode
+// case folding after JSON escapes are decoded. A raw byte compare would miss
+// `{"Type":123}` or `{"\u0074ype":123}`, which the full decode rejects but the
+// fast path must reject too.
+func closerKnownField(raw []byte) bool {
+	if bytes.IndexByte(raw, '\\') < 0 {
+		return bytes.EqualFold(raw, []byte("type")) ||
+			bytes.EqualFold(raw, []byte("timestamp")) ||
+			bytes.EqualFold(raw, []byte("result"))
 	}
-	return strings.ToLower(name)
+	var name string
+	if json.Unmarshal(append(append([]byte{'"'}, raw...), '"'), &name) != nil {
+		return false
+	}
+	return strings.EqualFold(name, "type") ||
+		strings.EqualFold(name, "timestamp") ||
+		strings.EqualFold(name, "result")
 }
 
 // skipCloserValue skips one JSON value without allocating: the context-free
