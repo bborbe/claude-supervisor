@@ -5,6 +5,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -27,6 +28,10 @@ import (
 // would read as "nothing is live". The heartbeat store is different — it is a
 // source the oracle can say `unknown` about, so its failure is served as
 // unreadable rather than hidden.
+// oracleRequestCacheTTL is how long the handler reuses one gathered oracle
+// request. A var so a test can shorten it.
+var oracleRequestCacheTTL = pkg.DefaultOracleRequestCacheTTL
+
 func LivenessOracle(
 	registry pkg.SessionRegistry,
 	supervisor pkg.Supervisor,
@@ -35,6 +40,18 @@ func LivenessOracle(
 	cluster pkg.OracleClusterSource,
 	transcript pkg.OracleTranscriptSource,
 ) http.Handler {
+	// One gather snapshot per short TTL: requests arriving together (several
+	// `liveness-oracle` CLI calls, a board poll and a script check) share the ps
+	// table, heartbeat rows, transcript listing and registry instead of repeating
+	// them per request. An error is never cached.
+	cache := pkg.NewOracleRequestCache(
+		oracleRequestCacheTTL,
+		func(ctx context.Context) (pkg.OracleRequest, []string, error) {
+			return pkg.NewOracleRequest(
+				ctx, registry, supervisor, heartbeats, psReader, cluster, transcript,
+			)
+		},
+	)
 	return http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
 		ctx := req.Context()
 		if req.Method != http.MethodGet {
@@ -46,10 +63,9 @@ func LivenessOracle(
 		// The gather lives in pkg.NewOracleRequest, the one place this route builds
 		// its oracle request from the sources: a primary-source failure is a 500, while an unreadable
 		// heartbeat store or process table degrades the answer rather than hiding
-		// every session the other sources can still settle.
-		request, ids, err := pkg.NewOracleRequest(
-			ctx, registry, supervisor, heartbeats, psReader, cluster, transcript,
-		)
+		// every session the other sources can still settle. The cache reuses one
+		// gather for a short TTL (pkg.DefaultOracleRequestCacheTTL).
+		request, ids, err := cache.Get(ctx)
 		if err != nil {
 			writeError(resp, http.StatusInternalServerError, err)
 			return
