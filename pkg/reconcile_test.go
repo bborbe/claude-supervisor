@@ -41,9 +41,12 @@ func (f *reconcileFakeVaultCLI) Run(
 
 // reconcileFakeLiveness answers one fixed actual state, or an error.
 type reconcileFakeLiveness struct {
-	actual RowActual
-	err    error
-	calls  []string
+	actual     RowActual
+	actualMode RowMode
+	modeErr    error
+	err        error
+	calls      []string
+	modeCalls  []string
 }
 
 func (l *reconcileFakeLiveness) Actual(
@@ -51,6 +54,33 @@ func (l *reconcileFakeLiveness) Actual(
 ) (RowActual, error) {
 	l.calls = append(l.calls, kind+":"+name+":"+sessionID)
 	return l.actual, l.err
+}
+
+func (l *reconcileFakeLiveness) ActualMode(
+	_ context.Context, kind, name, sessionID string,
+) (RowMode, error) {
+	l.modeCalls = append(l.modeCalls, kind+":"+name+":"+sessionID)
+	return l.actualMode, l.modeErr
+}
+
+// reconcileFakeRestarter records every restart call and answers one fixed
+// reply or error.
+type reconcileFakeRestarter struct {
+	calls []map[string]any
+	reply string
+	err   error
+}
+
+func (r *reconcileFakeRestarter) RestartSession(
+	_ context.Context, args json.RawMessage,
+) ([]byte, error) {
+	var body map[string]any
+	_ = json.Unmarshal(args, &body)
+	r.calls = append(r.calls, body)
+	if r.err != nil {
+		return nil, r.err
+	}
+	return []byte(r.reply), nil
 }
 
 // reconcileFakeCloser records every close and answers one fixed token.
@@ -100,13 +130,14 @@ func (o *reconcileFakeOpen) OpenTick(_ context.Context, rows []OpenRow) []OpenVe
 
 var _ = ginkgo.Describe("ReconcileSurface", func() {
 	var (
-		ctx      context.Context
-		cli      *reconcileFakeVaultCLI
-		liveness *reconcileFakeLiveness
-		closer   *reconcileFakeCloser
-		opener   *reconcileFakeOpen
-		lines    []string
-		surface  *ReconcileSurface
+		ctx       context.Context
+		cli       *reconcileFakeVaultCLI
+		liveness  *reconcileFakeLiveness
+		closer    *reconcileFakeCloser
+		opener    *reconcileFakeOpen
+		restarter *reconcileFakeRestarter
+		lines     []string
+		surface   *ReconcileSurface
 	)
 
 	ginkgo.BeforeEach(func() {
@@ -115,18 +146,22 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 			"status": "in_progress", "claude_session_id": "sid-1", "running": "true",
 			"role": "agent", "mode": "headless", "flag": "false",
 		}}
-		liveness = &reconcileFakeLiveness{actual: RowActualAbsent}
+		liveness = &reconcileFakeLiveness{actual: RowActualAbsent, actualMode: RowModeHeadless}
 		closer = &reconcileFakeCloser{token: "closed", detail: "closed"}
 		opener = &reconcileFakeOpen{}
+		restarter = &reconcileFakeRestarter{
+			reply: `{"session_id":"sid-1","state":"starting","mode_source":"override"}`,
+		}
 		lines = nil
 		surface = &ReconcileSurface{
-			Vaults:   fixedVaultLister{vaults: []Vault{{Name: "private-personal", Path: "/vault"}}},
-			OwnVault: DaemonVault{Name: "private-personal"},
-			Liveness: liveness,
-			Open:     opener,
-			Closer:   closer,
-			VaultCLI: cli,
-			Now:      fixedNow(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)),
+			Vaults:    fixedVaultLister{vaults: []Vault{{Name: "private-personal", Path: "/vault"}}},
+			OwnVault:  DaemonVault{Name: "private-personal"},
+			Liveness:  liveness,
+			Open:      opener,
+			Closer:    closer,
+			Restarter: restarter,
+			VaultCLI:  cli,
+			Now:       fixedNow(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)),
 			Logf: func(format string, args ...any) {
 				lines = append(lines, strings.TrimSpace(fmt.Sprintf(format, args...)))
 			},
@@ -341,6 +376,97 @@ var _ = ginkgo.Describe("ReconcileSurface", func() {
 		gomega.Expect(result.Action).To(gomega.Equal("open"))
 		gomega.Expect(result.Result).To(gomega.Equal("refused:" + OpenReasonParked))
 		gomega.Expect(result.Detail).To(gomega.ContainSubstring("parked"))
+	})
+
+	ginkgo.It("switches a live headless session to interactive when the page wants interactive", func() {
+		cli.fields["mode"] = "interactive"
+		liveness.actual = RowActualLive
+		liveness.actualMode = RowModeHeadless
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("switch"))
+		gomega.Expect(result.Result).To(gomega.Equal(ReconcileResultSwitched))
+		gomega.Expect(result.Mode).To(gomega.Equal("interactive"))
+		gomega.Expect(result.ActualMode).To(gomega.Equal("headless"))
+		gomega.Expect(restarter.calls).To(gomega.HaveLen(1))
+		gomega.Expect(restarter.calls[0]["session_id"]).To(gomega.Equal("sid-1"))
+		gomega.Expect(restarter.calls[0]["mode"]).To(gomega.Equal("interactive"))
+		gomega.Expect(restarter.calls[0]["reason"]).To(gomega.Equal("mode-switch"))
+		gomega.Expect(closer.calls).To(gomega.BeEmpty())
+		gomega.Expect(opener.rows).To(gomega.BeEmpty())
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("decision=switch"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=switched"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("mode=interactive"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("actual_mode=headless"))
+	})
+
+	ginkgo.It("switches a live interactive session to headless when the page wants headless", func() {
+		cli.fields["mode"] = "headless"
+		liveness.actual = RowActualLive
+		liveness.actualMode = RowModeInteractive
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("switch"))
+		gomega.Expect(result.Result).To(gomega.Equal(ReconcileResultSwitched))
+		gomega.Expect(restarter.calls).To(gomega.HaveLen(1))
+		gomega.Expect(restarter.calls[0]["mode"]).To(gomega.Equal("headless"))
+		gomega.Expect(restarter.calls[0]["session_id"]).To(gomega.Equal("sid-1"))
+	})
+
+	ginkgo.It("passes a busy-target refusal through verbatim when the switch is refused", func() {
+		cli.fields["mode"] = "interactive"
+		liveness.actual = RowActualLive
+		liveness.actualMode = RowModeHeadless
+		restarter.err = errors.New(
+			"busy-target: session sid-1 — the target is mid-turn (status busy)",
+		)
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("switch"))
+		gomega.Expect(result.Result).To(gomega.Equal("refused:busy-target"))
+		gomega.Expect(result.Detail).To(gomega.ContainSubstring("mid-turn"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=refused:busy-target"))
+	})
+
+	ginkgo.It("does not switch when the live session already runs in the wanted mode", func() {
+		cli.fields["mode"] = "headless"
+		liveness.actual = RowActualLive
+		liveness.actualMode = RowModeHeadless
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("none"))
+		gomega.Expect(result.Result).To(gomega.Equal(ReconcileResultNoop))
+		gomega.Expect(result.Detail).To(gomega.ContainSubstring("already live"))
+		gomega.Expect(restarter.calls).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("leaves a live row alone when the live session's mode is unknown", func() {
+		cli.fields["mode"] = "interactive"
+		liveness.actual = RowActualLive
+		liveness.actualMode = RowModeUnknown
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("none"))
+		gomega.Expect(result.Result).To(gomega.Equal(ReconcileResultNoop))
+		gomega.Expect(result.Detail).To(gomega.ContainSubstring("mode unknown"))
+		gomega.Expect(restarter.calls).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses the switch when no restarter is configured", func() {
+		surface.Restarter = nil
+		cli.fields["mode"] = "interactive"
+		liveness.actual = RowActualLive
+		liveness.actualMode = RowModeHeadless
+
+		result := serve(`{"vault":"private-personal","kind":"task","name":"T"}`)
+
+		gomega.Expect(result.Action).To(gomega.Equal("switch"))
+		gomega.Expect(result.Result).To(gomega.Equal("refused:restarter-unrunnable"))
 	})
 
 	ginkgo.It("answers a malformed body with ErrInvalidReconcileRequest", func() {
