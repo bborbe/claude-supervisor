@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.581.1
 
 - fix: **Ctrl+C and SIGTERM end `claude-wrapper notify-gate` while it waits on stdin.** `pkg/notifygate.Main` ran `io.ReadAll(os.Stdin)` under the subcommand's `signal.NotifyContext`, which the blocking read never observed, so a run with stdin open ignored both signals. The read now runs in a goroutine selected against `ctx.Done()` and returns exit 1 (`notify-gate: interrupted while waiting on stdin`); once the payload is read the round runs on `context.WithoutCancel(ctx)`, so a signal between publish and commit cannot abort an in-flight publish or lose the commit the trap exists to protect. Tests: `pkg/notifygate/main_test.go` (stdin wait cancelled non-zero; a blocked publish whose context is cancelled still commits once and a re-run does not re-notify) and `main_subcmd_notify_gate_test.go` (the built binary exits non-zero within 1s on SIGINT and SIGTERM with stdin open). Change set: `pkg/notifygate/main.go`, `pkg/notifygate/main_test.go`, `main_subcmd_notify_gate_test.go`, `CHANGELOG.md`. Task: 54778b7f-da6e-413d-a4f6-3ab3e178736a
 - chore: **`scripts/tests/testdata/closer-gate-lint-owner-named/capture.py` is deleted — its golden is read directly by the Go parity test.** The capture script loaded the deleted `scripts/closer-gate-lint.py` by path; `pkg/closergatelint/owner_named_test.go` reads the sibling `golden.jsonl` directly. Change set: `scripts/tests/testdata/closer-gate-lint-owner-named/capture.py`, `pkg/closergatelint/owner_named_test.go`, `CHANGELOG.md`. Task: 5a66d373-0487-4be1-be21-a3cb56b1607e
