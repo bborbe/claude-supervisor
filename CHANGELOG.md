@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.584.1
 
 - fix: **an `idle_prompt` Notification no longer flips a finished tab's record to `busy`.** The Notification hook passed `waiting-on-operator` unconditionally, so Claude Code's idle reminder (about 60 s after a turn ends) overwrote the `idle` the Stop hook wrote and the tab's session record read `busy` with no open question — contradicting the session-record contract (`waiting-on-operator` maps to `busy` only with `question.id` set). `hooks/hooks.json` now passes the `notification` mode; `claude-wrapper heartbeat-state notification` reads `notification_type` from the hook payload (the field the installed Claude Code sends) and records `waiting-on-operator` only for a real prompt (`permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`); `idle_prompt` and unknown types write nothing, leaving the state Stop set. Tests: `pkg/heartbeatstate/heartbeatstate_test.go` (idle reminder keeps the record `idle`, `permission_prompt` and the other prompt kinds record `waiting-on-operator`, an unknown type leaves the record untouched; fails on the pre-fix manifest). Change set: `hooks/hooks.json`, `pkg/heartbeatstate/heartbeatstate.go`, `pkg/heartbeatstate/heartbeatstate_test.go`, `main_subcmd_heartbeat_state.go`, `pkg/hooks_manifest_test.go`, `CHANGELOG.md`. Task: 559d29f9-87e8-4bff-b9e7-1367201fc13e
 
