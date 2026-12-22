@@ -74,12 +74,10 @@ func TestFlaggedRows(t *testing.T) {
 		if test.HeldOut {
 			heldOut++
 		}
-		t.Run(test.Name, func(t *testing.T) {
-			got := flaggedRowsForParityCase(t, fixture, test)
-			if err := compareFlaggedRowsParity(test.Rows, got); err != nil {
-				t.Fatalf("flagged-rows parity (%s): %v", test.Name, err)
-			}
-		})
+		got := flaggedRowsForParityCase(t, fixture, test)
+		if err := compareFlaggedRowsParity(test.Rows, got); err != nil {
+			t.Fatalf("flagged-rows parity (%s): %v", test.Name, err)
+		}
 	}
 	if heldOut != 1 {
 		t.Fatalf("expected exactly one held-out case, got %d", heldOut)
@@ -220,14 +218,6 @@ func normalizePythonOwner(kind, name string) (string, string) {
 		return "", ""
 	}
 	return kind, name
-}
-
-func parityRowNames(rows []flaggedRowsParityRow) []string {
-	out := make([]string, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, row.Kind+"/"+row.Name)
-	}
-	return out
 }
 
 func sortParityRows(rows []flaggedRowsParityRow) {
