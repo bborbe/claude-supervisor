@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: **flagged-rows parity test pins the Go flagged-row read to the Python fixture captured before `scripts/flagged-rows.py` was deleted.** `pkg/flagged_rows_parity_test.go` drives `VaultAPIFlaggedRowsSource.Rows` over the fixture vault (`pkg/testdata/flagged-states/fixture-tasks`) with the fixture's pinned liveness and compares each row's `owner_kind` / `owner_name` / `owner_live` and `refused` to the Python's observed values in `pkg/testdata/flagged_rows_parity.json` (captured from blob `0121b41d505810d46fa390d93d750e83ea949c63`: `fixture-tasks` 8 rows, `no-such-vault` 0 rows, and one held-out case `held_out: true` with an agent-flagged task). `TestFlaggedRowsNegativeControl` mutates the fixture's observed owner and asserts the comparison fails. Change set: `pkg/flagged_rows_parity_test.go`, `pkg/testdata/flagged_rows_parity.json`, `CHANGELOG.md`. Task: 8bbe128b-514e-4246-b007-f727dd74d4a2
+
 ## v0.581.0
 
 - feat: **`POST /api/1.0/reconcile` takes a one-shot `now` flag that force-closes the row's session mid-turn with no guards.** `pkg/reconcile_surface.go` `ReconcileRequestBody.Now` (never stored on the page) makes the close leg call the new `Stopper.CloseStopForced` (`pkg/managerfleet/stop.go`): the same one-at-a-time slot with every guard skipped — a wrapper-spawned child is SIGKILLed through the child table regardless of busy or gate state, any other session is SIGTERMed on the harness-registry pid — and no page write; `ReconcileResult.Forced` (`forced: true`) and the reconcile log line's `force=<true|false>` record it; `docs/reconcile-endpoint.md` documents the flag. Change set: `pkg/reconcile_surface.go`, `pkg/managerfleet/stop.go`, `pkg/handler/reconcile.go`, `pkg/reconcile_test.go`, `pkg/managerfleet/reconcile_close_test.go`, `docs/reconcile-endpoint.md`, `CHANGELOG.md`. Task: 33d553b8-987e-445c-9343-fa0899a352ea
