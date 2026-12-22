@@ -64,6 +64,7 @@ var ownRouteAllowList = []string{
 	"/api/1.0/reconcile",
 	"/api/1.0/reload-fleet",
 	"/api/1.0/restart",
+	"/api/1.0/row-state",
 	"/api/1.0/stop",
 	"/api/1.0/sweep",
 	"/api/1.0/terminate",
