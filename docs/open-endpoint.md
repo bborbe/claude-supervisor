@@ -178,7 +178,8 @@ The first match wins. Every refusal is decided before the first side effect.
 **The park gate reads `running`, then sleep, then defer.** `Park` evaluates in this order, first
 match wins:
 
-1. **the stand-down** — an explicit `running: false`, on every kind. A planted `.stopped` marker
+1. **the stand-down** — an explicit `running: false`, on every kind, unless the operator's flag
+   keeps the unfinished page running (`FlagKeepsRunning`). A planted `.stopped` marker
    and a legacy `stopped`/`stop_date` page field are read by no path here; they are inert, and
    [[Cutover Sets running on Every Open Session and Deletes the .stopped Files]] deletes them.
    Presence is what tells a stand-down from an absent field: a task's comes from its record

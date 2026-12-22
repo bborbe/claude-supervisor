@@ -183,7 +183,8 @@ close. That is how vault-ui's Close button retries a refused close.
 
 The close step alone is shared with the flagged tick. A task, goal or topic page
 that is at `status: hold`, deferred more than 15 minutes out
-(`pkg.DeferredAutoCloseFloor`), or at `in_progress` with `running: false`, is a
+(`pkg.DeferredAutoCloseFloor`), or at `in_progress` with `running: false` and no
+operator flag, is a
 page whose session should not be running. The tick runs the guarded close on
 each such page's recorded session once per tick, so a live session that outlived
 the stop stops holding a fleet slot.

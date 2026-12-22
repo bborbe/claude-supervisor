@@ -234,11 +234,13 @@ func standdownPageFromStanddownRows(
 	return OpenPage{}, false
 }
 
-// standdownFieldsFromRow renders the narrow row's running pair as the scalar
-// map the stand-down predicate reads. An unset `running` stays absent, so a
+// standdownFieldsFromRow renders the narrow row's running pair and flag as the
+// scalar map the stand-down predicate reads. An unset `running` stays absent, so a
 // page that never carried the key is not read as a stand-down.
 func standdownFieldsFromRow(row StanddownRow) map[string]string {
-	fields := map[string]string{}
+	fields := map[string]string{"flag": strconv.FormatBool(row.Flag)}
+	setFieldIfPresent(fields, "flag_set_by", row.FlagSetBy)
+	setFieldIfPresent(fields, "status", row.Status)
 	if row.RunningSet {
 		fields["running"] = strconv.FormatBool(row.Running)
 	}

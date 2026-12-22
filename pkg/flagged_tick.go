@@ -613,6 +613,10 @@ type FlaggedTick struct {
 	// through the Stop endpoint's own guards. Nil disables the pass, which is what
 	// a test that predates it gets and what a daemon with no Stop surface gets.
 	AutoClose AutoCloser
+	// StoppedRows re-reads a `running: false` row's page before AutoClose closes
+	// it, so a stale list row never closes a session. Nil skips the re-read, which
+	// is what a test that predates it gets.
+	StoppedRows StoppedRowConfirmer
 	// Restarter runs a mode switch through the restart primitive — the same
 	// guarded kill+resume the reconcile endpoint uses — so a switch whose nudge
 	// was dropped, or was refused busy-target while the session was mid-turn,

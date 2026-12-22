@@ -16,7 +16,7 @@ import (
 //
 // It is deliberately not VaultAPIRow: that struct is 872 bytes across 53 fields,
 // and decoding the unfiltered task list (69,318 rows, measured 2026-12-22) into
-// it allocates 328 MB per read against 33 MB for these five fields. That decode
+// it allocates 328 MB per read against 33 MB for these few fields. That decode
 // was the adopt tick's whole allocation, paid on every tick.
 type StanddownRow struct {
 	Title      string `json:"title"`
@@ -24,6 +24,9 @@ type StanddownRow struct {
 	Vault      string `json:"vault"`
 	Running    bool   `json:"running"`
 	RunningSet bool   `json:"running_set"`
+	Flag       bool   `json:"flag"`
+	FlagSetBy  string `json:"flag_set_by"`
+	Status     string `json:"status"`
 }
 
 // StanddownRowLister is the optional half of a page lister that reads every row
@@ -40,7 +43,9 @@ type StanddownRowLister interface {
 // unfiltered and decoded into StanddownRow — the decode ignores the fields it
 // does not name, and both lists are small (measured 2026-12-22: goals 355 KB,
 // topics 20 KB against 29.7 MB for the projected task list).
-var standdownRowFields = []string{"title", "path", "vault", "running", "running_set"}
+var standdownRowFields = []string{
+	"title", "path", "vault", "running", "running_set", "flag", "flag_set_by", "status",
+}
 
 // ListStanddownRows returns every row of one kind, narrowed to the fields the
 // stand-down check reads.

@@ -23,8 +23,11 @@ nudge is only latency.
 `now: true` and the decision is `close`, the row's session is force-closed
 mid-turn with no guards (see **close** below). It lives only on the request and
 is never stored on the page; a request without it (or `now: false`) runs the
-guarded close. The flag does not change the decision: a page that still says
-`running: true` is never closed by it.
+guarded close. A page that still says `running: true` is never closed by it. On an
+operator-flagged row `now` drops the flag's override, so the page's own `running`
+decides: the card writes `running: false`, nudges with `now: true`, and the session is
+force-closed; an absent session is not opened. The flag stays set, so the next tick
+reopens the row. Removing the flag in the same write ("Unflag and stop") keeps it down.
 
 A body that is not JSON, a `kind` other than `task`, `goal` or `topic`, an empty
 name or vault, a vault beginning with `-`, a value with a line break, or a vault
@@ -43,12 +46,15 @@ row would show the pre-write value for up to the read-cache TTL. `status` runs
 first and is the page-existence check; a failed read is
 `refused:page-unreadable`.
 
-`DecideReconcile` takes five facts and returns `open`, `close`, `switch` or
+`DecideReconcile` takes these facts and returns `open`, `close`, `switch` or
 `none`, first match wins:
 
 | Fact | Value |
 |---|---|
 | `Running` / `RunningSet` | the page's `running:` frontmatter value, and whether the page carries the key |
+| `OperatorFlagged` | the operator's flag keeps the row running: `flag: true` with `flag_set_by` `operator` or `legacy`, on a page that is not finished (`FlagKeepsRunning`, `pkg/reconcile.go`). An agent-set or unrecorded flag does not count |
+| `Terminal` | `status: completed` or `aborted` |
+| `Force` | the request's `now` |
 | `Actual` | `live`, `absent` or `unknown` — the liveness verdicts for the row's recorded session (or, for a goal or topic with no recorded session, a live manager by name) |
 | `HoldOrDeferred` | `status: hold`, or a `defer_date` beyond `DeferredAutoCloseFloor` |
 | `Mode` | the page's `mode:` frontmatter value — the wanted mode, `headless` or `interactive` |
@@ -56,11 +62,13 @@ first and is the page-existence check; a failed read is
 
 1. `HoldOrDeferred` → `close` when a session is live, otherwise `none`. Hold and
    a future defer keep a row down whatever `running` says.
-2. No `running` key → `none`. An absent key is not a stand-down.
-3. `running: true` → `open` when `Actual` is `absent`; `switch` when `Actual` is
+2. No `running` key and no operator flag → `none`. An absent key is not a stand-down.
+   A finished page (`completed`, `aborted`) never counts as running, flagged or not: a
+   leftover `running: true` on it is also `none`, and `running: false` closes as in 4.
+3. `running: true`, or `OperatorFlagged` without `Force` whatever `running` says → `open` when `Actual` is `absent`; `switch` when `Actual` is
    `live` and both `Mode` and `ActualMode` are known modes and differ; `none`
    when live and they agree, or either is unknown.
-4. `running: false` → `close` when `Actual` is `live`; `none` otherwise.
+4. `running: false`, not kept running by the flag → `close` when `Actual` is `live`; `none` otherwise.
 
 ## What each action runs
 
@@ -105,8 +113,11 @@ The tick's side is the same function: the reopen decision admits a row when
 `DecideReconcile` says `open` (the tick's eligible set is the wanted state — a
 flagged row wants running, and the `running` union says `running: true`), and
 the auto-close pass closes a row when it says `close` — a held row, a deferred
-row, or a `running: false` row with a live session. A `running: false` row uses
-`CloseStopGuarded`; a held or deferred row keeps `CloseGuarded`.
+row, or a `running: false` row without the operator's flag and with a live session. A
+`running: false` row uses `CloseStopGuarded`; a held or deferred row keeps
+`CloseGuarded`. The tick's candidate set comes from a cached list, so it re-reads a
+`running: false` row's page before closing it: see
+[`eligibility-predicate.md`](eligibility-predicate.md) § Auto-close.
 
 The tick's reconcile facts also carry the wanted and actual mode: `FlaggedRow.Mode`
 is the page's `mode:`, and `FlaggedTick.ModeLiveness` measures a live session's
@@ -135,6 +146,8 @@ Every well-formed request that gets its turn is `200`:
   "forced": true
 }
 ```
+
+`running` and `running_set` are the page's own values, never the flag's override.
 
 `forced` is present (`true`) only when the request carried `now: true`; the
 close leg then ran unguarded.

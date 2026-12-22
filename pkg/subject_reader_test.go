@@ -289,6 +289,22 @@ var _ = ginkgo.Describe("FileSubjectReader narrow stand-down read", func() {
 		gomega.Expect(pages.listVaultCalls).To(gomega.Equal(0))
 	})
 
+	ginkgo.It("does not read an operator-flagged task as stopped", func() {
+		pages := &narrowPages{rows: map[string][]StanddownRow{
+			OpenKindTask: {{
+				Title: "Personal Work", Vault: "v2", RunningSet: true,
+				Flag: true, FlagSetBy: "operator",
+			}},
+		}}
+		reader := NewFileSubjectReader(ginkgo.GinkgoT().TempDir(),
+			fixedVaultLister{vaults: []Vault{{Name: "v2"}}}, pages)
+
+		_, stopped, err := reader.Stopped(ctx, "personal work")
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(stopped).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("ignores a narrow row that never carried a running key", func() {
 		pages := &narrowPages{rows: map[string][]StanddownRow{
 			OpenKindTask: {{Title: "Personal Work", Vault: "v2"}},

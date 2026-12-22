@@ -4,6 +4,10 @@
 
 package pkg
 
+import (
+	"strings"
+)
+
 // RowActual is the actual state of one row's session, as the reconcile
 // decision compares it against the page's wanted state.
 //
@@ -67,6 +71,18 @@ type ReconcileFacts struct {
 	// RunningSet reports whether the page carries a `running` key at all. An
 	// absent key is not a stand-down: the page states no wanted state.
 	RunningSet bool
+	// OperatorFlagged reports a page carrying the operator's own flag, as
+	// OperatorFlagged decides it. Such a row counts as running whatever its
+	// `running` key says, unless Force is set.
+	OperatorFlagged bool
+	// Terminal reports a page at `status: completed` or `aborted`. Such a row never
+	// counts as running, flagged or not, so it is never opened or switched.
+	Terminal bool
+	// Force is the request's one-shot "now" flag (the card's Force stop). It
+	// drops the flag's override, so the page's own `running` decides: the card
+	// writes `running: false` first, and a page that says `running: true` is
+	// still never closed by it.
+	Force bool
 	// Actual is the session's actual state.
 	Actual RowActual
 	// HoldOrDeferred reports a row the holds keep down: `status: hold`, or a
@@ -82,15 +98,50 @@ type ReconcileFacts struct {
 	ActualMode RowMode
 }
 
+// OperatorFlagged reports whether a page carries the operator's own flag: the
+// flag is set and its provenance is the operator's (`operator` or `legacy`). An
+// agent-set flag, or one nobody recorded, does not count.
+func OperatorFlagged(flag bool, setBy string) bool {
+	return flag && ProvenanceClass(setBy) == ProvenanceOperator
+}
+
+// FlagKeepsRunning reports whether the operator's flag makes a row count as
+// running whatever its `running` key says. A `completed` or `aborted` page never
+// counts as running, flagged or not.
+func FlagKeepsRunning(status string, flag bool, setBy string) bool {
+	return OperatorFlagged(flag, setBy) && !terminalTaskStatus(strings.TrimSpace(status))
+}
+
+// flagKeepsRunning is FlagKeepsRunning for a page read as text fields.
+func flagKeepsRunning(fields map[string]string) bool {
+	return operatorNamed(fields) && !terminalTaskStatus(strings.TrimSpace(fields["status"]))
+}
+
+// wantedRunning folds the page's `running` key and the operator's flag into the
+// row's wanted state: whether it should be running, and whether the page states
+// a wanted state at all.
+func wantedRunning(facts ReconcileFacts) (running, set bool) {
+	if facts.Terminal {
+		// A finished page never counts as running, so a leftover `running: true`
+		// states no wanted state: nothing opens, and nothing closes on it either.
+		return false, facts.RunningSet && !facts.Running
+	}
+	if facts.OperatorFlagged && !facts.Force {
+		return true, true
+	}
+	return facts.Running, facts.RunningSet
+}
+
 // DecideReconcile decides what one row's wanted state asks the fleet to do.
 //
 // Order, first match wins:
 //
 //  1. HoldOrDeferred — a live session closes; otherwise nothing. Hold and a
 //     future defer keep a row down whatever `running` says.
-//  2. No wanted state (`running` key absent) — nothing.
-//  3. `running: true` — open when the actual state is proven absent; switch a
-//     live session whose actual mode differs from the page's wanted `mode`;
+//  2. No wanted state (`running` key absent and no operator flag, or a finished
+//     page still carrying `running: true`) — nothing.
+//  3. `running: true`, or an operator-flagged row without Force — open when the
+//     actual state is proven absent; switch a live session whose actual mode differs from the page's wanted `mode`;
 //     nothing when live and the modes agree, or when either is unknown.
 //  4. `running: false` — close a live session; nothing when none is live or the
 //     actual state is unknown.
@@ -101,10 +152,11 @@ func DecideReconcile(facts ReconcileFacts) ReconcileAction {
 		}
 		return ReconcileNoop
 	}
-	if !facts.RunningSet {
+	running, set := wantedRunning(facts)
+	if !set {
 		return ReconcileNoop
 	}
-	if facts.Running {
+	if running {
 		if facts.Actual == RowActualAbsent {
 			return ReconcileOpen
 		}

@@ -131,13 +131,6 @@ var openFlagTruthy = map[string]bool{
 	"on": true, "On": true, "ON": true, "y": true, "Y": true,
 }
 
-// openOpeningActors are the `flag_set_by` values that name the operator, per
-// the same `operatorFlagged` predicate and `commands/open.md` OPENING_ACTORS.
-var openOpeningActors = map[string]bool{
-	"operator": true,
-	"legacy":   true,
-}
-
 // OpenRow is one row of an open request.
 type OpenRow struct {
 	Kind      string `json:"kind"`
@@ -548,11 +541,11 @@ func unportedOpenFields(decision *OpenDecision, facts OpenRowFacts) bool {
 	return true
 }
 
-// operatorNamed mirrors pkg/sweepgate/task.go `operatorFlagged`: the strict
-// YAML-boolean spellings and the two opening actors, nothing wider.
+// operatorNamed is OperatorFlagged for a page read as text fields: the strict
+// YAML-boolean spellings, and the provenance rule OperatorFlagged applies.
 func operatorNamed(fields map[string]string) bool {
 	setBy := strings.Trim(strings.TrimSpace(fields["flag_set_by"]), `'"`)
-	return openFlagTruthy[strings.TrimSpace(fields["flag"])] && openOpeningActors[setBy]
+	return OperatorFlagged(openFlagTruthy[strings.TrimSpace(fields["flag"])], setBy)
 }
 
 // decideOpenSession implements § Decision order item 5.

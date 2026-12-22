@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 var sessionIDShape = regexp.MustCompile(`^[0-9a-zA-Z-]{1,64}$`)
@@ -422,7 +424,8 @@ func pagePath(subject, vault, kind string) (string, bool) {
 
 // subjectPageRunningFalse reports whether the subject's own-tier page carries
 // `running: false` — the only stand-down signal. A missing page, an unreadable
-// page, or an absent/unparseable `running` is NOT a stand-down.
+// page, or an absent/unparseable `running` is NOT a stand-down, and neither is
+// `running: false` on an unfinished operator-flagged page: the flag keeps the row running.
 func subjectPageRunningFalse(subject, vault, kind string) bool {
 	page, found := pagePath(subject, vault, kind)
 	if !found {
@@ -432,8 +435,17 @@ func subjectPageRunningFalse(subject, vault, kind string) bool {
 	if err != nil {
 		return false
 	}
-	running, hasRunning := frontmatterValue(string(raw), "running")
-	return hasRunning && falsy(running)
+	text := string(raw)
+	running, hasRunning := frontmatterValue(text, "running")
+	if !hasRunning || !falsy(running) {
+		return false
+	}
+	flag, _ := frontmatterValue(text, "flag")
+	setBy, _ := frontmatterValue(text, "flag_set_by")
+	if status, _ := frontmatterValue(text, "status"); status == "completed" || status == "aborted" {
+		return true
+	}
+	return !sweepgate.OperatorFlaggedValue(flag, setBy)
 }
 
 // subjectDeferDate is the page's `defer_date` instant plus a reason when a value

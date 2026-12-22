@@ -263,14 +263,15 @@ func (r *subjectStateReader) pageRunning(
 //
 // `running` is the only stand-down signal. An absent or unparseable `running` is
 // reported as "the page decided nothing" — never as stopped, and the legacy
-// `stopped` field is not consulted.
+// `stopped` field is not consulted. An unfinished operator-flagged page counts as running
+// whatever its `running` key says.
 func explicitRunning(fields map[string]string) (bool, bool) {
 	if raw, ok := fields["running"]; ok {
 		switch strings.ToLower(strings.TrimSpace(raw)) {
 		case "true", "yes", "1":
 			return true, true
 		case "false", "no", "0":
-			return false, true
+			return flagKeepsRunning(fields), true
 		}
 	}
 	return false, false

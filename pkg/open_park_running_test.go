@@ -46,6 +46,40 @@ func TestParkPrefersRunning(t *testing.T) {
 		}
 	})
 
+	t.Run("an operator flag outranks running false on every kind", func(t *testing.T) {
+		for _, kind := range []string{OpenKindTask, OpenKindGoal, OpenKindTopic} {
+			fields := map[string]string{"running": "false", "flag": "true", "flag_set_by": "operator"}
+			if got := park(t, kind, fields, nil); got.Kind != "" {
+				t.Fatalf("%s: want no park, got %+v", kind, got)
+			}
+			fields["status"] = "completed"
+			if got := park(t, kind, fields, nil); got.Kind != OpenParkStopped {
+				t.Fatalf("%s: a flag must not keep a finished page running, got %+v", kind, got)
+			}
+			fields["status"] = "in_progress"
+			fields["flag_set_by"] = "agent"
+			if got := park(t, kind, fields, nil); got.Kind != OpenParkStopped {
+				t.Fatalf("%s: an agent flag must not outrank running false, got %+v", kind, got)
+			}
+		}
+	})
+
+	t.Run("a future defer still parks an operator-flagged row", func(t *testing.T) {
+		got := park(t, OpenKindTask, map[string]string{
+			"running": "false", "flag": "true", "flag_set_by": "operator", "defer_date": "2026-12-20",
+		}, nil)
+		if got.Kind != OpenParkDefer {
+			t.Fatalf("want defer, got %+v", got)
+		}
+	})
+
+	t.Run("the wake guard reads an operator-flagged page as running", func(t *testing.T) {
+		fields := map[string]string{"running": "false", "flag": "true", "flag_set_by": "operator"}
+		if running, present := explicitRunning(fields); !running || !present {
+			t.Fatalf("want running, got running=%v present=%v", running, present)
+		}
+	})
+
 	t.Run("running true with no marker does not park a task", func(t *testing.T) {
 		if got := park(t, OpenKindTask, map[string]string{"running": "true"}, nil); got.Kind != "" {
 			t.Fatalf("want no park, got %+v", got)
