@@ -1872,6 +1872,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 		// the read still reaches the open refusals.
 		pageFresh := !snap.ReadAt.IsZero() &&
 			now.Sub(snap.ReadAt) <= servedSetMaxAge(t.intervalOrDefault())
+		// Before the verdicts are published: a row dropped here is neither eligible
+		// nor in flight.
+		pending, pendingRetry = t.confirmWanted(ctx, pending, pendingRetry, gates, &result)
 		t.openPending(ctx, pending, pendingRetry, ended, now, pageFresh, &result)
 	}
 	// Publish the per-row verdicts now that the whole pass has run, so the
@@ -1900,10 +1903,6 @@ func (t *FlaggedTick) openPending(
 	pageFresh bool,
 	result *FlaggedTickResult,
 ) {
-	if len(pending) == 0 {
-		return
-	}
-	pending, retry = t.confirmWanted(ctx, pending, retry, result)
 	if len(pending) == 0 {
 		return
 	}
@@ -1957,7 +1956,11 @@ func (t *FlaggedTick) openPending(
 // the admitting list is cached, and the operator may have stopped the row since.
 // A page that cannot be read is logged and kept, as before the re-read existed.
 func (t *FlaggedTick) confirmWanted(
-	ctx context.Context, pending []FlaggedRow, retry []bool, result *FlaggedTickResult,
+	ctx context.Context,
+	pending []FlaggedRow,
+	retry []bool,
+	gates map[string]openableGate,
+	result *FlaggedTickResult,
 ) ([]FlaggedRow, []bool) {
 	if t.WantedRows == nil {
 		return pending, retry
@@ -1970,6 +1973,7 @@ func (t *FlaggedTick) confirmWanted(
 			t.logf("flagged-tick: confirm wanted failed row=%s: %v", row.Key(), err)
 		} else if !wanted {
 			result.Skipped = append(result.Skipped, row.Key()+": "+reasonPageChanged)
+			gates[row.Key()] = openableGate{Reason: reasonPageChanged, Action: rowSkipped}
 			continue
 		}
 		rows = append(rows, row)

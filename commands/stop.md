@@ -133,7 +133,7 @@ Run this section for the **bare** form only.
    "${CLAUDE_WRAPPER_BIN}" task-standdown --session "$CLAUDE_CODE_SESSION_ID"
    ```
 
-   It resolves the task by `claude_session_id` and clears `running` on that page (`running: false`, no `stopped`/`stop_date` field). That is what stops the row being **reopened** by the wrapper's flagged tick and **resumed** by the worker keep-alive (`pkg/worker_keepalive_decider.go`). ⚠️ **The `no-task` verdict is the discriminator's second signal, not a failure to report and stop on** — it means no task claims this session, so the caller is not a worker and the manager limb runs next. A `stopped` verdict means the worker limb already did the work and the manager limb must **not** run. Report whichever verdict you got.
+   It resolves the task by `claude_session_id` and clears `running` on that page (`running: false`, no `stopped`/`stop_date` field). That is what stops the row being **reopened** by the wrapper's flagged tick and **resumed** by the worker keep-alive (`pkg/worker_keepalive_decider.go`). ⚠️ **The `no-task` verdict is the discriminator's second signal, not a failure to report and stop on** — it means no task claims this session, so the caller is not a worker and the manager limb runs next. A `stopped` verdict means the worker limb already did the work and the manager limb must **not** run. Report whichever verdict you got. ⚠️ When its stderr says the operator's flag keeps the task running, the stop does not hold: report `⚠ still running — the operator's flag keeps <name> open; unflag, defer or hold it to stop it`.
 
    **Manager limb** — record the stop:
 

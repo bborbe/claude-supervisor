@@ -32,7 +32,7 @@ var _ = ginkgo.Describe("the tick re-reads an admitted row's page before opening
 		}
 		row := FlaggedRow{Kind: "task", Vault: "v", Name: "Row", Flag: true, Provenance: ProvenanceOperator}
 		result := &FlaggedTickResult{}
-		rows, _ := tick.confirmWanted(context.Background(), []FlaggedRow{row}, []bool{false}, result)
+		rows, _ := tick.confirmWanted(context.Background(), []FlaggedRow{row}, []bool{false}, map[string]openableGate{}, result)
 		names := make([]string, 0, len(rows))
 		for _, kept := range rows {
 			names = append(names, kept.Name)
@@ -69,6 +69,33 @@ var _ = ginkgo.Describe("the tick re-reads an admitted row's page before opening
 		gomega.Expect(names).To(gomega.Equal([]string{"Row"}))
 	})
 
+	ginkgo.It("reports a dropped row as waiting, not as running or openable", func() {
+		row := rowWith("agent", SpawnModeHeadless, "Row")
+		row.SessionID, row.Liveness, row.Flag, row.Provenance = "s1", "ABSENT", true, ProvenanceOperator
+		opener := &rowCountingExecutor{}
+		tick := newTick(staticSource{rows: []FlaggedRow{row}}, nil, &recordingCaps{})
+		tick.Open, tick.AsyncOpen = opener, true
+
+		// Control: without the re-read this very row is opened.
+		tick.tickFromRows(context.Background(), []FlaggedRow{row})
+		tick.asyncOpenWG.Wait()
+		gomega.Expect(opener.rows).To(gomega.Equal(1))
+
+		opener.rows = 0
+		tick = newTick(staticSource{rows: []FlaggedRow{row}}, nil, &recordingCaps{})
+		tick.Open, tick.AsyncOpen = opener, true
+		tick.WantedRows = VaultCLIStoppedRowConfirmer{VaultCLI: pageFieldRunner{fields: map[string]string{
+			"status": "in_progress", "running": "false",
+		}}}
+		result := tick.tickFromRows(context.Background(), []FlaggedRow{row})
+		tick.asyncOpenWG.Wait()
+
+		gomega.Expect(opener.rows).To(gomega.BeZero())
+		gomega.Expect(result.RowStates).To(gomega.HaveLen(1))
+		gomega.Expect(result.RowStates[0].State).To(gomega.Equal(RowStateWaiting))
+		gomega.Expect(result.RowStates[0].Reason).To(gomega.Equal(reasonPageChanged))
+	})
+
 	ginkgo.It("refuses a stopped close without a confirmer", func() {
 		closer := &recordingStopCloser{}
 		tick := &FlaggedTick{AutoClose: closer}
@@ -79,3 +106,18 @@ var _ = ginkgo.Describe("the tick re-reads an admitted row's page before opening
 		gomega.Expect(closer.stopCalls).To(gomega.BeEmpty())
 	})
 })
+
+// rowCountingExecutor counts the rows it is asked to open.
+type rowCountingExecutor struct {
+	OpenExecutor
+	rows int
+}
+
+func (c *rowCountingExecutor) OpenTick(_ context.Context, rows []OpenRow) []OpenVerdict {
+	c.rows += len(rows)
+	out := make([]OpenVerdict, len(rows))
+	for i := range rows {
+		out[i] = OpenVerdict{Branch: OpenBranchResume}
+	}
+	return out
+}
