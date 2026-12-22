@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the sweep gate gains a wake route so the attention-controller notify job's wake runs the Go wake instead of the deleted `manager-wake.py`.** `POST /api/1.0/sweep/wake` (`handler.SweepWake`, the fleet routes' loopback-only JSON gate, body `{"subject": "…", "vault": "…"}`) runs the daemon's already-wired `sweepgate.Config.Wake` (`newWakeFunc` → `pkg.NewWakeFunc` → `pkg.RunWake`, the Go port of the wake decision) and answers `{"line": "…"}` — the wake's own one-line result (`WOKEN pane=… session=… live=yes`, `SKIP skip:…`, `NO-PANE …`), which the caller records in its ledger's `wake=` column. `sweepgate.Wake` now returns that trimmed line (it logged it before); a daemon with no wake configured answers 503 rather than an empty 200. Change set: `pkg/handler/sweep_wake.go`, `pkg/handler/sweep_wake_test.go`, `pkg/sweepgate/runner.go`, `main.go`, `CHANGELOG.md`. Task: 83d27edc-09aa-4cb2-8298-46e7c1f7e76d
+
 ## v0.583.4
 
 - perf: **the flagged tick's minute ledger read asks for the attention-controller tick projection (`?fields=session_id,label,status,spawned_at,ended_at`) instead of downloading and scanning the whole ~8.6 MB ledger array, falling back to the whole array when the controller refuses the projection.** The endpoint serves the five fields `isLedgerTickField` decodes as a closed projection; measured on the 2026-12-22 08:55 300 s profile of v0.583.0, `FlaggedTick.Run` → `ledgerRows` was 0.05 s over 4 ticks (0.03 s scan + 0.02 s body read). Change set: `pkg/ledger_tick.go`, `pkg/ledger_tick_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
