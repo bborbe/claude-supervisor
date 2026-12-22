@@ -58,7 +58,15 @@ func (t *FlaggedTick) readRows(ctx context.Context) (FlaggedRowSnapshot, error) 
 // here, not a gate, and turning a store outage into a fleet-wide stall is the
 // failure this shape exists to avoid.
 func (t *FlaggedTick) ledgerRows(ctx context.Context) []LedgerRow {
-	return t.readLedgerRows(ctx, t.Ledger)
+	rows, _ := t.ledgerRowsOK(ctx)
+	return rows
+}
+
+// ledgerRowsOK is ledgerRows plus whether the read answered. The tick's
+// `live_count_source=` diagnostic reuses this answer instead of paying a second
+// ledger read inside the spawn-cap census.
+func (t *FlaggedTick) ledgerRowsOK(ctx context.Context) ([]LedgerRow, bool) {
+	return t.readLedgerRowsOK(ctx, t.Ledger)
 }
 
 // openableLedgerRows serves the read-only Openable endpoint.
@@ -77,8 +85,15 @@ func (t *FlaggedTick) openableLedgerRows(ctx context.Context) []LedgerRow {
 }
 
 func (t *FlaggedTick) readLedgerRows(ctx context.Context, reader LedgerReader) []LedgerRow {
+	rows, _ := t.readLedgerRowsOK(ctx, reader)
+	return rows
+}
+
+func (t *FlaggedTick) readLedgerRowsOK(
+	ctx context.Context, reader LedgerReader,
+) ([]LedgerRow, bool) {
 	if reader == nil {
-		return nil
+		return nil, false
 	}
 	var rows []LedgerRow
 	var err error
@@ -94,9 +109,9 @@ func (t *FlaggedTick) readLedgerRows(ctx context.Context, reader LedgerReader) [
 		// during an outage with no idea the metric is dark too.
 		t.logf("flagged-tick: ledger read failed, recently-spawned guard and "+
 			"resume_delay measurement inactive: %v", err)
-		return nil
+		return nil, false
 	}
-	return rows
+	return rows, true
 }
 
 // endedSessions returns the session ids whose ledger status is terminal.
