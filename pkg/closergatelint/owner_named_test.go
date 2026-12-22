@@ -15,10 +15,9 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/closergatelint"
 )
 
-// ownerNamedGoldenPath is the parity golden captured from
-// `closer-gate-lint.py`'s own `owner_named(body, text)` via
-// `scripts/tests/testdata/closer-gate-lint-owner-named/capture.py`. The Python
-// is the live predicate, so the two must not disagree about a single row.
+// ownerNamedGoldenPath is the parity golden captured from the Python
+// implementation's own `owner_named(body, text)` before the script was deleted.
+// The golden is the oracle, so the Go port must not disagree about a single row.
 const ownerNamedGoldenPath = "../../scripts/tests/testdata/closer-gate-lint-owner-named/golden.jsonl"
 
 type ownerNamedRow struct {

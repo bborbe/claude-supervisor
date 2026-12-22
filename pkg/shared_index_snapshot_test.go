@@ -1,0 +1,102 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+var _ = ginkgo.Describe("SharedIndexSnapshot", func() {
+	at := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC)
+
+	ginkgo.It("reports no snapshot before the first publish", func() {
+		shared := NewSharedIndexSnapshot()
+		_, _, _, ok := shared.Load(DefaultSharedIndexSnapshotMaxAge, at)
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("serves a fresh snapshot and rejects a stale one", func() {
+		shared := NewSharedIndexSnapshot()
+		index := map[string][]VaultAPIRow{"task": {{ID: "t1", Title: "Alpha"}}}
+		rows := []FlaggedRow{{Kind: "task", Name: "Alpha"}}
+		shared.Publish(index, rows, at)
+
+		gotIndex, gotRows, gotAt, ok := shared.Load(DefaultSharedIndexSnapshotMaxAge, at.Add(time.Minute))
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(gotIndex).To(gomega.Equal(index))
+		gomega.Expect(gotRows).To(gomega.Equal(rows))
+		gomega.Expect(gotAt).To(gomega.Equal(at))
+
+		_, _, _, ok = shared.Load(time.Minute, at.Add(2*time.Minute))
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("accepts a published snapshot for any maxAge when the bound is zero", func() {
+		shared := NewSharedIndexSnapshot()
+		shared.Publish(map[string][]VaultAPIRow{}, nil, at)
+		_, _, _, ok := shared.Load(0, at.Add(24*time.Hour))
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("treats a nil holder as a no-op", func() {
+		var shared *SharedIndexSnapshot
+		shared.Publish(map[string][]VaultAPIRow{}, nil, at)
+		_, _, _, ok := shared.Load(DefaultSharedIndexSnapshotMaxAge, at)
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource: shared snapshot publish", func() {
+	ginkgo.It("publishes the index rows and the flagged rows of a successful snapshot", func() {
+		ctx := context.Background()
+		client := snapshotFixture()
+		shared := NewSharedIndexSnapshot()
+		source := VaultAPIFlaggedRowsSource{
+			Client:     client,
+			Supervisor: nativeSupervisor{},
+			Shared:     shared,
+		}
+		snap, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		index, rows, _, ok := shared.Load(DefaultSharedIndexSnapshotMaxAge, time.Now())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		for _, kind := range []string{"task", "goal", "topic"} {
+			gomega.Expect(index[kind]).To(gomega.HaveLen(1), "kind %s", kind)
+		}
+		gomega.Expect(rows).To(gomega.Equal(snap.Rows))
+	})
+
+	ginkgo.It("skips the publish when no holder is wired", func() {
+		ctx := context.Background()
+		source := VaultAPIFlaggedRowsSource{
+			Client:     snapshotFixture(),
+			Supervisor: nativeSupervisor{},
+		}
+		_, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("uses the injected clock as the snapshot read time", func() {
+		ctx := context.Background()
+		at := time.Date(2026, 12, 21, 21, 0, 0, 0, time.UTC)
+		shared := NewSharedIndexSnapshot()
+		source := VaultAPIFlaggedRowsSource{
+			Client:     snapshotFixture(),
+			Supervisor: nativeSupervisor{},
+			Shared:     shared,
+			Now:        fixedNow(at),
+		}
+		_, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, _, gotAt, ok := shared.Load(0, at)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(gotAt.Equal(at)).To(gomega.BeTrue())
+	})
+})
