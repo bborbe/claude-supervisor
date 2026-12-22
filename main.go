@@ -1382,10 +1382,11 @@ func startFleetFaces(
 		mux, rosterServer, registry, tabs, ownVault, now, supervisor, liveWorkers,
 	)
 
-	// The card's session toggle nudge: one row's wanted state (`running`) against
-	// its actual state, decided by the same function the flagged tick runs, with
-	// a close through the Stop click's guards and an open through the open
-	// decision. Contract: docs/reconcile-endpoint.md.
+	// The card's session toggle nudge: one row's wanted state (`running`,
+	// `mode`) against its actual state, decided by the same function the flagged
+	// tick runs, with a close through the Stop click's guards, an open through
+	// the open decision and a mode switch through the restart primitive.
+	// Contract: docs/reconcile-endpoint.md.
 	mux.Handle("/api/1.0/reconcile", handler.Reconcile(&pkg.ReconcileSurface{
 		Vaults:   vaults,
 		OwnVault: ownVault,
@@ -1394,10 +1395,11 @@ func startFleetFaces(
 			Children:   supervisor.List,
 			Heartbeats: heartbeats.Rows,
 		},
-		Open:     openExecutor,
-		Closer:   stopper,
-		VaultCLI: pkg.ExecCommandRunner{},
-		Pages:    pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+		Open:      openExecutor,
+		Closer:    stopper,
+		Restarter: rosterServer,
+		VaultCLI:  pkg.ExecCommandRunner{},
+		Pages:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	}))
 
 	// The per-row session-state read: one row's recorded session against the
