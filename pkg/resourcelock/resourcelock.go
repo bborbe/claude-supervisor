@@ -130,10 +130,8 @@ func legacyLockPath(vault, topic, resource string) string {
 // withLock serializes acquire/release for one resource with an exclusive file lock.
 func withLock(vault, topic, resource string, fn func() (string, map[string]any)) (string, map[string]any) {
 	path := LockPath(vault, topic, resource) + ".lock"
-	//nolint:gosec // matches the Python's makedirs default; the lock dir is under the state root.
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
-	//nolint:gosec // matches the Python's open(path, "a+"); the lock file is under the state root.
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o644)
+	_ = os.MkdirAll(filepath.Dir(path), 0o750)
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return CannotTell, map[string]any{"reason": err.Error()}
 	}
@@ -317,8 +315,7 @@ func marshalHolder(holder map[string]any) ([]byte, error) {
 // writeHolder writes the holder record atomically through a temp file + rename.
 func writeHolder(vault, topic, resource string, holder map[string]any) error {
 	path := LockPath(vault, topic, resource)
-	//nolint:gosec // matches the Python's makedirs default; the holder dir is under the state root.
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return err
 	}
 	payload, err := marshalHolder(holder)
@@ -326,8 +323,7 @@ func writeHolder(vault, topic, resource string, holder map[string]any) error {
 		return err
 	}
 	tmp := fmt.Sprintf("%s.%d.tmp", path, os.Getpid())
-	//nolint:gosec // matches the Python's default 0o644 holder mode.
-	if err := os.WriteFile(tmp, payload, 0o644); err != nil {
+	if err := os.WriteFile(tmp, payload, 0o600); err != nil {
 		return err
 	}
 	return os.Rename(tmp, path)
@@ -413,8 +409,7 @@ func acquireLocked(vault, topic, resource, goal, session string, liveness func(s
 		}
 	}
 	path := LockPath(vault, topic, resource)
-	//nolint:gosec // matches the Python's makedirs default; the holder dir is under the state root.
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
+	_ = os.MkdirAll(filepath.Dir(path), 0o750)
 	fresh := map[string]any{
 		"holder_goal": goal, "holder_session": session, "resource": resource,
 		"topic": topic, "acquired_at": utcNow(),
@@ -431,8 +426,7 @@ func acquireLocked(vault, topic, resource, goal, session string, liveness func(s
 	return "held", readHolder(vault, topic, resource)
 }
 func tryClaim(vault, topic, resource, goal, session string, liveness func(string) (bool, error), path string, payload []byte, fresh map[string]any) (bool, string, map[string]any) {
-	//nolint:gosec // matches the Python's os.open(path, O_CREAT|O_EXCL|O_WRONLY, 0o644).
-	file, openErr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+	file, openErr := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if openErr != nil {
 		if stderrors.Is(openErr, fs.ErrExist) {
 			return resolveExistingClaim(vault, topic, resource, goal, session, liveness, path)

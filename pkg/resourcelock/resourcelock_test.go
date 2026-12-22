@@ -118,10 +118,10 @@ func seedHolders(topic string, vault string, lockState map[string]any) {
 			continue
 		}
 		path := resourcelock.LockPath(vault, topic, resource)
-		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(gomega.Succeed())
 		data, err := json.MarshalIndent(holder, "", "  ")
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(os.WriteFile(path, data, 0o644)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(path, data, 0o600)).To(gomega.Succeed())
 	}
 }
 
@@ -134,13 +134,13 @@ func setupVault(topic string) string {
 		"  3. [[Poppy Presents Her First Educational Video]]\n\n" +
 		"## render-farm\n\n- **Resource:** shared render farm\n- **Exclusive:** no\n- **Order:**\n" +
 		"  1. [[Some Goal]]\n"
-	gomega.Expect(os.MkdirAll(filepath.Join(tmpDir, "vault", "23 Topics"), 0o755)).To(gomega.Succeed())
-	gomega.Expect(os.WriteFile(filepath.Join(tmpDir, "vault", "23 Topics", topic+".md"), []byte(page), 0o644)).
+	gomega.Expect(os.MkdirAll(filepath.Join(tmpDir, "vault", "23 Topics"), 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(filepath.Join(tmpDir, "vault", "23 Topics", topic+".md"), []byte(page), 0o600)).
 		To(gomega.Succeed())
-	gomega.Expect(os.MkdirAll(filepath.Join(tmpDir, "vault2", "23 Topics"), 0o755)).To(gomega.Succeed())
+	gomega.Expect(os.MkdirAll(filepath.Join(tmpDir, "vault2", "23 Topics"), 0o750)).To(gomega.Succeed())
 	twoPage := "# Resource Locks\n\n## a\n\n- **Resource:** A\n- **Order:**\n  1. [[Goal X]]\n\n" +
 		"## b\n\n- **Resource:** B\n- **Order:**\n  1. [[Goal X]]\n"
-	gomega.Expect(os.WriteFile(filepath.Join(tmpDir, "vault2", "23 Topics", "Two.md"), []byte(twoPage), 0o644)).
+	gomega.Expect(os.WriteFile(filepath.Join(tmpDir, "vault2", "23 Topics", "Two.md"), []byte(twoPage), 0o600)).
 		To(gomega.Succeed())
 	return tmpDir
 }
@@ -250,8 +250,8 @@ var _ = ginkgo.Describe("resource-lock parity", func() {
 			ginkgo.GinkgoT().Setenv("RESOURCE_LOCK_DIR", filepath.Join(tmpDir, "locks"))
 			for name, content := range test.Files {
 				path := filepath.Join(tmpDir, name)
-				gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(gomega.Succeed())
-				gomega.Expect(os.WriteFile(path, []byte(content), 0o644)).To(gomega.Succeed())
+				gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o750)).To(gomega.Succeed())
+				gomega.Expect(os.WriteFile(path, []byte(content), 0o600)).To(gomega.Succeed())
 			}
 			vault := filepath.Join(tmpDir, "vault")
 			topic := "Test Topic"
