@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.581.1
 
 - chore: **`scripts/keeper-census.py` is deleted — its only caller now runs `claude-wrapper keeper-census`.** The Go port (`pkg/keepercensus`, registered at `main_subcmd_keeper_census.go`) is wired at `origin/master`; `commands/steps/readings.md` runs `claude-wrapper keeper-census --vault "<vault>"`, `docs/session-tiers.md` and the `CLAUDE.md` script map name the Go subcommand, and `scripts/fleet-readings-gate.py`'s docstring names it; deleted `scripts/keeper-census.py` and `scripts/tests/test_keeper_census.py`; tightened `scripts/py-count-baseline.json` 61 → 59. Change set: `scripts/keeper-census.py`, `scripts/tests/test_keeper_census.py`, `commands/steps/readings.md`, `CLAUDE.md`, `docs/session-tiers.md`, `scripts/fleet-readings-gate.py`, `scripts/py-count-baseline.json`, `CHANGELOG.md`. Task: 315a8654-aadc-4fa8-9dbd-9f9adf69eadc
 - chore: **`scripts/tests/testdata/closer-gate-lint-owner-named/capture.py` is deleted — its golden is read directly by the Go parity test.** The capture script loaded the deleted `scripts/closer-gate-lint.py` by path; `pkg/closergatelint/owner_named_test.go` reads the sibling `golden.jsonl` directly. Change set: `scripts/tests/testdata/closer-gate-lint-owner-named/capture.py`, `pkg/closergatelint/owner_named_test.go`, `CHANGELOG.md`. Task: 5a66d373-0487-4be1-be21-a3cb56b1607e
