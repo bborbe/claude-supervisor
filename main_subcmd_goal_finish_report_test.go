@@ -168,7 +168,7 @@ func (r *goalFinishRunner) Run(_ context.Context, argv []string) (int, string, s
 
 var _ = ginkgo.Describe("goal-finish-report parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
-		gomega.Expect(os.Setenv("CLAUDE_WRAPPER_BIN", "claude-wrapper")).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("CLAUDE_WRAPPER_BIN", "claude-wrapper")
 		cases := loadGoalFinishCases()
 		heldOut := 0
 		for _, test := range cases {
