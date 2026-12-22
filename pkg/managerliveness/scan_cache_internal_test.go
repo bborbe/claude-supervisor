@@ -371,4 +371,33 @@ var _ = ginkgo.Describe("the shared gate index", func() {
 		_, _, ok = runnerWith(index).gateWatched("goal--z", 1_760_000_600)
 		gomega.Expect(ok).To(gomega.BeTrue())
 	})
+	ginkgo.It("serves heartbeat mtimes from the cache within the TTL and re-stats after it", func() {
+		dir := filepath.Join(gates, "vault-a")
+		writeScanFile(filepath.Join(dir, "x.heartbeat"), "", time.Unix(1_760_000_000, 0))
+		old := time.Unix(1_760_000_000, 0)
+		gomega.Expect(os.Chtimes(dir, old, old)).To(gomega.Succeed())
+		index := NewGateIndex()
+
+		// The first scan stats the heartbeat and caches its mtime.
+		age, _, ok := runnerWith(index).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(600))
+
+		// Rewriting the heartbeat moves its mtime but not the directory's: within
+		// the TTL the cached mtime is served.
+		writeScanFile(filepath.Join(dir, "x.heartbeat"), "", time.Unix(1_760_000_500, 0))
+		age, _, ok = runnerWith(index).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(600))
+
+		// Once the TTL has passed the heartbeat is stat'ed again and the new mtime
+		// is seen.
+		previous := gateHeartbeatTTL
+		gateHeartbeatTTL = time.Nanosecond
+		defer func() { gateHeartbeatTTL = previous }()
+		time.Sleep(time.Millisecond)
+		age, _, ok = runnerWith(index).gateWatched("goal--x", 1_760_000_600)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(100))
+	})
 })

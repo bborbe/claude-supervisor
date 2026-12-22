@@ -74,7 +74,12 @@ type Snapshot struct {
 type Source struct {
 	Registry LiveRegistry
 	Index    IndexReader
-	Now      libtime.CurrentDateTimeGetter
+	// Shared, when set, is the index snapshot the flagged tick's refresh loop
+	// published. A fresh snapshot answers the whole index read, so the census
+	// stops downloading the same three projected lists every 60 s tick; a stale
+	// or absent snapshot falls back to Index.ListFields.
+	Shared *pkg.SharedIndexSnapshot
+	Now    libtime.CurrentDateTimeGetter
 }
 
 // Snapshot assembles the classification inputs.
@@ -131,6 +136,16 @@ func (s Source) readIndex(
 	ctx context.Context,
 	snap *Snapshot,
 ) (map[string][]pkg.VaultAPIRow, bool, error) {
+	if shared, ok := s.sharedIndex(); ok {
+		rows := make(map[string][]pkg.VaultAPIRow, len(sourceKinds))
+		for _, kind := range sourceKinds {
+			rows[kind] = shared[kind]
+			if kind != "task" {
+				recordSubjects(snap.Subjects, shared[kind])
+			}
+		}
+		return rows, false, nil
+	}
 	rows := make(map[string][]pkg.VaultAPIRow, len(sourceKinds))
 	for _, kind := range sourceKinds {
 		kindRows, err := s.Index.ListFields(ctx, kind, pkg.VaultIndexFields(kind))
@@ -148,6 +163,17 @@ func (s Source) readIndex(
 		}
 	}
 	return rows, false, nil
+}
+
+// sharedIndex returns the flagged tick's published index rows when the snapshot
+// is no older than the shared bound.
+func (s Source) sharedIndex() (map[string][]pkg.VaultAPIRow, bool) {
+	now := s.Now.Now().Time()
+	index, _, _, ok := s.Shared.Load(pkg.DefaultSharedIndexSnapshotMaxAge, now)
+	if !ok || len(index) == 0 {
+		return nil, false
+	}
+	return index, true
 }
 
 // recordSubjects adds every row's trimmed, lower-cased title to the subject set.

@@ -509,6 +509,25 @@ func (s *Stopper) CloseStopGuarded(ctx context.Context, kind, sessionID string) 
 	return s.close(ctx, kind, sessionID, s.stopCloser())
 }
 
+// CloseStopForced closes one recorded session with no guards: the reconcile
+// endpoint's one-shot "now" flag on a page that says it should stop
+// (`running: false`). A wrapper-spawned child is SIGKILLed through the child
+// table regardless of busy or gate state, and any other session is SIGTERMed on
+// the harness-registry pid (identity-checked) — the same close StopForce runs,
+// without StopForce's `running` write: the card already wrote `running: false`.
+//
+// It takes the same one-at-a-time slot Stop does, so the forced close never
+// runs beside a drive, a park or a guarded close.
+func (s *Stopper) CloseStopForced(ctx context.Context, sessionID string) (string, string) {
+	if s.Driver != nil {
+		if err := s.Driver.acquire(ctx); err != nil {
+			return StopRefusedCloseUnrunnable, err.Error()
+		}
+		defer s.Driver.release()
+	}
+	return s.forceClose(ctx, sessionID)
+}
+
 // runVaultCLI runs one vault-cli verb. A failed run's output carries vault-cli's
 // own stderr, so the real reason reaches the caller.
 func (s *Stopper) runVaultCLI(ctx context.Context, step string, args ...string) StopStep {
