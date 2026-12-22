@@ -394,7 +394,9 @@ claude_session_id: `+sid+`
 		task, ok := cache.TaskOf(context.Background(), sid)
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(task.Title).To(gomega.Equal("Ship the Thing"))
-		gomega.Expect(task.Status).To(gomega.Equal("in_progress"))
+		gomega.Expect(task.Path).To(gomega.Equal(
+			filepath.Join(root, "private-personal", "25 Tasks", "Ship the Thing.md"),
+		))
 		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
 	})
 

@@ -590,6 +590,9 @@ func (s VaultAPIFlaggedRowsSource) allRowsAt(
 	reader, hasAt := s.Client.(listFieldsAtReader)
 	var oldest time.Time
 	for _, kind := range kindDirs {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, time.Time{}, ctxErr
+		}
 		var items []VaultAPIRow
 		var err error
 		if hasAt {

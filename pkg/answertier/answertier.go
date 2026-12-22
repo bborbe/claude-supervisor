@@ -86,11 +86,12 @@ type Verdict struct {
 type Inputs struct {
 	// TaskIndex returns the session → task index. nil reads fleetsessions.BuildTaskIndex.
 	TaskIndex func(context.Context) fleetsessions.Index
-	// TaskOf returns one session's task page meta without building the whole
-	// index. nil falls back to the TaskIndex lookup. Set by the daemon, which
-	// answers a worker's own page from the flagged tick's shared index snapshot
-	// and falls back to the cached walk on a miss.
-	TaskOf func(context.Context, string) (fleetsessions.TaskMeta, bool)
+	// TaskOf returns one session's task page reference (title and absolute
+	// path) without building the whole index. nil falls back to the TaskIndex
+	// lookup. Set by the daemon, which answers a worker's own page from the
+	// flagged tick's shared index snapshot and falls back to the cached walk on
+	// a miss.
+	TaskOf func(context.Context, string) (fleetsessions.TaskRef, bool)
 	// Roots are the vault roots. nil reads every directory under OBSIDIAN_DIR.
 	Roots []string
 	// IndexFor returns the vault index for one vault root. nil reads
@@ -497,14 +498,14 @@ func unanchoredTier(
 	return TierFleet, sid, "the worker has no task file, so no goal or topic owns it"
 }
 
-// taskOf returns the worker's task page meta: the injected single-session
+// taskOf returns the worker's task page reference: the injected single-session
 // lookup when set, else the whole-index lookup.
-func taskOf(ctx context.Context, sessionID string, inputs Inputs) (fleetsessions.TaskMeta, bool) {
+func taskOf(ctx context.Context, sessionID string, inputs Inputs) (fleetsessions.TaskRef, bool) {
 	if inputs.TaskOf != nil {
 		return inputs.TaskOf(ctx, sessionID)
 	}
-	task, ok := taskIndexOf(ctx, inputs).Meta[sessionID]
-	return task, ok
+	meta, ok := taskIndexOf(ctx, inputs).Meta[sessionID]
+	return fleetsessions.TaskRef{Title: meta.Title, Path: meta.Path}, ok
 }
 
 // taskIndexOf returns the injected task index, or the live one.

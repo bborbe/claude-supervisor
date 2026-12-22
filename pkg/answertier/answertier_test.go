@@ -805,11 +805,11 @@ var _ = ginkgo.Describe("Resolve: TaskOf replaces the whole-index lookup", func(
 			indexCalls++
 			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
 		}
-		inputs.TaskOf = func(_ context.Context, sessionID string) (fleetsessions.TaskMeta, bool) {
+		inputs.TaskOf = func(_ context.Context, sessionID string) (fleetsessions.TaskRef, bool) {
 			if sessionID != "w-task" {
-				return fleetsessions.TaskMeta{}, false
+				return fleetsessions.TaskRef{}, false
 			}
-			return fleetsessions.TaskMeta{
+			return fleetsessions.TaskRef{
 				Title: "Task One",
 				Path:  filepath.Join(f.vault, "25 Tasks", "Task One.md"),
 			}, true
@@ -830,8 +830,8 @@ var _ = ginkgo.Describe("Resolve: TaskOf replaces the whole-index lookup", func(
 			indexCalls++
 			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
 		}
-		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskMeta, bool) {
-			return fleetsessions.TaskMeta{}, false
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool) {
+			return fleetsessions.TaskRef{}, false
 		}
 		verdict, _ := answertier.VerdictOf(
 			context.Background(), "w-missing", "fleet-mgr", fleetRegistry(), inputs,
