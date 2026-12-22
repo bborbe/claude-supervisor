@@ -5,9 +5,9 @@
 package wnmsurface
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -45,6 +45,11 @@ var entity = regexp.MustCompile(`(?i)&(?:nbsp|#160|#xa0);`)
 // Python's own resolver, so a caller holding a record rather than a path does not
 // have to guess the layout.
 func CloserFromTranscript(ctx context.Context, cfg Config, sessionID string) (string, error) {
+	if cfg.CloserCache != nil {
+		if line, ok := cfg.CloserCache[sessionID]; ok {
+			return line, nil
+		}
+	}
 	path, err := TranscriptPath(ctx, cfg, sessionID)
 	if err != nil {
 		return "", err
@@ -52,7 +57,11 @@ func CloserFromTranscript(ctx context.Context, cfg Config, sessionID string) (st
 	if path == "" {
 		return "", nil
 	}
-	return CloserFromTranscriptFile(ctx, path)
+	line, err := CloserFromTranscriptFile(ctx, path)
+	if err == nil && cfg.CloserCache != nil {
+		cfg.CloserCache[sessionID] = line
+	}
+	return line, err
 }
 
 // CloserFromTranscriptFile is CloserFromTranscript for a known transcript path.
@@ -153,22 +162,57 @@ func TranscriptPath(ctx context.Context, cfg Config, sessionID string) (string, 
 	return "", nil
 }
 
-// assistantBlocks returns every assistant text block in the transcript, oldest
-// first. A malformed line is skipped, not fatal: the hook appends while this reads.
+// tailWindows are the widening tail windows the reference reads: most transcripts
+// end their last assistant text inside the first 200 KB, and the window is widened
+// only when it held no assistant text at all (capped so a multi-GB transcript is
+// never read whole).
+var tailWindows = []int64{200_000, 2_000_000, 20_000_000}
+
+// assistantBlocks returns the assistant text blocks in the transcript's tail
+// window, oldest first. A malformed line (including a partial first line after the
+// seek) is skipped, not fatal: the hook appends while this reads.
 func assistantBlocks(ctx context.Context, path string) ([]string, error) {
-	file, err := os.Open(path)
+	info, err := os.Stat(path)
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "open transcript %s", path)
 	}
-	defer func() { _ = file.Close() }()
+	size := info.Size()
+	for _, window := range tailWindows {
+		offset := size - window
+		if offset < 0 {
+			offset = 0
+		}
+		raw, err := readTail(path, offset)
+		if err != nil {
+			return nil, errors.Wrapf(ctx, err, "read transcript %s", path)
+		}
+		blocks := parseAssistantBlocks(raw)
+		if len(blocks) > 0 || window >= size {
+			return blocks, nil
+		}
+	}
+	return nil, nil
+}
 
+// readTail reads path from offset to EOF.
+func readTail(path string, offset int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	if _, err := file.Seek(offset, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(file)
+}
+
+// parseAssistantBlocks decodes the assistant text blocks from JSONL lines.
+func parseAssistantBlocks(raw []byte) []string {
 	var blocks []string
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64*1024), 16*1024*1024)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if !strings.Contains(string(line), `"type":"assistant"`) &&
-			!strings.Contains(string(line), `"type": "assistant"`) {
+	for _, line := range strings.Split(string(raw), "\n") {
+		if !strings.Contains(line, `"type":"assistant"`) &&
+			!strings.Contains(line, `"type": "assistant"`) {
 			continue
 		}
 		var record struct {
@@ -179,7 +223,7 @@ func assistantBlocks(ctx context.Context, path string) ([]string, error) {
 				} `json:"content"`
 			} `json:"message"`
 		}
-		if err := json.Unmarshal(line, &record); err != nil {
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			continue
 		}
 		for _, part := range record.Message.Content {
@@ -188,10 +232,7 @@ func assistantBlocks(ctx context.Context, path string) ([]string, error) {
 			}
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return nil, errors.Wrapf(ctx, err, "read transcript %s", path)
-	}
-	return blocks, nil
+	return blocks
 }
 
 func nonEmptyLines(block string) []string {
