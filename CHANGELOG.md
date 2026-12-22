@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a mode switch to `headless` on a task row now carries the opening turn, so the interactive-to-headless switch lands for any task row.** `pkg/reconcile_surface.go` `switchRow` passes `prompt: /vault-cli:work-on-task "<name>"` when the wanted mode is `headless` on a task row — the same command the restart composes from the session's own task for an agent row, so a row whose role is not agent (e.g. `role: human`) switches instead of being refused `switch-refused` ("restart_session of a headless session requires `prompt`"). Goal and topic rows carry no prompt; a headless-to-interactive switch carries none either. Tests: `pkg/reconcile_test.go` (prompt on the headless switch, none on the interactive switch). Docs: `docs/reconcile-endpoint.md`. Change set: `pkg/reconcile_surface.go`, `pkg/reconcile_test.go`, `docs/reconcile-endpoint.md`, `CHANGELOG.md`. Task: 8a71a08f-52f4-4bc1-be37-a055506dac2c
+
 ## v0.584.1
 
 - chore: **`scripts/adopt-orphans.py`, `scripts/session-ownership.py` and `scripts/owner.py` and their Python tests are deleted — the Go homes are the only implementations.** `pkg/adopt_tick.go` (in the wrapper's tick), `pkg/session_ownership.go` and `claude-wrapper owner` replace the three scripts; `commands/stop.md`, `commands/defer.md`, `commands/topic-loop.md`, `hooks/hooks.json` and the docs re-point at `claude-wrapper owner` / the Go packages; `pkg/standdown_auto_reopen_test.go` drops the deleted-consumer assertion, the ownership-grep exemption for `scripts/owner.py` is removed, and `scripts/py-count-baseline.json` is tightened 24 → 18.
