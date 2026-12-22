@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -601,6 +602,9 @@ func (c HTTPVaultAPIClient) fetchListRows(
 		if _, err := decoder.ReadToken(); !stderrors.Is(err, io.EOF) {
 			return errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api body")
 		}
+		// The hint only sized the slice: a total larger than the rows served must
+		// not stay pinned in the read cache's capacity.
+		payload.Items = slices.Clip(payload.Items)
 		return nil
 	}); err != nil {
 		return nil, err
@@ -612,25 +616,34 @@ func (c HTTPVaultAPIClient) fetchListRows(
 }
 
 // vaultAPIListCapacityHint reads the item count from a list envelope's trailing
-// `"total"` member. It only sizes the row slice before decoding: a missing or
+// `"total"` member. It only sizes the row slice before decoding, so it is
+// clamped to what the body can hold: a row is at least two bytes (`{}`) plus
+// its separator, so a malformed or hostile total can never make the decode
+// allocate more than a small multiple of the body it read. A missing or
 // unreadable total returns 0, which leaves the ordinary grow-on-append decode.
 func vaultAPIListCapacityHint(raw []byte) int {
-	marker := []byte(`"total":`)
-	index := bytes.LastIndex(raw, marker)
+	index := bytes.LastIndex(raw, []byte(`"total"`))
 	if index < 0 {
 		return 0
 	}
-	rest := raw[index+len(marker):]
-	end := 0
-	for end < len(rest) && rest[end] >= '0' && rest[end] <= '9' {
+	i := skipJSONSpace(raw, index+len(`"total"`))
+	if i >= len(raw) || raw[i] != ':' {
+		return 0
+	}
+	i = skipJSONSpace(raw, i+1)
+	end := i
+	for end < len(raw) && raw[end] >= '0' && raw[end] <= '9' {
 		end++
 	}
-	if end == 0 || end > 9 {
+	if end == i || end-i > 9 {
 		return 0
 	}
-	count, err := strconv.Atoi(string(rest[:end]))
+	count, err := strconv.Atoi(string(raw[i:end]))
 	if err != nil || count <= 0 {
 		return 0
+	}
+	if limit := len(raw) / 2; count > limit {
+		count = limit
 	}
 	return count
 }

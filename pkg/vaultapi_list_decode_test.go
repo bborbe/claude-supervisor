@@ -84,6 +84,17 @@ var _ = ginkgo.Describe("vault-api list decode", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(rows).To(gomega.HaveLen(1))
 		gomega.Expect(rows[0].ID).To(gomega.Equal("a"))
+		// The oversized hint must not stay pinned as the returned slice's capacity.
+		gomega.Expect(cap(rows)).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("clamps a hostile total to the body's size instead of allocating from it", func() {
+		body = `{"items":[],"total":999999999}`
+
+		rows, err := client.ListAll(ctx, "task")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.BeEmpty())
+		gomega.Expect(vaultAPIListCapacityHint([]byte(body))).To(gomega.Equal(len(body) / 2))
 	})
 
 	ginkgo.It("accepts trailing whitespace after the envelope", func() {
@@ -131,7 +142,10 @@ var _ = ginkgo.Describe("vault-api list decode", func() {
 		func(raw string, expected int) {
 			gomega.Expect(vaultAPIListCapacityHint([]byte(raw))).To(gomega.Equal(expected))
 		},
-		ginkgo.Entry("total present", `{"items":[],"total":70222}`, 70222),
+		ginkgo.Entry("total present", `{"items":[],"total":5}`, 5),
+		ginkgo.Entry("total with spaces around the colon", `{"items":[],"total" : 7}`, 7),
+		ginkgo.Entry("total without a colon", `{"items":[],"total"}`, 0),
+		ginkgo.Entry("total clamped to the body's size", `{"items":[],"total":999999999}`, 15),
 		ginkgo.Entry("no total", `{"items":[]}`, 0),
 		ginkgo.Entry("null total", `{"items":[],"total":null}`, 0),
 		ginkgo.Entry("string total", `{"items":[],"total":"12"}`, 0),
