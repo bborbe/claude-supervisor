@@ -2591,10 +2591,6 @@ def one_line(text, limit):
     return " ".join(str(text).split())[:limit]
 
 
-LIVENESS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                               "liveness-oracle.py")
-
-
 def liveness_rows():
     """Every row the heartbeat store lists, or `None` when the read failed.
 
@@ -2608,7 +2604,7 @@ def liveness_rows():
     presenting a failed read as an empty fleet.
     """
     try:
-        out = subprocess.run([sys.executable, LIVENESS_SCRIPT, "--list", "--json"],
+        out = subprocess.run([CLAUDE_WRAPPER, "liveness-oracle", "--list", "--json"],
                              capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None

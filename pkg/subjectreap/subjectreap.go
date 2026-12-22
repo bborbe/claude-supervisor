@@ -541,7 +541,7 @@ func rowLine(deps Deps, row Row) string {
 		rosterName = *row.Roster
 	}
 	return reapline.SubjectReapLine(
-		row.Subject, row.Kind, row.Status, row.Session, "live", deps.Now(), "", rosterName,
+		row.Subject, row.Kind, row.Status, row.Session, "live", deps.Now(), rosterName,
 	)
 }
 func Render(deps Deps, rows []Row) []string {

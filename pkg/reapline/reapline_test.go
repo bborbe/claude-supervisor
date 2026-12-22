@@ -14,10 +14,7 @@ import (
 	"github.com/onsi/gomega"
 )
 
-const (
-	testSession = "12345678-1234-1234-1234-123456789abc"
-	testRoot    = "/opt/plugin"
-)
+const testSession = "12345678-1234-1234-1234-123456789abc"
 
 // pinnedNow is the stamp every fixture was captured with.
 func pinnedNow() time.Time {
@@ -38,20 +35,20 @@ var _ = ginkgo.Describe("reap line", func() {
 		},
 		ginkgo.Entry("a live task delivers", "task_live", []string{
 			"--task", "Some Task", "--session", testSession,
-			"--liveness", "live", "--now", "2026-01-02T03:04:05Z", "--plugin-root", testRoot,
+			"--liveness", "live", "--now", "2026-01-02T03:04:05Z",
 		}),
 		ginkgo.Entry("an absent task is moot", "task_absent", []string{
 			"--task", "Some Task", "--session", testSession,
-			"--liveness", "absent", "--now", "2026-01-02T03:04:05Z", "--plugin-root", testRoot,
+			"--liveness", "absent", "--now", "2026-01-02T03:04:05Z",
 		}),
 		ginkgo.Entry("a parked task is moot", "task_parked", []string{
 			"--task", "Some Task", "--session", testSession,
-			"--liveness", "parked", "--now", "2026-01-02T03:04:05Z", "--plugin-root", testRoot,
+			"--liveness", "parked", "--now", "2026-01-02T03:04:05Z",
 		}),
 		ginkgo.Entry("a live subject delivers", "subject_live", []string{
 			"--subject", "Big Goal", "--subject-kind", "goal", "--subject-status", "completed",
 			"--session", testSession, "--liveness", "live",
-			"--now", "2026-01-02T03:04:05Z", "--plugin-root", testRoot,
+			"--now", "2026-01-02T03:04:05Z",
 		}),
 	)
 
@@ -84,14 +81,11 @@ var _ = ginkgo.Describe("reap line", func() {
 		}),
 	)
 
-	ginkgo.It("resolves the plugin root from the environment when no flag is given", func() {
-		ginkgo.GinkgoT().Setenv(PluginRootEnv, "/env/plugin")
-		gomega.Expect(PluginRoot("")).To(gomega.Equal("/env/plugin"))
-	})
-
-	ginkgo.It("falls back to the documented default plugin root", func() {
-		ginkgo.GinkgoT().Setenv(PluginRootEnv, "")
-		gomega.Expect(PluginRoot("")).To(gomega.HaveSuffix("/.claude/plugins/marketplaces/claude-supervisor"))
+	ginkgo.It("names the Go liveness-oracle verb in the re-check, never the Python script", func() {
+		cmd := RecheckCommand(testSession)
+		gomega.Expect(cmd).To(gomega.Equal("claude-wrapper liveness-oracle --check " + testSession))
+		gomega.Expect(cmd).ToNot(gomega.ContainSubstring("python3"))
+		gomega.Expect(cmd).ToNot(gomega.ContainSubstring(".py"))
 	})
 
 	ginkgo.It("truncates the display handle to eight characters", func() {

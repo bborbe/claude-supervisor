@@ -298,7 +298,7 @@ def session_verdict(sid: str) -> str:
     """
     try:
         probe = subprocess.run(
-            [sys.executable, os.path.join(SCRIPTS, "liveness-oracle.py"), "--check", sid],
+            [CLAUDE_WRAPPER, "liveness-oracle", "--check", sid],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError):
@@ -328,8 +328,7 @@ def live_session_names() -> "set[str] | None":
     """
     try:
         probe = subprocess.run(
-            [sys.executable, os.path.join(SCRIPTS, "liveness-oracle.py"),
-             "--list", "--json"],
+            [CLAUDE_WRAPPER, "liveness-oracle", "--list", "--json"],
             capture_output=True, text=True, timeout=PROBE_TIMEOUT,
         )
     except (OSError, subprocess.SubprocessError):

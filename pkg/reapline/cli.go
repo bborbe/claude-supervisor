@@ -34,7 +34,6 @@ func RunCLI(stdout, stderr io.Writer, args []string, now NowFunc) int {
 	session := fs.String("session", "", "the FULL session id")
 	liveness := fs.String("liveness", "", "live | parked | absent | unknown")
 	nowFlag := fs.String("now", "", "override the stamp (ISO-8601)")
-	pluginRoot := fs.String("plugin-root", "", "override the plugin root")
 	if err := fs.Parse(args); err != nil {
 		return ExitUsage
 	}
@@ -80,11 +79,11 @@ func RunCLI(stdout, stderr io.Writer, args []string, now NowFunc) int {
 			return ExitUsage
 		}
 		fmt.Fprintln(stdout, SubjectReapLine(
-			*subject, *subjectKind, *subjectStatus, *session, *liveness, moment, *pluginRoot, "",
+			*subject, *subjectKind, *subjectStatus, *session, *liveness, moment, "",
 		))
 		return ExitOK
 	}
-	fmt.Fprintln(stdout, ReapLine(*task, *session, *liveness, moment, *pluginRoot))
+	fmt.Fprintln(stdout, ReapLine(*task, *session, *liveness, moment))
 	return ExitOK
 }
 

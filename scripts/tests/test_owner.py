@@ -469,8 +469,8 @@ class SessionVerdictTest(unittest.TestCase):
         self._stub(0)
         self.k.session_verdict("sid-1")
         self.assertEqual(1, len(self.calls))
-        self.assertEqual(sys.executable, self.calls[0][0])
-        self.assertEqual(["--check", "sid-1"], self.calls[0][-2:])
+        self.assertEqual(self.k.CLAUDE_WRAPPER, self.calls[0][0])
+        self.assertEqual(["liveness-oracle", "--check", "sid-1"], self.calls[0][1:])
 
     def test_an_unrunnable_probe_is_cannot_tell(self):
         # A missing interpreter or script raises OSError; it must not abort the tick.
@@ -495,7 +495,7 @@ class SessionVerdictTest(unittest.TestCase):
 
 
 class SessionLivenessTableTest(unittest.TestCase):
-    """`VERDICT_BY_EXIT` must equal the exit codes `liveness-oracle.py` actually emits.
+    """`VERDICT_BY_EXIT` must equal the exit codes `claude-wrapper liveness-oracle` emits.
 
     ⚠️ **The class name is NOT `VerdictTableTest`.** This file already defines one — the
     ownership table above — and a second class of that name silently REBINDS the module
@@ -509,20 +509,35 @@ class SessionLivenessTableTest(unittest.TestCase):
     sixth verdict or renumbers one, this file keeps mapping the old numbers, and a live
     session becomes a resume (or a dead one becomes a cannot-tell) with nothing red. The
     flag-predicate anti-drift test above is the same control for the same reason.
+
+    The instrument is the Go subcommand (`pkg/livenessoracle`, `claude-wrapper
+    liveness-oracle`) since `scripts/liveness-oracle.py` was deleted, so the constants are
+    read from the Go source rather than loaded as a Python module.
     """
 
     def setUp(self):
         self.k = load()
 
     def _instrument(self):
-        # ⚠️ `liveness-oracle.py` is hyphenated, so it cannot be `import`ed by name —
-        # `spec_from_file_location` is the only route, and it is the same one `load()` uses.
-        spec = importlib.util.spec_from_file_location(
-            "session_liveness", str(_HERE.parent / "liveness-oracle.py")
+        source = (_HERE.parent.parent / "pkg" / "livenessoracle" / "livenessoracle.go").read_text(
+            encoding="utf-8"
         )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
+        codes = {
+            name: int(value)
+            for name, value in re.findall(
+                r"^\s*Exit(Live|Absent|Unknown|Ambiguous|Malformed)\s*=\s*(\d+)",
+                source,
+                re.MULTILINE,
+            )
+        }
+        self.assertEqual(5, len(codes), codes)
+        return types.SimpleNamespace(
+            LIVE=codes["Live"],
+            ABSENT=codes["Absent"],
+            UNKNOWN=codes["Unknown"],
+            AMBIGUOUS=codes["Ambiguous"],
+            MALFORMED=codes["Malformed"],
+        )
 
     def test_the_table_matches_the_instrument_constants(self):
         instrument = self._instrument()

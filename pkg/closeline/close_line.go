@@ -15,8 +15,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -36,11 +34,10 @@ const (
 	CloserOpen       = "open"
 	CloserUnreadable = "unreadable"
 
-	defaultPluginRoot = "~/.claude/plugins/marketplaces/claude-supervisor"
-	action            = "run /vault-cli:sync-progress + /vault-cli:session-close"
-	candidateSuffix   = "terminal, liveness UNVERIFIED"
-	closedSuffix      = "session already closed clean — the close it asks for has run"
-	parkedSuffix      = "session parked on the operator's own decision — its gate is already in their queue"
+	action          = "run /vault-cli:sync-progress + /vault-cli:session-close"
+	candidateSuffix = "terminal, liveness UNVERIFIED"
+	closedSuffix    = "session already closed clean — the close it asks for has run"
+	parkedSuffix    = "session parked on the operator's own decision — its gate is already in their queue"
 )
 
 var runnableLiveness = map[string]bool{LivenessLive: true, LivenessParked: true}
@@ -54,22 +51,10 @@ var (
 	}
 )
 
-// PluginRoot resolves the plugin root the re-check command is built from: the
-// override, else `CLOSE_LINE_PLUGIN_ROOT`, else the marketplace clone, tilde-expanded.
-func PluginRoot(override string) string {
-	root := override
-	if root == "" {
-		root = os.Getenv("CLOSE_LINE_PLUGIN_ROOT")
-	}
-	if root == "" {
-		root = defaultPluginRoot
-	}
-	return expandTilde(root)
-}
-
-// RecheckCommand is the exact command a reader runs to re-settle the line.
-func RecheckCommand(session, root string) string {
-	return fmt.Sprintf("python3 %s/scripts/liveness-oracle.py --check %s", root, session)
+// RecheckCommand is the exact command a reader runs to re-settle the line: the
+// Go liveness-oracle subcommand, with no interpreter or plugin root on the path.
+func RecheckCommand(session string) string {
+	return "claude-wrapper liveness-oracle --check " + session
 }
 
 // Stamp is the emission moment, ISO-8601 in UTC, second precision, Z-suffixed.
@@ -87,7 +72,7 @@ func sid8(session string) string {
 
 // Render returns the line and whether it is runnable (exit 0). A `closed` or
 // `parked` newest closer renders the candidate even on a live verdict.
-func Render(task, session, liveness, closer string, now time.Time, root string) (string, bool) {
+func Render(task, session, liveness, closer string, now time.Time) (string, bool) {
 	sid := sid8(session)
 	switch closer {
 	case CloserClosed:
@@ -98,7 +83,7 @@ func Render(task, session, liveness, closer string, now time.Time, root string) 
 	if runnableLiveness[liveness] {
 		return fmt.Sprintf(
 			"✅ DONE — CLOSE: %s [%s] — verified %s · re-check: %s · %s",
-			task, sid, Stamp(now), RecheckCommand(session, root), action,
+			task, sid, Stamp(now), RecheckCommand(session), action,
 		), true
 	}
 	return fmt.Sprintf("🔧 CLOSE-ME CANDIDATE: %s [%s] — %s", task, sid, candidateSuffix), false
@@ -114,7 +99,6 @@ func Run(argv []string, out, errOut io.Writer) int {
 	liveness := fs.String("liveness", "", "the caller's own verdict, taken this run")
 	closer := fs.String("closer", "", "the caller's own newest-closer read; omit if not taken")
 	nowStr := fs.String("now", "", "override the stamp (ISO-8601)")
-	pluginRoot := fs.String("plugin-root", "", "override the plugin root")
 	if err := fs.Parse(argv); err != nil {
 		return 2
 	}
@@ -135,22 +119,10 @@ func Run(argv []string, out, errOut io.Writer) int {
 		}
 		now = parsed.UTC()
 	}
-	line, runnable := Render(*task, *session, *liveness, *closer, now, PluginRoot(*pluginRoot))
+	line, runnable := Render(*task, *session, *liveness, *closer, now)
 	fmt.Fprintln(out, line)
 	if runnable {
 		return 0
 	}
 	return 1
-}
-
-// expandTilde resolves a leading `~/`, which exec does not expand for a flag value.
-func expandTilde(path string) string {
-	if !strings.HasPrefix(path, "~/") {
-		return path
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return path
-	}
-	return filepath.Join(home, strings.TrimPrefix(path, "~/"))
 }

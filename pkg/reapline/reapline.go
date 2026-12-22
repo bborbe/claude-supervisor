@@ -17,9 +17,6 @@
 package reapline
 
 import (
-	"os"
-	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -53,36 +50,16 @@ const SubjectEvidence = "your subject is terminal on disk — non-authorising, t
 	"answered; close yourself with /supervisor:close, or /exit when no task is " +
 	"anchored"
 
-// DefaultPluginRoot is the fallback plugin root the re-check command is built from.
-const DefaultPluginRoot = "~/.claude/plugins/marketplaces/claude-supervisor"
-
-// PluginRootEnv overrides the plugin root without a flag.
-const PluginRootEnv = "REAP_LINE_PLUGIN_ROOT"
-
 // deliverable is the one verdict that names a reachable recipient.
 var deliverable = map[string]struct{}{LivenessLive: {}}
 
-// PluginRoot resolves the plugin root the re-check command is built from.
-//
-// An absolute expanduser path rather than an inherited `${CLAUDE_PLUGIN_ROOT}`, so
-// the line is runnable by a reader whose shell does not carry the variable.
-func PluginRoot(override string) string {
-	root := override
-	if root == "" {
-		root = os.Getenv(PluginRootEnv)
-	}
-	if root == "" {
-		root = DefaultPluginRoot
-	}
-	return expandUser(root)
-}
-
-// RecheckCommand is the exact command a reader runs to re-settle liveness.
+// RecheckCommand is the exact command a reader runs to re-settle liveness: the
+// Go liveness-oracle subcommand, with no interpreter or plugin root on the path.
 //
 // The full session id, never a prefix: a shortened id can turn a live recipient
 // into a moot verdict.
-func RecheckCommand(session, root string) string {
-	return "python3 " + PluginRoot(root) + "/scripts/liveness-oracle.py --check " + session
+func RecheckCommand(session string) string {
+	return "claude-wrapper liveness-oracle --check " + session
 }
 
 // Stamp renders the emission moment, ISO-8601 in UTC, second precision, Z-suffixed.
@@ -91,13 +68,13 @@ func Stamp(now time.Time) string {
 }
 
 // ReapLine renders the deliverable task reap, or the moot verdict.
-func ReapLine(task, session, liveness string, now time.Time, root string) string {
+func ReapLine(task, session, liveness string, now time.Time) string {
 	if _, ok := deliverable[liveness]; !ok {
 		return Moot
 	}
 	return "✅ REAP: " + task + " [" + sid8(session) + "] — verified " + Stamp(now) +
 		" · SendMessage " + session + ": " + ReapEvidence +
-		" · re-check: " + RecheckCommand(session, root)
+		" · re-check: " + RecheckCommand(session)
 }
 
 // SubjectReapLine renders the same hand-over for a MANAGER whose SUBJECT is
@@ -111,7 +88,7 @@ func ReapLine(task, session, liveness string, now time.Time, root string) string
 // `roster` is the ADDRESS, a different string from the session id. When the caller
 // has no roster name the line falls back to the id, which is the recipient's
 // identity rather than an address.
-func SubjectReapLine(subject, kind, status, session, liveness string, now time.Time, root, roster string) string {
+func SubjectReapLine(subject, kind, status, session, liveness string, now time.Time, roster string) string {
 	if _, ok := deliverable[liveness]; !ok {
 		return Moot
 	}
@@ -122,7 +99,7 @@ func SubjectReapLine(subject, kind, status, session, liveness string, now time.T
 	return "✅ REAP: " + subject + " [" + sid8(session) + "] — subject " + kind + " status: " + status +
 		" · manager_session_id: " + session + " · liveness: LIVE · verified " + Stamp(now) +
 		" · SendMessage " + recipient + ": " + SubjectEvidence +
-		" · re-check: " + RecheckCommand(session, root)
+		" · re-check: " + RecheckCommand(session)
 }
 
 // sid8 is the display handle. Short here is correct — the full id rides the line.
@@ -135,19 +112,4 @@ func sid8(session string) string {
 		return session
 	}
 	return string(runes[:8])
-}
-
-// expandUser resolves a leading `~` the way `os.path.expanduser` does.
-func expandUser(path string) string {
-	if path != "~" && !strings.HasPrefix(path, "~/") {
-		return path
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return path
-	}
-	if path == "~" {
-		return home
-	}
-	return filepath.Join(home, path[2:])
 }

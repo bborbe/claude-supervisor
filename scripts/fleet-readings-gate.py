@@ -697,24 +697,21 @@ def _live_records() -> list[dict]:
     a per-session state, so a session entering or leaving degradation moves the digest
     while a standing one does not.
     """
-    liveness = os.path.join(_HERE, "liveness-oracle.py")
-    if not os.path.exists(liveness):
-        raise RuntimeError(f"liveness-oracle.py not found at {liveness}")
     try:
         proc = subprocess.run(
-            [sys.executable, liveness, "--list", "--json"],
+            [_claude_wrapper(), "liveness-oracle", "--list", "--json"],
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(f"could not run liveness-oracle.py: {exc}")
+        raise RuntimeError(f"could not run liveness-oracle: {exc}")
     if proc.returncode != 0:
         raise RuntimeError(
-            f"liveness-oracle.py exited {proc.returncode}: {proc.stderr.strip()}"
+            f"liveness-oracle exited {proc.returncode}: {proc.stderr.strip()}"
         )
     try:
         records = json.loads(proc.stdout)
     except ValueError as exc:
-        raise RuntimeError(f"liveness-oracle.py emitted unparseable JSON: {exc}")
+        raise RuntimeError(f"liveness-oracle emitted unparseable JSON: {exc}")
     _check_degraded(records)
     return records
 
