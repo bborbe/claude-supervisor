@@ -662,6 +662,69 @@ var _ = ginkgo.Describe("spawn cap counting", func() {
 		gomega.Expect(err).NotTo(gomega.BeNil())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("1 live managers (Fleet Manager excluded), 1 allowed"))
 	})
+
+	// ⚠️ Back-to-back family ticks ask LiveCountSource within milliseconds of each
+	// other; one shared census answers them all instead of one full census per
+	// family tick (0.08 s of FlaggedTick.Run on the v0.584.0 profile).
+	ginkgo.It("shares one census across back-to-back LiveCountSource calls", func() {
+		caps := testCaps(
+			&rosterLedger{rows: []LedgerRow{{SessionID: "a"}}},
+			&stubHeartbeats{rows: []HeartbeatRow{liveBeat("a")}},
+			writeSpawnConfig(workerAxisConfig(3, 50)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+		before := spawnCensusRuns.Value()
+
+		gomega.Expect(caps.LiveCountSource(ctx)).To(gomega.Equal("ledger"))
+		gomega.Expect(caps.LiveCountSource(ctx)).To(gomega.Equal("ledger"))
+
+		gomega.Expect(spawnCensusRuns.Value() - before).To(gomega.Equal(int64(1)))
+	})
+
+	ginkgo.It("recomputes LiveCountSource once the TTL has passed", func() {
+		clock := libtime.NewCurrentDateTime()
+		clock.SetNow(libtime.DateTime(time.Unix(1_700_000_000, 0)))
+		caps := testCaps(
+			&rosterLedger{rows: []LedgerRow{{SessionID: "a"}}},
+			&stubHeartbeats{rows: []HeartbeatRow{liveBeat("a")}},
+			writeSpawnConfig(workerAxisConfig(3, 50)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+		caps.now = clock
+		before := spawnCensusRuns.Value()
+
+		gomega.Expect(caps.LiveCountSource(ctx)).To(gomega.Equal("ledger"))
+		clock.SetNow(libtime.DateTime(time.Unix(1_700_000_000+3, 0)))
+		gomega.Expect(caps.LiveCountSource(ctx)).To(gomega.Equal("ledger"))
+
+		gomega.Expect(spawnCensusRuns.Value() - before).To(gomega.Equal(int64(2)))
+	})
+
+	// ⚠️ The shared LiveCountSource answer is diagnostic only. Admission must read
+	// the fresh census: a cached census must never let a spawn exceed a cap.
+	ginkgo.It("keeps spawn admission on a fresh census after a cached LiveCountSource", func() {
+		ledger := &rosterLedger{rows: []LedgerRow{{SessionID: "a", Mode: SpawnModeHeadless}}}
+		beats := &stubHeartbeats{rows: []HeartbeatRow{liveBeat("a")}}
+		caps := testCaps(
+			ledger,
+			beats,
+			writeSpawnConfig(workerAxisConfig(1, 50)),
+			ginkgo.GinkgoT().TempDir(),
+		)
+		caps.registry = &capsRegistry{live: []RegistryEntry{{SessionID: "a"}}}
+
+		gomega.Expect(caps.LiveCountSource(ctx)).To(gomega.Equal("ledger"))
+		gomega.Expect(caps.CheckWorker(ctx, SpawnModeHeadless, false)).NotTo(gomega.Succeed())
+
+		// The fleet empties while the shared answer is still inside its TTL: the
+		// cached census says one live worker, the fresh one says zero. Admission
+		// must admit on the fresh count.
+		ledger.rows = nil
+		beats.rows = nil
+		caps.registry = &capsRegistry{}
+
+		gomega.Expect(caps.CheckWorker(ctx, SpawnModeHeadless, false)).To(gomega.Succeed())
+	})
 })
 
 var _ = ginkgo.Describe("spawn start rate", func() {
