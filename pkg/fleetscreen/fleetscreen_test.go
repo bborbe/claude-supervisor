@@ -335,4 +335,58 @@ var _ = ginkgo.Describe("Render", func() {
 		gomega.Expect(screen2).To(gomega.ContainSubstring("changed: "))
 		gomega.Expect(screen2).To(gomega.ContainSubstring("done: "))
 	})
+
+	ginkgo.It("keeps every ledger id when an over-cap card screen is packed", func() {
+		items := []fleetscreen.LedgerItem{}
+		board := map[string]bool{}
+		for i := 0; i < 39; i++ {
+			card := fmt.Sprintf("%032x", i+1)
+			board[card] = true
+			items = append(items, fleetscreen.LedgerItem{
+				ID:         fmt.Sprintf("aaaa%04d", i),
+				State:      "open",
+				CardItemID: card,
+				Text:       fmt.Sprintf("Operator ask %d %s", i, strings.Repeat("x", 200)),
+			})
+		}
+		screen := mustRender(fleetscreen.Input{
+			Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(false),
+			Ledger: items, LedgerOK: true, BoardIDs: board,
+		})
+		lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
+		gomega.Expect(len(screen)).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
+		for _, item := range items {
+			gomega.Expect(screen).To(gomega.ContainSubstring(item.ID))
+			gomega.Expect(screen).To(gomega.ContainSubstring(item.CardItemID))
+		}
+	})
+
+	ginkgo.It("keeps an operator line interleaved between two card lines when packing", func() {
+		items := []fleetscreen.LedgerItem{}
+		board := map[string]bool{}
+		for i := 0; i < 39; i++ {
+			item := fleetscreen.LedgerItem{
+				ID:    fmt.Sprintf("bbbb%04d", i),
+				State: "open",
+				Text:  fmt.Sprintf("ask %d %s", i, strings.Repeat("y", 200)),
+			}
+			if i%2 == 0 {
+				card := fmt.Sprintf("%032x", 1000+i)
+				board[card] = true
+				item.CardItemID = card
+			}
+			items = append(items, item)
+		}
+		screen := mustRender(fleetscreen.Input{
+			Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(false),
+			Ledger: items, LedgerOK: true, BoardIDs: board,
+		})
+		lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
+		gomega.Expect(len(screen)).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
+		for _, item := range items {
+			gomega.Expect(screen).To(gomega.ContainSubstring(item.ID))
+		}
+	})
 })

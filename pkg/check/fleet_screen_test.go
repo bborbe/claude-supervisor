@@ -172,4 +172,49 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		gomega.Expect(code).To(gomega.Equal(2))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("REFUSED"))
 	})
+
+	ginkgo.It("fails when the required changed: or done: line is missing", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		screen := fleetScreenWrite(dir, "r.screen",
+			strings.Replace(fleetScreenTestScreen, "changed: ", "chg: ", 1))
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("no `changed: ` line"))
+
+		screen2 := fleetScreenWrite(dir, "r2.screen",
+			strings.Replace(fleetScreenTestScreen, "done: ", "dne: ", 1))
+		_, stderr, code = b11RunArgs(runFleetScreen, "", []string{"--screen", screen2, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("no `done: ` line"))
+	})
+
+	ginkgo.It("fails when the screen carries two operator: lines", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen+"operator: (none)\n")
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("`operator: ` lines"))
+	})
+
+	ginkgo.It("fails when the screen exceeds the byte cap within the line cap", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		screen := fleetScreenWrite(dir, "r.screen",
+			fleetScreenTestScreen+"note: "+strings.Repeat("x", 4200)+"\n")
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("bytes (max 4096)"))
+	})
+
+	ginkgo.It("fails when the screen does not name the render path", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		screen := fleetScreenWrite(dir, "r.screen",
+			strings.Replace(fleetScreenTestScreen, "r.render", "zzz.render", 1))
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("does not name the render path"))
+	})
 })

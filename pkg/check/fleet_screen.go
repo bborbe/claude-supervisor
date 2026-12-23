@@ -44,14 +44,18 @@ var fleetScreenManagerDocs = []string{
 	"docs/handback-contract.md",
 }
 
-// fleetScreenVerbatimRe is the SC5 zero-hit pattern.
+// fleetScreenVerbatimRe is the SC5 zero-hit pattern, case- and whitespace-tolerant so a
+// rewrapped or recapitalised sentence cannot slip past it.
 var fleetScreenVerbatimRe = regexp.MustCompile(
-	`prints that file verbatim|printed verbatim by the manager|print the render\b`)
+	`(?i)prints?\s+that\s+file\s+verbatim|printed\s+verbatim\s+by\s+the\s+manager|print\s+the\s+render\b`)
 
 var fleetScreenChangedRe = regexp.MustCompile(`(?m)^changed: `)
 var fleetScreenDoneRe = regexp.MustCompile(`(?m)^done: `)
 var fleetScreenOperatorRe = regexp.MustCompile(`(?m)^operator: `)
-var fleetScreenCardRe = regexp.MustCompile(`card: (\S+) `)
+
+// fleetScreenCardRe matches a card id at the start of a card: line or after a packing
+// separator — never in the middle of a summary.
+var fleetScreenCardRe = regexp.MustCompile(`(?m)(?:^| · )card: (\S+) `)
 
 // runFleetScreen checks the one-screen print contract. With no arguments it checks the
 // repository docs (precommit). With --screen and --render it validates a live round's
@@ -174,9 +178,16 @@ func fleetScreenLive(screenPath, renderPath, boardURL string, stdout, stderr io.
 	render := string(renderData)
 
 	problems := []string{}
-	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
-	if len(lines) > fleetscreen.MaxLines {
-		problems = append(problems, fmt.Sprintf("screen has %d lines (max %d)", len(lines), fleetscreen.MaxLines))
+	// Count lines the way `wc -l` does: newline count, plus a final unterminated line. A
+	// trailing blank line counts as a line; only the one terminating newline is dropped for
+	// iteration.
+	lineCount := strings.Count(screen, "\n")
+	if screen != "" && !strings.HasSuffix(screen, "\n") {
+		lineCount++
+	}
+	lines := strings.Split(strings.TrimSuffix(screen, "\n"), "\n")
+	if lineCount > fleetscreen.MaxLines {
+		problems = append(problems, fmt.Sprintf("screen has %d lines (max %d)", lineCount, fleetscreen.MaxLines))
 	}
 	if len(screenData) > fleetscreen.MaxBytes {
 		problems = append(problems, fmt.Sprintf("screen has %d bytes (max %d)", len(screenData), fleetscreen.MaxBytes))
@@ -237,7 +248,7 @@ func fleetScreenLive(screenPath, renderPath, boardURL string, stdout, stderr io.
 		return 1
 	}
 	fmt.Fprintf(stdout, "fleet-screen ok: %d lines, %d bytes, %d operator row(s), %d token line(s)\n",
-		len(lines), len(screenData), len(operatorRows), screenTokens)
+		lineCount, len(screenData), len(operatorRows), screenTokens)
 	return 0
 }
 

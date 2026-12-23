@@ -57,7 +57,7 @@ func Run(argv []string, out, errOut io.Writer, now func() string) int {
 	renderPath := filepath.Join(opts.dir, opts.round+".render")
 	screenPath := filepath.Join(opts.dir, opts.round+".screen")
 	if opts.appendTail != "" {
-		return runAppendTail(opts, screenPath, renderPath, out, errOut)
+		return runAppendTail(opts, screenPath, renderPath, out, errOut, now)
 	}
 	return runRender(opts, screenPath, renderPath, out, errOut, now)
 }
@@ -106,6 +106,19 @@ func parseArgs(argv []string, errOut io.Writer) (options, int, bool) {
 	return opts, 0, true
 }
 
+// buildScreen renders the one-screen short form from the render, the ledger and the board.
+func buildScreen(opts options, renderPath, render string, errOut io.Writer, now func() string) (string, error) {
+	items, ledgerOK := loadLedger(opts, errOut, now)
+	return Render(Input{
+		Round:      opts.round,
+		RenderPath: renderPath,
+		Render:     render,
+		Ledger:     items,
+		LedgerOK:   ledgerOK,
+		BoardIDs:   boardIDsFor(opts.boardURL, errOut),
+	})
+}
+
 // runRender writes the one-screen short form from the render, the ledger and the board.
 func runRender(opts options, screenPath, renderPath string, out, errOut io.Writer, now func() string) int {
 	render, err := os.ReadFile(renderPath)
@@ -113,15 +126,7 @@ func runRender(opts options, screenPath, renderPath string, out, errOut io.Write
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
 		return ExitFailed
 	}
-	items, ledgerOK := loadLedger(opts, errOut, now)
-	screen, renderErr := Render(Input{
-		Round:      opts.round,
-		RenderPath: renderPath,
-		Render:     string(render),
-		Ledger:     items,
-		LedgerOK:   ledgerOK,
-		BoardIDs:   boardIDsFor(opts.boardURL, errOut),
-	})
+	screen, renderErr := buildScreen(opts, renderPath, string(render), errOut, now)
 	if err := writeFileKeepingMode(screenPath, []byte(screen)); err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
 		return ExitFailed
@@ -134,10 +139,12 @@ func runRender(opts options, screenPath, renderPath string, out, errOut io.Write
 	return 0
 }
 
-// runAppendTail appends the tail's verdict lines to both files. A round whose row 20 was
-// skipped (budget exit 14) has no screen yet; the screen is then created from a minimal
-// header so the verdicts still reach chat, and the render is only rewritten when it exists.
-func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.Writer) int {
+// runAppendTail appends the tail's verdict lines to both files. A missing screen is rebuilt
+// from the render when the render exists (a round whose screen was never written); only a
+// round whose row 20 was skipped (budget exit 14, no render either) gets the minimal header
+// screen. The render is written first and the screen last, so the screen never carries
+// verdicts the render lacks.
+func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.Writer, now func() string) int {
 	tail, err := os.ReadFile(opts.appendTail)
 	if err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", opts.appendTail, err)
@@ -153,21 +160,28 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
 		return ExitFailed
 	}
+	overflow := false
 	if !screenExists {
-		screen = emptyScreenHeader(opts.round, renderPath)
+		if renderExists {
+			built, renderErr := buildScreen(opts, renderPath, render, errOut, now)
+			screen = built
+			overflow = renderErr != nil
+		} else {
+			screen = emptyScreenHeader(opts.round, renderPath)
+		}
 	}
 	newScreen, newRender := AppendTail(screen, render, string(tail))
-	if err := writeFileKeepingMode(screenPath, []byte(newScreen)); err != nil {
-		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
-		return ExitFailed
-	}
 	if renderExists {
 		if err := writeFileKeepingMode(renderPath, []byte(newRender)); err != nil {
 			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", renderPath, err)
 			return ExitFailed
 		}
 	}
-	if ScreenOverflow(newScreen) {
+	if err := writeFileKeepingMode(screenPath, []byte(newScreen)); err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
+		return ExitFailed
+	}
+	if overflow || ScreenOverflow(newScreen) {
 		fmt.Fprintf(errOut, "fleet-screen: %v — screen written to %s\n", ErrOverflow, screenPath)
 		return ExitOverflow
 	}

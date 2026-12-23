@@ -6,7 +6,8 @@ package main
 
 import (
 	"os"
-	"time"
+
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetscreen"
 )
@@ -20,7 +21,7 @@ import (
 func init() {
 	registerSubcommand("fleet-screen", func(argv []string) int {
 		return fleetscreen.Run(argv, os.Stdout, os.Stderr, func() string {
-			return time.Now().UTC().Format(time.RFC3339)
+			return libtime.NewCurrentDateTime().Now().String()
 		})
 	})
 }

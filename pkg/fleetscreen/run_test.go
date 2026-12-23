@@ -20,8 +20,15 @@ func fixedNow() string { return "2026-12-23T00:00:00Z" }
 var _ = ginkgo.Describe("Run", func() {
 	ginkgo.It("writes <round>.screen under XDG_STATE_HOME/claude-supervisor/fleet-handback", func() {
 		root := ginkgo.GinkgoT().TempDir()
+		oldState, hadState := os.LookupEnv("XDG_STATE_HOME")
 		gomega.Expect(os.Setenv("XDG_STATE_HOME", root)).To(gomega.Succeed())
-		defer func() { _ = os.Unsetenv("XDG_STATE_HOME") }()
+		defer func() {
+			if hadState {
+				_ = os.Setenv("XDG_STATE_HOME", oldState)
+			} else {
+				_ = os.Unsetenv("XDG_STATE_HOME")
+			}
+		}()
 		dir := filepath.Join(root, "claude-supervisor", "fleet-handback")
 		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
 		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.render"), []byte(fixtureRender(false)), 0o600)).To(gomega.Succeed())
@@ -135,5 +142,58 @@ var _ = ginkgo.Describe("Run", func() {
 		code = fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot read"))
+	})
+
+	ginkgo.It("rebuilds a missing screen from the render instead of a minimal header", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.render"), []byte(fixtureRender(false)), 0o600)).To(gomega.Succeed())
+		tailPath := filepath.Join(root, "tail.txt")
+		gomega.Expect(os.WriteFile(tailPath, []byte("INCOMPLETE ROUND — skipped: digest — why\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath, "--ledger", filepath.Join(root, "missing.json"), "--board", "http://127.0.0.1:1"}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		screen, err := os.ReadFile(filepath.Join(dir, "r.screen"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(screen)).To(gomega.ContainSubstring("12 classified"))
+		gomega.Expect(string(screen)).To(gomega.ContainSubstring("INCOMPLETE ROUND — skipped: digest — why"))
+	})
+
+	ginkgo.It("exits non-zero on overflow and writes the screen naming the render", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		var b strings.Builder
+		b.WriteString("FLEET ROUND r — render (row 20)\n")
+		b.WriteString("3. Classification\n")
+		b.WriteString("CLASSIFICATION  9 classified · progressing=1\n")
+		for i := 0; i < 45; i++ {
+			b.WriteString("INCOMPLETE ROUND — skipped: step — why\n")
+		}
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.render"), []byte(b.String()), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--board", "http://127.0.0.1:1"}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitOverflow))
+		screen, err := os.ReadFile(filepath.Join(dir, "r.screen"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(fleetscreen.ScreenOverflow(string(screen))).To(gomega.BeTrue())
+		gomega.Expect(string(screen)).To(gomega.ContainSubstring("r.render"))
+	})
+
+	ginkgo.It("exits non-zero when the screen cannot be written", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.render"), []byte(fixtureRender(false)), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(dir, 0o500)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(dir, 0o755) }()
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--board", "http://127.0.0.1:1"}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot write"))
 	})
 })

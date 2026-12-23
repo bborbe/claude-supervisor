@@ -397,6 +397,12 @@ func truncateRunes(s string, max int) string {
 	if len(r) <= max {
 		return s
 	}
+	if max <= 0 {
+		return ""
+	}
+	if max == 1 {
+		return "…"
+	}
 	return string(r[:max-1]) + "…"
 }
 
@@ -482,6 +488,9 @@ func fit(lines []string) (string, bool) {
 	isOperatorItem := func(line string) bool {
 		return strings.HasPrefix(line, "card: ") || strings.HasPrefix(line, "uncarded: ")
 	}
+	isPackedOperator := func(line string) bool {
+		return strings.Contains(line, " · card: ") || strings.Contains(line, " · uncarded: ")
+	}
 	isToken := func(line string) bool {
 		return TokenPattern.MatchString(line) || isTailVerdict(line)
 	}
@@ -493,9 +502,10 @@ func fit(lines []string) (string, bool) {
 	shortened := 0
 	omittedKinds := map[string]int{}
 	omittedTotal := 0
-	shorten := func(limit int) {
+	shortenNonOperator := func(limit int) {
 		for i := 1; i < len(lines); i++ {
-			if strings.HasPrefix(lines[i], "operator: ") || strings.HasPrefix(lines[i], "truncated: ") {
+			if strings.HasPrefix(lines[i], "operator: ") || strings.HasPrefix(lines[i], "truncated: ") ||
+				isOperatorItem(lines[i]) {
 				continue
 			}
 			if len([]rune(lines[i])) <= limit {
@@ -512,17 +522,25 @@ func fit(lines []string) (string, bool) {
 			}
 		}
 	}
+	// shortenOperator shortens the summary of unpacked operator lines only — a packed line
+	// carries several ids and is shortened per item by pack instead.
+	shortenOperator := func(limit int) {
+		for i := 1; i < len(lines); i++ {
+			if !isOperatorItem(lines[i]) || isPackedOperator(lines[i]) {
+				continue
+			}
+			before := lines[i]
+			lines[i] = shortenOperatorLine(lines[i], limit)
+			if lines[i] != before {
+				shortened++
+			}
+		}
+	}
 	for i := 1; i < len(lines); i++ {
 		if isToken(lines[i]) && len([]rune(lines[i])) > maxTokenRunes {
 			lines[i] = shortenTokenLine(lines[i], maxTokenRunes)
 			shortened++
 		}
-	}
-	for _, limit := range []int{120, 80, 40, 20} {
-		if !over(lines) {
-			break
-		}
-		shorten(limit)
 	}
 	omitOne := func(ls []string) ([]string, string, bool) {
 		for _, kind := range []string{"debt", "skipped", "refused", "notrun", "unknown-pass"} {
@@ -548,36 +566,75 @@ func fit(lines []string) (string, bool) {
 		omittedKinds[kind]++
 		omittedTotal++
 	}
+	// pack merges the operator lines carrying prefix into one line, keeping every other
+	// line in place (an operator line interleaved between two same-prefix lines stays) and
+	// never cutting an item's id prefix — only each item's summary is shortened.
 	pack := func(prefix string) bool {
 		idxs := []int{}
 		for i := 1; i < len(lines); i++ {
-			if strings.HasPrefix(lines[i], prefix) {
+			if strings.HasPrefix(lines[i], prefix) && !isPackedOperator(lines[i]) {
 				idxs = append(idxs, i)
 			}
 		}
 		if len(idxs) < 2 {
 			return false
 		}
-		packed := make([]string, 0, len(idxs))
+		items := make([]string, 0, len(idxs))
 		for _, i := range idxs {
-			packed = append(packed, lines[i])
+			items = append(items, lines[i])
 		}
-		out := append([]string(nil), lines[:idxs[0]]...)
-		out = append(out, strings.Join(packed, " · "))
-		out = append(out, lines[idxs[len(idxs)-1]+1:]...)
-		lines = out
+		build := func(summaryLimit int) []string {
+			parts := make([]string, len(items))
+			for k, it := range items {
+				pre, sum := splitOperatorLine(it)
+				if summaryLimit >= 0 {
+					sum = truncateRunes(sum, summaryLimit)
+				}
+				parts[k] = pre + sum
+			}
+			merged := strings.Join(parts, " · ")
+			drop := map[int]bool{}
+			for _, i := range idxs {
+				drop[i] = true
+			}
+			out := make([]string, 0, len(lines)-len(idxs)+1)
+			for i, line := range lines {
+				if i == idxs[0] {
+					out = append(out, merged)
+					continue
+				}
+				if drop[i] {
+					continue
+				}
+				out = append(out, line)
+			}
+			return out
+		}
+		for _, limit := range []int{-1, 120, 80, 40, 20, 10, 4, 0} {
+			cand := build(limit)
+			if !over(cand) || limit == 0 {
+				lines = cand
+				return true
+			}
+		}
 		return true
 	}
 	for over(lines) {
 		if !pack("card: ") && !pack("uncarded: ") {
 			break
 		}
-		for _, limit := range []int{120, 80, 40, 20} {
-			if !over(lines) {
-				break
-			}
-			shorten(limit)
+	}
+	for _, limit := range []int{120, 80, 40, 20} {
+		if !over(lines) {
+			break
 		}
+		shortenNonOperator(limit)
+	}
+	for _, limit := range []int{120, 80, 40, 20} {
+		if !over(lines) {
+			break
+		}
+		shortenOperator(limit)
 	}
 	fits := !over(lines)
 	if fits {
@@ -604,6 +661,30 @@ func fit(lines []string) (string, bool) {
 		lines = append(lines, overflowPrefix+" — see "+renderPathOf(lines))
 	}
 	return strings.Join(lines, "\n") + "\n", fits
+}
+
+// splitOperatorLine splits an operator item line into its id-bearing prefix (through the
+// ` — ` separator) and its summary. The prefix is never shortened.
+func splitOperatorLine(line string) (prefix, summary string) {
+	if i := strings.Index(line, " — "); i >= 0 {
+		return line[:i+len(" — ")], line[i+len(" — "):]
+	}
+	return line, ""
+}
+
+// shortenOperatorLine shortens an operator item line to limit runes by cutting only its
+// summary — the `card: <card id> <ledger id> — ` / `uncarded: <ledger id> — ` prefix is
+// always kept whole.
+func shortenOperatorLine(line string, limit int) string {
+	if len([]rune(line)) <= limit {
+		return line
+	}
+	prefix, summary := splitOperatorLine(line)
+	budget := limit - len([]rune(prefix))
+	if budget < 1 {
+		return prefix
+	}
+	return prefix + truncateRunes(summary, budget)
 }
 
 // truncationNote names how many lines were shortened and how many of which token kinds
