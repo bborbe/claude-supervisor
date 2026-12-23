@@ -327,6 +327,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 	ginkgo.DescribeTable("several pull requests",
 		func(event string, want flaggedtriage.Verdict) {
 			w := parked(event)
+			w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
 			w.prs = map[string]map[string]any{
 				"o/r#1": openPR("MERGEABLE", "SUCCESS"), "o/r#2": {"state": "MERGED"},
 				"o/r#3": openPR("CONFLICTING", "SUCCESS"),
@@ -339,7 +340,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("a bare number names no repo", "review of PR #1", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("work to do beside a later date", "soak until 2026-12-28, then o/r#3", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("work to do beside a person", "Jana signs off after o/r#3 is rebased", flaggedtriage.CouldNotVerify),
-		ginkgo.Entry("a bare number nobody read", "o/r#2 merged and review of #7", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a bare number beside a finished blocker", "[[B]] and review of #7", flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.DescribeTable("a named card",
 		func(deferDate string, card map[string]any, err error, want flaggedtriage.Verdict) {
