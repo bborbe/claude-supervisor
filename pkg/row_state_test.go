@@ -31,6 +31,16 @@ var _ = ginkgo.Describe("DeriveRowSessionState", func() {
 		ginkgo.Entry("a launch in flight is starting",
 			RowStateFacts{SessionID: "s1", LaunchState: LaunchStateStarting},
 			RowSessionStateStarting, RowSessionType("")),
+		ginkgo.Entry("a launch in flight is starting with the page's headless mode",
+			RowStateFacts{
+				SessionID: "s1", LaunchState: LaunchStateStarting, Mode: string(RowSessionTypeHeadless),
+			},
+			RowSessionStateStarting, RowSessionTypeHeadless),
+		ginkgo.Entry("a launch in flight is starting with the page's interactive mode",
+			RowStateFacts{
+				SessionID: "s1", LaunchState: LaunchStateStarting, Mode: string(RowSessionTypeInteractive),
+			},
+			RowSessionStateStarting, RowSessionTypeInteractive),
 		ginkgo.Entry("a starting child row is starting with its mode",
 			RowStateFacts{
 				SessionID: "s1",

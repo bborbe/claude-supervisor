@@ -93,6 +93,37 @@ var _ = ginkgo.Describe("BoardDelivery.closeExitedWorkerCards", func() {
 
 		gomega.Expect(closer.closed).To(gomega.Equal([]string{"relayed-card"}))
 	})
+
+	ginkgo.It("leaves an exited worker's decision cards open and closes its permission card and notices", func() {
+		worker := "66666666-6666-4666-8666-666666666666"
+		exitZero := 0
+		closer := &boardCloseRecorder{}
+		delivery := &BoardDelivery{
+			Supervisor: &rosterSupervisor{sessions: []Session{{ID: worker, ExitCode: &exitZero}}},
+			SessionDir: func(id string) string { return id },
+			CardCloser: closer,
+		}
+		card := func(id, mechanism, class string) BoardItem {
+			return BoardItem{
+				ItemID: id, State: "open", ProducerID: worker,
+				AnswerMechanism: mechanism, InterruptClass: class,
+			}
+		}
+		items := []BoardItem{
+			card("approve", "message", "approve"),
+			card("pick", "message", "pick"),
+			card("permission", "permission", "approve"),
+			card("park-notice", "message", "ack"),
+			card("compact-notice", "ack", "ack"),
+			card("unknown-class", "message", ""),
+		}
+
+		delivery.closeExitedWorkerCards(context.Background(), items)
+
+		gomega.Expect(closer.closed).To(gomega.Equal([]string{
+			"permission", "park-notice", "compact-notice", "unknown-class",
+		}))
+	})
 })
 
 // settleAnsweringSupervisor is rosterSupervisor with Answer wired, so a settle
