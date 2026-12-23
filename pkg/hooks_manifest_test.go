@@ -43,7 +43,8 @@ type hooksManifest struct {
 }
 
 type hooksGroup struct {
-	Hooks []hooksEntry `json:"hooks"`
+	Matcher string       `json:"matcher"`
+	Hooks   []hooksEntry `json:"hooks"`
 }
 
 type hooksEntry struct {
@@ -159,22 +160,34 @@ var _ = ginkgo.Describe("hooks/hooks.json manifest contract", func() {
 	ginkgo.It("runs the Go permission-answer hook and not a python poller", func() {
 		groups := manifest.Hooks["PermissionRequest"]
 		gomega.Expect(groups).NotTo(gomega.BeEmpty(), "the PermissionRequest hook group is gone")
-		var commands []string
+		var permissionCommand, menuCommand string
+		var menuMatcher string
 		for _, group := range groups {
 			for _, hook := range group.Hooks {
-				commands = append(commands, hook.Command)
+				if strings.Contains(hook.Command, "attention-controller-permission-answer-hook") {
+					permissionCommand = hook.Command
+				}
+				if strings.Contains(hook.Command, "attention-controller-menu-answer-hook") {
+					menuCommand = hook.Command
+					menuMatcher = group.Matcher
+				}
 			}
 		}
-		gomega.Expect(commands).To(gomega.HaveLen(1),
-			"expected exactly one PermissionRequest command, got %v", commands)
-		command := commands[0]
-		gomega.Expect(command).To(gomega.ContainSubstring("attention-controller-permission-answer-hook"),
-			"the permission relay must run the Go hook, got: %s", command)
-		gomega.Expect(command).NotTo(gomega.ContainSubstring("python3"),
-			"the permission relay must not be a python poll: %s", command)
-		gomega.Expect(command).NotTo(gomega.ContainSubstring(".py"),
-			"the permission relay must not name a script: %s", command)
-		gomega.Expect(command).To(gomega.ContainSubstring("exit 0"),
-			"the permission relay must fail open when the binary is absent: %s", command)
+		gomega.Expect(permissionCommand).NotTo(gomega.BeEmpty(),
+			"expected a PermissionRequest command running the permission-answer hook, got %v", groups)
+		gomega.Expect(permissionCommand).NotTo(gomega.ContainSubstring("python3"),
+			"the permission relay must not be a python poll: %s", permissionCommand)
+		gomega.Expect(permissionCommand).NotTo(gomega.ContainSubstring(".py"),
+			"the permission relay must not name a script: %s", permissionCommand)
+		gomega.Expect(permissionCommand).To(gomega.ContainSubstring("exit 0"),
+			"the permission relay must fail open when the binary is absent: %s", permissionCommand)
+		gomega.Expect(menuCommand).NotTo(gomega.BeEmpty(),
+			"expected a PermissionRequest command running the menu-answer hook, got %v", groups)
+		gomega.Expect(menuMatcher).To(gomega.Equal("AskUserQuestion"),
+			"the menu-answer hook must be scoped to AskUserQuestion, got %q", menuMatcher)
+		gomega.Expect(menuCommand).NotTo(gomega.ContainSubstring("python3"))
+		gomega.Expect(menuCommand).NotTo(gomega.ContainSubstring(".py"))
+		gomega.Expect(menuCommand).To(gomega.ContainSubstring("exit 0"),
+			"the menu hook must fail open when the binary is absent or exits non-zero: %s", menuCommand)
 	})
 })

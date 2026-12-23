@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **PermissionRequest on AskUserQuestion runs the attention-controller menu-answer hook for pane-less dtach sessions.** `hooks/hooks.json` gains a second PermissionRequest group matched to `AskUserQuestion` that runs `$HOME/.local/bin/attention-controller-menu-answer-hook` (from `bborbe/attention-controller`'s `make install-menu-answer-hook` / cask) and always exits 0: a missing binary, a non-zero exit or an unreachable board leaves the menu exactly as before; a detached dtach session gets an `allow` + `updatedInput` answer from its board card, while an attached session is left to the terminal menu. The manifest contract test now asserts both PermissionRequest commands (permission hook unscoped, menu hook scoped to AskUserQuestion, both fail-open). Task: 446da978-c7c6-4219-9bef-010a0d1f2251
+
 ## v0.587.1
 
 - fix: **`task-claim claim` no longer writes the manager's name into the task's `assignee`.** The claim ran `vault-cli task set <task> assignee <manager>`, so 170 pages of one vault carried session names such as "… Goal Manager" and the vault-ui assignee filter listed 33 of them next to the real assignees. The claim now lives in its ledger alone, and `approved-not-started --cohort` already reads that ledger first, so a claimed row still counts as claimed.
