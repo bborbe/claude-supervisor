@@ -7,12 +7,10 @@ package check
 import (
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetscreen"
 )
@@ -236,24 +234,5 @@ func fleetScreenLive(screenPath, renderPath, boardURL string, stdout, stderr io.
 }
 
 func fleetScreenBoardIDs(base string) (map[string]bool, error) {
-	if base == "" {
-		base = os.Getenv("ATTENTION_STORE_URL")
-	}
-	if base == "" {
-		base = "http://localhost:18080"
-	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(strings.TrimRight(base, "/") + "/api/1.0/attention/board")
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if err != nil {
-		return nil, err
-	}
-	return fleetscreen.DecodeBoardIDs(body)
+	return fleetscreen.FetchBoardIDs(base)
 }

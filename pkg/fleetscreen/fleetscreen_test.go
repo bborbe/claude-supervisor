@@ -5,6 +5,7 @@
 package fleetscreen_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -151,5 +152,77 @@ var _ = ginkgo.Describe("Render", func() {
 		screen3, render3 := fleetscreen.AppendTail(screen2, render2, tail)
 		gomega.Expect(screen3).To(gomega.Equal(screen2))
 		gomega.Expect(render3).To(gomega.Equal(render2))
+	})
+
+	ginkgo.It("keeps every manager-receipt verdict family and drops unrelated lines", func() {
+		screen := "Fleet round r · render: /tmp/x/r.render\nchanged: (none)\ndone: (none)\noperator: (none)\n"
+		render := "FLEET ROUND r — render (row 20)\n"
+		tail := strings.Join([]string{
+			"INCOMPLETE ROUND — skipped: digest — why",
+			"ROUND OVER BUDGET — ran 900s",
+			"NO-ARTIFACT ROUND — nothing to render",
+			"REFUSED LEG — reason",
+			"debt: digest",
+			"unrelated chatter line",
+		}, "\n") + "\n"
+		screen2, render2 := fleetscreen.AppendTail(screen, render, tail)
+		for _, want := range []string{"INCOMPLETE ROUND", "ROUND OVER BUDGET", "NO-ARTIFACT ROUND", "REFUSED LEG", "debt: digest"} {
+			gomega.Expect(screen2).To(gomega.ContainSubstring(want))
+			gomega.Expect(render2).To(gomega.ContainSubstring(want))
+		}
+		gomega.Expect(screen2).NotTo(gomega.ContainSubstring("unrelated chatter line"))
+		gomega.Expect(render2).NotTo(gomega.ContainSubstring("unrelated chatter line"))
+	})
+
+	ginkgo.It("guarantees the line and byte caps with multibyte text and essential lines", func() {
+		longToken := "debt: " + strings.Repeat("ü", 3000)
+		render := strings.Join([]string{
+			"FLEET ROUND r — render (row 20)",
+			"3. Classification",
+			"CLASSIFICATION  9 classified · progressing=1",
+			"4. 📋 Open with the operator",
+			"  aaaa1111 · asked-of-me · " + strings.Repeat("é", 500),
+			"5. Needs-input",
+			"(none blocked)",
+			longToken,
+			"11. The round's debt",
+			"debt: none",
+		}, "\n") + "\n"
+		out := fleetscreen.Render(fleetscreen.Input{
+			Round: "r", RenderPath: "/tmp/x/r.render", Render: render, LedgerOK: true,
+		})
+		gomega.Expect(len(out)).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
+		gomega.Expect(out).To(gomega.ContainSubstring("truncated:"))
+		gomega.Expect(fleetscreen.TokenCount(out)).To(gomega.Equal(fleetscreen.TokenCount(render)))
+	})
+
+	ginkgo.It("keeps a token match on a long token line and neutralizes tokens in summaries", func() {
+		render := fixtureRender(false) + "note: " + strings.Repeat("x", 500) + " : refused — tail\n"
+		items := []fleetscreen.LedgerItem{{
+			ID: "aaaa1111", State: "open",
+			Text: "item mentions not-run and debt: and : refused and INCOMPLETE ROUND and UNKNOWN (pass not run)",
+		}}
+		out := fleetscreen.Render(fleetscreen.Input{
+			Round: "r", RenderPath: "/tmp/x/r.render", Render: render, Ledger: items, LedgerOK: true,
+		})
+		gomega.Expect(fleetscreen.TokenCount(out)).To(gomega.Equal(fleetscreen.TokenCount(render)))
+	})
+
+	ginkgo.It("re-fits the screen after the tail append", func() {
+		var b strings.Builder
+		b.WriteString("Fleet round r · render: /tmp/x/r.render\n")
+		for i := 0; i < 39; i++ {
+			b.WriteString(fmt.Sprintf("changed: filler %d\n", i))
+		}
+		render := "FLEET ROUND r — render (row 20)\n"
+		tail := "INCOMPLETE ROUND — skipped: digest — why\nROUND OVER BUDGET — ran 900s\n"
+		screen2, _ := fleetscreen.AppendTail(b.String(), render, tail)
+		lines := strings.Split(strings.TrimRight(screen2, "\n"), "\n")
+		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
+		gomega.Expect(len(screen2)).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
+		gomega.Expect(screen2).To(gomega.ContainSubstring("INCOMPLETE ROUND"))
+		gomega.Expect(screen2).To(gomega.ContainSubstring("ROUND OVER BUDGET"))
 	})
 })

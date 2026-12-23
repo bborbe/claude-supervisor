@@ -18,7 +18,7 @@ persists the round, and returns the ≤ 1 KB verdict plus the artifact paths. Yo
 13, 14, 17 and 19: the re-arm, the operator questions, the watchers, the voice and the round
 tail, and you print `<round>.screen` **after** that tail and never read `<round>.render`. After
 the tail's `manager-receipt --check` (and `--debt`) runs, append its verdict lines to both files
-with `claude-wrapper fleet-screen --round <round> --append-tail <captured check output>`, then
+with `claude-wrapper fleet-screen --round <round> --append-tail <path to the file holding the captured check output>`, then
 print `<round>.screen`. The split, and why the manager no longer reads the step files, is
 `agents/fleet-round.md`.
 

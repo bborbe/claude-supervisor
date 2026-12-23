@@ -5,146 +5,118 @@
 package fleetscreen
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/openitems"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // ExitFailed is the exit code for an unreadable input or a bad invocation.
 const ExitFailed = 2
 
+var (
+	roundNameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
+)
+
+type options struct {
+	round      string
+	session    string
+	dir        string
+	ledgerPath string
+	boardURL   string
+	appendTail string
+}
+
 // Run is `fleet-screen --round ROUND [--session SID] [--dir DIR] [--ledger PATH] [--board URL]`
 // or `fleet-screen --round ROUND --append-tail FILE [--dir DIR]`.
 func Run(argv []string, out, errOut io.Writer) int {
-	var round, session, dir, ledgerPath, boardURL, appendTail string
+	opts, code, ok := parseArgs(argv, errOut)
+	if !ok {
+		return code
+	}
+	if opts.dir == "" {
+		root := statehome.ServiceStateRoot()
+		if root == "" {
+			fmt.Fprintln(errOut, "fleet-screen: cannot resolve the state root (XDG_STATE_HOME/HOME unset)")
+			return ExitFailed
+		}
+		opts.dir = filepath.Join(root, "fleet-handback")
+	}
+	renderPath := filepath.Join(opts.dir, opts.round+".render")
+	screenPath := filepath.Join(opts.dir, opts.round+".screen")
+	if opts.appendTail != "" {
+		return runAppendTail(opts, screenPath, renderPath, out, errOut)
+	}
+	return runRender(opts, screenPath, renderPath, out, errOut)
+}
 
-	usage := func(message string) int {
+// parseArgs parses the command line and validates the path-bearing arguments.
+func parseArgs(argv []string, errOut io.Writer) (options, int, bool) {
+	var opts options
+	usage := func(message string) (options, int, bool) {
 		fmt.Fprintln(errOut, "usage: fleet-screen --round ROUND [--session SID] [--dir DIR] [--ledger PATH] [--board URL] | --round ROUND --append-tail FILE [--dir DIR]")
 		fmt.Fprintf(errOut, "fleet-screen: error: %s\n", message)
-		return ExitFailed
+		return options{}, ExitFailed, false
 	}
-
+	flags := map[string]*string{
+		"--round":       &opts.round,
+		"--session":     &opts.session,
+		"--dir":         &opts.dir,
+		"--ledger":      &opts.ledgerPath,
+		"--board":       &opts.boardURL,
+		"--append-tail": &opts.appendTail,
+	}
 	for index := 0; index < len(argv); index++ {
 		name, inline, inlineSet := strings.Cut(argv[index], "=")
-		value := func() (string, bool) {
-			if inlineSet {
-				return inline, true
-			}
-			if index+1 >= len(argv) {
-				return "", false
-			}
-			index++
-			return argv[index], true
-		}
-		switch name {
-		case "--round":
-			read, ok := value()
-			if !ok {
-				return usage("argument --round: expected one argument")
-			}
-			round = read
-		case "--session":
-			read, ok := value()
-			if !ok {
-				return usage("argument --session: expected one argument")
-			}
-			session = read
-		case "--dir":
-			read, ok := value()
-			if !ok {
-				return usage("argument --dir: expected one argument")
-			}
-			dir = read
-		case "--ledger":
-			read, ok := value()
-			if !ok {
-				return usage("argument --ledger: expected one argument")
-			}
-			ledgerPath = read
-		case "--board":
-			read, ok := value()
-			if !ok {
-				return usage("argument --board: expected one argument")
-			}
-			boardURL = read
-		case "--append-tail":
-			read, ok := value()
-			if !ok {
-				return usage("argument --append-tail: expected one argument")
-			}
-			appendTail = read
-		default:
+		target, known := flags[name]
+		if !known {
 			return usage("unrecognized argument: " + argv[index])
 		}
+		if inlineSet {
+			*target = inline
+			continue
+		}
+		if index+1 >= len(argv) {
+			return usage("argument " + name + ": expected one argument")
+		}
+		index++
+		*target = argv[index]
 	}
-	if round == "" {
+	if opts.round == "" {
 		return usage("argument --round is required")
 	}
-	if dir == "" {
-		dir = filepath.Join(stateHome(), "claude-supervisor", "fleet-handback")
+	if !roundNameRe.MatchString(opts.round) {
+		return usage("argument --round: unsafe round name " + opts.round)
 	}
-	renderPath := filepath.Join(dir, round+".render")
-	screenPath := filepath.Join(dir, round+".screen")
-
-	if appendTail != "" {
-		screen, err := os.ReadFile(screenPath)
-		if err != nil {
-			fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", screenPath, err)
-			return ExitFailed
-		}
-		render, err := os.ReadFile(renderPath)
-		if err != nil {
-			fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
-			return ExitFailed
-		}
-		tail, err := os.ReadFile(appendTail)
-		if err != nil {
-			fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", appendTail, err)
-			return ExitFailed
-		}
-		newScreen, newRender := AppendTail(string(screen), string(render), string(tail))
-		if err := writeFileKeepingMode(screenPath, []byte(newScreen)); err != nil {
-			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
-			return ExitFailed
-		}
-		if err := writeFileKeepingMode(renderPath, []byte(newRender)); err != nil {
-			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", renderPath, err)
-			return ExitFailed
-		}
-		fmt.Fprintln(out, screenPath)
-		return 0
+	if opts.session != "" && !sessionNameRe.MatchString(opts.session) {
+		return usage("argument --session: unsafe session id " + opts.session)
 	}
+	return opts, 0, true
+}
 
+// runRender writes the one-screen short form from the render, the ledger and the board.
+func runRender(opts options, screenPath, renderPath string, out, errOut io.Writer) int {
 	render, err := os.ReadFile(renderPath)
 	if err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
 		return ExitFailed
 	}
-	if ledgerPath == "" && session != "" {
-		ledgerPath = filepath.Join(stateHome(), "claude-supervisor", "open-items", session+".json")
-	}
-	var items []LedgerItem
-	ledgerOK := false
-	if ledgerPath != "" {
-		if data, readErr := os.ReadFile(ledgerPath); readErr == nil {
-			if parsed, parseErr := DecodeLedger(data); parseErr == nil {
-				items = parsed.Items
-				ledgerOK = true
-			}
-		}
-	}
-	boardIDs := fetchBoardIDs(boardURL)
+	items, ledgerOK := loadLedger(opts, errOut)
 	screen := Render(Input{
-		Round:      round,
+		Round:      opts.round,
 		RenderPath: renderPath,
 		Render:     string(render),
 		Ledger:     items,
 		LedgerOK:   ledgerOK,
-		BoardIDs:   boardIDs,
+		BoardIDs:   boardIDsFor(opts.boardURL, errOut),
 	})
 	if err := writeFileKeepingMode(screenPath, []byte(screen)); err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
@@ -154,50 +126,129 @@ func Run(argv []string, out, errOut io.Writer) int {
 	return 0
 }
 
-// writeFileKeepingMode writes data with the file's existing mode, or 0o600 when the file
-// does not exist yet — the render is created by the delegate's Write tool and its mode is
-// preserved on the append.
-func writeFileKeepingMode(path string, data []byte) error {
-	mode := os.FileMode(0o600)
-	if info, err := os.Stat(path); err == nil {
-		mode = info.Mode().Perm()
+// runAppendTail appends the tail's verdict lines to both files. A round whose row 20 was
+// skipped (budget exit 14) has no screen yet; the screen is then created from a minimal
+// header so the verdicts still reach chat, and the render is only rewritten when it exists.
+func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.Writer) int {
+	tail, err := os.ReadFile(opts.appendTail)
+	if err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", opts.appendTail, err)
+		return ExitFailed
 	}
-	return os.WriteFile(path, data, mode)
+	screen, screenExists := readOptional(screenPath)
+	render, renderExists := readOptional(renderPath)
+	if !screenExists {
+		screen = emptyScreenHeader(opts.round, renderPath)
+	}
+	newScreen, newRender := AppendTail(screen, render, string(tail))
+	if err := writeFileKeepingMode(screenPath, []byte(newScreen)); err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
+		return ExitFailed
+	}
+	if renderExists {
+		if err := writeFileKeepingMode(renderPath, []byte(newRender)); err != nil {
+			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", renderPath, err)
+			return ExitFailed
+		}
+	}
+	fmt.Fprintln(out, screenPath)
+	return 0
 }
 
-// fetchBoardIDs reads the attention store's open-card list. A nil map means the board
-// could not be read, and Render then claims no card.
-func fetchBoardIDs(base string) map[string]bool {
-	if base == "" {
-		base = os.Getenv("ATTENTION_STORE_URL")
+// loadLedger reads the manager's open-items ledger: an explicit --ledger path, else the
+// session's ledger through openitems.Load (which carries the legacy fallback and the
+// migration heal). An unreadable ledger reports false so every item renders uncarded.
+func loadLedger(opts options, errOut io.Writer) ([]LedgerItem, bool) {
+	if opts.ledgerPath != "" {
+		data, err := os.ReadFile(opts.ledgerPath)
+		if err != nil {
+			fmt.Fprintf(errOut, "fleet-screen: ledger %s unreadable (%v) — every operator item is reported uncarded\n", opts.ledgerPath, err)
+			return nil, false
+		}
+		parsed, err := DecodeLedger(data)
+		if err != nil {
+			fmt.Fprintf(errOut, "fleet-screen: ledger %s: %v — every operator item is reported uncarded\n", opts.ledgerPath, err)
+			return nil, false
+		}
+		return parsed.Items, true
 	}
-	if base == "" {
-		base = "http://localhost:18080"
+	if opts.session == "" {
+		return nil, false
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
-	resp, err := client.Get(strings.TrimRight(base, "/") + "/api/1.0/attention/board")
+	ledger, err := openitems.Load(opts.session, func() string {
+		return time.Now().UTC().Format(time.RFC3339)
+	})
 	if err != nil {
-		return nil
+		fmt.Fprintf(errOut, "fleet-screen: ledger for session %s unreadable (%v) — every operator item is reported uncarded\n", opts.session, err)
+		return nil, false
 	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode != http.StatusOK {
-		return nil
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	raw, err := json.Marshal(ledger["items"])
 	if err != nil {
-		return nil
+		fmt.Fprintf(errOut, "fleet-screen: ledger for session %s: %v\n", opts.session, err)
+		return nil, false
 	}
-	ids, err := DecodeBoardIDs(body)
+	var items []LedgerItem
+	if err := json.Unmarshal(raw, &items); err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: ledger for session %s: %v\n", opts.session, err)
+		return nil, false
+	}
+	return items, true
+}
+
+// boardIDsFor reads the attention store's open-card list; an unreadable board is reported
+// on stderr and every operator item is then rendered uncarded.
+func boardIDsFor(base string, errOut io.Writer) map[string]bool {
+	ids, err := FetchBoardIDs(base)
 	if err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: attention board unreadable (%v) — every operator item is reported uncarded\n", err)
 		return nil
 	}
 	return ids
 }
 
-func stateHome() string {
-	if v := os.Getenv("XDG_STATE_HOME"); v != "" {
-		return v
+// emptyScreenHeader is the minimal screen a round without a row-20 render still prints.
+func emptyScreenHeader(round, renderPath string) string {
+	return strings.Join([]string{
+		fmt.Sprintf("Fleet round %s · render: %s", round, renderPath),
+		"changed: (none)",
+		"done: (none)",
+		"operator: (none)",
+	}, "\n") + "\n"
+}
+
+// readOptional reads a file and reports whether it existed.
+func readOptional(path string) (string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
 	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state")
+	return string(data), true
+}
+
+// writeFileKeepingMode writes data atomically with the file's existing mode, or 0o600 when
+// the file does not exist yet — the render is created by the delegate's Write tool and its
+// mode is preserved on the append.
+func writeFileKeepingMode(path string, data []byte) error {
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".fleet-screen-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() { _ = os.Remove(tmpName) }()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, path)
 }

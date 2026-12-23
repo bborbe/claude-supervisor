@@ -12,8 +12,12 @@ package fleetscreen
 import (
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
+	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const (
@@ -25,6 +29,16 @@ const (
 	maxSummaryRunes = 160
 	maxTokenRunes   = 400
 )
+
+// tailSentinels are the manager-receipt verdict prefixes AppendTail preserves.
+var tailSentinels = []string{
+	"INCOMPLETE ROUND",
+	"ROUND OVER BUDGET",
+	"NO-ARTIFACT ROUND",
+	"REFUSED LEG",
+	"debt: ",
+	"skipped: ",
+}
 
 // TokenPattern is the seven-token match list the short form must preserve (SC4). It is the
 // same regex the round's check uses over `<round>.render` and `<round>.screen`.
@@ -87,6 +101,31 @@ func DecodeBoardIDs(data []byte) (map[string]bool, error) {
 	return ids, nil
 }
 
+// FetchBoardIDs reads the attention store's open-card list. An error means the board could
+// not be read, and Render then claims no card for any item.
+func FetchBoardIDs(base string) (map[string]bool, error) {
+	if base == "" {
+		base = os.Getenv("ATTENTION_STORE_URL")
+	}
+	if base == "" {
+		base = "http://localhost:18080"
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(strings.TrimRight(base, "/") + "/api/1.0/attention/board")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if err != nil {
+		return nil, err
+	}
+	return DecodeBoardIDs(body)
+}
+
 // Section4Rows returns the non-empty rows under the render's `4. ` heading.
 func Section4Rows(render string) []string {
 	return section4Rows(strings.Split(render, "\n"))
@@ -119,9 +158,27 @@ func Render(in Input) string {
 	lines := []string{header, changed, done}
 	lines = append(lines, operatorLines(in, renderLines)...)
 	for _, line := range tokenLines(renderLines) {
-		lines = append(lines, truncateRunes(strings.TrimSpace(line), maxTokenRunes))
+		lines = append(lines, strings.TrimSpace(line))
 	}
 	return fit(lines)
+}
+
+// shortenTokenLine truncates a render line to max runes but never before the end of its
+// first token match, so the copied line still matches TokenPattern and the SC4 count stays
+// equal to the render's.
+func shortenTokenLine(line string, max int) string {
+	r := []rune(line)
+	if len(r) <= max {
+		return line
+	}
+	if loc := TokenPattern.FindStringIndex(line); loc != nil {
+		// Convert the byte offset of the match end into a rune offset.
+		matchEndRunes := len([]rune(line[:loc[1]]))
+		if matchEndRunes+1 > max {
+			max = matchEndRunes + 1
+		}
+	}
+	return truncateRunes(line, max)
 }
 
 // changedSummary renders the round's what-changed content from the classification line and
@@ -215,7 +272,7 @@ func operatorLines(in Input, renderLines []string) []string {
 	}
 	out := []string{fmt.Sprintf("operator: %d item(s)", total)}
 	for _, item := range open {
-		summary := truncateRunes(oneLine(item.Text), maxSummaryRunes)
+		summary := summaryText(item.Text)
 		if item.CardItemID != "" && in.BoardIDs != nil && in.BoardIDs[item.CardItemID] {
 			out = append(out, fmt.Sprintf("card: %s %s — %s", item.CardItemID, item.ID, summary))
 		} else {
@@ -223,9 +280,24 @@ func operatorLines(in Input, renderLines []string) []string {
 		}
 	}
 	for _, e := range extras {
-		out = append(out, fmt.Sprintf("uncarded: %s — %s", e.id, truncateRunes(oneLine(e.text), maxSummaryRunes)))
+		out = append(out, fmt.Sprintf("uncarded: %s — %s", e.id, summaryText(e.text)))
 	}
 	return out
+}
+
+// summaryText renders a free-text summary on one line with the seven-token phrases broken
+// up, so a summary cannot add a token match the render does not have (SC4 count equality).
+func summaryText(s string) string {
+	r := strings.NewReplacer(
+		"INCOMPLETE ROUND", "INCOMPLETE-ROUND",
+		"ROUND OVER BUDGET", "ROUND-OVER-BUDGET",
+		"UNKNOWN (pass not run)", "UNKNOWN(pass not run)",
+		"debt: ", "debt : ",
+		"skipped: ", "skipped : ",
+		": refused", ":refused",
+		"not-run", "not\u2011run",
+	)
+	return truncateRunes(r.Replace(oneLine(s)), maxSummaryRunes)
 }
 
 // tokenLines returns every render line matching the seven-token pattern.
@@ -315,47 +387,83 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max-1]) + "…"
 }
 
-// fit enforces MaxLines and MaxBytes. Token and operator lines are never dropped; only
-// non-essential lines are shortened or removed.
+// fit enforces MaxLines and MaxBytes, including the trailing newline. Non-essential lines
+// are shortened first, then dropped from the end; only if that is not enough are the
+// operator and token lines shortened — never dropped, so every item id and token survives.
+// When an essential line had to be shortened the screen carries a `truncated:` line naming
+// how many were cut.
 func fit(lines []string) string {
-	for attempts := 0; attempts < 200; attempts++ {
-		text := strings.Join(lines, "\n")
-		if len(lines) <= MaxLines && len([]byte(text)) <= MaxBytes {
-			return text + "\n"
-		}
-		// Shorten the longest non-header line first.
-		longest := -1
-		longestLen := 0
-		for i := 1; i < len(lines); i++ {
-			if len(lines[i]) > longestLen && !strings.HasPrefix(lines[i], "operator: ") &&
-				!strings.HasPrefix(lines[i], "card: ") && !strings.HasPrefix(lines[i], "uncarded: ") &&
-				!TokenPattern.MatchString(lines[i]) {
-				longest = i
-				longestLen = len(lines[i])
+	lines = append([]string(nil), lines...)
+	measure := func(ls []string) (int, int) {
+		text := strings.Join(ls, "\n") + "\n"
+		return len(ls), len(text)
+	}
+	essential := func(line string) bool {
+		return strings.HasPrefix(line, "operator: ") ||
+			strings.HasPrefix(line, "card: ") ||
+			strings.HasPrefix(line, "uncarded: ") ||
+			TokenPattern.MatchString(line)
+	}
+	shortened := 0
+	for i := 1; i < len(lines); i++ {
+		if essential(lines[i]) {
+			if TokenPattern.MatchString(lines[i]) && len([]rune(lines[i])) > maxTokenRunes {
+				lines[i] = shortenTokenLine(lines[i], maxTokenRunes)
+				shortened++
 			}
-		}
-		if longest >= 0 && longestLen > 80 {
-			lines[longest] = truncateRunes(lines[longest], longestLen/2)
 			continue
 		}
-		if len(lines) > MaxLines {
-			// Drop the last non-essential line.
-			idx := -1
-			for i := len(lines) - 1; i >= 1; i-- {
-				if !strings.HasPrefix(lines[i], "operator: ") &&
-					!strings.HasPrefix(lines[i], "card: ") &&
-					!strings.HasPrefix(lines[i], "uncarded: ") &&
-					!TokenPattern.MatchString(lines[i]) {
-					idx = i
-					break
-				}
-			}
-			if idx >= 0 {
-				lines = append(lines[:idx], lines[idx+1:]...)
-				continue
+		if len([]rune(lines[i])) > 120 {
+			lines[i] = truncateRunes(lines[i], 120)
+		}
+	}
+	for {
+		n, b := measure(lines)
+		if n <= MaxLines && b <= MaxBytes {
+			return fitResult(lines, shortened, measure)
+		}
+		dropped := false
+		for i := len(lines) - 1; i >= 1; i-- {
+			if !essential(lines[i]) {
+				lines = append(lines[:i], lines[i+1:]...)
+				dropped = true
+				break
 			}
 		}
-		break
+		if !dropped {
+			break
+		}
+	}
+	for _, limit := range []int{120, 80, 40, 20} {
+		for i := 1; i < len(lines); i++ {
+			if len([]rune(lines[i])) <= limit {
+				continue
+			}
+			before := lines[i]
+			if TokenPattern.MatchString(lines[i]) {
+				lines[i] = shortenTokenLine(lines[i], limit)
+			} else {
+				lines[i] = truncateRunes(lines[i], limit)
+			}
+			if lines[i] != before {
+				shortened++
+			}
+		}
+		if n, b := measure(lines); n <= MaxLines && b <= MaxBytes {
+			return fitResult(lines, shortened, measure)
+		}
+	}
+	return fitResult(lines, shortened, measure)
+}
+
+// fitResult appends the `truncated:` note when essential lines were shortened, if it fits.
+func fitResult(lines []string, shortened int, measure func([]string) (int, int)) string {
+	if shortened > 0 {
+		note := fmt.Sprintf("truncated: %d line(s) shortened to fit", shortened)
+		cand := append(append([]string(nil), lines...), note)
+		if n, b := measure(cand); n <= MaxLines && b <= MaxBytes {
+			lines = cand
+		}
 	}
 	return strings.Join(lines, "\n") + "\n"
 }
@@ -364,25 +472,39 @@ func fit(lines []string) string {
 // / --debt output) to both the screen and the render, skipping a line already present
 // verbatim, so the archive stays complete and the SC4 token counts stay equal.
 func AppendTail(screen, render, tailOutput string) (string, string) {
+	added := []string{}
 	for _, raw := range strings.Split(tailOutput, "\n") {
 		line := strings.TrimSpace(raw)
-		if line == "" {
+		if line == "" || !isTailVerdictLine(line) {
 			continue
-		}
-		if !strings.HasPrefix(line, "INCOMPLETE ROUND") &&
-			!strings.HasPrefix(line, "ROUND OVER BUDGET") &&
-			!strings.HasPrefix(line, "debt: ") &&
-			!strings.HasPrefix(line, "skipped: ") {
-			continue
-		}
-		if !hasLine(screen, line) {
-			screen = appendLine(screen, line)
 		}
 		if !hasLine(render, line) {
 			render = appendLine(render, line)
 		}
+		if !hasLine(screen, line) {
+			added = append(added, line)
+		}
 	}
-	return screen, render
+	if len(added) == 0 {
+		return screen, render
+	}
+	var lines []string
+	if strings.TrimSpace(screen) != "" {
+		lines = strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	}
+	lines = append(lines, added...)
+	return fit(lines), render
+}
+
+// isTailVerdictLine reports whether a tail-output line is one of manager-receipt's verdict
+// lines or a debt/skip line AppendTail preserves.
+func isTailVerdictLine(line string) bool {
+	for _, prefix := range tailSentinels {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func hasLine(text, want string) bool {
