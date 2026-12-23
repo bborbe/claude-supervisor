@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -77,12 +78,48 @@ func (p CardProbe) Probe(
 	return ParkedObservation{Fingerprint: "answered", Satisfied: true}, nil
 }
 
-// PRProbe observes a pull request's head, review decision and state.
+// parkedReadingSeparator joins the readings of a declaration's pull requests.
+const parkedReadingSeparator = ","
+
+// unreadableReading stands in for a further pull request that could not be read.
+const unreadableReading = "?"
+
+// mergeReadings compares a recorded fingerprint with a new one, reading by
+// reading. An unreadable reading on either side is unknown, not movement; merged
+// keeps the known value of the two, so a later change is still seen.
+func mergeReadings(recorded, observed string) (merged string, moved bool) {
+	was := strings.Split(recorded, parkedReadingSeparator)
+	now := strings.Split(observed, parkedReadingSeparator)
+	if len(was) != len(now) {
+		return observed, true
+	}
+	for i := range now {
+		switch {
+		case now[i] == unreadableReading:
+			now[i] = was[i]
+		case was[i] != unreadableReading && was[i] != now[i]:
+			moved = true
+		}
+	}
+	return strings.Join(now, parkedReadingSeparator), moved
+}
+
+// PRProbe observes the head, review decision and state of each pull request a
+// declaration names.
 type PRProbe struct {
 	Runner CommandRunner
 }
 
-// Probe asks `gh pr view` for the three fields that make up the observable.
+// Probe asks `gh pr view` for the three fields that make up the observable, once
+// per named pull request, all inside one parkedProbeTimeout.
+//
+// The fingerprint joins every reading, so a change on any of them is movement. A
+// further pull request that cannot be read contributes unreadableReading instead
+// of failing the probe: a mistyped or inaccessible second reference must not hide
+// the first one's review.
+//
+// Only the first pull request's terminal state satisfies the wait: a further one
+// may be merged before the park began, and must not release the row every tick.
 //
 // The argv is fixed: the declaration contributes three separate elements and
 // never a shell, so no token can become a flag. A runner failure, an
@@ -98,17 +135,38 @@ func (p PRProbe) Probe(
 	}
 	probeCtx, cancel := context.WithTimeout(ctx, parkedProbeTimeout)
 	defer cancel()
+	observation, err := p.probeOne(ctx, probeCtx, declaration.PR)
+	if err != nil {
+		return ParkedObservation{}, err
+	}
+	for _, ref := range declaration.OtherPRs {
+		other, err := p.probeOne(ctx, probeCtx, ref)
+		if err != nil {
+			other.Fingerprint = unreadableReading
+		}
+		observation.Fingerprint += parkedReadingSeparator + other.Fingerprint
+	}
+	return observation, nil
+}
+
+// probeOne reads one pull request. probeCtx carries the shared bound; ctx is the
+// caller's, used to build errors.
+func (p PRProbe) probeOne(
+	ctx context.Context,
+	probeCtx context.Context,
+	ref PullRequestRef,
+) (ParkedObservation, error) {
 	out, err := p.Runner.Run(
 		probeCtx,
 		"gh", "pr", "view",
-		strconv.Itoa(declaration.PR.Number),
-		"--repo", declaration.PR.Owner+"/"+declaration.PR.Repo,
+		strconv.Itoa(ref.Number),
+		"--repo", ref.Owner+"/"+ref.Repo,
 		"--json", "headRefOid,reviewDecision,state",
 	)
 	if err != nil {
 		return ParkedObservation{}, errors.Wrapf(
 			ctx, err, "read pull request %s/%s#%d failed",
-			declaration.PR.Owner, declaration.PR.Repo, declaration.PR.Number,
+			ref.Owner, ref.Repo, ref.Number,
 		)
 	}
 	if probeErr := probeCtx.Err(); probeErr != nil {
@@ -122,7 +180,7 @@ func (p PRProbe) Probe(
 	if err := json.Unmarshal(out, &payload); err != nil {
 		return ParkedObservation{}, errors.Wrapf(
 			ctx, err, "decode pull request %s/%s#%d failed",
-			declaration.PR.Owner, declaration.PR.Repo, declaration.PR.Number,
+			ref.Owner, ref.Repo, ref.Number,
 		)
 	}
 	return ParkedObservation{

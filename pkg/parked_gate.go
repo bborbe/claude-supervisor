@@ -45,8 +45,8 @@ type ParkedHold interface {
 	// endpoint reports the park verdict side-effect-free. It is on the interface so
 	// a substitute cannot silently fail open on the read path.
 	Evaluate(ctx context.Context, row FlaggedRow) (reason string, held bool)
-	// Opened tells the gate that the row's reopen actually succeeded, which is the
-	// only moment an advanced baseline may be committed.
+	// Opened tells the gate that the row actually got its turn — a reopen, or a
+	// nudge of its idle child — which is the only moment an advanced baseline may be committed.
 	//
 	// ⚠️ It is a second call, not part of Hold, because Hold runs BEFORE the caps
 	// and rate guards. Recording the advanced fingerprint inside Hold meant a row
@@ -194,7 +194,8 @@ func (g *parkedGate) Opened(ctx context.Context, row FlaggedRow) {
 }
 
 // Hold answers whether the row is parked on something that has not happened
-// yet, running at most one probe.
+// yet, running at most one probe. A pull request probe reads every pull request
+// the declaration names.
 func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	if row.SessionID == "" || !uuidPattern.MatchString(row.SessionID) {
 		return "", false
@@ -205,16 +206,19 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	}
 	declaration, parked := ClassifyParked(closer)
 	if !parked {
-		// No `⏰ Ends:` is not "nothing to do": the row would otherwise reopen on
+		// No wait at all is not "nothing to do": the row would otherwise reopen on
 		// the resume-delay clock whether or not anything changed. It is held on
 		// movement instead, under its own token.
 		return g.holdNoDeclaration(ctx, row)
 	}
 	observation, err := g.probe(ctx, row, declaration)
 	if err != nil {
+		if g.unreadableExpired(ctx, row, declaration, closer) {
+			return "", false
+		}
 		return string(declaration.Class) + ": " + err.Error(), true
 	}
-	if observation.Satisfied {
+	if observation.Satisfied && !declaration.Bounded {
 		return "", false
 	}
 	// ⚠️ The write belongs HERE — after the probe says the clock has not passed, and
@@ -260,22 +264,30 @@ func (g *parkedGate) Evaluate(ctx context.Context, row FlaggedRow) (string, bool
 	if !parked {
 		return g.evaluateNoDeclaration(ctx, row)
 	}
+	key := row.Key()
+	hash := sha256hex(closer)
+	baseline := g.Store.Load(ctx, key)
+	matches := baseline != nil && baseline.SessionID == row.SessionID && baseline.CloserHash == hash
 	observation, err := g.probe(ctx, row, declaration)
 	if err != nil {
+		if matches && g.boundedExpired(declaration, baseline) {
+			return "", false
+		}
 		return string(declaration.Class) + ": " + err.Error(), true
 	}
-	if observation.Satisfied {
+	if observation.Satisfied && !declaration.Bounded {
 		return "", false
 	}
 	// Mirror holdOrRecord's baseline read WITHOUT writing: a matching baseline with
 	// a moved fingerprint means the tick would reopen the row (not held), and a
 	// parked-until row whose baseline has aged past MAX_AGE_S is released. Without
 	// this the endpoint reports held for rows the tick opens.
-	key := row.Key()
-	hash := sha256hex(closer)
-	baseline := g.Store.Load(ctx, key)
-	if baseline != nil && baseline.SessionID == row.SessionID && baseline.CloserHash == hash {
-		if baseline.Fingerprint != observation.Fingerprint {
+	if matches {
+		if g.boundedExpired(declaration, baseline) {
+			return "", false
+		}
+		_, moved := mergeReadings(baseline.Fingerprint, observation.Fingerprint)
+		if moved && baseline.Fingerprint != unreadFingerprint {
 			return "", false
 		}
 		return g.holdRecorded(declaration, baseline)
@@ -353,7 +365,22 @@ func (g *parkedGate) holdOrRecord(
 	hash := sha256hex(closer)
 	baseline := g.Store.Load(ctx, key)
 	if baseline != nil && baseline.SessionID == row.SessionID && baseline.CloserHash == hash {
-		if baseline.Fingerprint != observation.Fingerprint {
+		if g.boundedExpired(declaration, baseline) {
+			// Deleting on open re-arms the hour, so a worker that repeats the
+			// identical closer is held afresh instead of released on every tick.
+			g.rememberPending(key, pendingBaseline{sessionID: row.SessionID, forget: true})
+			return "", false
+		}
+		if baseline.Fingerprint == unreadFingerprint {
+			// The park was recorded while its probe failed. This first readable
+			// answer is the baseline, not movement, and the age keeps running.
+			baseline.Fingerprint = observation.Fingerprint
+			g.save(ctx, key, *baseline)
+			return string(declaration.Class), true
+		}
+		merged, moved := mergeReadings(baseline.Fingerprint, observation.Fingerprint)
+		observation.Fingerprint = merged
+		if moved {
 			// ⚠️ The advanced baseline is PENDING here, not written. Hold runs before
 			// the caps and rate guards, so a row that is then refused must keep its
 			// old fingerprint and retry next tick. The write happens in Opened, once
@@ -366,10 +393,60 @@ func (g *parkedGate) holdOrRecord(
 			})
 			return "", false
 		}
+		if merged != baseline.Fingerprint {
+			// A reading that was unknown became known. Keep it, and keep the age.
+			baseline.Fingerprint = merged
+			g.save(ctx, key, *baseline)
+		}
 		return g.holdRecorded(declaration, baseline)
 	}
 	g.record(ctx, key, row.SessionID, declaration, observation, hash)
 	return string(declaration.Class), true
+}
+
+// unreadFingerprint marks a bounded park recorded while its probe failed. No
+// probe returns it: a readable pull request always yields the field separators.
+const unreadFingerprint = ""
+
+// boundedExpired reports whether a bounded park has reached MAX_AGE_S.
+//
+// The probe reads only head, review decision and state. A review that landed
+// before the first probe, or a wait on CI, would never read as movement, and the
+// worker did not declare the wait — so it is bounded rather than held forever.
+func (g *parkedGate) boundedExpired(
+	declaration ParkedDeclaration,
+	baseline *ParkedBaseline,
+) bool {
+	return declaration.Bounded && g.now().Sub(baseline.FirstSeen) >= MAX_AGE_S
+}
+
+// unreadableExpired bounds a bounded park whose probe keeps failing, such as a
+// mistyped pull request number. It records the first failure so the park has an
+// age. A declared park is untouched: it holds for as long as its probe fails.
+func (g *parkedGate) unreadableExpired(
+	ctx context.Context,
+	row FlaggedRow,
+	declaration ParkedDeclaration,
+	closer string,
+) bool {
+	if !declaration.Bounded {
+		return false
+	}
+	key := row.Key()
+	hash := sha256hex(closer)
+	baseline := g.Store.Load(ctx, key)
+	if baseline == nil || baseline.SessionID != row.SessionID || baseline.CloserHash != hash {
+		g.record(
+			ctx, key, row.SessionID, declaration,
+			ParkedObservation{Fingerprint: unreadFingerprint}, hash,
+		)
+		return false
+	}
+	if !g.boundedExpired(declaration, baseline) {
+		return false
+	}
+	g.rememberPending(key, pendingBaseline{sessionID: row.SessionID, forget: true})
+	return true
 }
 
 // holdRecorded applies the expiry rule to a matching, unmoved baseline.
@@ -401,6 +478,11 @@ func (g *parkedGate) record(
 		SessionID:   sessionID,
 		CloserHash:  hash,
 	}
+	g.save(ctx, key, baseline)
+}
+
+// save writes a baseline, logging a store failure.
+func (g *parkedGate) save(ctx context.Context, key string, baseline ParkedBaseline) {
 	if err := g.Store.Save(ctx, key, baseline); err != nil {
 		g.Logf("parked gate: save baseline for %s failed: %v", key, err)
 	}
