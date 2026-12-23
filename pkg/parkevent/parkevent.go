@@ -99,6 +99,16 @@ type Watch struct {
 	// record under a slug derived from the new event text, which embeds the new
 	// defer instant. Empty on records written before this field existed.
 	Subject string `json:"subject,omitempty"`
+	// WakeOn is the machine-checkable event that ends the wait before RecheckAt.
+	// nil — every record written before the field existed, and every date-only or
+	// free-text park — means only the clock wakes this watch.
+	WakeOn *WakeOn `json:"wake_on,omitempty"`
+	// FiredAt is when the daemon saw WakeOn happen. A fired watch is not probed
+	// again until a session registers a structured event on it anew.
+	FiredAt string `json:"fired_at,omitempty"`
+	// FiredEvent names the occurrence that fired, so re-registering the same event
+	// does not fire for that occurrence again.
+	FiredEvent string `json:"fired_event,omitempty"`
 }
 
 // WatchMissingError reports that no watch file exists for a key. Distinct from an
