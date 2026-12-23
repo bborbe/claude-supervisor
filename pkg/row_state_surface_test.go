@@ -16,7 +16,7 @@ import (
 var _ = ginkgo.Describe("RowStateSurface", func() {
 	var (
 		ctx         context.Context
-		cli         *reconcileFakeVaultCLI
+		rows        *fakeRowStateRowsSource
 		registry    *fakeFleetRegistry
 		children    []Session
 		childrenErr error
@@ -27,8 +27,11 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
-		cli = &reconcileFakeVaultCLI{fields: map[string]string{
-			"status": "in_progress", "claude_session_id": "s1", "running": "true",
+		rows = &fakeRowStateRowsSource{rows: map[string][]VaultAPIRow{
+			"task|private-personal": {{
+				Title: "T", Status: "in_progress", SessionID: "s1",
+				Running: true, RunningSet: true,
+			}},
 		}}
 		registry = &fakeFleetRegistry{}
 		children = nil
@@ -38,7 +41,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 		surface = &RowStateSurface{
 			Vaults:   fixedVaultLister{vaults: []Vault{{Name: "private-personal", Path: "/vault"}}},
 			OwnVault: DaemonVault{Name: "private-personal"},
-			VaultCLI: cli,
+			Rows:     rows,
 			Registry: registry,
 			Children: func(context.Context) ([]Session, error) {
 				return children, childrenErr
@@ -50,6 +53,10 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 		}
 	})
 
+	row := func() *VaultAPIRow {
+		return &rows.rows["task|private-personal"][0]
+	}
+
 	serve := func() RowStateResult {
 		result, err := surface.Serve(ctx, RowStateRequest{
 			Vault: "private-personal", Kind: "task", Name: "T",
@@ -59,7 +66,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	}
 
 	ginkgo.It("reports no session when the page records no session id", func() {
-		cli.fields["claude_session_id"] = ""
+		row().SessionID = ""
 
 		result := serve()
 
@@ -90,7 +97,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports closing when the page wants a live session closed", func() {
-		cli.fields["running"] = "false"
+		row().Running = false
 		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
@@ -100,7 +107,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports live for an operator-flagged row whose page says running: false", func() {
-		cli.fields["running"], cli.fields["flag"], cli.fields["flag_set_by"] = "false", "true", "operator"
+		row().Running, row().RunningSet, row().Flag, row().FlagSetBy = false, true, true, "operator"
 		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		gomega.Expect(serve().State).To(gomega.Equal(RowSessionStateLive))
@@ -149,13 +156,22 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 		gomega.Expect(result.State).To(gomega.Equal(RowSessionStateNoSession))
 	})
 
-	ginkgo.It("reports unknown when the page cannot be read", func() {
-		cli.err = errors.New("vault-cli failed")
+	ginkgo.It("reports unknown when the row list cannot be read", func() {
+		rows.err = errors.New("vault-api failed")
 
 		result := serve()
 
 		gomega.Expect(result.State).To(gomega.Equal(RowSessionStateUnknown))
-		gomega.Expect(result.Detail).To(gomega.ContainSubstring("vault-cli failed"))
+		gomega.Expect(result.Detail).To(gomega.ContainSubstring("vault-api failed"))
+	})
+
+	ginkgo.It("reports unknown when the page is absent from the vault list", func() {
+		rows.rows["task|private-personal"] = nil
+
+		result := serve()
+
+		gomega.Expect(result.State).To(gomega.Equal(RowSessionStateUnknown))
+		gomega.Expect(result.Detail).To(gomega.ContainSubstring("not found"))
 	})
 
 	ginkgo.It("reports unknown for an unconfigured vault", func() {
@@ -169,7 +185,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports closing for a held row with a live session", func() {
-		cli.fields["status"] = "hold"
+		row().Status = "hold"
 		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
@@ -197,7 +213,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports closing for a row deferred beyond the auto-close floor", func() {
-		cli.fields["defer_date"] = time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
+		row().DeferDate = time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC).Format(time.RFC3339)
 		children = []Session{{ID: "s1", State: StateIdle, Mode: string(RowSessionTypeHeadless)}}
 
 		result := serve()
