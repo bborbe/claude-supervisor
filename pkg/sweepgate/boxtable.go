@@ -90,7 +90,8 @@ func rule(left, mid, right string, widths []int) string {
 // a width sum and a click on the trailing padding does nothing.
 func FormatCell(s string, w int, url string) string {
 	s = StripLinks(s)
-	if width := DisplayWidth(s); width > w {
+	width := displayWidthStripped(s)
+	if width > w {
 		// One pass: accumulate the width already kept instead of re-measuring the
 		// prefix for every rune, which made a long cell quadratic. Measured
 		// 2026-12-21 on the 300 s profile of v0.576.1: FormatCell 0.12 s.
@@ -105,9 +106,10 @@ func FormatCell(s string, w int, url string) string {
 			used += runeWidth
 		}
 		s = truncated.String() + "…"
+		width = used + CellWidth('…')
 	}
 	pad := ""
-	if remaining := w - DisplayWidth(s); remaining > 0 {
+	if remaining := w - width; remaining > 0 {
 		pad = strings.Repeat(" ", remaining)
 	}
 	if url == "" {
@@ -118,8 +120,14 @@ func FormatCell(s string, w int, url string) string {
 
 // DisplayWidth is the terminal-cell width of s. OSC 8 escapes cost nothing.
 func DisplayWidth(s string) int {
+	return displayWidthStripped(StripLinks(s))
+}
+
+// displayWidthStripped is DisplayWidth for a string whose OSC 8 escapes are
+// already removed.
+func displayWidthStripped(s string) int {
 	total := 0
-	for _, r := range StripLinks(s) {
+	for _, r := range s {
 		total += CellWidth(r)
 	}
 	return total
