@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the row-state answer carries `session_type` (`headless` / `interactive`) for a `starting` row instead of an empty string.** `rowSessionTypeOf` returned `""` when a launch was in flight: the launch state is `starting` before any child row or registry entry exists, so neither source named the mode (observed 2026-12-23 on a resumed row: `{"state":"starting","session_type":""}` for the 30–220 ms launch window). It now falls back to the page's wanted `mode` (read from the vault row's `mode` field — added to `rowStateListFields` and to `reconcilePage.Mode`), so `starting` carries the mode being launched. Tests: `pkg/row_state_test.go` (launch in flight with the page's headless / interactive mode), `pkg/row_state_surface_test.go` (a launch in flight reports the page's mode as `session_type`), `pkg/row_state_batch_test.go` (the projection carries `mode`). Docs: `docs/row-state-endpoint.md`. Change set: `pkg/row_state.go`, `pkg/row_state_surface.go`, `pkg/row_state_batch.go`, `pkg/row_state_test.go`, `pkg/row_state_surface_test.go`, `pkg/row_state_batch_test.go`, `docs/row-state-endpoint.md`, `CHANGELOG.md`. Task: a02406c2-8aec-4569-9c19-59ba2f4aa997
+
 ## v0.587.0
 
 - test: test fixtures name the new vault and code folders instead of ~/Documents

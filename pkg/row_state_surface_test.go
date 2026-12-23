@@ -123,6 +123,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 	})
 
 	ginkgo.It("reports starting when a launch is in flight", func() {
+		row().Mode = string(RowSessionTypeHeadless)
 		surface.LaunchState = func(context.Context, string) LaunchState {
 			return LaunchStateStarting
 		}
@@ -130,6 +131,7 @@ var _ = ginkgo.Describe("RowStateSurface", func() {
 		result := serve()
 
 		gomega.Expect(result.State).To(gomega.Equal(RowSessionStateStarting))
+		gomega.Expect(result.SessionType).To(gomega.Equal(RowSessionTypeHeadless))
 	})
 
 	ginkgo.It("reports unknown for a session with no claude-wrapper record", func() {

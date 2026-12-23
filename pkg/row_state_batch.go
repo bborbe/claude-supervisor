@@ -44,7 +44,7 @@ type VaultAPIRowStateSource struct {
 // derivation uses, so the list payload stays small.
 var rowStateListFields = []string{
 	"id", "title", "status", "claude_session_id", "running", "running_set", "defer_date",
-	"flag", "flag_set_by",
+	"flag", "flag_set_by", "mode",
 }
 
 // ListRows lists the rows of one kind in one vault. A vault-api that does not
@@ -184,6 +184,7 @@ func (s *RowStateBatchSurface) ServeBatch(
 			Verdict:       verdictForID(verdicts, row.SessionID),
 			Child:         childForID(children, row.SessionID),
 			RegistryEntry: entry,
+			Mode:          row.Mode,
 		}
 		state, sessionType := DeriveRowSessionState(facts)
 		res.State = state

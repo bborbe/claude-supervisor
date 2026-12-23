@@ -174,5 +174,5 @@ var _ = ginkgo.DescribeTable("RowStateBatchSurface keeps an operator-flagged row
 )
 
 var _ = ginkgo.It("projects the flag and its writer for the batch row state", func() {
-	gomega.Expect(rowStateListFields).To(gomega.ContainElements("flag", "flag_set_by"))
+	gomega.Expect(rowStateListFields).To(gomega.ContainElements("flag", "flag_set_by", "mode"))
 })
