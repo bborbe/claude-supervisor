@@ -24,6 +24,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
 	"github.com/bborbe/claude-supervisor/pkg/askedledger"
 	"github.com/bborbe/claude-supervisor/pkg/check"
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -770,6 +771,7 @@ func installParkWaker(
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
 	taskIndexCache *fleetsessions.TaskIndexCache,
+	vaultIndexCache *fleetboard.VaultIndexCache,
 ) {
 	waker, ok := supervisor.(interface{ SetParkWaker(pkg.ParkWaker) })
 	if !ok {
@@ -797,7 +799,7 @@ func installParkWaker(
 		// Wake the manager that MUST answer, not the spawner: the answer path
 		// refuses a non-tier caller, so the spawner's wake would leave the expected
 		// tier unwoken and strand the worker on the 15-minute deny.
-		ExpectedTier: answerTierResolver{cache: taskIndexCache},
+		ExpectedTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
 	})
 }
 
@@ -1334,11 +1336,15 @@ func startFleetFaces(
 	// ParkWake, the roster server and board delivery resolve the same vault
 	// pages, so they read one index instead of building one each.
 	taskIndexCache := fleetsessions.NewTaskIndexCache()
+	// One shared vault-index cache for the same answer-tier callers: the index
+	// answers "which goal/topic owns this task" and moves only when a page changes,
+	// so a short TTL serves a burst of question registrations from one build.
+	vaultIndexCache := fleetboard.NewVaultIndexCache(fleetboard.DefaultVaultIndexCacheTTL, nil)
 	// The answer-tier resolver answers a worker's own page from the flagged
 	// tick's shared index snapshot when it is fresh and the page is unchanged,
 	// instead of walking every vault page directory per question.
 	taskIndexCache.Shared = shared
-	startBoardDelivery(supervisor, decider, attentionURL, sessions, taskIndexCache)
+	startBoardDelivery(supervisor, decider, attentionURL, sessions, taskIndexCache, vaultIndexCache)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
 	go startA2AGatePoll(ctx, a2aManager)
@@ -1363,7 +1369,7 @@ func startFleetFaces(
 	)
 	// The manager wake is installed after the roster because it resolves a parked
 	// session's spawner from it.
-	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now, taskIndexCache)
+	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now, taskIndexCache, vaultIndexCache)
 	// One holder, two ends: the flagged tick publishes the session-id index from
 	// the task rows it already reads, and the roster server answers the resume
 	// guard from it. Created here because this is the only scope that constructs
@@ -1377,6 +1383,7 @@ func startFleetFaces(
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
 		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		taskIndexCache,
+		vaultIndexCache,
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families)
@@ -1625,6 +1632,7 @@ func newRosterServer(
 	taskIndex *pkg.TaskIndexHolder,
 	vaultAPI pkg.VaultTaskRows,
 	taskIndexCache *fleetsessions.TaskIndexCache,
+	vaultIndexCache *fleetboard.VaultIndexCache,
 ) *pkg.RosterToolServer {
 	board := boardStoreFromURL(attentionURL)
 	return &pkg.RosterToolServer{
@@ -1681,7 +1689,7 @@ func newRosterServer(
 		// The expected manager tier for a worker's park: answer_permission records
 		// which tier must answer and whether the caller is it (observation, not a
 		// gate — see RosterToolServer.AnswerTier).
-		AnswerTier: answerTierResolver{cache: taskIndexCache},
+		AnswerTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},
