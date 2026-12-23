@@ -226,6 +226,10 @@ var _ = ginkgo.Describe("EventWakeJob", func() {
 			ginkgo.Entry("conflicting", "conflicting", prAnswer("OPEN", "CONFLICTING", "")),
 			ginkgo.Entry("reviewed", "reviewed", prAnswer("OPEN", "MERGEABLE",
 				reviewJSON("CHANGES_REQUESTED", "2026-12-23T08:01:00Z", "head1"))),
+			ginkgo.Entry("merged without a new review", "reviewed", prAnswer("MERGED", "UNKNOWN", "")),
+			ginkgo.Entry("closed without a review", "reviewed", prAnswer("CLOSED", "UNKNOWN", "")),
+			ginkgo.Entry("closed instead of merged", "merged", prAnswer("CLOSED", "UNKNOWN", "")),
+			ginkgo.Entry("merged instead of conflicting", "conflicting", prAnswer("MERGED", "UNKNOWN", "")),
 		)
 
 		ginkgo.DescribeTable("does not take another state for the awaited one",
@@ -237,7 +241,7 @@ var _ = ginkgo.Describe("EventWakeJob", func() {
 				gomega.Expect(w.resumed).To(gomega.BeEmpty())
 				gomega.Expect(w.watch().FiredAt).To(gomega.BeEmpty())
 			},
-			ginkgo.Entry("closed without merging", "merged", prAnswer("CLOSED", "UNKNOWN", "")),
+			ginkgo.Entry("still open", "merged", prAnswer("OPEN", "MERGEABLE", "")),
 			ginkgo.Entry("mergeability still computed", "conflicting", prAnswer("OPEN", "UNKNOWN", "")),
 			ginkgo.Entry("an approval from before the park", "reviewed", prAnswer("OPEN", "MERGEABLE",
 				reviewJSON("APPROVED", "2026-12-23T07:59:00Z", "head1"))),

@@ -158,19 +158,17 @@ func (r *eventWakeReader) readPR(ctx context.Context, ref PullRequestRef) (event
 }
 
 // prOccurrence decides one pull request event.
+//
+// ⚠️ A merged or closed pull request ends EVERY wait on it. No review, conflict or
+// merge follows, so holding out for the named state would sleep until the clock.
 func prOccurrence(ctx context.Context, wake parkevent.WakeOn, pr eventWakePullRequest) (string, error) {
+	if pr.State != "OPEN" {
+		return strings.ToLower(pr.State), nil
+	}
 	switch wake.State {
-	case parkevent.WakeStateMerged:
-		if pr.State == "MERGED" {
-			return "merged", nil
-		}
-	case parkevent.WakeStateClosed:
-		if pr.State != "OPEN" {
-			return "closed", nil
-		}
 	case parkevent.WakeStateConflicting:
 		// UNKNOWN means GitHub is still computing it, so it is not a conflict yet.
-		if pr.State == "OPEN" && pr.Mergeable == "CONFLICTING" {
+		if pr.Mergeable == "CONFLICTING" {
 			return "conflicting@" + pr.HeadRefOID, nil
 		}
 	case parkevent.WakeStateReviewed:

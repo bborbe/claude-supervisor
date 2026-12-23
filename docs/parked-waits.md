@@ -219,6 +219,10 @@ The free text of `--event` never wakes anything. `register` prints a `hint:` whe
 it names a pull request and no `--wake-on` was given, and infers nothing: "PR
 merged, then a 24 h window" must not wake at the merge.
 
+⚠️ A merged or closed pull request ends every wait on it, whichever state the
+park named: no review, conflict or merge follows, so the task wakes and reads what
+happened instead of sleeping until its clock.
+
 ### The watch record
 
 `wake_on`, `fired_at` and `fired_event` are optional fields of the watch file. A
