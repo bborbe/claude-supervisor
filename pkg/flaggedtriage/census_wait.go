@@ -18,6 +18,19 @@ type censusWaiting struct {
 	cardID   string
 	blockers []string
 	until    string
+	// parked says the summary quotes what the session waits on. Any other summary
+	// is the daemon's own sentence about the hold.
+	parked bool
+}
+
+// prose is what the wait says beyond its structured fields. A deadline still ahead
+// is part of it: the end of a reference does not end the deadline.
+func (w censusWaiting) prose() string {
+	text := w.until
+	if w.parked {
+		text += " " + w.text.wording()
+	}
+	return text
 }
 
 // eventBoilerplateRe is the daemon's frame around a quoted closer. Its own
@@ -61,5 +74,6 @@ func censusWait(entry pkg.OpenableEntry) (censusWaiting, bool) {
 	}
 	return censusWaiting{
 		text: wait, prURL: on.PRURL, cardID: on.CardID, blockers: on.Blockers, until: on.Until,
+		parked: parked,
 	}, true
 }

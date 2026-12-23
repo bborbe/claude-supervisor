@@ -54,7 +54,7 @@ func newWake(deferDate, parkEvent, body string) *wakeWorld {
 		dir:   ginkgo.GinkgoT().TempDir(), clock: now,
 	}
 	w.path = filepath.Join(w.dir, "T.md")
-	text := "---\nassignee: x\n"
+	text := "---\nassignee: x\nclaude_session_id: " + sid + "\n"
 	if deferDate != "" {
 		text += "defer_date: " + deferDate + "\n"
 	}
@@ -192,12 +192,20 @@ var _ = ginkgo.Describe("wake refusals", func() {
 		ginkgo.Entry("flag off", func(w *wakeWorld) { w.setPage(func(p *pkg.VaultWaitPage) { p.Flagged = false }) }, "flag is not on"),
 		ginkgo.Entry("agent flag", func(w *wakeWorld) { w.rows[0]["flag_set_by"] = "agent" }, "not by the operator"),
 		ginkgo.Entry("not in the census", func(w *wakeWorld) { w.rows[0]["flag_set_by"] = "" }, "not flagged in the census"),
-		ginkgo.Entry("recently spawned", func(w *wakeWorld) { w.rows[0]["reason"] = "recently-spawned" }, "just started"),
+		ginkgo.Entry("recently spawned", func(w *wakeWorld) { w.rows[0]["reason"] = "recently-spawned" }, "holds it as"),
 		ginkgo.Entry("recently spawned on a read row", func(w *wakeWorld) {
 			w.pages["task:T"] = parked("Jana hands it over").pages["task:T"]
 			w.rows[0]["reason"] = "recently-spawned"
-		}, "just started", "--accept-reading"),
-		ginkgo.Entry("session not proven absent", func(w *wakeWorld) { w.rows[0]["reason"] = "not-absent" }, "not proven"),
+		}, "holds it as", "--accept-reading"),
+		ginkgo.Entry("session not proven absent", func(w *wakeWorld) { w.rows[0]["reason"] = "not-absent" }, "holds it as"),
+		ginkgo.Entry("census and page name different sessions", func(w *wakeWorld) { w.rows[0]["session_id"] = "other" }, "session changed"),
+		ginkgo.Entry("census and page name different sessions, read row", func(w *wakeWorld) {
+			w.pages["task:T"] = parked("Jana hands it over").pages["task:T"]
+			w.rows[0]["session_id"] = ""
+		}, "session changed", "--accept-reading"),
+		ginkgo.Entry("index behind the page's session", func(w *wakeWorld) {
+			w.write(strings.Replace(w.text(), sid, "other", 1))
+		}, "page changed"),
 		ginkgo.Entry("open card", func(w *wakeWorld) { w.openCards = []map[string]any{openCard()} }, "open question"),
 		ginkgo.Entry("recurring", func(w *wakeWorld) { w.setPage(func(p *pkg.VaultWaitPage) { p.Recurring = "weekly" }) }, "recurring"),
 		ginkgo.Entry("future schedule date", func(w *wakeWorld) {
@@ -330,6 +338,27 @@ var _ = ginkgo.Describe("wake writes", func() {
 		gomega.Expect(baseline).NotTo(gomega.BeNil())
 		gomega.Expect(baseline.Class).To(gomega.Equal(pkg.ParkedUntil))
 		gomega.Expect(baseline.Released.Equal(now)).To(gomega.BeTrue())
+	})
+	ginkgo.It("gives up on a vault-cli that hangs, and says which step", func() {
+		w := newWake(past, "", wakeBody)
+		deps := w.wakeDeps()
+		deps.ProbeTimeout = 50 * time.Millisecond
+		deps.Park = func(context.Context) (*parkevent.Deps, error) {
+			return &parkevent.Deps{Store: w.store(), VaultCLI: func(ctx context.Context, args ...string) (string, string, int, error) {
+				if args[1] == "clear" {
+					<-ctx.Done()
+					return "", "", -1, nil
+				}
+				return w.cli(ctx, args...)
+			}}, nil
+		}
+		start := time.Now()
+		var out, errOut bytes.Buffer
+		code := flaggedtriage.Run(context.Background(), []string{"wake", "--vault", "v", "--kind", "task",
+			"--name", "T", "--reason", "go"}, &out, &errOut, deps)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("defer_date not cleared"))
+		gomega.Expect(time.Since(start)).To(gomega.BeNumerically("<", 5*time.Second))
 	})
 	ginkgo.It("reports a park it could not clear", func() {
 		w := newWake(past, "o/r#2", wakeBody)

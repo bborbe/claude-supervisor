@@ -91,12 +91,11 @@ var _ = ginkgo.Describe("Triage census waiting_on", func() {
 		ginkgo.Entry("held without a declaration", "held-no-park",
 			map[string]any{"summary": "held: the last closer declares no wait"},
 			flaggedtriage.CouldNotVerify, true),
-		ginkgo.Entry("a session that is still starting", "recently-spawned",
-			map[string]any{"summary": "recently spawned; held for 5m0s"},
-			flaggedtriage.ReasonVerified, false),
-		ginkgo.Entry("a session the daemon has not proven gone", "not-absent",
-			map[string]any{"summary": "session 11111111 still live"},
-			flaggedtriage.CouldNotVerify, false),
+		ginkgo.Entry("merged pull request before a deadline", "parked-on-pr",
+			map[string]any{"summary": "parked", "pr_url": "https://github.com/o/r/pull/2", "until": future},
+			flaggedtriage.CouldNotVerify, true),
+		ginkgo.Entry("merged pull request beside a person", "parked-until",
+			map[string]any{"summary": noDeadline + "Jana signs off after o/r#2"}, flaggedtriage.CouldNotVerify, true),
 	)
 	ginkgo.It("shows the reader a cut summary in full", func() {
 		got := only(waitingOn(one(pkg.VaultWaitPage{}), "parked-until",
@@ -259,3 +258,61 @@ var _ = ginkgo.DescribeTable("the newest entry's reference is probed whatever it
 	ginkgo.Entry("older entry from today, merged",
 		"- 2026-12-23 09:00 — waiting for o/r#2\n- 2026-12-23 10:00 — merged, soak runs\n", flaggedtriage.CouldNotVerify, "needs reading"),
 )
+
+var _ = ginkgo.Describe("Triage unread waits", func() {
+	ginkgo.DescribeTable("a merged reference does not clear the rest of the sentence",
+		func(event string, want flaggedtriage.Verdict) {
+			w := parked(event)
+			w.prs = map[string]map[string]any{"o/r#2": {"state": "MERGED"}}
+			w.tag = "v1.0.0"
+			w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("the reference alone", "bot review verdict on [o/r#2](https://github.com/o/r/pull/2) at head abc1234",
+			flaggedtriage.ShouldRun),
+		ginkgo.Entry("a release alone", "the release of o/r containing abc1234", flaggedtriage.ShouldRun),
+		ginkgo.Entry("a person after a release", "Jana signs off after the release of o/r with abc1234",
+			flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a date", "o/r#2 merged, 2026-12-28", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a person", "Jana signs off after o/r#2 merged", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a person after a blocker", "Jana signs off after [[B]]", flaggedtriage.CouldNotVerify),
+	)
+	ginkgo.It("does not restart a row whose undeferred park_event is prose", func() {
+		gomega.Expect(only(one(pkg.VaultWaitPage{ParkEvent: "Jana signs off"})).Verdict).
+			To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
+	ginkgo.DescribeTable("only an allowed census reason restarts an absent session",
+		func(reason string, want flaggedtriage.Verdict) {
+			w := one(pkg.VaultWaitPage{})
+			w.rows[0]["reason"] = reason
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("open", "", flaggedtriage.ShouldRun),
+		ginkgo.Entry("blocked", "blocked", flaggedtriage.ShouldRun),
+		ginkgo.Entry("parked with a detail", "parked-on-pr: x", flaggedtriage.ShouldRun),
+		ginkgo.Entry("still starting", "recently-spawned", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("not proven gone", "not-absent", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("sleeping", "sleeping", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a reason added later", "something-new", flaggedtriage.CouldNotVerify),
+	)
+	ginkgo.It("bounds a release read whose child keeps the pipe open", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "gh"), []byte("#!/bin/sh\nsleep 6 &\nsleep 6\n"), 0o700)).
+			To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("PATH", dir+":"+os.Getenv("PATH"))
+		deps := parked("the release of o/r with abc1234").deps()
+		deps.ReleaseTag, deps.ProbeTimeout = nil, time.Second
+		start := time.Now()
+		report, err := flaggedtriage.Triage(context.Background(), deps)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Rows[0].Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+		gomega.Expect(time.Since(start)).To(gomega.BeNumerically("<", 4*time.Second))
+	})
+	ginkgo.It("does not clear a Progress wait whose entry goes on", func() {
+		w := one(pkg.VaultWaitPage{
+			DeferDate: future, Body: "# Progress\n- 2026-12-23 waiting for o/r#2. Then Jana signs off\n",
+		})
+		w.prs = map[string]map[string]any{"o/r#2": {"state": "MERGED"}}
+		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
+})

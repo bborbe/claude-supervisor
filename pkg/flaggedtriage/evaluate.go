@@ -19,11 +19,15 @@ import (
 // needsReading is the reason of a row whose wait is prose no probe decides.
 const needsReading = "needs reading"
 
-// recentlySpawned is the census reason of a row whose session is still starting.
-const recentlySpawned = "recently-spawned"
+// restartable are the census reasons a row may be restarted from: a wait or a churn
+// cap, both judged here. It is an allow-list, because every other reason, known or
+// new, may mean a session is there or that the daemon refuses the row.
+var restartable = []string{"deferred", "blocked", "resume-churn", "progress-stalled", "held-no-park"}
 
-// notAbsent opens the census reasons of a row whose session may still be live.
-const notAbsent = "not-absent"
+func mayRestart(reason string) bool {
+	token, _, _ := strings.Cut(reason, ":")
+	return reason == "" || strings.HasPrefix(token, "parked-") || slices.Contains(restartable, token)
+}
 
 // evaluator decides rows over one session snapshot and one set of probes.
 type evaluator struct {
@@ -99,6 +103,10 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 			evidence: []string{"page: not in vault " + entry.Vault}}
 	case !answer.page.Flagged:
 		return result{flagOff: &FlagOff{Key: keyOf(entry), Flag: answer.page.Flag}}
+	case answer.page.SessionID != entry.SessionID:
+		// The census can be two ticks old, and what it says is about another session.
+		d = decision{verdict: CouldNotVerify, reason: "session changed since the census",
+			evidence: []string{"page: claude_session_id " + answer.page.SessionID}}
 	default:
 		d = e.decide(ctx, entry, session, answer.page)
 		if d.verdict == ShouldRun {
@@ -123,25 +131,17 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 	return result{row: row}
 }
 
-// respectHold keeps a row from being restarted that is starting already, that may
-// still be running, or that the operator parked by hand. The hold reader is not safe for concurrent use, hence the lock.
+// respectHold keeps a row from being restarted that the daemon or the operator
+// holds. The hold reader is not safe for concurrent use, hence the lock.
 func (e *evaluator) respectHold(
 	ctx context.Context,
 	entry pkg.OpenableEntry,
 	session SessionState,
 	d decision,
 ) decision {
-	if entry.Reason == recentlySpawned {
-		// The daemon opened it moments ago and the session has not registered yet; a
-		// second open would start it twice. The daemon's own window bounds this.
-		return decision{verdict: ReasonVerified, reason: "the daemon has just started its session",
-			evidence: d.evidence}
-	}
-	if !session.Live && strings.HasPrefix(entry.Reason, notAbsent) {
-		// The daemon opens nothing it cannot prove gone, and a session it knows by
-		// another id than the census names may well be running.
+	if !session.Live && !mayRestart(entry.Reason) {
 		return decision{verdict: CouldNotVerify,
-			reason:   "the daemon has not proven its session absent",
+			reason:   fmt.Sprintf("the daemon holds it as %q", entry.Reason),
 			evidence: append(d.evidence, "without that: "+d.reason)}
 	}
 	if entry.SessionID == "" {
@@ -193,6 +193,8 @@ func (e *evaluator) decide(
 		if session.TranscriptAge < transcriptage.StallSeconds*time.Second {
 			return decision{verdict: Running, reason: "session is working", evidence: evidence}
 		}
+		// A long tool call and a hung session look the same from here.
+		return decision{verdict: CouldNotVerify, reason: "session is busy but silent", evidence: evidence}
 	}
 
 	d := e.decidePage(ctx, entry, session, page)
@@ -281,9 +283,9 @@ func (e *evaluator) decideWait(
 		return d
 	}
 	// The blockers are done, but a later wait on the page can still hold the row.
-	// Only a wait that verifies, or an open question, keeps it from running.
+	// Anything but a clear "should run" keeps it from being restarted.
 	park := e.decidePark(ctx, entry, session, page)
-	if park.verdict == ReasonVerified || park.verdict == NeedsOperator {
+	if park.verdict != ShouldRun {
 		park.evidence = append(d.evidence, park.evidence...)
 		return park
 	}
@@ -296,6 +298,9 @@ func (e *evaluator) decidePark(
 	session SessionState,
 	page pkg.VaultWaitPage,
 ) decision {
+	if session.Live && session.EndsFailed {
+		return decision{verdict: CouldNotVerify, reason: "the session's closer could not be read"}
+	}
 	if session.Live && session.Ends != "" {
 		return e.decideText(ctx, entry.Vault, true,
 			waitText{Clause: session.Ends, Full: session.Ends, Source: "the session's ⏰ Ends:"})
@@ -313,15 +318,15 @@ func (e *evaluator) decidePark(
 		return e.decideDeferred(ctx, entry, page)
 	case pkg.DeferDue:
 		// An open card still needs its answer; any other wait lapsed with the date.
-		if d := combine(e.probes.namedCards(ctx, text.Clause+" "+census.cardID)); d.verdict == NeedsOperator {
+		// A card that could not be read may be that open one.
+		if d := combine(e.probes.namedCards(ctx, text.Clause+" "+census.cardID)); d.verdict == NeedsOperator ||
+			d.verdict == CouldNotVerify {
 			return d
 		}
 		return decision{verdict: ShouldRun, reason: "defer_date is past"}
 	case pkg.DeferNone:
 		if found && (text.Newest || page.ParkEvent != "") {
-			if findings := e.probes.observables(ctx, entry.Vault, text.Clause); len(findings) > 0 {
-				return withSource(combine(findings), text)
-			}
+			return e.decideText(ctx, entry.Vault, false, text)
 		}
 		if censusFound {
 			return e.decideCensus(ctx, entry.Vault, census)
@@ -388,7 +393,7 @@ func (e *evaluator) decideText(
 	text waitText,
 ) decision {
 	if findings := e.probes.observables(ctx, vault, text.Clause); len(findings) > 0 {
-		return withSource(combine(findings), text)
+		return withSource(combineText(findings, text.wording()), text)
 	}
 	if bound, ok := dateBound(ctx, text.Clause, e.now, live); ok {
 		// A probeable reference next to the clause may be the real wait.
@@ -409,7 +414,7 @@ func (e *evaluator) decideCensus(ctx context.Context, vault string, wait censusW
 		findings = append(findings, e.probes.blocker(ctx, vault, name))
 	}
 	if len(findings) > 0 {
-		return withSource(combine(findings), wait.text)
+		return withSource(combineText(findings, wait.prose()), wait.text)
 	}
 	if wait.until != "" {
 		state, _, err := pkg.DeferState(ctx, wait.until, e.now)
@@ -431,6 +436,18 @@ func (e *evaluator) decideCensus(ctx context.Context, vault string, wait censusW
 func withSource(d decision, text waitText) decision {
 	d.wait = text
 	d.evidence = append([]string{text.Source + ": " + clip(oneLine(text.shown()), 300)}, d.evidence...)
+	return d
+}
+
+// combineText is combine for findings read out of prose. References that are over end
+// the wait only when the prose names nothing else: a date or a person beside them
+// is a wait nobody read.
+func combineText(findings []finding, text string) decision {
+	d := combine(findings)
+	working := slices.ContainsFunc(findings, func(f finding) bool { return f.outcome == actionable })
+	if d.verdict == ShouldRun && !working && !onlyReferences(text) {
+		d.verdict, d.reason = CouldNotVerify, needsReading
+	}
 	return d
 }
 

@@ -89,6 +89,7 @@ func wake(ctx context.Context, req wakeRequest, deps Deps) (string, int, error) 
 	if err != nil {
 		return "", 0, errors.Wrap(ctx, err, "open park watch store")
 	}
+	park.VaultCLI = boundedCLI(park.VaultCLI, deps.ProbeTimeout)
 	path, err := parkevent.PagePath(ctx, park.VaultCLI, req.key.Kind, req.key.Name, req.key.Vault)
 	if err != nil {
 		return "", 0, errors.Wrap(ctx, err, "resolve page")
@@ -110,6 +111,20 @@ func wake(ctx context.Context, req wakeRequest, deps Deps) (string, int, error) 
 		return "", 0, err
 	}
 	return awaitOpen(ctx, req, deps, written)
+}
+
+// boundedCLI gives every vault-cli call a deadline. A hanging one would otherwise
+// leave the wake half done with nobody told.
+func boundedCLI(cli parkevent.VaultCLI, timeout time.Duration) parkevent.VaultCLI {
+	return func(ctx context.Context, args ...string) (string, string, int, error) {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		stdout, stderr, code, err := cli(ctx, args...)
+		if err == nil && code != 0 && ctx.Err() != nil {
+			err = errors.Wrap(ctx, ctx.Err(), "vault-cli ran out of time")
+		}
+		return stdout, stderr, code, err
+	}
 }
 
 // admit evaluates the row afresh and returns its page and session when it may be
@@ -177,8 +192,8 @@ func censusRow(ctx context.Context, deps Deps, key Key) (pkg.OpenableEntry, bool
 	return pkg.OpenableEntry{}, false, nil
 }
 
-// confirmOnDisk refuses when the index the evaluation read lags the page: a hold or
-// a new defer_date set a moment ago must not be overwritten.
+// confirmOnDisk refuses when the index the evaluation read lags the page: a hold, a
+// new session or a new defer_date set a moment ago must not be overwritten.
 func confirmOnDisk(
 	ctx context.Context,
 	key Key,
@@ -191,14 +206,14 @@ func confirmOnDisk(
 		return changed
 	}
 	disk := map[string]string{}
-	for _, field := range []string{"status", "flag", "flag_set_by", "defer_date"} {
+	for _, field := range []string{"status", "flag", "flag_set_by", "defer_date", "claude_session_id"} {
 		value, err := parkevent.GetField(ctx, cli, key.Kind, key.Name, field, key.Vault)
 		if err != nil {
 			return errors.Wrap(ctx, err, "confirm page on disk")
 		}
 		disk[field] = value
 	}
-	if disk["status"] != page.Status || disk["flag"] != page.Flag ||
+	if disk["claude_session_id"] != page.SessionID || disk["status"] != page.Status || disk["flag"] != page.Flag ||
 		!slices.Contains(pkg.OpeningActors, disk["flag_set_by"]) ||
 		!sameInstant(ctx, disk["defer_date"], page.DeferDate) {
 		return changed

@@ -21,6 +21,8 @@ type waitText struct {
 	// Clause when the source is a single field.
 	Clause string
 	Full   string
+	// Tail is everything the entry says from the wait on, "" for a single field.
+	Tail string
 	// Source names where it was read, for the evidence.
 	Source string
 	// Newest says no later Progress entry follows it.
@@ -39,6 +41,19 @@ func (w waitText) shown() string {
 		return w.Full
 	}
 	return w.Clause
+}
+
+// wording is all the text says from the wait on, less the date somebody looks again.
+// A cut text always keeps a word that is no reference.
+func (w waitText) wording() string {
+	text := w.Clause
+	if w.Tail != "" {
+		text = w.Tail
+	}
+	if w.Cut {
+		text += " (cut)"
+	}
+	return recheckRe.ReplaceAllString(text, " ")
 }
 
 // parkEntrySource marks a wait read from the Progress section.
@@ -80,6 +95,8 @@ var (
 	windowRe = regexp.MustCompile(
 		`(?is)\b(?:window|soak|observation)\b.*?(?:\bclos(?:es|ing|e)\b|\bends?\b|\buntil\b|->|→)`)
 	clockBoundRe = regexp.MustCompile(`(?i)\bclock-bound\b`)
+	// scheduleRe is a step the row takes itself at a set time.
+	scheduleRe = regexp.MustCompile(`(?i)\b(?:hourly|nightly|daily|weekly|monthly|next|round|run|readings?|re-?read)\b`)
 	// eventRe is an outside event: a date beside one is a hope, not the wait.
 	eventRe = regexp.MustCompile(`(?i)\b(?:answers?|repl(?:y|ies)|respon[ds]\w*|reviews?|verdict|` +
 		`approv\w*|hands?|operator|maintainers?|merge[ds]?|releases?d?|deploy(?:ed|s)?|install(?:ed|s)?|` +
@@ -130,6 +147,7 @@ func newestParkEntry(body string) (waitText, bool) {
 			}
 			return waitText{
 				Clause: oneLine(clause),
+				Tail:   oneLine(entries[i][at[0]:]),
 				Full:   entries[i],
 				Source: parkEntrySource,
 				Newest: i == len(entries)-1,
@@ -247,7 +265,8 @@ func dateBound(ctx context.Context, text string, now time.Time, live bool) (stri
 	text = recheckRe.ReplaceAllString(text, " ")
 	window := windowRe.MatchString(text)
 	bound := window || clockBoundRe.MatchString(text)
-	if !bound && eventRe.MatchString(text) {
+	if !bound && (eventRe.MatchString(text) || !scheduleRe.MatchString(text)) {
+		// Any other prose beside a date may name a person or an event.
 		return "", false
 	}
 	var next time.Time
