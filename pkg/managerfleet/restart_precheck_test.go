@@ -72,14 +72,14 @@ var _ = ginkgo.Describe("restart precheck", func() {
 		ginkgo.It("returns the cwd recorded in the first transcript line", func() {
 			dir := filepath.Join(root, "-Users-bborbe-vault")
 			gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
-			body := `{"cwd":"/Users/bborbe/Documents/Obsidian/private-personal"}` + "\n" +
+			body := `{"cwd":"/Users/bborbe/vaults/private-personal"}` + "\n" +
 				`{"cwd":"/somewhere/else"}` + "\n"
 			gomega.Expect(os.WriteFile(filepath.Join(dir, sid+".jsonl"), []byte(body), 0o644)).
 				To(gomega.Succeed())
 
 			cwd := managerfleet.CwdFromTranscript(root, sid)
 
-			gomega.Expect(cwd).To(gomega.Equal("/Users/bborbe/Documents/Obsidian/private-personal"))
+			gomega.Expect(cwd).To(gomega.Equal("/Users/bborbe/vaults/private-personal"))
 		})
 
 		ginkgo.It("returns the empty string when the transcript is absent", func() {

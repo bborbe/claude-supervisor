@@ -65,7 +65,7 @@ var _ = ginkgo.Describe("Read", func() {
 
 	ginkgo.It("reports the last colour record in a transcript", func() {
 		writeRegistry(sessionsDir, "1.json", map[string]any{
-			"sessionId": "aaaa1111", "name": "alpha", "cwd": "/Users/bborbe/Documents/Obsidian/private-personal", "pid": 11,
+			"sessionId": "aaaa1111", "name": "alpha", "cwd": "/Users/bborbe/vaults/private-personal", "pid": 11,
 		})
 		writeTranscript(projectsDir, "aaaa1111",
 			colourLine("green"),
@@ -83,7 +83,7 @@ var _ = ginkgo.Describe("Read", func() {
 		gomega.Expect(census.Rows).To(gomega.HaveLen(1))
 		gomega.Expect(census.Rows[0].Colour).To(gomega.Equal("cyan"))
 		gomega.Expect(census.Rows[0].Name).To(gomega.Equal("alpha"))
-		gomega.Expect(census.Rows[0].Project).To(gomega.Equal("Obsidian/private-personal"))
+		gomega.Expect(census.Rows[0].Project).To(gomega.Equal("vaults/private-personal"))
 		gomega.Expect(census.Rows[0].Pane).NotTo(gomega.BeNil())
 		gomega.Expect(*census.Rows[0].Pane).To(gomega.Equal(7))
 		gomega.Expect(census.PanesRead).To(gomega.BeTrue())

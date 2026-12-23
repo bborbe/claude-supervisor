@@ -259,7 +259,7 @@ var _ = Describe("ProdDeployGuard", func() {
 
 	It("denies a make whose session cwd is a *-prod worktree", func() {
 		input := bashInput("make apply")
-		input.Cwd = "/Users/bborbe/Documents/workspaces/trading-prod"
+		input.Cwd = "/Users/bborbe/code/trading-prod"
 		decision := guard.Evaluate(input)
 		Expect(decision.Deny).To(BeTrue())
 		Expect(decision.Reason).To(ContainSubstring("trading-prod"))
@@ -267,7 +267,7 @@ var _ = Describe("ProdDeployGuard", func() {
 
 	It("lets a make with its own cd through the cwd arm", func() {
 		input := bashInput("cd /tmp && make apply")
-		input.Cwd = "/Users/bborbe/Documents/workspaces/trading-prod"
+		input.Cwd = "/Users/bborbe/code/trading-prod"
 		Expect(guard.Evaluate(input).Deny).To(BeFalse())
 	})
 
