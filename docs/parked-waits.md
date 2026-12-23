@@ -167,8 +167,13 @@ stamps `released` on the row's baseline. While the session id and the closer has
 match and the stamp is under one hour old, neither a declared wait nor `held-no-park` holds the row, and
 no `defer_date` is written. The open that follows deletes the baseline, so the release counts once: a
 session that parks again, even on the identical closer, is held as usual. `parked-on-card` is not
-covered; only its card releases it. Operator holds, `status: hold`, `blocked_by`, caps and flag
-provenance are separate gates and still apply.
+covered; only its card releases it. Operator holds, `status: hold`, `blocked_by`, caps, the
+recently-spawned guard, resume-churn and flag provenance are separate gates and still apply; a row
+they refuse for longer than the hour needs a new release.
+
+The gate sees a card only when `⏰ Ends:` names it. A caller therefore refuses a session with any open
+card before it releases. Only the tick's own open spends the release: after an open by name the stamp
+stays until it expires.
 
 ## What is not probeable
 

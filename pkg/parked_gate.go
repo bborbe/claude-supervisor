@@ -234,6 +234,11 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	// "cannot address safely" fallback in ClassifyParked and must write nothing.
 	if declaration.Class == ParkedUntil && declaration.Deadline != nil &&
 		!g.alreadyDeferred(row) {
+		// The probe takes time, and a release may have landed since the check above.
+		if g.released(ctx, row, closer, declaration) {
+			g.rememberPending(row.Key(), pendingBaseline{sessionID: row.SessionID, forget: true})
+			return "", false
+		}
 		g.writeDefer(ctx, row, *declaration.Deadline)
 	}
 	return g.holdOrRecord(ctx, row, declaration, observation, closer)

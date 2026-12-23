@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- feat: **the park gate honours a one-shot release of the park a session's last closer declares.** Clearing a page's `defer_date` did not free a row whose closer named a future deadline: the gate read the closer again, held the row and wrote the date back. `pkg.ReleasePark` stamps the row's baseline for that session and closer; the next tick opens the row and the open consumes the stamp, which expires after one hour. An open card, an operator hold, `status: hold`, `blocked_by`, caps and flag provenance still hold the row.
+- feat: **the park gate honours a one-shot release of the park a session's last closer declares.** Clearing a page's `defer_date` did not free a row whose closer named a future deadline: the gate read the closer again, held the row and wrote the date back. `pkg.ReleasePark` stamps the row's baseline for that session and closer; the next tick opens the row and the open consumes the stamp, which expires after one hour. A park declared on a card, an operator hold, `status: hold`, `blocked_by`, caps and flag provenance still hold the row.
 
 ## v0.587.1
 
