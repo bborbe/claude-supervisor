@@ -260,6 +260,13 @@ type RosterToolServer struct {
 	// KillProcess terminates a pid for restart_session. Nil uses SIGTERM, the same
 	// signal the script it replaces sent.
 	KillProcess func(pid int) error
+	// CallerResolver reads a caller's local manager registration and liveness for
+	// the answer path (the cannot-tell acceptance and the escalated-target match).
+	// Nil uses LocalAnswerCaller — local state that does not need the vault index.
+	CallerResolver func(ctx context.Context, callerID string) (AnswerCaller, string)
+	// Logf writes the answer-path audit lines (accepted cannot-tell and escalated
+	// answers, and refusals). Nil uses log.Printf.
+	Logf func(format string, args ...any)
 }
 
 // currentDateTime returns the clock the pane polls run on.

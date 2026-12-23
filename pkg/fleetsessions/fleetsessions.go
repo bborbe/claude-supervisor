@@ -113,6 +113,21 @@ func BuildTaskIndex(ctx context.Context, cfg Config) Index {
 	return buildTaskIndexFrom(listPageFiles(ctx, cfg))
 }
 
+// taskIndexReadFailure is the reason a checked task-index read reports when the
+// page listing was incomplete or cut short.
+const taskIndexReadFailure = "the task page listing could not be read completely"
+
+// BuildTaskIndexChecked is BuildTaskIndex with a read-failure report: a non-empty
+// reason means the page listing was incomplete or cut short, so a session missing
+// from the index must be read as "could not tell", never as "has no task page".
+func BuildTaskIndexChecked(ctx context.Context, cfg Config) (Index, string) {
+	pages, ok := listPageFilesChecked(ctx, cfg)
+	if !ok || ctx.Err() != nil {
+		return Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}, taskIndexReadFailure
+	}
+	return buildTaskIndexFrom(pages), ""
+}
+
 // TaskStamp is one stamped page: the session id its `claude_session_id` frontmatter carries
 // and the page's path.
 type TaskStamp struct {
@@ -251,19 +266,29 @@ type pageFile struct {
 // ⚠️ An unreadable vault is not an empty one, and it must not be fatal — see the
 // package note.
 func listPageFiles(ctx context.Context, cfg Config) []pageFile {
+	files, _ := listPageFilesChecked(ctx, cfg)
+	return files
+}
+
+// listPageFilesChecked is listPageFiles with a completeness report: ok is false
+// when any directory could not be read or the walk was cut short. A caller that
+// must not confuse "no page" with "could not read" — the answer-tier resolver —
+// uses this so a partial index answers cannot-tell instead of fleet.
+func listPageFilesChecked(ctx context.Context, cfg Config) ([]pageFile, bool) {
 	root := obsidianDir(cfg.ObsidianDir)
 	if !isDir(root) {
-		return nil
+		return nil, false
 	}
 	vaults, err := os.ReadDir(root)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	known := readVaultDirs(ctx, cfg)
 	out := make([]pageFile, 0, 64)
+	complete := true
 	for _, vault := range vaults {
 		if ctx.Err() != nil {
-			return out
+			return out, false
 		}
 		vaultPath := filepath.Join(root, vault.Name())
 		if !isDir(vaultPath) {
@@ -275,16 +300,20 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 		}
 		for _, sub := range subs {
 			if ctx.Err() != nil {
-				return out
+				return out, false
 			}
 			dir := filepath.Join(vaultPath, sub)
 			if !isDir(dir) {
 				continue
 			}
-			out = append(out, listPageDir(ctx, dir)...)
+			files, dirOK := listPageDirChecked(ctx, dir)
+			if !dirOK {
+				complete = false
+			}
+			out = append(out, files...)
 		}
 	}
-	return out
+	return out, complete
 }
 
 // listPageDir lists the markdown page files directly in dir, with their size
@@ -292,14 +321,21 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 // symlinked page is resolved with os.Stat so a changed target moves the
 // fingerprint.
 func listPageDir(ctx context.Context, dir string) []pageFile {
+	files, _ := listPageDirChecked(ctx, dir)
+	return files
+}
+
+// listPageDirChecked is listPageDir with a completeness report: ok is false when
+// the directory could not be scanned or the walk was cut short.
+func listPageDirChecked(ctx context.Context, dir string) ([]pageFile, bool) {
 	entries, err := bulkdir.ScanDir(ctx, dir)
 	if err != nil {
-		return nil
+		return nil, false
 	}
 	files := make([]pageFile, 0, len(entries))
 	for _, entry := range entries {
 		if ctx.Err() != nil {
-			return files
+			return files, false
 		}
 		if entry.IsDir || filepath.Ext(entry.Name) != ".md" {
 			continue
@@ -326,7 +362,7 @@ func listPageDir(ctx context.Context, dir string) []pageFile {
 	// Sorted so a walk is reproducible; the Python's glob order was the
 	// directory's own, which is stable enough on APFS but not contractual.
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
-	return files
+	return files, true
 }
 
 // readStamped returns a page's stamp, its parsed state, and whether it is stamped.

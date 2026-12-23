@@ -79,12 +79,26 @@ type TaskRef struct {
 // page that moved or changed — falls back to Index, which lists and re-reads
 // the changed pages, so the answer never comes from a stale page.
 func (c *TaskIndexCache) TaskOf(ctx context.Context, sessionID string) (TaskRef, bool) {
+	task, ok, _ := c.TaskOfChecked(ctx, sessionID)
+	return task, ok
+}
+
+// TaskOfChecked is TaskOf with a read-failure report: a non-empty reason means
+// the page listing was incomplete or cut short, so a missing entry must be read
+// as "could not tell", never as "this session has no task page".
+func (c *TaskIndexCache) TaskOfChecked(
+	ctx context.Context,
+	sessionID string,
+) (TaskRef, bool, string) {
 	if task, ok := c.sharedTask(sessionID); ok {
-		return task, true
+		return task, true, ""
 	}
-	index := c.Index(ctx, c.Config)
+	index, failure := c.IndexChecked(ctx, c.Config)
+	if failure != "" {
+		return TaskRef{}, false, failure
+	}
 	meta, ok := index.Meta[sessionID]
-	return TaskRef{Title: meta.Title, Path: meta.Path}, ok
+	return TaskRef{Title: meta.Title, Path: meta.Path}, ok, ""
 }
 
 // sharedTask answers sessionID from the shared snapshot when it can prove the
@@ -178,20 +192,28 @@ func (c *TaskIndexCache) Rebuilds() int64 {
 // cold forever and every probe timing out. The added or changed pages are read
 // in parallel so the cold rebuild finishes inside the probe deadline.
 func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
+	index, _ := c.IndexChecked(ctx, cfg)
+	return index
+}
+
+// IndexChecked is Index with a read-failure report: a non-empty reason means
+// the page listing was incomplete or cut short, so the empty index it returns
+// must be read as "could not tell", never as "no session has a task page".
+func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, string) {
 	select {
 	case <-ctx.Done():
-		return emptyIndex()
+		return emptyIndex(), "the task index read was cut short by the deadline"
 	case <-c.gate:
 	}
 	defer func() { c.gate <- struct{}{} }()
-	pages := listPageFiles(ctx, cfg)
-	if ctx.Err() != nil {
+	pages, complete := listPageFilesChecked(ctx, cfg)
+	if !complete || ctx.Err() != nil {
 		// A partial listing must not be cached as the whole vault set: its
 		// entries would match only themselves, and the next call would trust them.
-		return emptyIndex()
+		return emptyIndex(), "the task page listing could not be read completely"
 	}
 	if c.built && c.matches(pages) {
-		return c.index
+		return c.index, ""
 	}
 	entries := c.readEntries(pages)
 	next := make(map[string]cachedPage, len(pages))
@@ -220,7 +242,7 @@ func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 	c.index = index
 	c.built = true
 	c.rebuilds.Add(1)
-	return index
+	return index, ""
 }
 
 // readEntries returns one cached entry per listed page, in page order. Pages

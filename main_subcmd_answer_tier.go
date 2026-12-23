@@ -51,12 +51,16 @@ func answerTierDeps(
 			// snapshot when it can prove the page is current and falls back to the
 			// cached walk otherwise, so the resolver no longer lists every vault
 			// page directory per question. Nil cache keeps the whole-index path.
-			TaskOf: func(ctx context.Context, sessionID string) (fleetsessions.TaskRef, bool) {
+			TaskOf: func(ctx context.Context, sessionID string) (fleetsessions.TaskRef, bool, string) {
 				if cache == nil {
-					meta, ok := fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{}).Meta[sessionID]
-					return fleetsessions.TaskRef{Title: meta.Title, Path: meta.Path}, ok
+					index, failure := fleetsessions.BuildTaskIndexChecked(ctx, fleetsessions.Config{})
+					if failure != "" {
+						return fleetsessions.TaskRef{}, false, failure
+					}
+					meta, ok := index.Meta[sessionID]
+					return fleetsessions.TaskRef{Title: meta.Title, Path: meta.Path}, ok, ""
 				}
-				return cache.TaskOf(ctx, sessionID)
+				return cache.TaskOfChecked(ctx, sessionID)
 			},
 			Roots: answertier.DefaultVaultRoots(),
 			// The vault index answers "which goal/topic owns this task" and moves

@@ -805,14 +805,14 @@ var _ = ginkgo.Describe("Resolve: TaskOf replaces the whole-index lookup", func(
 			indexCalls++
 			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
 		}
-		inputs.TaskOf = func(_ context.Context, sessionID string) (fleetsessions.TaskRef, bool) {
+		inputs.TaskOf = func(_ context.Context, sessionID string) (fleetsessions.TaskRef, bool, string) {
 			if sessionID != "w-task" {
-				return fleetsessions.TaskRef{}, false
+				return fleetsessions.TaskRef{}, false, ""
 			}
 			return fleetsessions.TaskRef{
 				Title: "Task One",
 				Path:  filepath.Join(f.vault, "25 Tasks", "Task One.md"),
-			}, true
+			}, true, ""
 		}
 		verdict, code := answertier.VerdictOf(
 			context.Background(), "w-task", "goal-mgr", fleetRegistry(), inputs,
@@ -830,13 +830,134 @@ var _ = ginkgo.Describe("Resolve: TaskOf replaces the whole-index lookup", func(
 			indexCalls++
 			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
 		}
-		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool) {
-			return fleetsessions.TaskRef{}, false
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
 		}
 		verdict, _ := answertier.VerdictOf(
 			context.Background(), "w-missing", "fleet-mgr", fleetRegistry(), inputs,
 		)
 		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
 		gomega.Expect(indexCalls).To(gomega.Equal(0))
+	})
+})
+
+var _ = ginkgo.Describe("Resolve: unreadable owner", func() {
+	var f *fixture
+
+	ginkgo.BeforeEach(func() {
+		f = newFixture()
+	})
+
+	ginkgo.It("resolves a worker page without claude_session_id to cannot-tell, never fleet", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "goal-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
+	})
+
+	ginkgo.It("never resolves the name-matched page's live manager as the owner", func() {
+		// Task One's goal (Goal One) has a live goal manager in fleetRegistry; the
+		// name match must still only ever lead to cannot-tell, never to an owner.
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "goal-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+	})
+
+	ginkgo.It("resolves a partial task index to cannot-tell, never fleet", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, "the task page listing could not be read completely"
+		}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-task", "fleet-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("could not be read completely"))
+	})
+
+	ginkgo.It("resolves a vault-api row without a session to cannot-tell, never fleet", func() {
+		probes := f.probes(map[string]bool{
+			"goal-mgr": true, "goal2-mgr": true, "topic-mgr": true, "topic2-mgr": true,
+		}, nil)
+		probes.PageLister = fakeLister{rows: map[string][]pkg.VaultAPIRow{
+			"goal": {
+				{Vault: "vault", Path: "24 Goals/Goal One.md", SessionID: ""},
+				{Vault: "vault", Path: "24 Goals/Goal Two.md", SessionID: "goal2-mgr"},
+			},
+			"topic": {
+				{Vault: "vault", Path: "23 Topics/Topic One.md", SessionID: "topic-mgr"},
+				{Vault: "vault", Path: "23 Topics/Topic Two.md", SessionID: "topic2-mgr"},
+			},
+		}}
+		inputs := f.inputs(probes)
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-task", "fleet-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no session in the vault-api index"))
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("Goal One"))
+	})
+})
+
+var _ = ginkgo.Describe("FleetManagerSessionLive: a dead registration does not hide a live one", func() {
+	ginkgo.It("prefers a live Fleet Manager over a dead one with the same name", func() {
+		registry := fleetboard.Registry{
+			"fleet-dead": {Name: "Fleet Manager"},
+			"fleet-live": {Name: "Fleet Manager"},
+		}
+		liveness := map[string]bool{"fleet-dead": false, "fleet-live": true}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, liveness)).
+			To(gomega.Equal("fleet-live"))
+	})
+
+	ginkgo.It("does not name a dead Fleet Manager as the expected tier", func() {
+		f := newFixture()
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.Liveness = func(context.Context) map[string]bool {
+			return map[string]bool{"fleet-dead": false}
+		}
+		registry := fleetboard.Registry{"fleet-dead": {Name: "Fleet Manager"}}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-orphan", "fleet-dead", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps the deterministic pick when liveness carries no evidence", func() {
+		registry := fleetboard.Registry{
+			"fleet-b": {Name: "Fleet Manager"},
+			"fleet-a": {Name: "Fleet Manager"},
+		}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, nil)).
+			To(gomega.Equal("fleet-a"))
 	})
 })

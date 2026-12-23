@@ -7,7 +7,9 @@ package pkg
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
+	"strings"
 
 	"github.com/bborbe/errors"
 )
@@ -71,6 +73,20 @@ func (s *RosterToolServer) answerPermission(
 			return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
 		}
 	}
+	// The card's current target is authoritative for who may answer NOW. A card
+	// whose current target is the operator is never answerable by a manager tier.
+	cardTarget, cardTargetFound := "", false
+	if kind == AnswerKindPermission {
+		cardTarget, cardTargetFound = s.parkCardTarget(ctx, session)
+	}
+	if cardTargetFound && isOperatorTarget(cardTarget) {
+		reason := fmt.Sprintf(
+			"the card for worker %q is currently targeted at the operator, so no manager tier may answer it",
+			session.ID,
+		)
+		s.logAnswerRefusal(session.ID, sessionID, "", reason)
+		return "", errors.Errorf(ctx, "answer_permission refused: %s", reason)
+	}
 	// Resolve the manager tier that MUST answer this worker's park, and REFUSE a
 	// caller that is not that tier. A spawner that answers is exactly the behaviour
 	// this task exists to end, and an observation-only record let it continue
@@ -78,17 +94,49 @@ func (s *RosterToolServer) answerPermission(
 	// `answer_tier.allowed:false` beside `behavior:allow`). The expected tier is
 	// woken by the attention store's manager-wake and answers on this same daemon,
 	// which is what delivers it through the child's stdin — so refusing the
-	// non-tier caller strands nothing. A probe that cannot run is cannot-tell, and
-	// never refuses.
+	// non-tier caller strands nothing.
+	//
+	// Option A: the escalated tier the card's current target names may answer once
+	// the card is re-targeted (fleet, or the topic rung), and the resolver's
+	// expected tier still may too. A card re-targeted to the operator was refused
+	// above. A second answer is still refused by the pending registry, so one park
+	// settles once.
+	//
+	// An unreadable owner is cannot-tell, never fleet: the answer is recorded only
+	// from a live, registered manager session (goal, topic or fleet) read from local
+	// state that does not need the vault index, never from the parked worker, and
+	// refused when that local read fails.
 	tier, tierReadFailure := s.answerTier(ctx, session.ID, sessionID)
-	if tierReadFailure != "" {
-		logTierProbeFailure(session.ID, tierReadFailure)
+	unconfirmed := tierReadFailure != "" ||
+		tier.Tier == AnswerTierCannotTell ||
+		tier.Expected == ""
+	if unconfirmed {
+		if tierReadFailure != "" {
+			logTierProbeFailure(session.ID, tierReadFailure)
+		}
+		reason := tierReadFailure
+		if reason == "" {
+			reason = tier.Reason
+		}
+		if reason == "" {
+			reason = "the owner tier could not be read"
+		}
+		if refusal := s.refuseUnconfirmedAnswer(ctx, session, sessionID, reason); refusal != "" {
+			s.logAnswerRefusal(session.ID, sessionID, tier.Expected, refusal)
+			return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
+		}
+		s.logAcceptedUnconfirmedAnswer(session.ID, sessionID, reason)
 	} else if tier.Mismatch() {
-		return "", errors.Errorf(
-			ctx,
-			"answer_permission refused: the expected tier for %q is %q (%s), not the caller %q — that tier is routed the park, and a spawner answer is the behaviour this task ends",
-			session.ID, tier.Expected, tier.Tier, sessionID,
-		)
+		if cardTargetFound && s.callerAnswersTarget(ctx, cardTarget, sessionID) {
+			s.logAcceptedEscalatedAnswer(session.ID, sessionID, cardTarget)
+		} else {
+			reason := fmt.Sprintf(
+				"the expected tier for %q is %q (%s), not the caller %q — that tier is routed the park, and a spawner answer is the behaviour this task ends",
+				session.ID, tier.Expected, tier.Tier, sessionID,
+			)
+			s.logAnswerRefusal(session.ID, sessionID, tier.Expected, reason)
+			return "", errors.Errorf(ctx, "answer_permission refused: %s", reason)
+		}
 	}
 	if err := s.Supervisor.Answer(ctx, body.AgentID, body.RequestID, Answer{
 		Kind:     kind,
@@ -137,7 +185,6 @@ func (s *RosterToolServer) answerPermission(
 	}
 	// Deliberately no per-argument log line: the caller-supplied strings are
 	// attacker-controlled and the decided_by record already carries the verdict.
-	_ = sessionID
 	reply := map[string]any{
 		"agent_id":   body.AgentID,
 		"request_id": body.RequestID,
@@ -192,6 +239,71 @@ func logTierProbeFailure(sessionID string, failure string) {
 	// rather than narrowing the rule.
 	//nolint:gosec // G706: %q escapes control characters, so no log line can be forged.
 	log.Printf("WARNING: answer-tier probe for %q unavailable: %q", sessionID, failure)
+}
+
+// parkCardTarget returns the attention card's current target for the park this
+// answer settles. A missing board, an unreadable store, no card or more than one
+// card yields ("", false): the caller then falls back to the resolver's verdict.
+func (s *RosterToolServer) parkCardTarget(ctx context.Context, session *Session) (string, bool) {
+	if s.Board == nil || session == nil || session.Question == nil {
+		return "", false
+	}
+	items, err := s.Board.Open(ctx)
+	if err != nil {
+		return "", false
+	}
+	cards := settledCards(items, session.ID, session.Question)
+	if len(cards) != 1 {
+		return "", false
+	}
+	return strings.TrimSpace(cards[0].Target), true
+}
+
+// isOperatorTarget reports whether the target is the operator's own board. An
+// empty target reads as the operator, the store's own fail-open direction.
+func isOperatorTarget(target string) bool {
+	return target == "" || target == "operator"
+}
+
+// logAnswerRefusal records a refused answer with the worker, caller, expected
+// tier and reason. Refusals return before the answer is written, so this log line
+// is the only record they leave.
+func (s *RosterToolServer) logAnswerRefusal(worker, caller, expectedTier, reason string) {
+	//nolint:gosec // G706: %q escapes control characters, so no log line can be forged.
+	s.answerLogf(
+		"WARNING: answer_permission refused: worker=%q caller=%q expected_tier=%q reason=%q",
+		worker, caller, expectedTier, reason,
+	)
+}
+
+// logAcceptedUnconfirmedAnswer records an answer accepted while the owner tier
+// could not be read (cannot-tell): caller, worker and reason.
+func (s *RosterToolServer) logAcceptedUnconfirmedAnswer(worker, caller, reason string) {
+	//nolint:gosec // G706: %q escapes control characters, so no log line can be forged.
+	s.answerLogf(
+		"answer_permission accepted on cannot-tell: worker=%q caller=%q reason=%q",
+		worker, caller, reason,
+	)
+}
+
+// logAcceptedEscalatedAnswer records an answer accepted because the caller is the
+// manager the card's current target names.
+func (s *RosterToolServer) logAcceptedEscalatedAnswer(worker, caller, target string) {
+	//nolint:gosec // G706: %q escapes control characters, so no log line can be forged.
+	s.answerLogf(
+		"answer_permission accepted on escalated card target: worker=%q caller=%q target=%q",
+		worker, caller, target,
+	)
+}
+
+// answerLogf writes an answer-path audit line through the injected logger, or
+// log.Printf when none is wired.
+func (s *RosterToolServer) answerLogf(format string, args ...any) {
+	if s.Logf != nil {
+		s.Logf(format, args...)
+		return
+	}
+	log.Printf(format, args...)
 }
 
 // closeSettledCardAsync closes the attention card of a settled permission park.

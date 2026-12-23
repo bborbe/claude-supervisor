@@ -87,11 +87,13 @@ type Inputs struct {
 	// TaskIndex returns the session → task index. nil reads fleetsessions.BuildTaskIndex.
 	TaskIndex func(context.Context) fleetsessions.Index
 	// TaskOf returns one session's task page reference (title and absolute
-	// path) without building the whole index. nil falls back to the TaskIndex
+	// path), whether the session has a task page, and a non-empty read-failure
+	// reason when the task index could not be read completely. A read failure
+	// is cannot-tell, never "no task page". nil falls back to the TaskIndex
 	// lookup. Set by the daemon, which answers a worker's own page from the
 	// flagged tick's shared index snapshot and falls back to the cached walk on
 	// a miss.
-	TaskOf func(context.Context, string) (fleetsessions.TaskRef, bool)
+	TaskOf func(context.Context, string) (fleetsessions.TaskRef, bool, string)
 	// Roots are the vault roots. nil reads every directory under OBSIDIAN_DIR.
 	Roots []string
 	// IndexFor returns the vault index for one vault root. nil reads
@@ -304,8 +306,21 @@ func Resolve(
 	if ctx.Err() != nil {
 		return TierCannotTell, "", "the answer-tier probe was cut short by the probe deadline"
 	}
-	task, found := taskOf(ctx, worker, inputs)
+	task, found, taskFailure := taskOf(ctx, worker, inputs)
+	if taskFailure != "" {
+		// A partial or cut-short task index is not "no task page": folding it into
+		// the unanchored ladder would answer fleet for a worker whose owner could
+		// not be read.
+		return TierCannotTell, "", taskFailure
+	}
 	if !found {
+		// A task page that lost its claude_session_id is invisible to the index.
+		// Before treating the worker as unanchored, check whether its registry name
+		// still names a task page: a page that exists without the stamp is a
+		// partial owner read, never a fleet-owned worker.
+		if reason, ok := unstampedTaskPage(ctx, worker, registry, inputs); ok {
+			return TierCannotTell, "", reason
+		}
 		return unanchoredTier(ctx, worker, registry, inputs)
 	}
 	vault := VaultRootFor(task.Path, rootsOf(inputs))
@@ -335,6 +350,14 @@ func Resolve(
 			return TierCannotTell, "", fmt.Sprintf(
 				"the managed_by %s rung is undecidable: %s", kind, managedOwn.Reason)
 		}
+		if managedSubjectKind, managedSubjectTitle, ok := vaultIndex.Subject(managedBy); ok &&
+			pkg.PageRecordsNoSession(
+				ctx, inputs.Probes, vault, managedSubjectTitle, managedSubjectKind, "",
+			) {
+			return TierCannotTell, "", fmt.Sprintf(
+				"the managed_by %s %q records no session in the vault-api index, so its owner could not be read",
+				managedSubjectKind, managedSubjectTitle)
+		}
 	}
 	// Tiers 2-4 — the goal chain, then the task's own topic, then the fleet.
 	tier, own, _ := pkg.KeeperDetail(ctx, inputs.Probes, vault, goals, taskTopics, "", "")
@@ -345,12 +368,52 @@ func Resolve(
 		return TierCannotTell, "", fmt.Sprintf(
 			"the %s rung is undecidable: %s", tier, own.Reason)
 	}
-	sid := FleetManagerSession(registry)
+	// A rung whose page exists but whose vault-api row records no session id is a
+	// partial owner read: it must resolve to cannot-tell, never fall through to
+	// the fleet.
+	if subject, branch, ok := pkg.NoSessionKeeper(
+		ctx, inputs.Probes, vault, goals, taskTopics, "", "",
+	); ok {
+		return TierCannotTell, "", fmt.Sprintf(
+			"the %s page %q records no session in the vault-api index, so its owner could not be read",
+			branch, subject)
+	}
+	sid := FleetManagerSessionLive(registry, livenessOf(ctx, inputs))
 	if sid == "" {
 		return TierCannotTell, "",
-			"no goal or topic manager keeps the worker and no Fleet Manager is registered"
+			"no goal or topic manager keeps the worker and no live Fleet Manager is registered"
 	}
 	return TierFleet, sid, fmt.Sprintf("no goal or topic manager keeps '%s'", title)
+}
+
+// unstampedTaskPage reports whether the worker's registry name matches a task
+// page in any vault. A worker whose page lost its claude_session_id is absent
+// from the task index but not unanchored: the page exists and its owner cannot be
+// read, so the tier is cannot-tell, never the fleet.
+func unstampedTaskPage(
+	ctx context.Context,
+	worker string,
+	registry fleetboard.Registry,
+	inputs Inputs,
+) (string, bool) {
+	entry, ok := registry[worker]
+	name := strings.TrimSpace(entry.Name)
+	if !ok || name == "" {
+		return "", false
+	}
+	for _, vault := range rootsOf(inputs) {
+		index := vaultIndexFor(ctx, inputs, vault)
+		if index == nil {
+			return "the vault index could not be read", true
+		}
+		if index.HasTaskFile(name) {
+			return fmt.Sprintf(
+				"the worker's task page %q records no claude_session_id, so its owner could not be read",
+				name,
+			), true
+		}
+	}
+	return "", false
 }
 
 // VaultRootFor returns the deepest vault root path sits under, or "".
@@ -384,6 +447,45 @@ func FleetManagerSession(registry fleetboard.Registry) string {
 		}
 	}
 	return ""
+}
+
+// FleetManagerSessionLive returns the session id of a LIVE Fleet Manager.
+//
+// A dead registration must not hide a live one: when several registry entries
+// carry the Fleet Manager name, a live one wins (sorted id order, for
+// determinism). When liveness carries evidence about any Fleet-Manager-named
+// session and none of them is live, it returns "" — a dead Fleet Manager is not
+// an answerer. When liveness carries no evidence about them (nil or empty map,
+// or none of the named ids listed), it falls back to FleetManagerSession.
+func FleetManagerSessionLive(
+	registry fleetboard.Registry,
+	liveness map[string]bool,
+) string {
+	ids := make([]string, 0, len(registry))
+	for sid, entry := range registry {
+		if strings.TrimSpace(entry.Name) == fleetboard.RootName {
+			ids = append(ids, sid)
+		}
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	sort.Strings(ids)
+	evidence := false
+	for _, sid := range ids {
+		live, listed := liveness[sid]
+		if !listed {
+			continue
+		}
+		evidence = true
+		if live {
+			return sid
+		}
+	}
+	if evidence {
+		return ""
+	}
+	return ids[0]
 }
 
 // SpawnerSession returns the live manager that spawned worker, from the ledger, or "".
@@ -491,7 +593,7 @@ func unanchoredTier(
 	}
 	// No ledger row, no spawner on the row, an unreadable ledger, or a dead
 	// spawner: the fleet owns it, exactly as before the ledger was read.
-	sid := FleetManagerSession(registry)
+	sid := FleetManagerSessionLive(registry, livenessOf(ctx, inputs))
 	if sid == "" {
 		return TierCannotTell, "", "the worker has no task file and no Fleet Manager is registered"
 	}
@@ -499,21 +601,31 @@ func unanchoredTier(
 }
 
 // taskOf returns the worker's task page reference: the injected single-session
-// lookup when set, else the whole-index lookup.
-func taskOf(ctx context.Context, sessionID string, inputs Inputs) (fleetsessions.TaskRef, bool) {
+// lookup when set, else the whole-index lookup. A non-empty failure reason means
+// the task index could not be read completely.
+func taskOf(
+	ctx context.Context,
+	sessionID string,
+	inputs Inputs,
+) (fleetsessions.TaskRef, bool, string) {
 	if inputs.TaskOf != nil {
 		return inputs.TaskOf(ctx, sessionID)
 	}
-	meta, ok := taskIndexOf(ctx, inputs).Meta[sessionID]
-	return fleetsessions.TaskRef{Title: meta.Title, Path: meta.Path}, ok
+	index, failure := taskIndexOf(ctx, inputs)
+	if failure != "" {
+		return fleetsessions.TaskRef{}, false, failure
+	}
+	meta, ok := index.Meta[sessionID]
+	return fleetsessions.TaskRef{Title: meta.Title, Path: meta.Path}, ok, ""
 }
 
-// taskIndexOf returns the injected task index, or the live one.
-func taskIndexOf(ctx context.Context, inputs Inputs) fleetsessions.Index {
+// taskIndexOf returns the injected task index, or the live one with its
+// read-failure report.
+func taskIndexOf(ctx context.Context, inputs Inputs) (fleetsessions.Index, string) {
 	if inputs.TaskIndex != nil {
-		return inputs.TaskIndex(ctx)
+		return inputs.TaskIndex(ctx), ""
 	}
-	return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{})
+	return fleetsessions.BuildTaskIndexChecked(ctx, fleetsessions.Config{})
 }
 
 // rootsOf returns the injected roots, or the live vault roots.

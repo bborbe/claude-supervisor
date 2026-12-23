@@ -627,6 +627,69 @@ func vaultRelativePath(vault string, path string) string {
 	return filepath.ToSlash(rel)
 }
 
+// PageRecordsNoSession reports whether subject's page exists on disk and has a
+// vault-api row that records no session id.
+//
+// It is the PARTIAL owner read the answer-tier resolver must not fold into
+// "no owner": a page whose row carries an empty session id cannot say whether
+// the subject has no manager or the row lost the id, so the rung answers
+// cannot-tell instead of falling through to the fleet.
+//
+// A page with no row at all, and a page missing from disk, are deliberately not
+// this: the first is page-unreadable (cannot-tell through PageOwnership), the
+// second is a known absence.
+func PageRecordsNoSession(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	subject string,
+	branch string,
+	directory string,
+) bool {
+	probes = probes.withDefaults()
+	path, why := ownership.Locate(vault, subject, branch, directory)
+	if why != "" || path == "" {
+		return false
+	}
+	sid, why := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	return why == "" && sid == ""
+}
+
+// NoSessionKeeper reports the first rung of the keeper walk whose page exists in
+// the vault-api index with an empty session id — a partial owner read that must
+// resolve to cannot-tell, never to the fleet. The walk covers the goals, each
+// goal's declaring topic and the task's own topics, in KeeperDetail's order.
+func NoSessionKeeper(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goals []string,
+	taskTopics []string,
+	directory string,
+	topicsDir string,
+) (subject, branch string, ok bool) {
+	for _, goal := range goals {
+		if PageRecordsNoSession(ctx, probes, vault, goal, "goal", directory) {
+			return goal, "goal", true
+		}
+	}
+	for _, goal := range goals {
+		topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+		if why != "" || topic == "" {
+			continue
+		}
+		if PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir) {
+			return topic, "topic", true
+		}
+	}
+	for _, topic := range taskTopics {
+		if PageRecordsNoSession(ctx, probes, vault, topic, "topic", "") {
+			return topic, "topic", true
+		}
+	}
+	return "", "", false
+}
+
 // FellThrough records one goal whose own rung did not decide, in declaration
 // order — what a caller needs to NAME the dangling link, stood-down manager or
 // never-armed subject it walked past.
