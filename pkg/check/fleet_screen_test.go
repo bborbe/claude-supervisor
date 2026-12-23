@@ -122,6 +122,16 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		gomega.Expect(stderr).To(gomega.ContainSubstring("section-4 row aaaa1111 is not represented"))
 	})
 
+	ginkgo.It("fails a truncated screen that omitted a token line", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen",
+			fleetScreenTestScreen+"truncated: 44 debt omitted to fit\n")
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("screen was truncated"))
+	})
+
 	ginkgo.It("fails when the screen exceeds the line cap", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		extra := strings.Repeat("filler line\n", 45)

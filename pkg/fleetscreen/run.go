@@ -20,6 +20,10 @@ import (
 // ExitFailed is the exit code for an unreadable input or a bad invocation.
 const ExitFailed = 2
 
+// ExitOverflow is the exit code when the operator items and tail verdicts do not fit the
+// screen cap even after packing; the screen still names the render path and says so.
+const ExitOverflow = 1
+
 var (
 	roundNameRe   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	sessionNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*$`)
@@ -110,7 +114,7 @@ func runRender(opts options, screenPath, renderPath string, out, errOut io.Write
 		return ExitFailed
 	}
 	items, ledgerOK := loadLedger(opts, errOut, now)
-	screen := Render(Input{
+	screen, renderErr := Render(Input{
 		Round:      opts.round,
 		RenderPath: renderPath,
 		Render:     string(render),
@@ -121,6 +125,10 @@ func runRender(opts options, screenPath, renderPath string, out, errOut io.Write
 	if err := writeFileKeepingMode(screenPath, []byte(screen)); err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
 		return ExitFailed
+	}
+	if renderErr != nil {
+		fmt.Fprintf(errOut, "fleet-screen: %v — screen written to %s\n", renderErr, screenPath)
+		return ExitOverflow
 	}
 	fmt.Fprintln(out, screenPath)
 	return 0
@@ -158,6 +166,10 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", renderPath, err)
 			return ExitFailed
 		}
+	}
+	if ScreenOverflow(newScreen) {
+		fmt.Fprintf(errOut, "fleet-screen: %v — screen written to %s\n", ErrOverflow, screenPath)
+		return ExitOverflow
 	}
 	fmt.Fprintln(out, screenPath)
 	return 0

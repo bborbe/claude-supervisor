@@ -51,7 +51,7 @@ var fleetScreenVerbatimRe = regexp.MustCompile(
 var fleetScreenChangedRe = regexp.MustCompile(`(?m)^changed: `)
 var fleetScreenDoneRe = regexp.MustCompile(`(?m)^done: `)
 var fleetScreenOperatorRe = regexp.MustCompile(`(?m)^operator: `)
-var fleetScreenCardRe = regexp.MustCompile(`(?m)^card: (\S+) `)
+var fleetScreenCardRe = regexp.MustCompile(`card: (\S+) `)
 
 // runFleetScreen checks the one-screen print contract. With no arguments it checks the
 // repository docs (precommit). With --screen and --render it validates a live round's
@@ -192,6 +192,14 @@ func fleetScreenLive(screenPath, renderPath, boardURL string, stdout, stderr io.
 	}
 	if !strings.Contains(screen, filepath.Base(renderPath)) {
 		problems = append(problems, "screen does not name the render path")
+	}
+	for _, line := range lines {
+		t := strings.TrimSpace(line)
+		if strings.HasPrefix(t, "truncated:") &&
+			(strings.Contains(t, "omitted") || strings.Contains(t, "could not fit")) {
+			problems = append(problems, "screen was truncated ("+t+") — this round does not meet SC4")
+			break
+		}
 	}
 	operatorRows := fleetscreen.Section4Rows(render)
 	for _, row := range operatorRows {

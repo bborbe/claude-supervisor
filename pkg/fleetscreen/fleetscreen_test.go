@@ -20,6 +20,12 @@ func TestFleetScreen(t *testing.T) {
 	ginkgo.RunSpecs(t, "Fleet Screen Suite")
 }
 
+func mustRender(in fleetscreen.Input) string {
+	out, err := fleetscreen.Render(in)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	return out
+}
+
 // fixtureRender is a small round render carrying a change, an action, one carded and one
 // uncarded operator item, a refusal line and the debt line.
 func fixtureRender(skipped bool) string {
@@ -85,7 +91,7 @@ func ledger() []fleetscreen.LedgerItem {
 var _ = ginkgo.Describe("Render", func() {
 	ginkgo.It("renders one screen with changed, done, operator and token lines", func() {
 		board := map[string]bool{"card0000000000000000000000000001": true}
-		out := fleetscreen.Render(fleetscreen.Input{
+		out := mustRender(fleetscreen.Input{
 			Round:      "1700000000.000000",
 			RenderPath: "/tmp/fleet-handback/1700000000.000000.render",
 			Render:     fixtureRender(false),
@@ -108,7 +114,7 @@ var _ = ginkgo.Describe("Render", func() {
 	})
 
 	ginkgo.It("reports every operator item uncarded when the board is unreadable", func() {
-		out := fleetscreen.Render(fleetscreen.Input{
+		out := mustRender(fleetscreen.Input{
 			Round:      "r",
 			RenderPath: "/tmp/x/r.render",
 			Render:     fixtureRender(false),
@@ -122,7 +128,7 @@ var _ = ginkgo.Describe("Render", func() {
 	})
 
 	ginkgo.It("reports section-4 rows uncarded when the ledger is missing", func() {
-		out := fleetscreen.Render(fleetscreen.Input{
+		out := mustRender(fleetscreen.Input{
 			Round:      "r",
 			RenderPath: "/tmp/x/r.render",
 			Render:     fixtureRender(false),
@@ -135,8 +141,8 @@ var _ = ginkgo.Describe("Render", func() {
 	})
 
 	ginkgo.It("makes a skipped round and a clean round differ on their skip and debt lines", func() {
-		skipped := fleetscreen.Render(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(true), LedgerOK: true})
-		clean := fleetscreen.Render(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(false), LedgerOK: true})
+		skipped := mustRender(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(true), LedgerOK: true})
+		clean := mustRender(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(false), LedgerOK: true})
 		gomega.Expect(skipped).NotTo(gomega.Equal(clean))
 		gomega.Expect(skipped).To(gomega.ContainSubstring("debt: digest"))
 		gomega.Expect(clean).To(gomega.ContainSubstring("debt: none"))
@@ -188,7 +194,7 @@ var _ = ginkgo.Describe("Render", func() {
 			"11. The round's debt",
 			"debt: none",
 		}, "\n") + "\n"
-		out := fleetscreen.Render(fleetscreen.Input{
+		out := mustRender(fleetscreen.Input{
 			Round: "r", RenderPath: "/tmp/x/r.render", Render: render, LedgerOK: true,
 		})
 		gomega.Expect(len(out)).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
@@ -204,7 +210,7 @@ var _ = ginkgo.Describe("Render", func() {
 			ID: "aaaa1111", State: "open",
 			Text: "item mentions not-run and debt: and : refused and INCOMPLETE ROUND and UNKNOWN (pass not run)",
 		}}
-		out := fleetscreen.Render(fleetscreen.Input{
+		out := mustRender(fleetscreen.Input{
 			Round: "r", RenderPath: "/tmp/x/r.render", Render: render, Ledger: items, LedgerOK: true,
 		})
 		gomega.Expect(fleetscreen.TokenCount(out)).To(gomega.Equal(fleetscreen.TokenCount(render)))
@@ -236,7 +242,7 @@ var _ = ginkgo.Describe("Render", func() {
 			"11. The round's debt",
 			"debt: none",
 		}, "\n") + "\n"
-		out := fleetscreen.Render(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: render})
+		out := mustRender(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: render})
 		gomega.Expect(fleetscreen.TokenCount(out)).To(gomega.Equal(fleetscreen.TokenCount(render)))
 	})
 
@@ -251,13 +257,63 @@ var _ = ginkgo.Describe("Render", func() {
 			b.WriteString(fmt.Sprintf("debt: step-%d\n", i))
 		}
 		render := b.String()
-		out := fleetscreen.Render(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: render})
+		out := mustRender(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: render})
 		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
 		gomega.Expect(len(out)).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
 		gomega.Expect(out).To(gomega.ContainSubstring("changed: "))
 		gomega.Expect(out).To(gomega.ContainSubstring("done: "))
-		gomega.Expect(out).To(gomega.ContainSubstring("omitted"))
+		gomega.Expect(out).To(gomega.ContainSubstring("44 debt omitted"))
+	})
+
+	ginkgo.It("packs 39 operator items and keeps both tail verdicts", func() {
+		var rows strings.Builder
+		rows.WriteString("4. 📋 Open with the operator\n")
+		ids := []string{}
+		for i := 0; i < 39; i++ {
+			id := fmt.Sprintf("aaaa%04d", i)
+			ids = append(ids, id)
+			rows.WriteString(fmt.Sprintf("  %s · asked-of-me · Operator ask %d\n", id, i))
+		}
+		render := strings.Join([]string{
+			"FLEET ROUND r — render (row 20)",
+			"3. Classification",
+			"CLASSIFICATION  9 classified · progressing=1",
+			strings.TrimRight(rows.String(), "\n"),
+			"5. Needs-input",
+			"(none blocked)",
+			"11. The round's debt",
+			"debt: none",
+		}, "\n") + "\n"
+		screen := mustRender(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: render, LedgerOK: true})
+		tail := "NO-ARTIFACT ROUND — nothing to render\nREFUSED LEG — reason\n"
+		screen, _ = fleetscreen.AppendTail(screen, render, tail)
+		lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
+		gomega.Expect(len(screen)).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
+		for _, id := range ids {
+			gomega.Expect(screen).To(gomega.ContainSubstring(id))
+		}
+		gomega.Expect(screen).To(gomega.ContainSubstring("NO-ARTIFACT ROUND"))
+		gomega.Expect(screen).To(gomega.ContainSubstring("REFUSED LEG"))
+		gomega.Expect(fleetscreen.ScreenOverflow(screen)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reports overflow when the tail verdicts alone cannot fit", func() {
+		var b strings.Builder
+		b.WriteString("FLEET ROUND r — render (row 20)\n")
+		b.WriteString("3. Classification\n")
+		b.WriteString("CLASSIFICATION  9 classified · progressing=1\n")
+		b.WriteString("4. 📋 Open with the operator\n")
+		b.WriteString("(none open)\n")
+		for i := 0; i < 45; i++ {
+			b.WriteString(fmt.Sprintf("INCOMPLETE ROUND — skipped: step-%d — why\n", i))
+		}
+		render := b.String()
+		screen, err := fleetscreen.Render(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: render})
+		gomega.Expect(err).To(gomega.MatchError(fleetscreen.ErrOverflow))
+		gomega.Expect(fleetscreen.ScreenOverflow(screen)).To(gomega.BeTrue())
+		gomega.Expect(screen).To(gomega.ContainSubstring("/tmp/x/r.render"))
 	})
 
 	ginkgo.It("keeps NO-ARTIFACT ROUND and REFUSED LEG when the appended screen overflows", func() {

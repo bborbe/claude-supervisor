@@ -11,6 +11,7 @@ package fleetscreen
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -147,8 +148,10 @@ func TokenCount(text string) int {
 	return n
 }
 
-// Render builds the one-screen short form.
-func Render(in Input) string {
+// Render builds the one-screen short form. ErrOverflow is returned when the operator items
+// and tail verdicts do not fit the cap even after packing; the screen then carries the
+// overflow line naming the render path.
+func Render(in Input) (string, error) {
 	renderLines := strings.Split(in.Render, "\n")
 
 	header := fmt.Sprintf("Fleet round %s · render: %s", in.Round, in.RenderPath)
@@ -160,7 +163,11 @@ func Render(in Input) string {
 	for _, line := range tokenLines(renderLines) {
 		lines = append(lines, strings.TrimSpace(line))
 	}
-	return fit(lines)
+	screen, fits := fit(lines)
+	if !fits {
+		return screen, ErrOverflow
+	}
+	return screen, nil
 }
 
 // shortenTokenLine truncates a render line to max runes but never before the end of its
@@ -393,12 +400,76 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max-1]) + "…"
 }
 
-// fit enforces MaxLines and MaxBytes, including the trailing newline. The header, the
-// changed:/done: lines and the single operator: line are mandatory and never dropped;
-// every other line (card:, uncarded:, token and tail-verdict lines) is essential and is
-// only dropped as a last resort when the mandatory + essential lines cannot fit — the
-// dropped count is then reported in a `truncated:` line, never silently.
-func fit(lines []string) string {
+// overflowPrefix marks a screen whose mandatory operator items and tail verdicts could not
+// fit the cap even after packing and shortening.
+const overflowPrefix = "truncated: could not fit all operator items and tail verdicts"
+
+// ErrOverflow is returned when the mandatory lines cannot fit the screen cap.
+var ErrOverflow = errors.New("fleet-screen: operator items and tail verdicts do not fit the screen cap")
+
+// ScreenOverflow reports whether a screen carries the overflow marker.
+func ScreenOverflow(screen string) bool {
+	for _, line := range strings.Split(screen, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), overflowPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// tailVerdictPrefixes are the manager-receipt verdict families that are never omitted.
+var tailVerdictPrefixes = []string{
+	"INCOMPLETE ROUND",
+	"ROUND OVER BUDGET",
+	"NO-ARTIFACT ROUND",
+	"REFUSED LEG",
+}
+
+// isTailVerdict reports whether line is one of the never-omitted tail verdicts.
+func isTailVerdict(line string) bool {
+	for _, prefix := range tailVerdictPrefixes {
+		if strings.HasPrefix(line, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// tokenKind names the seven-token kind of a line, or "" when it matches none. The labels
+// never match TokenPattern themselves, so a `truncated:` note naming them cannot add a
+// token match.
+func tokenKind(line string) string {
+	switch {
+	case strings.HasPrefix(line, "INCOMPLETE ROUND"):
+		return "INCOMPLETE ROUND"
+	case strings.HasPrefix(line, "ROUND OVER BUDGET"):
+		return "ROUND OVER BUDGET"
+	case TokenPattern.MatchString(line):
+		switch {
+		case strings.Contains(line, "debt: "):
+			return "debt"
+		case strings.Contains(line, "skipped: "):
+			return "skipped"
+		case strings.Contains(line, ": refused"):
+			return "refused"
+		case strings.Contains(line, "not-run"):
+			return "notrun"
+		case strings.Contains(line, "UNKNOWN (pass not run)"):
+			return "unknown-pass"
+		}
+	}
+	return ""
+}
+
+// fit enforces MaxLines and MaxBytes, including the trailing newline, and reports whether
+// the screen fits. The header, changed:, done:, the operator: line and the tail verdicts are
+// never omitted. Operator items are never omitted either: when space is short several card
+// ids (or several uncarded titles) are packed onto one line. Only other token lines may be
+// omitted, repeated debt: lines first, keeping at least one line of each token kind — and
+// that omission is reported in a `truncated:` line naming the count per kind. If the packed
+// operator items and tail verdicts still do not fit, the screen carries an overflow line
+// naming the render path and the caller exits non-zero.
+func fit(lines []string) (string, bool) {
 	lines = append([]string(nil), lines...)
 	measure := func(ls []string) (int, int) {
 		text := strings.Join(ls, "\n") + "\n"
@@ -408,49 +479,25 @@ func fit(lines []string) string {
 		n, b := measure(ls)
 		return n > MaxLines || b > MaxBytes
 	}
-	mandatory := func(line string) bool {
-		return strings.HasPrefix(line, "changed: ") ||
-			strings.HasPrefix(line, "done: ") ||
-			strings.HasPrefix(line, "operator: ")
+	isOperatorItem := func(line string) bool {
+		return strings.HasPrefix(line, "card: ") || strings.HasPrefix(line, "uncarded: ")
 	}
 	isToken := func(line string) bool {
-		return TokenPattern.MatchString(line) || isTailVerdictLine(line)
+		return TokenPattern.MatchString(line) || isTailVerdict(line)
 	}
-	essential := func(line string) bool {
-		return mandatory(line) || strings.HasPrefix(line, "card: ") ||
-			strings.HasPrefix(line, "uncarded: ") || isToken(line)
+	omittable := func(line string) bool {
+		return !isTailVerdict(line) && !isOperatorItem(line) &&
+			!strings.HasPrefix(line, "changed: ") && !strings.HasPrefix(line, "done: ") &&
+			!strings.HasPrefix(line, "operator: ") && tokenKind(line) != ""
 	}
-	shortened, omitted := 0, 0
-	for i := 1; i < len(lines); i++ {
-		if isToken(lines[i]) {
-			if len([]rune(lines[i])) > maxTokenRunes {
-				lines[i] = shortenTokenLine(lines[i], maxTokenRunes)
-				shortened++
-			}
-			continue
-		}
-		if !essential(lines[i]) && len([]rune(lines[i])) > 120 {
-			lines[i] = truncateRunes(lines[i], 120)
-		}
-	}
-	for over(lines) {
-		idx := -1
-		for i := len(lines) - 1; i >= 1; i-- {
-			if !essential(lines[i]) {
-				idx = i
-				break
-			}
-		}
-		if idx < 0 {
-			break
-		}
-		lines = append(lines[:idx], lines[idx+1:]...)
-	}
-	for _, limit := range []int{120, 80, 40, 20} {
-		if !over(lines) {
-			break
-		}
+	shortened := 0
+	omittedKinds := map[string]int{}
+	omittedTotal := 0
+	shorten := func(limit int) {
 		for i := 1; i < len(lines); i++ {
+			if strings.HasPrefix(lines[i], "operator: ") || strings.HasPrefix(lines[i], "truncated: ") {
+				continue
+			}
 			if len([]rune(lines[i])) <= limit {
 				continue
 			}
@@ -465,65 +512,131 @@ func fit(lines []string) string {
 			}
 		}
 	}
-	for over(lines) {
-		idx := droppableIndex(lines, mandatory, isToken)
-		if idx < 0 {
+	for i := 1; i < len(lines); i++ {
+		if isToken(lines[i]) && len([]rune(lines[i])) > maxTokenRunes {
+			lines[i] = shortenTokenLine(lines[i], maxTokenRunes)
+			shortened++
+		}
+	}
+	for _, limit := range []int{120, 80, 40, 20} {
+		if !over(lines) {
 			break
 		}
-		lines = append(lines[:idx], lines[idx+1:]...)
-		omitted++
+		shorten(limit)
 	}
-	if shortened > 0 || omitted > 0 {
-		cand := append(append([]string(nil), lines...), truncationNote(shortened, omitted))
-		for over(cand) {
-			idx := droppableIndex(cand[:len(cand)-1], mandatory, isToken)
-			if idx < 0 {
+	omitOne := func(ls []string) ([]string, string, bool) {
+		for _, kind := range []string{"debt", "skipped", "refused", "notrun", "unknown-pass"} {
+			idxs := []int{}
+			for i := 1; i < len(ls); i++ {
+				if omittable(ls[i]) && tokenKind(ls[i]) == kind {
+					idxs = append(idxs, i)
+				}
+			}
+			if len(idxs) > 1 {
+				drop := idxs[len(idxs)-1]
+				return append(ls[:drop], ls[drop+1:]...), kind, true
+			}
+		}
+		return ls, "", false
+	}
+	for over(lines) {
+		next, kind, ok := omitOne(lines)
+		if !ok {
+			break
+		}
+		lines = next
+		omittedKinds[kind]++
+		omittedTotal++
+	}
+	pack := func(prefix string) bool {
+		idxs := []int{}
+		for i := 1; i < len(lines); i++ {
+			if strings.HasPrefix(lines[i], prefix) {
+				idxs = append(idxs, i)
+			}
+		}
+		if len(idxs) < 2 {
+			return false
+		}
+		packed := make([]string, 0, len(idxs))
+		for _, i := range idxs {
+			packed = append(packed, lines[i])
+		}
+		out := append([]string(nil), lines[:idxs[0]]...)
+		out = append(out, strings.Join(packed, " · "))
+		out = append(out, lines[idxs[len(idxs)-1]+1:]...)
+		lines = out
+		return true
+	}
+	for over(lines) {
+		if !pack("card: ") && !pack("uncarded: ") {
+			break
+		}
+		for _, limit := range []int{120, 80, 40, 20} {
+			if !over(lines) {
 				break
 			}
-			cand = append(cand[:idx], cand[idx+1:]...)
-			omitted++
-			cand[len(cand)-1] = truncationNote(shortened, omitted)
-		}
-		if !over(cand) {
-			lines = cand
+			shorten(limit)
 		}
 	}
-	return strings.Join(lines, "\n") + "\n"
+	fits := !over(lines)
+	if fits {
+		if note := truncationNote(shortened, omittedKinds, omittedTotal); note != "" {
+			cand := append(append([]string(nil), lines...), note)
+			for over(cand) {
+				next, kind, ok := omitOne(cand[:len(cand)-1])
+				if !ok {
+					break
+				}
+				cand = append(next, cand[len(cand)-1])
+				omittedKinds[kind]++
+				omittedTotal++
+				cand[len(cand)-1] = truncationNote(shortened, omittedKinds, omittedTotal)
+			}
+			if over(cand) {
+				fits = false
+			} else {
+				lines = cand
+			}
+		}
+	}
+	if !fits {
+		lines = append(lines, overflowPrefix+" — see "+renderPathOf(lines))
+	}
+	return strings.Join(lines, "\n") + "\n", fits
 }
 
-// droppableIndex picks the line to drop when the cap cannot be met otherwise: the earliest
-// card:/uncarded: line first, then the earliest token/tail-verdict line, then any other
-// non-mandatory line. Mandatory lines (header, changed:, done:, operator:) are never picked.
-func droppableIndex(lines []string, mandatory, isToken func(string) bool) int {
-	for i := 1; i < len(lines); i++ {
-		if !mandatory(lines[i]) &&
-			(strings.HasPrefix(lines[i], "card: ") || strings.HasPrefix(lines[i], "uncarded: ")) {
-			return i
-		}
-	}
-	for i := 1; i < len(lines); i++ {
-		if !mandatory(lines[i]) && isToken(lines[i]) {
-			return i
-		}
-	}
-	for i := 1; i < len(lines); i++ {
-		if !mandatory(lines[i]) {
-			return i
-		}
-	}
-	return -1
-}
-
-// truncationNote names how many lines were shortened and how many were omitted to fit.
-func truncationNote(shortened, omitted int) string {
+// truncationNote names how many lines were shortened and how many of which token kinds
+// were omitted to fit.
+func truncationNote(shortened int, omittedKinds map[string]int, omittedTotal int) string {
 	parts := []string{}
 	if shortened > 0 {
 		parts = append(parts, fmt.Sprintf("%d shortened", shortened))
 	}
-	if omitted > 0 {
-		parts = append(parts, fmt.Sprintf("%d omitted", omitted))
+	if omittedTotal > 0 {
+		kinds := []string{}
+		for _, kind := range []string{"debt", "skipped", "refused", "notrun", "unknown-pass"} {
+			if n := omittedKinds[kind]; n > 0 {
+				kinds = append(kinds, fmt.Sprintf("%d %s", n, kind))
+			}
+		}
+		parts = append(parts, strings.Join(kinds, ", ")+" omitted")
+	}
+	if len(parts) == 0 {
+		return ""
 	}
 	return "truncated: " + strings.Join(parts, " · ") + " to fit"
+}
+
+// renderPathOf returns the render path named in the screen's header line.
+func renderPathOf(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	if i := strings.Index(lines[0], "render: "); i >= 0 {
+		return lines[0][i+len("render: "):]
+	}
+	return lines[0]
 }
 
 // AppendTail appends the tail's verdict lines from tailOutput (the manager-receipt --check
@@ -551,7 +664,8 @@ func AppendTail(screen, render, tailOutput string) (string, string) {
 		lines = strings.Split(strings.TrimRight(screen, "\n"), "\n")
 	}
 	lines = append(lines, added...)
-	return fit(lines), render
+	screen, _ = fit(lines)
+	return screen, render
 }
 
 // isTailVerdictLine reports whether a tail-output line is one of manager-receipt's verdict
