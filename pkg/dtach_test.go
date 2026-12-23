@@ -25,8 +25,8 @@ import (
 //	10349 dtach server (no controlling tty) — same argv
 //	10350 claude, child of the dtach server, on the dtach pty (ttys037)
 const dtachPSFixture = ` 8889  2373 ttys036 -zsh
-10340  8889 ttys036 dtach -A /tmp/cc-detach-501/cc-10340.sock -r winch -z env CC_DETACHED=1 /Users/bborbe/Documents/workspaces/scripts/cc-private-sa --resume b7ac26f3
-10349 10340 ??      dtach -A /tmp/cc-detach-501/cc-10340.sock -r winch -z env CC_DETACHED=1 /Users/bborbe/Documents/workspaces/scripts/cc-private-sa --resume b7ac26f3
+10340  8889 ttys036 dtach -A /tmp/cc-detach-501/cc-10340.sock -r winch -z env CC_DETACHED=1 /Users/bborbe/code/scripts/cc-private-sa --resume b7ac26f3
+10349 10340 ??      dtach -A /tmp/cc-detach-501/cc-10340.sock -r winch -z env CC_DETACHED=1 /Users/bborbe/code/scripts/cc-private-sa --resume b7ac26f3
 10350 10349 ttys037 claude --settings {"theme":"custom:private-blue"} --resume b7ac26f3
  4242     1 ttys008 claude --settings {"theme":"custom:private-blue"}
 `

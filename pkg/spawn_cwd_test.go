@@ -262,7 +262,7 @@ var _ = ginkgo.Describe("ResolveWorkerTarget", func() {
 		ctx = context.Background()
 		vaults = []Vault{{
 			Name:           "private-personal",
-			Path:           "/Users/x/Documents/Obsidian/private-personal",
+			Path:           "/Users/x/vaults/private-personal",
 			ClaudeScript:   "/scripts/cc-private-deepseek",
 			WorkerLauncher: "/scripts/cc-private-deepseek",
 		}}

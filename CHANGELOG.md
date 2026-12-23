@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- test: test fixtures name the new vault and code folders instead of ~/Documents
+
 ## v0.586.0
 
 - **feat** — 5040293 attach and detach the WezTerm tab of a running session
