@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 )
@@ -98,6 +99,16 @@ func closerTailWindowStart(size int64) int64 {
 	return size - reapcloser.WindowBytes
 }
 
+// closerResetBufPool holds the window buffer closerTailReset reads into. The
+// pooled slice is kept at reapcloser.WindowBytes capacity: every reset's window
+// is at most that size, so no reset needs to grow it.
+var closerResetBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, reapcloser.WindowBytes)
+		return &buf
+	},
+}
+
 // closerTailReset rebuilds the state from the file's last window.
 //
 // It mirrors reapcloser.TailLines(path, WindowBytes): a fragment starting before
@@ -110,7 +121,15 @@ func closerTailReset(path string, size int64, state *closerTailState) (string, b
 	}
 	defer func() { _ = file.Close() }()
 	windowStart := closerTailWindowStart(size)
-	buf := make([]byte, size-windowStart)
+	// The window never exceeds reapcloser.WindowBytes, so one pooled buffer of
+	// that size serves every reset: a fresh 256 KB allocation per reset showed
+	// as GC assist in the reset's CPU time.
+	pooled := closerResetBufPool.Get().(*[]byte)
+	buf := (*pooled)[:size-windowStart]
+	defer func() {
+		*pooled = buf[:0]
+		closerResetBufPool.Put(pooled)
+	}()
 	if len(buf) > 0 {
 		n, readErr := file.ReadAt(buf, windowStart)
 		if readErr != nil && readErr != io.EOF {
@@ -417,10 +436,24 @@ func consumeCloserLine(state *closerTailState, line []byte, lineStart int64) {
 	if head.Type != "assistant" {
 		return
 	}
-	if text := assistantTextBytes(trimmed); strings.TrimSpace(text) != "" {
+	if text := assistantMessageText(trimmed); strings.TrimSpace(text) != "" {
 		state.lastAssistantOffset = lineStart
 		state.assistantText = text
 	}
+}
+
+// assistantMessageText returns the joined text blocks of an assistant line whose
+// type/timestamp/result fields the head decode has already validated. It decodes
+// only the message object, so it never copies the whole message into a
+// json.RawMessage the way assistantTextBytes does.
+func assistantMessageText(line []byte) string {
+	var record struct {
+		Message messageBody `json:"message"`
+	}
+	if json.Unmarshal(line, &record) != nil {
+		return ""
+	}
+	return messageBodyText(record.Message)
 }
 
 // closerTailText resolves the state to the closer text for a file of size.

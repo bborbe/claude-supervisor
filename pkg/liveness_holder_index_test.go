@@ -15,7 +15,7 @@ var _ = ginkgo.Describe("the holder index", func() {
 	// a row whose target is upper-cased so the lower-casing is exercised.
 	table := PsTable{
 		{"101", "claude --resume aaaaaaaa-0000-4000-8000-000000000001 --permission-mode auto"},
-		{"606", "/bin/bash /Users/bborbe/Documents/workspaces/scripts/cc-private-deepseek --resume aaaaaaaa-0000-4000-8000-000000000001"},
+		{"606", "/bin/bash /Users/bborbe/code/scripts/cc-private-deepseek --resume aaaaaaaa-0000-4000-8000-000000000001"},
 		{"202", "claude --session-id bbbbbbbb-0000-4000-8000-000000000001"},
 		{"303", "claude --resume bbbbbbbb-0000-4000-8000-000000000002"},
 		{"404", "claude --resume CCCCCCCC-0000-4000-8000-000000000001"},

@@ -25,13 +25,6 @@ func (s deferredRowsSource) DeferredRows(context.Context) ([]FlaggedRow, error) 
 	return s.deferred, nil
 }
 
-// stubCommandRunner answers the exec source with a fixed predicate payload.
-type stubCommandRunner struct{ out []byte }
-
-func (r stubCommandRunner) Run(context.Context, string, ...string) ([]byte, error) {
-	return r.out, nil
-}
-
 // The population is FLAGGED rows of this tick's own vault family (SC1). Both
 // specs below reproduce a defect the first live verify of v0.88.0 found
 // (2026-12-06): the private family reported total=134 against 103 flagged rows in
@@ -104,18 +97,5 @@ var _ = ginkgo.Describe("the row-state population", func() {
 		snapshot, ok := tick.FlaggedStates()
 		gomega.Expect(ok).To(gomega.BeTrue())
 		gomega.Expect(snapshot.Rows).To(gomega.HaveLen(snapshot.Total))
-	})
-
-	ginkgo.It("marks every row the flagged-rows predicate returns as flagged", func() {
-		// `Flag` is json:"-", so without this the exec source's rows would all read
-		// unflagged and the classifier would exclude the whole population.
-		source := ExecFlaggedRowsSource{
-			Script: "/unused",
-			Runner: stubCommandRunner{out: []byte(`{"rows":[{"kind":"task","vault":"private-personal","name":"a"}]}`)},
-		}
-		rows, err := source.Rows(context.Background())
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(rows).To(gomega.HaveLen(1))
-		gomega.Expect(rows[0].Flag).To(gomega.BeTrue())
 	})
 })

@@ -402,7 +402,7 @@ var _ = ginkgo.Describe("the default exec path", func() {
 })
 
 var _ = ginkgo.Describe("the Bash scope rule", func() {
-	const scope = "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npx vitest run"
+	const scope = "cd /Users/bborbe/code/echo-sky-run-improve-1-4 && npx vitest run"
 	const key = "vitest-run-echo-sky-run-1-4"
 
 	var store string
@@ -432,7 +432,7 @@ var _ = ginkgo.Describe("the Bash scope rule", func() {
 
 	ginkgo.It("refuses a different command class", func() {
 		code, stdout, _ := h.run("check", "--key", key, "--tool", "Bash",
-			"--input", "cd /Users/bborbe/Documents/workspaces/echo-sky-run-improve-1-4 && npm run build")
+			"--input", "cd /Users/bborbe/code/echo-sky-run-improve-1-4 && npm run build")
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stdout).To(gomega.ContainSubstring("not this call"))
 	})

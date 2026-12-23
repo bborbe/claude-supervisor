@@ -21,11 +21,67 @@ var (
 	actionableStatuses    = map[string]bool{"next": true, "in_progress": true}
 )
 
+// clusterAgentAssignees is the set of `assignee` values a cluster agent claims
+// (the vault's lane table, `[[Routing Work to an Agent]]`). A cluster Job writes
+// its task page only at start and end, so an idle page is not evidence the row
+// is stuck; a Claude-session row is any row whose assignee is not in this set
+// (`bborbe`, a manager name, empty), with or without a `mode:`.
+var clusterAgentAssignees = map[string]bool{
+	"sentry-analyzer-agent":            true,
+	"github-update-go-agent":           true,
+	"trading-strategy-prototype-agent": true,
+	"service-analysis-agent":           true,
+	"sentry-fix-agent":                 true,
+	"sentry-collector-agent":           true,
+	"claude-headless":                  true,
+	"claude-interactive":               true,
+	"pi-headless":                      true,
+	"pi-interactive":                   true,
+	"pr-merge-agent":                   true,
+	"pr-reviewer-agent":                true,
+	"github-dark-factory-agent":        true,
+	"github-releaser-agent":            true,
+	"build-fix-agent":                  true,
+	"trading-analysis-agent":           true,
+	"trading-backtest-agent":           true,
+	"trading-hypothesis-agent":         true,
+	"vault-grooming-agent":             true,
+	"egress-probe":                     true,
+	"go-version-check-agent":           true,
+	"defect-diagnoser-agent":           true,
+	"vuln-fix-agent":                   true,
+	"strategy-prototype-agent":         true,
+	"sentry-watcher-daily-pass":        true,
+}
+
+// stuckTerm is the row's stuck term for the digest and the actionable
+// signature: a cluster-agent row's stuck flag never moves the frozen-tree
+// predicate.
+func stuckTerm(item *task) int {
+	if clusterAgentAssignees[strings.TrimSpace(item.Assignee)] {
+		return 0
+	}
+	return boolInt(item.Stuck)
+}
+
 func livenessChangeTerm(item *task) int {
 	if item.Liveness == livenessNone {
 		return 1
 	}
 	return 0
+}
+
+// liveLivenessChangeTerm is livenessChangeTerm with finished rows pinned to 0.
+// A finished task (completed or aborted) whose session reading flips between
+// ABSENT and UNKNOWN would otherwise move the live digest and make --predicate
+// read NOT-FROZEN although no actionable work changed. Used by liveDigestOf
+// only; digestOf and actionableSignature keep livenessChangeTerm unchanged.
+func liveLivenessChangeTerm(item *task) int {
+	switch strings.ToLower(strings.TrimSpace(item.Status)) {
+	case "completed", "aborted":
+		return 0
+	}
+	return livenessChangeTerm(item)
 }
 
 func (e *gateEnv) parkedNames(tracked []*task) []string {
@@ -68,7 +124,7 @@ func (e *gateEnv) digestOf(tracked []*task) string {
 			"|" + item.DeferDate + "|" + item.BlockedBy + "|" + item.Met +
 			"|" + item.Flag + "|" + item.FlagSetBy + "|" + item.ApprovedAt + "|" + item.Assignee +
 			"|" + strconv.Itoa(livenessChangeTerm(item)) +
-			"|" + strconv.Itoa(boolInt(item.Stuck)) +
+			"|" + strconv.Itoa(stuckTerm(item)) +
 			"|" + strconv.Itoa(boolInt(e.isHeld(item.Session))) + "\n"
 		h.Write([]byte(line))
 	}
@@ -85,8 +141,8 @@ func (e *gateEnv) liveDigestOf(tracked []*task, now time.Time) string {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	h := sha256.New()
 	for _, item := range items {
-		line := item.Name + "|" + strconv.Itoa(livenessChangeTerm(item)) +
-			"|" + strconv.Itoa(boolInt(item.Stuck)) +
+		line := item.Name + "|" + strconv.Itoa(liveLivenessChangeTerm(item)) +
+			"|" + strconv.Itoa(stuckTerm(item)) +
 			"|" + strconv.Itoa(boolInt(e.isHeld(item.Session))) + "\n"
 		h.Write([]byte(line))
 	}
@@ -126,7 +182,7 @@ func (e *gateEnv) actionableSignature(tracked []*task, now time.Time) []any {
 			item.ApprovedAt,
 			item.Assignee,
 			strconv.Itoa(livenessChangeTerm(item)),
-			strconv.Itoa(boolInt(item.Stuck)),
+			strconv.Itoa(stuckTerm(item)),
 			strconv.Itoa(boolInt(e.isHeld(item.Session))),
 		})
 	}

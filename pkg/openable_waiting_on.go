@@ -148,6 +148,12 @@ func (t *FlaggedTick) parkedWaitingOn(
 		waiting.Summary = fmt.Sprintf(
 			"parked on PR %s/%s#%d", declaration.PR.Owner, declaration.PR.Repo, declaration.PR.Number,
 		)
+		for _, ref := range declaration.OtherPRs {
+			waiting.Summary += fmt.Sprintf(" or %s/%s#%d", ref.Owner, ref.Repo, ref.Number)
+		}
+		if declaration.Bounded {
+			waiting.Summary += " (released " + MAX_AGE_S.String() + " after first sighting at the latest)"
+		}
 	case ParkedOnCard:
 		// The card probe keys on the row's session, not an item id, so the card id
 		// is unknown here and stays omitted.

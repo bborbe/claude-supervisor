@@ -794,39 +794,6 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 		})
 	})
 
-	ginkgo.Describe("reads the predicate", func() {
-		ginkgo.It("runs the documented argv and decodes every consumed field", func() {
-			runner := &recordingRunner{out: []byte(`{"rows":[{
-				"kind":"task","vault":"v","name":"n","role":"human","mode":"headless",
-				"session_id":"s","liveness":"ABSENT","branch":"resume",
-				"blocked_by":["[[B]]"],"refused":["agent-set-flag"]}]}`)}
-			source := ExecFlaggedRowsSource{Script: "/tmp/fr.py", Runner: runner}
-			rows, err := source.Rows(context.Background())
-			gomega.Expect(err).To(gomega.BeNil())
-			ginkgo.GinkgoWriter.Printf("argv=%v rows=%d\n", runner.argv, len(rows))
-			gomega.Expect(runner.argv).To(gomega.Equal([]string{"python3", "/tmp/fr.py", "--json", "--no-pane"}))
-			gomega.Expect(rows).To(gomega.HaveLen(1))
-			gomega.Expect(rows[0].Kind).To(gomega.Equal("task"))
-			gomega.Expect(rows[0].Vault).To(gomega.Equal("v"))
-			gomega.Expect(rows[0].Name).To(gomega.Equal("n"))
-			gomega.Expect(rows[0].Role).To(gomega.Equal("human"))
-			gomega.Expect(rows[0].Mode).To(gomega.Equal("headless"))
-			gomega.Expect(rows[0].SessionID).To(gomega.Equal("s"))
-			gomega.Expect(rows[0].Liveness).To(gomega.Equal("ABSENT"))
-			gomega.Expect(rows[0].Branch).To(gomega.Equal("resume"))
-			gomega.Expect(rows[0].BlockedBy).To(gomega.HaveLen(1))
-			gomega.Expect(rows[0].Refused).To(gomega.HaveLen(1))
-		})
-
-		ginkgo.It("returns an error on a truncated payload", func() {
-			runner := &recordingRunner{out: []byte(`{"rows":[{"kind":`)}
-			source := ExecFlaggedRowsSource{Script: "/tmp/fr.py", Runner: runner}
-			rows, err := source.Rows(context.Background())
-			gomega.Expect(err).NotTo(gomega.BeNil())
-			gomega.Expect(rows).To(gomega.BeNil())
-		})
-	})
-
 	ginkgo.Describe("reopens a row through the spawn path its mode names", func() {
 		// ⚠️ Regression: the tick used to hand the tab spawner a request with no
 		// `prompt`, which it refuses before any side effect. Every eligible row

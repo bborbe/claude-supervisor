@@ -8,7 +8,9 @@
 
 GET only, loopback only. A missing or unsafe vault or name, or a kind other than `task`, `goal` or `topic`, is a `400` (`{"error": {"code", "message"}}`) and nothing is read. A non-GET method is `405` with `Allow: GET`; a non-loopback caller is `403`.
 
-The page is read through `vault-cli --vault <vault> <kind> get -- <name> <key>` (`status`, `claude_session_id`, `running`, `defer_date`), the file itself rather than vault-api's cached row. `status` runs first and is the page-existence check.
+The page's fields (`status`, `claude_session_id`, `running`, `defer_date`) are read from the vault index through the same `ListVaultFields` projection the batch read uses: one vault-api list request per vault+kind, shared across rows by a short-TTL cache (`DefaultRowStateRowsCacheTTL` = 2 s, singleflight; errors are never cached). The page is matched by title; a page absent from the vault list is the page-existence error. No `vault-cli` process is spawned per read.
+
+The heartbeat rows both row-state routes read are served from one shared `HeartbeatRowsCache` (`DefaultHeartbeatRowsCacheTTL` = 2 s, singleflight, errors never cached), so the board's per-row polls collapse into one heartbeat store read per TTL. The reconcile route and the liveness decisions keep the raw reader.
 
 ## The five states
 
@@ -44,7 +46,7 @@ A measurement failure — an unreadable page, registry, or vault — is a `200` 
 
 ## Batch read: `POST /api/1.0/row-states`
 
-`POST /api/1.0/row-states` answers many rows' actual session state in one call. It exists so a board polling a few hundred rows does not cost one `vault-cli` process spawn per row: each vault's rows are read once through the vault index (`ListVaultFields`, one request per vault+kind), and the liveness sources (registry, children, heartbeats, verdicts) are read once for the whole batch. Interactive panes are resolved in one `PanesForPIDs` join call.
+`POST /api/1.0/row-states` answers many rows' actual session state in one call. It exists so a board polling a few hundred rows does not cost one `vault-cli` process spawn per row: each vault's rows are read once through the vault index (`ListVaultFields`, one request per vault+kind), and the liveness sources (registry, children, heartbeats, verdicts) are read once for the whole batch. Interactive panes are resolved in one `PanesForPIDs` join call. Both routes share one `RowStateRowsCache` over `VaultAPIRowStateSource`, so the single-row route's per-row polls collapse into one list request per vault+kind per TTL.
 
 Request body:
 
