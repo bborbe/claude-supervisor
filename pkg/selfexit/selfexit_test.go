@@ -86,7 +86,7 @@ func newFixture() *fixture {
 	}))
 	DeferCleanup(server.Close)
 	f.env = map[string]string{
-		"SESSION_ID": sid, "WEZTERM_PANE": "777", "ATTENTION_STORE_URL": server.URL,
+		"CLAUDE_CODE_SESSION_ID": sid, "WEZTERM_PANE": "777", "ATTENTION_STORE_URL": server.URL,
 	}
 	for name, dir := range map[string]string{
 		"SESSIONS_DIR": "sessions", "TASKS_ROOTS": "tasks", "GOALS_ROOTS": "goals",
@@ -227,9 +227,28 @@ var _ = Describe("Run", func() {
 			for _, ps := range []string{detached, plainTab} {
 				f.ps, f.caller = ps, outside
 				f.expectStay("a session may only end itself")
-				f.expectExit("Anchor.md is completed")
+				Expect(f.run(true)).To(Equal(selfexit.ExitRefused), "a dry run answers like the real one")
+				f.out.Reset()
+				Expect(selfexit.Run(context.Background(), f.deps, sid, true)).To(Equal(selfexit.ExitTaken))
+				Expect(f.out.String()).To(ContainSubstring("asked from outside"))
+				Expect(selfexit.Run(context.Background(), f.deps, sid, false)).To(Equal(selfexit.ExitRefused))
 			}
 		})
+
+		DescribeTable("does not let a claude end the session it was started from",
+			func(child string) {
+				f.ps = strings.Replace(nested, "claude --print\n", child+" --print\n", 2)
+				f.registry("sdk-cli")
+				f.write("SESSIONS_DIR", "4000.json", fmt.Sprintf(`{"pid": 4000, "sessionId": %q, "entrypoint": "cli"}`, other))
+				f.task("completed", done, "")
+				f.page("TASKS_ROOTS", "Parent.md", "completed", other, done, "")
+				Expect(selfexit.Run(context.Background(), f.deps, other, false)).To(Equal(selfexit.ExitRefused))
+				Expect(f.out.String()).To(ContainSubstring("pid 4000 does not run this command"))
+				Expect(f.ended).To(BeEmpty())
+			},
+			Entry("known by its process name", "claude"),
+			Entry("known by its registry entry", "node"),
+		)
 
 		It("picks the entry of the running process over a stale one", func() {
 			f.write("SESSIONS_DIR", "1111.json", fmt.Sprintf(`{"pid": 1111, "sessionId": %q, "entrypoint": "cli"}`, sid))
@@ -506,7 +525,7 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 	})
 
 	It("refuses without a session id", func() {
-		f.env["SESSION_ID"] = ""
+		f.env["CLAUDE_CODE_SESSION_ID"] = ""
 		f.expectStay("no session id")
 	})
 })

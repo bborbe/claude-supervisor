@@ -72,9 +72,11 @@ func NewDeps() Deps {
 }
 
 // Run decides whether session sid may exit and, unless dryRun, takes the exit.
-// An empty sid falls back to the environment.
+// An empty sid means the calling session. A named one that is not the caller can
+// only be asked about: its real run always refuses, and the dry run says so.
 func Run(ctx context.Context, deps Deps, sid string, dryRun bool) int {
-	sid = firstNonEmpty(sid, deps.Getenv("SESSION_ID"), deps.Getenv("CLAUDE_CODE_SESSION_ID"))
+	named := sid != ""
+	sid = firstNonEmpty(sid, deps.Getenv("CLAUDE_CODE_SESSION_ID"))
 	if sid == "" {
 		return deps.refuse("no session id — pass --session or set $CLAUDE_CODE_SESSION_ID")
 	}
@@ -82,7 +84,7 @@ func Run(ctx context.Context, deps Deps, sid string, dryRun bool) int {
 	if why != "" {
 		return deps.refuse(why)
 	}
-	if !dryRun && !target.isCaller {
+	if !target.isCaller && (!dryRun || !named) {
 		// A foreign id, or a stale registry entry whose pid was reused: the checks
 		// below would judge one session and the signal would hit another.
 		return deps.refuse(fmt.Sprintf("pid %d does not run this command — a session may only end itself", target.pid))
@@ -94,6 +96,9 @@ func Run(ctx context.Context, deps Deps, sid string, dryRun bool) int {
 	clear, note := deps.gateState(ctx, sid)
 	if !clear {
 		return deps.refuse(note)
+	}
+	if !target.isCaller {
+		note += " (asked from outside: only that session itself can take this exit)"
 	}
 	_, _ = fmt.Fprintf(deps.Stdout, "SELF-EXIT: exit — %s, %s, %s\n", reason, note, target)
 	if dryRun {

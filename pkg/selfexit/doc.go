@@ -19,7 +19,7 @@
 // ⚠️ Closing the tab is not enough. A cc-* launcher runs claude under a dtach
 // server, and killing the pane only kills the viewer: the session keeps running
 // with no terminal, where nobody can type `/exit` into it. A dtach-held session is
-// therefore ended through its dtach socket, whether or not a tab shows it.
+// therefore ended by signalling its claude process, whether or not a tab shows it.
 //
 // The `exit` line is printed before the act, because ending the session usually
 // ends this process too. When the act fails a `stay` line follows, so the last

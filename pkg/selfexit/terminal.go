@@ -48,7 +48,7 @@ type terminal struct {
 	socket   string // "" outside dtach
 	panes    []string
 	headless bool
-	isCaller bool // the session's process is an ancestor of this command
+	isCaller bool // the session's process is the claude running this command
 }
 
 func (t terminal) String() string {
@@ -62,15 +62,16 @@ func (t terminal) String() string {
 	return where
 }
 
-// registryRecords returns every registry entry whose `sessionId` is sid. There can
-// be more than one: a crashed session leaves its entry behind.
-func (d Deps) registryRecords(sid string) []record {
+// registryRecords returns the registry entries whose `sessionId` is sid, and every
+// pid the registry names. One session can have several entries: a crash leaves its
+// entry behind.
+func (d Deps) registryRecords(sid string) (records []record, registered map[int]bool) {
 	dir := firstNonEmpty(d.Getenv("SESSIONS_DIR"), filepath.Join(d.Home, ".claude", "sessions"))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil
+		return nil, nil
 	}
-	var records []record
+	registered = map[int]bool{}
 	for _, entry := range entries {
 		if filepath.Ext(entry.Name()) != ".json" {
 			continue
@@ -84,32 +85,42 @@ func (d Deps) registryRecords(sid string) []record {
 			PID        json.RawMessage `json:"pid"`
 			Entrypoint string          `json:"entrypoint"`
 		}
-		if json.Unmarshal(raw, &row) != nil || row.SessionID != sid {
+		if json.Unmarshal(raw, &row) != nil {
 			continue
 		}
 		pid, err := strconv.Atoi(string(row.PID))
 		if err != nil {
 			pid = 0
 		}
+		registered[pid] = true
+		if row.SessionID != sid {
+			continue
+		}
 		records = append(records, record{
 			pid: pid, rawPID: string(row.PID), entrypoint: strings.TrimSpace(row.Entrypoint),
 		})
 	}
-	return records
+	return records, registered
 }
 
-// ancestors returns pid and every process above it.
-func ancestors(procs pkg.DtachSnapshot, pid int) map[int]bool {
-	parents := make(map[int]int, len(procs))
+// callerPID returns the claude process that runs this command: the nearest one above
+// pid, 0 when there is none. Nearest matters: a claude started from another
+// session's shell has that session above it too, and must not end it.
+func callerPID(procs pkg.DtachSnapshot, registered map[int]bool, pid int) int {
+	byPID := make(map[int]pkg.DtachProc, len(procs))
 	for _, proc := range procs {
-		parents[proc.PID] = proc.PPID
+		byPID[proc.PID] = proc
 	}
 	seen := map[int]bool{}
 	for pid > 1 && !seen[pid] {
 		seen[pid] = true
-		pid = parents[pid]
+		command, _, _ := strings.Cut(byPID[pid].Args, " ")
+		if registered[pid] || filepath.Base(command) == "claude" {
+			return pid
+		}
+		pid = byPID[pid].PPID
 	}
-	return seen
+	return 0
 }
 
 var paneIDPattern = regexp.MustCompile(`^[0-9]+$`)
@@ -123,7 +134,7 @@ func (d Deps) resolveTerminal(ctx context.Context, sid string) (terminal, string
 		// one could be read as a flag.
 		return terminal{}, fmt.Sprintf("$WEZTERM_PANE is not a pane id ('%s')", envPane)
 	}
-	records := d.registryRecords(sid)
+	records, registered := d.registryRecords(sid)
 	if len(records) == 0 {
 		return terminal{}, "no session-registry entry for this session — nothing ties it to a process"
 	}
@@ -131,10 +142,10 @@ func (d Deps) resolveTerminal(ctx context.Context, sid string) (terminal, string
 	if err != nil {
 		return terminal{}, fmt.Sprintf("the process table is unreadable (%v) — nothing proves which terminal this session owns", err)
 	}
-	callers := ancestors(procs, d.SelfPID)
+	caller := callerPID(procs, registered, d.SelfPID)
 	rec := records[0]
 	for _, candidate := range records {
-		if callers[candidate.pid] {
+		if candidate.pid == caller {
 			rec = candidate
 		}
 	}
@@ -145,7 +156,7 @@ func (d Deps) resolveTerminal(ctx context.Context, sid string) (terminal, string
 	if err != nil {
 		panes = nil
 	}
-	target := terminal{pid: rec.pid, headless: rec.entrypoint == headlessEntrypoint, isCaller: callers[rec.pid]}
+	target := terminal{pid: rec.pid, headless: rec.entrypoint == headlessEntrypoint, isCaller: rec.pid == caller}
 	// A session dtach holds always runs on dtach's pty. A claude started from its
 	// shell has no tty, so requiring one is a second guard behind the strict walk.
 	if !target.headless && ttyOf(procs, rec.pid) != "" {
@@ -248,7 +259,7 @@ func listPanes(ctx context.Context) ([]Pane, error) {
 // terminate ends the session's process, then lets this one live on long enough to
 // close the tab: claude takes its running commands down with it.
 func terminate(ctx context.Context, pid int) bool {
-	signal.Ignore(syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT)
+	signal.Ignore(syscall.SIGTERM, syscall.SIGHUP, syscall.SIGINT, syscall.SIGPIPE)
 	_, _ = syscall.Setsid() // fails only when already a group leader
 	return managerfleet.TerminateSession(ctx, pid)
 }
