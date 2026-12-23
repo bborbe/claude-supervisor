@@ -23,6 +23,11 @@ type censusWaiting struct {
 	parked bool
 }
 
+// structured reports whether the daemon names something to look up.
+func (w censusWaiting) structured() bool {
+	return w.prURL != "" || w.cardID != "" || len(w.blockers) > 0 || w.parked && w.until != ""
+}
+
 // deadlineOnlyRe is a summary that says no more than that there is a deadline.
 var deadlineOnlyRe = regexp.MustCompile(`(?i)^(?:parked|until|\s)*$`)
 
@@ -51,8 +56,8 @@ func censusWait(entry pkg.OpenableEntry) (censusWaiting, bool) {
 	}
 	text := eventBoilerplateRe.ReplaceAllString(on.Summary, "")
 	text = boundedBoilerplateRe.ReplaceAllString(text, "")
-	// The last word of a cut text is a fragment: `o/r#22` may have been `o/r#2257`.
-	wait := waitText{Text: oneLine(text), Source: "census waiting_on", Cut: strings.HasSuffix(text, "…")}
+	// A text the daemon cut keeps its `…`, which no known phrase contains.
+	wait := waitText{Text: oneLine(text), Source: "census waiting_on"}
 	if wait.Text == "" {
 		wait.Text = noWaitText
 	}

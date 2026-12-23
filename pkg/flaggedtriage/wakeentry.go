@@ -47,7 +47,7 @@ func insertProgress(text, entry string) string {
 	switch {
 	case section.level == 0:
 		return terminated(text, newline) + newline + "# Progress" + newline + newline + entry
-	case prepends(section.entries):
+	case section.first > 0 && prepends(section.entries):
 		return text[:section.first] + entry + text[section.first:]
 	}
 	return terminated(text[:section.last], newline) + entry + text[section.last:]

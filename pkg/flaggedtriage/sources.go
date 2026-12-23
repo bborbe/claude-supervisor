@@ -41,8 +41,11 @@ const releaseQuery = `query($owner:String!,$name:String!,$commit:String!){` +
 	`repository(owner:$owner,name:$name){refs(refPrefix:"refs/tags/",first:20,` +
 	`orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name compare(headRef:$commit){status}}}}}`
 
-// releaseTagRe is a released version; a pre-release or a moving tag is none.
-var releaseTagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+// releaseTagRe is a released version and preReleaseTagRe one that is not out yet.
+var (
+	releaseTagRe    = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+	preReleaseTagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+-`)
+)
 
 // readCensus fetches the openable census from the daemon.
 func readCensus(ctx context.Context) ([]byte, error) {
@@ -177,26 +180,32 @@ func parseReleaseTag(ctx context.Context, raw []byte) (string, error) {
 	if body.Data.Repository == nil || body.Data.Repository.Refs == nil {
 		return "", errors.New(ctx, "tag comparison names no repository")
 	}
-	ahead := false
+	// Newest first. Only the newest release can show that a commit is not out yet: a
+	// commit it diverged from may have reached it squashed.
+	newest := ""
 	for _, node := range body.Data.Repository.Refs.Nodes {
-		if !releaseTagRe.MatchString(node.Name) {
+		if preReleaseTagRe.MatchString(node.Name) {
 			continue
 		}
 		if node.Compare == nil {
 			return "", errors.Errorf(ctx, "tag %s could not be compared with the commit", node.Name)
 		}
-		switch node.Compare.Status {
-		case "BEHIND", "IDENTICAL":
+		release := releaseTagRe.MatchString(node.Name)
+		switch status := node.Compare.Status; {
+		case status != "BEHIND" && status != "IDENTICAL" && status != "AHEAD" && status != "DIVERGED":
+			return "", errors.Errorf(ctx, "tag %s compares as %q", node.Name, status)
+		case release && newest == "":
+			newest = status
+		}
+		if node.Compare.Status == "BEHIND" || node.Compare.Status == "IDENTICAL" {
+			if !release {
+				return "", errors.Errorf(ctx, "tag %s contains the commit and is no plain version", node.Name)
+			}
 			return node.Name, nil
-		case "AHEAD":
-			ahead = true
-		case "DIVERGED":
-		default:
-			return "", errors.Errorf(ctx, "tag %s compares as %q", node.Name, node.Compare.Status)
 		}
 	}
-	if !ahead {
-		return "", errors.New(ctx, "no recent release tag is on the commit's branch")
+	if newest != "AHEAD" {
+		return "", errors.New(ctx, "the newest release tag is not on the commit's branch")
 	}
 	return "", nil
 }

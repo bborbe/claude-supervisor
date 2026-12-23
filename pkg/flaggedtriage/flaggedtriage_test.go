@@ -232,7 +232,7 @@ var _ = ginkgo.Describe("Triage sessions", func() {
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
 		},
 		ginkgo.Entry("pending PR", "o/r#1 reviewed", flaggedtriage.ReasonVerified),
-		ginkgo.Entry("pending PR with its watcher", "o/r#1 reviewed (watcher, card "+cardID+")", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("pending PR with its watcher", "o/r#1 reviewed (watcher, b5x814jbl)", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("bare clock time", "the 12:30 round (now 11:58)", flaggedtriage.CouldNotVerify),
 	)
 })
@@ -336,26 +336,9 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 		ginkgo.Entry("future, date only restates the defer", future, "vendor call, parked until 2026-12-28", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, no wait text", future, "", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, recurring", future, "", "weekly", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("recurring without a date", "", "", "weekly", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("recurring that waits on a person", future, "Jana signs", "weekly", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("unreadable", "soon", "", "", flaggedtriage.CouldNotVerify),
-	)
-	ginkgo.DescribeTable("the newest park entry stands in for park_event",
-		func(progress string, want flaggedtriage.Verdict) {
-			w := one(pkg.VaultWaitPage{
-				DeferDate: future, Body: "# Success Criteria\n- [ ] a\n# Progress\n" + progress,
-			})
-			w.prs = map[string]map[string]any{
-				"o/r#1": openPR("MERGEABLE", "SUCCESS"), "o/r#2": {"state": "MERGED"},
-			}
-			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
-		},
-		ginkgo.Entry("oldest first",
-			"- 2026-12-22 — waiting for o/r#2\n- 2026-12-23 — waiting for o/r#1\n", flaggedtriage.ReasonVerified),
-		ginkgo.Entry("newest first",
-			"- 2026-12-23 — waiting for o/r#2\n- 2026-12-22 — waiting for o/r#1\n", flaggedtriage.ShouldRun),
-		ginkgo.Entry("a dated wait beside a reference it does not probe",
-			"- 2026-12-22 — waiting for the 2026-12-28 reading. Then merge o/r#2.\n", flaggedtriage.CouldNotVerify),
-		ginkgo.Entry("park as part of a name is no wait",
-			"- 2026-12-22 — seeded park-gone row, card "+cardID+" answered\n", flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.DescribeTable("churn is never verified by itself",
 		func(reason, event string, want flaggedtriage.Verdict) {
@@ -424,7 +407,8 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		},
 		ginkgo.Entry("one still pending holds", "o/r#1 and o/r#2", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("either of two", "o/r#1 or o/r#2", flaggedtriage.CouldNotVerify),
-		ginkgo.Entry("one with work to do runs", "o/r#1 and o/r#3", flaggedtriage.ShouldRun),
+		ginkgo.Entry("one with work to do, one pending", "o/r#1 and o/r#3", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("all with work to do or over", "o/r#2, o/r#3", flaggedtriage.ShouldRun),
 		ginkgo.Entry("one unreadable is not verified", "o/r#1 and o/r#9", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a bare number names no repo", "review of PR #1", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("work to do beside a later date", "soak until 2026-12-28, then o/r#3", flaggedtriage.CouldNotVerify),
@@ -614,7 +598,9 @@ var _ = ginkgo.DescribeTable("ParseReleaseTag",
 	ginkgo.Entry("ahead of every tag", `{"name":"v2.0.0","compare":{"status":"AHEAD"}}`, "", false),
 	ginkgo.Entry("no tags", ``, "", true),
 	ginkgo.Entry("only tags of other branches", `{"name":"v2.0.0","compare":{"status":"DIVERGED"}}`, "", true),
-	ginkgo.Entry("ahead of one, diverged from another", `{"name":"v2.0.0","compare":{"status":"DIVERGED"}},{"name":"v1.0.0","compare":{"status":"AHEAD"}}`, "", false),
+	ginkgo.Entry("diverged from the newest, ahead of an older one", `{"name":"v2.0.0","compare":{"status":"DIVERGED"}},{"name":"v1.0.0","compare":{"status":"AHEAD"}}`, "", true),
+	ginkgo.Entry("ahead of the newest, diverged from an older one", `{"name":"v2.0.0","compare":{"status":"AHEAD"}},{"name":"v1.9.9","compare":{"status":"DIVERGED"}}`, "", false),
+	ginkgo.Entry("another component's tag contains it", `{"name":"svc/v2.0.0","compare":{"status":"BEHIND"}},{"name":"v1.0.0","compare":{"status":"AHEAD"}}`, "", true),
 	ginkgo.Entry("a pre-release and a moving tag", `{"name":"v1.0.0-rc1","compare":{"status":"BEHIND"}},{"name":"nightly","compare":{"status":"BEHIND"}}`, "", true),
 	ginkgo.Entry("a pre-release above a release", `{"name":"v1.1.0-rc1","compare":{"status":"BEHIND"}},{"name":"v1.0.0","compare":{"status":"AHEAD"}}`, "", false),
 	ginkgo.Entry("commit not comparable", `{"name":"v2.0.0","compare":null}`, "", true),

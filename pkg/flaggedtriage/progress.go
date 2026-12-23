@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
@@ -16,18 +15,20 @@ import (
 // headingRe accepts every heading level: the vault is not uniform.
 var headingRe = regexp.MustCompile(`^(#{1,6})[ \t]+(.*?)\s*$`)
 
-// entry is one bullet of the Progress section and the span its stamp covers: a
-// moment, a whole day, or everything when it carries no date.
+// dayRe is the date an entry or a heading starts with.
+var dayRe = regexp.MustCompile(`^[\s*_\-#]*(\d{4}-\d{2}-\d{2})?`)
+
+// entry is one note of the Progress section and the day it is stamped with, if any.
+//
+// ⚠️ Entries order a brief and a page's writer, and decide nothing. Their stamps mix
+// time zones, ranges and planned dates, and a wait in them is prose: every rule that
+// read a verdict out of them restarted a row whose wait still held.
 type entry struct {
-	text     string
-	stamped  bool
-	from, to time.Time
+	text, day string
 }
 
-// after reports whether e is certainly later than other.
-func (e entry) after(other entry) bool {
-	return e.stamped && other.stamped && e.from.After(other.to)
-}
+// after reports whether e is stamped with a later day than other.
+func (e entry) after(other entry) bool { return other.day != "" && e.day > other.day }
 
 // progressSection is a page's Progress section. Reader and writer share it, so an
 // entry lands where it is read back.
@@ -35,16 +36,17 @@ type progressSection struct {
 	// level is the heading's depth, 0 when the page has no such section.
 	level   int
 	entries []entry
-	// first is the byte offset of the first entry; last is the end of the last line
+	// first is the byte offset of the first bullet, 0 when there is none; last is the end of the last line
 	// that is not blank.
 	first, last int
 }
 
 func progressEntries(body string) []entry { return scanProgress(body).entries }
 
-// scanProgress reads the section's bullets in page order, each with its continuation
-// lines. The section ends at the next heading of its own level or above; a heading
-// below it that is a date stamps the bullets under it. Code fences hold neither.
+// scanProgress reads the section's notes in page order: bullets, sub-headings and loose
+// lines, each with its continuation lines. The section ends at the next heading of its
+// own level or above; a sub-heading's date stamps the notes under it. Code fences hold
+// neither.
 func scanProgress(text string) progressSection {
 	var section progressSection
 	lines := strings.SplitAfter(text, "\n")
@@ -64,7 +66,12 @@ func scanProgress(text string) progressSection {
 			if depth <= section.level {
 				return section
 			}
-			day, open = stampRe.FindStringSubmatch(match[2])[1], false
+			day, open = dayRe.FindStringSubmatch(match[2])[1], false
+			section.last = offset
+			if match[2] != day {
+				section.entries = append(section.entries, newEntry(line, day))
+			}
+			continue
 		}
 		if section.level == 0 {
 			continue
@@ -74,13 +81,16 @@ func scanProgress(text string) progressSection {
 		}
 		switch {
 		case !fenced[i] && (strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ")):
-			if len(section.entries) == 0 {
+			if section.first == 0 {
 				section.first = start
 			}
 			section.entries = append(section.entries, newEntry(line, day))
 			open = true
 		case open:
 			section.entries[len(section.entries)-1].text += line
+		case strings.TrimSpace(line) != "":
+			section.entries = append(section.entries, newEntry(line, day))
+			open = true
 		}
 	}
 	return section
@@ -116,47 +126,8 @@ func prepends(entries []entry) bool {
 }
 
 func newEntry(line, day string) entry {
-	e := entry{text: line}
-	stamp := stampRe.FindStringSubmatch(line)
-	if stamp[1] != "" {
-		day = stamp[1]
+	if own := dayRe.FindStringSubmatch(line)[1]; own != "" {
+		day = own
 	}
-	from, err := time.ParseInLocation(time.DateOnly, day, time.Local)
-	if err != nil {
-		return e
-	}
-	e.stamped, e.from, e.to = true, from, from.AddDate(0, 0, 1).Add(-time.Nanosecond)
-	if stamp[2] == "" {
-		return e
-	}
-	layout, value := "2006-01-02 15:04", day+" "+stamp[2]
-	if stamp[3] != "" {
-		layout, value = layout+"Z07:00", value+stamp[3]
-	}
-	at, err := time.ParseInLocation(layout, value, time.Local)
-	if err != nil {
-		return entry{text: line}
-	}
-	e.from, e.to = at, at.Add(time.Minute-time.Nanosecond)
-	return e
-}
-
-// newestEntry returns the entry that is certainly later than every other. Pages
-// append at either end, so only the stamps say which one that is.
-func newestEntry(entries []entry) (entry, bool) {
-	for i, candidate := range entries {
-		if !slices.ContainsFunc(slices.Delete(slices.Clone(entries), i, i+1),
-			func(other entry) bool { return !candidate.after(other) }) {
-			return candidate, true
-		}
-	}
-	return entry{}, false
-}
-
-// mayStillWait reports whether an entry speaks of a wait that no later entry follows.
-func mayStillWait(entries []entry) bool {
-	return slices.ContainsFunc(entries, func(e entry) bool {
-		return waitWordRe.MatchString(e.text) &&
-			!slices.ContainsFunc(entries, func(other entry) bool { return other.after(e) })
-	})
+	return entry{text: line, day: day}
 }

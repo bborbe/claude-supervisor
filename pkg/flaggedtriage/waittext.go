@@ -18,8 +18,6 @@ type waitText struct {
 	Text string
 	// Source names where it was read, for the evidence.
 	Source string
-	// Cut says the producer truncated the text, so it is never understood.
-	Cut bool
 }
 
 // noWaitText is what a brief says when the page names no wait that is still current.
@@ -31,18 +29,13 @@ var (
 	topHeadingRe    = regexp.MustCompile(`^# `)
 	boxRe           = regexp.MustCompile(`^\s*-\s*\[([ /xX])\]`)
 
-	// stampRe is the date and time an entry or a day heading starts with.
-	stampRe = regexp.MustCompile(`^[\s*_\-#]*(\d{4}-\d{2}-\d{2})?(?:[T ,]*(\d{2}:\d{2})(?::\d{2})?` +
-		`(Z|[+-]\d{2}:\d{2})?\b(?: local\b)?)?[\s*_]*[—–:-]*\s*`)
-	// watcherRe is a closer's note on the mechanism that watches its wait.
-	watcherRe = regexp.MustCompile(`(?i)\s*\((?:watcher|background)\b[^()]*\)[\s.]*$`)
+	// watcherRe is a closer's `(mechanism, id)` note, and nothing longer.
+	watcherRe = regexp.MustCompile(`(?i)\s*\((?:watcher|background(?: \w+)?),\s*[\w-]+\)[\s.]*$`)
 	// boundRe is the one wait on a time that is understood: a window and its end.
 	boundRe = regexp.MustCompile(`(?i)^(?:(?:⏰ Ends:|waiting (?:for|on)|parked(?: until| on)?|the|a)\s+)*` +
 		`(?:\d+\s*-?\s*(?:h|hours?|d|days?|min|minutes?)\s+)?(?:(?:soak|observation|measuring)\s+)?` +
 		`(?:window|soak|observation)\s*(?:closes|ends|until|->|→)\s*(?:at |on )?` +
 		`(\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?)?)[\s.]*$`)
-	// waitWordRe is what makes a Progress entry a wait and not a report.
-	waitWordRe = regexp.MustCompile(`(?i)\b(?:waiting (?:for|on)|parked|later \(on)\b|⏰ Ends:`)
 )
 
 // gatingBoxes counts the open and total boxes under the gating sections. sections
@@ -87,8 +80,7 @@ func openBoxes(body string, heading *regexp.Regexp) []string {
 	return boxes
 }
 
-// bare is a wait text without its emphasis and watcher note. A date in front stays:
-// only a Progress entry starts with a stamp.
+// bare is a wait text without its emphasis and watcher note.
 func bare(text string) string {
 	return strings.TrimSpace(watcherRe.ReplaceAllString(strings.ReplaceAll(oneLine(text), "**", ""), ""))
 }
@@ -106,4 +98,44 @@ func boundTo(ctx context.Context, text string, now time.Time) (time.Time, bool) 
 	}
 	at, ok, err := pkg.ParseDeferDate(ctx, match[1])
 	return at, err == nil && ok && at.After(now)
+}
+
+// The phrases a wait on references may consist of, one reference each.
+const (
+	leadPhrase = `(?i)^(?:(?:⏰ Ends:|waiting (?:for|on)|parked on|later \(on)\s+)?(?:the |a )?`
+	prPhrase   = `(?:(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+|[\w.-]+/[\w.-]+#\d+)`
+)
+
+var (
+	understoodRes = []*regexp.Regexp{
+		regexp.MustCompile(leadPhrase + `(?:(?:bot )?(?:re-?)?(?:review|approval|merge)(?: verdict)? (?:of|on|for) (?:the )?)?` +
+			`(?:PR |pull request )?` + prPhrase +
+			`(?: at head [0-9a-f]{7,40})?(?:(?: to be| is)? (?:merged|reviewed|approved|closed))?\)?$`),
+		regexp.MustCompile(leadPhrase + `(?:operator answers? (?:to|on) (?:the )?)?(?:attention )?card [0-9a-f]{32}` +
+			`(?:(?: is| to be)? answered)?\)?$`),
+		regexp.MustCompile(leadPhrase + `(?:blocker )?\[\[\]\](?:(?: is| to be)? (?:completed|done|finished))?\)?$`),
+		regexp.MustCompile(leadPhrase + `release of [\w.-]+/[\w.-]+ (?:with|containing) (?:commit )?[0-9a-f]{7,40}\)?$`),
+	}
+	// plainLinkRe is a wikilink without an alias, whose words nobody reads.
+	plainLinkRe = regexp.MustCompile(`\[\[[^\[\]|]+\]\]`)
+	// markdownPRRe is a pull request written as a link to itself.
+	markdownPRRe = regexp.MustCompile(`\[(` + prPhrase + `)\]\(` + prPhrase + `\)`)
+	joinRe       = regexp.MustCompile(`\s*,\s*(?:and\s+)?|\s+and\s+`)
+)
+
+// onlyReferences reports whether text consists of known phrases, each about one
+// reference that has to end. A word outside them may be the wait itself.
+func onlyReferences(text string) bool {
+	text = plainLinkRe.ReplaceAllString(strings.ReplaceAll(text, "`", ""), "[[]]")
+	text = markdownPRRe.ReplaceAllString(text, "$1")
+	for _, part := range joinRe.Split(strings.TrimRight(text, ". "), -1) {
+		known := false
+		for _, re := range understoodRes {
+			known = known || re.MatchString(part)
+		}
+		if !known {
+			return false
+		}
+	}
+	return true
 }

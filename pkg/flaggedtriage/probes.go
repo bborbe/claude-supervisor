@@ -162,18 +162,11 @@ var (
 	// shortCardRe is a card id somebody shortened; the store cannot look it up.
 	shortCardRe = regexp.MustCompile("(?i)\\bcards?\\s+[`*\"']*([0-9a-f]{6,31})(?:…|\\.\\.\\.|\\b)")
 	wikilinkRe  = regexp.MustCompile(`\[\[[^\[\]]+\]\]`)
-	// referenceRe and referenceWordRe are all a wait on references alone consists of.
-	referenceRe = regexp.MustCompile(`(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+[^\s)]*|` +
-		`[\w.-]+/[\w.-]+#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
-	referenceWordRe = regexp.MustCompile(`(?i)\b(?:PRs?|pull|requests?|merged?|closed?|(?:re-)?review(?:s|ed)?|` +
-		`bot|verdict|operator\s+answers?|cards?|answer(?:s|ed)|approv(?:al|ed)|later|parked|ends|wait(?:s|ing)?|at|for|on|of|the|and|until|to|be|is|are|both|its|head)\b`)
-	wordRe        = regexp.MustCompile(`[\p{L}\p{N}]`)
-	prWordRe      = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
-	releaseWordRe = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?|contain(?:s|ing)?|with|commit|in|a)\b`)
-	releaseRe     = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
-	commitRe      = regexp.MustCompile("(?i)(\\b(?:head|session|worker|card)\\s+[`]?)?\\b([0-9a-f]{7,40})\\b")
-	repoURLRe     = regexp.MustCompile(`(?:https?://)?github\.com/([\w.-]+/[\w.-]+)[^\s)]*`)
-	repoRe        = regexp.MustCompile(`(?:^|[\s(\x60"'\[])([A-Za-z0-9][\w-]*/[A-Za-z0-9][\w.-]*)`)
+	prWordRe    = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
+	releaseRe   = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
+	commitRe    = regexp.MustCompile("(?i)(\\b(?:head|session|worker|card)\\s+[`]?)?\\b([0-9a-f]{7,40})\\b")
+	repoURLRe   = regexp.MustCompile(`(?:https?://)?github\.com/([\w.-]+/[\w.-]+)[^\s)]*`)
+	repoRe      = regexp.MustCompile(`(?:^|[\s(\x60"'\[])([A-Za-z0-9][\w-]*/[A-Za-z0-9][\w.-]*)`)
 )
 
 // observables probes everything the wait text names.
@@ -199,24 +192,6 @@ func distinct(values []string) []string {
 		}
 	}
 	return out
-}
-
-// namesObservable reports whether text names anything a probe could decide.
-func namesObservable(text string) bool {
-	_, _, release := namedRelease(text)
-	return release || len(pullRequestRefs(text)) > 0 || cardIDRe.MatchString(text) ||
-		shortCardRe.MatchString(text) || wikilinkRe.MatchString(text)
-}
-
-// onlyReferences reports whether text names nothing to wait on but its references.
-// "or" is no word of it: two references joined by it do not both have to end.
-func onlyReferences(text string) bool {
-	if repo, commit, ok := namedRelease(text); ok {
-		text = strings.NewReplacer(repo, " ", commit, " ").Replace(text)
-		text = releaseWordRe.ReplaceAllString(text, " ")
-	}
-	rest := referenceWordRe.ReplaceAllString(referenceRe.ReplaceAllString(text, " "), " ")
-	return !wordRe.MatchString(rest)
 }
 
 // pullRequestRefs is observablereprobe's parse with its bare `#N` entries settled.
@@ -361,17 +336,21 @@ const supersededPrefix = "Automated review superseded — no review was posted"
 // requeueWindow is how long a re-queue is still expected after that comment.
 const requeueWindow = time.Hour
 
-// supersededReview returns the newest such comment that no decisive review follows,
+// supersededReview returns the newest such comment its author did not decide after,
 // and whether it is on head. Other comments say nothing about the review. GitHub
 // lists reviews oldest first.
 func supersededReview(value any, head string) (submitted string, onHead, ok bool) {
 	reviews, _ := value.([]any)
+	decided := map[string]bool{}
 	for i := len(reviews) - 1; i >= 0; i-- {
 		review, _ := reviews[i].(map[string]any)
+		author, _ := review["author"].(map[string]any)
+		login := stringField(author, "login")
 		if !strings.EqualFold(stringField(review, "state"), "COMMENTED") {
-			break
+			decided[login] = true
+			continue
 		}
-		if strings.HasPrefix(stringField(review, "body"), supersededPrefix) {
+		if !decided[login] && strings.HasPrefix(stringField(review, "body"), supersededPrefix) {
 			commit, _ := review["commit"].(map[string]any)
 			return stringField(review, "submittedAt"), stringField(commit, "oid") == head, true
 		}
