@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 )
@@ -98,6 +99,16 @@ func closerTailWindowStart(size int64) int64 {
 	return size - reapcloser.WindowBytes
 }
 
+// closerResetBufPool holds the window buffer closerTailReset reads into. The
+// pooled slice is kept at reapcloser.WindowBytes capacity: every reset's window
+// is at most that size, so no reset needs to grow it.
+var closerResetBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, reapcloser.WindowBytes)
+		return &buf
+	},
+}
+
 // closerTailReset rebuilds the state from the file's last window.
 //
 // It mirrors reapcloser.TailLines(path, WindowBytes): a fragment starting before
@@ -110,7 +121,15 @@ func closerTailReset(path string, size int64, state *closerTailState) (string, b
 	}
 	defer func() { _ = file.Close() }()
 	windowStart := closerTailWindowStart(size)
-	buf := make([]byte, size-windowStart)
+	// The window never exceeds reapcloser.WindowBytes, so one pooled buffer of
+	// that size serves every reset: a fresh 256 KB allocation per reset showed
+	// as GC assist in the reset's CPU time.
+	pooled := closerResetBufPool.Get().(*[]byte)
+	buf := (*pooled)[:size-windowStart]
+	defer func() {
+		*pooled = buf[:0]
+		closerResetBufPool.Put(pooled)
+	}()
 	if len(buf) > 0 {
 		n, readErr := file.ReadAt(buf, windowStart)
 		if readErr != nil && readErr != io.EOF {
