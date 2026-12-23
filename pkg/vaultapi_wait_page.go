@@ -19,6 +19,7 @@ import (
 // reach into the untyped record map.
 type VaultWaitPage struct {
 	Status    string
+	SessionID string
 	DeferDate string
 	ParkEvent string
 	Recurring string
@@ -77,6 +78,7 @@ func (c HTTPVaultAPIClient) WaitPage(
 	}
 	return VaultWaitPage{
 		Status:    status,
+		SessionID: recordScalarString(payload.Fields["claude_session_id"]),
 		DeferDate: recordScalarString(payload.Fields["defer_date"]),
 		ParkEvent: recordScalarString(payload.Fields["park_event"]),
 		Recurring: recordScalarString(payload.Fields["recurring"]),

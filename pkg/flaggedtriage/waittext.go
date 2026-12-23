@@ -46,8 +46,8 @@ func gatingBoxes(body string) (open, total, sections int) {
 // unreadWait names a wait of the row that nothing here reads yet, "" when there is
 // none. Such a row must stay undecided, whatever else is known about it.
 func unreadWait(entry pkg.OpenableEntry, session SessionState, page pkg.VaultWaitPage) string {
-	if session.Live && session.Ends != "" {
-		return "the session's ⏰ Ends: " + session.Ends
+	if session.Live {
+		return "the live session's closer may declare a wait"
 	}
 	if on := entry.WaitingOn; on != nil && (strings.HasPrefix(entry.Reason, "parked-") ||
 		strings.HasPrefix(entry.Reason, string(pkg.ParkedNoDeclaration)) ||

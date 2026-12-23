@@ -135,8 +135,6 @@ type SessionState struct {
 	TranscriptRead bool
 	// PendingCall is the tool call in flight, "" when none was read.
 	PendingCall string
-	// Ends is the live `⏰ Ends:` declaration, "" when there is none.
-	Ends string
 }
 
 // Deps are the seams. A nil field uses the production reader, so a test sets

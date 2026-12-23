@@ -159,7 +159,13 @@ var (
 	shortCardRe = regexp.MustCompile("(?i)\\bcards?\\s+[`*\"']*([0-9a-f]{6,31})(?:…|\\.\\.\\.|\\b)")
 	wikilinkRe  = regexp.MustCompile(`\[\[[^\[\]]+\]\]`)
 	prWordRe    = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
-	releaseRe   = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
+	// referenceRe and referenceWordRe are all a wait on references alone consists of.
+	referenceRe = regexp.MustCompile(`(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+[^\s)]*|` +
+		`(?:[\w.-]+/[\w.-]+)?#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
+	referenceWordRe = regexp.MustCompile(`(?i)\b(?:PRs?|pull|requests?|merged?|closed?|(?:re-)?review(?:s|ed)?|` +
+		`bot|verdict|approv(?:al|ed)|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
+	wordRe    = regexp.MustCompile(`[\p{L}\p{N}]`)
+	releaseRe = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
 )
 
 // observables probes everything the wait text names.
@@ -193,6 +199,12 @@ func distinct(values []string) []string {
 func namesObservable(text string) bool {
 	return releaseRe.MatchString(text) || len(pullRequestRefs(text)) > 0 || cardIDRe.MatchString(text) ||
 		shortCardRe.MatchString(text) || wikilinkRe.MatchString(text)
+}
+
+// onlyReferences reports whether text names nothing to wait on but its references.
+func onlyReferences(text string) bool {
+	rest := referenceWordRe.ReplaceAllString(referenceRe.ReplaceAllString(text, " "), " ")
+	return !wordRe.MatchString(rest)
 }
 
 // pullRequestRefs is observablereprobe's parse with its bare `#N` entries settled.
@@ -278,6 +290,7 @@ func pullRequestFinding(name string, data map[string]any) finding {
 		return finding{reason: name + ": unreadable state", evidence: fmt.Sprintf("%s: state %q", name, state)}
 	}
 	head := stringField(data, "headRefOid")
+	draft, draftOK := data["isDraft"].(bool)
 	mergeable := strings.ToUpper(stringField(data, "mergeable"))
 	review, reviewsOK := headReview(data["reviews"], head)
 	checks, checksOK := checkState(data["statusCheckRollup"])
@@ -287,14 +300,18 @@ func pullRequestFinding(name string, data map[string]any) finding {
 		return finding{outcome: o, reason: name + " " + reason, evidence: evidence}
 	}
 	switch {
-	case head == "" || !reviewsOK || !checksOK:
+	case head == "" || !draftOK || !reviewsOK || !checksOK:
 		return result(unreadable, "answered an unreadable payload")
+	case checks == "failed":
+		// A re-run or the do-not-merge label can cause it; neither is read yet.
+		return result(unreadable, "has a failed check")
 	case mergeable == "CONFLICTING":
 		return result(actionable, "is CONFLICTING")
 	case review == "CHANGES_REQUESTED":
 		return result(actionable, "has changes requested on its head")
-	case checks == "failed":
-		return result(actionable, "has failed checks")
+	case draft:
+		// No bot reviews a draft, so there is no review to wait for.
+		return result(actionable, "is a draft, waits for its author")
 	case mergeable != "MERGEABLE":
 		return result(unreadable, "has no computed mergeability yet")
 	case checks == "pending":
@@ -450,9 +467,13 @@ func (p *probes) blocker(ctx context.Context, vault, link string) finding {
 		}
 		evidence := fmt.Sprintf("blocker %s %q: status %s", kind, name, answer.page.Status)
 		switch answer.page.Status {
-		case "completed", "aborted":
+		case "completed":
 			return finding{outcome: cleared, evidence: evidence,
-				reason: fmt.Sprintf("blocker %q is %s", name, answer.page.Status)}
+				reason: fmt.Sprintf("blocker %q is completed", name)}
+		case "aborted":
+			// The daemon keeps the row blocked, and nobody said the work is not needed.
+			return finding{evidence: evidence,
+				reason: fmt.Sprintf("blocker %q aborted, drop the edge", name)}
 		}
 		return finding{outcome: waiting, evidence: evidence, reason: fmt.Sprintf("blocker %q is open", name)}
 	}

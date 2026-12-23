@@ -102,7 +102,7 @@ func row(kind, name, flagSetBy, reason string) map[string]any {
 
 // one is a world with a single flagged task "T" on the given page.
 func one(page pkg.VaultWaitPage) *world {
-	page.Flagged = true
+	page.Flagged, page.SessionID = true, sid
 	if page.Status == "" {
 		page.Status = "in_progress"
 	}
@@ -144,12 +144,18 @@ func openPR(mergeable, check string, reviews ...any) map[string]any {
 		status = "IN_PROGRESS"
 	}
 	return map[string]any{
-		"state": "OPEN", "headRefOid": head, "mergeable": mergeable,
+		"state": "OPEN", "isDraft": false, "headRefOid": head, "mergeable": mergeable,
 		"reviews": append([]any{}, reviews...),
 		"statusCheckRollup": []any{
 			map[string]any{"name": "test", "status": status, "conclusion": conclusion},
 		},
 	}
+}
+
+func draftPR() map[string]any {
+	pr := openPR("MERGEABLE", "SUCCESS")
+	pr["isDraft"] = true
+	return pr
 }
 
 func openCard() map[string]any {
@@ -168,13 +174,13 @@ func live(status string, age time.Duration) map[string]flaggedtriage.SessionStat
 var _ = ginkgo.Describe("Triage sessions", func() {
 	ginkgo.DescribeTable("a live session",
 		func(status string, age time.Duration, want flaggedtriage.Verdict) {
-			w := one(pkg.VaultWaitPage{})
+			w := one(pkg.VaultWaitPage{Body: "# Success Criteria\n- [x] finished\n"})
 			w.sessions = live(status, age)
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
 		},
 		ginkgo.Entry("busy and writing runs", "busy", time.Minute, flaggedtriage.Running),
 		ginkgo.Entry("in a shell call runs", "shell", time.Minute, flaggedtriage.Running),
-		ginkgo.Entry("busy but silent does not", "busy", 2*time.Hour, flaggedtriage.ShouldRun),
+		ginkgo.Entry("busy but silent is not decided", "busy", 30*time.Minute, flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("idle does not", "idle", time.Second, flaggedtriage.ShouldRun),
 	)
 	ginkgo.It("puts an idle session's open card to the operator with its question", func() {
@@ -198,14 +204,6 @@ var _ = ginkgo.Describe("Triage sessions", func() {
 		gomega.Expect(report.Rows[0].Verdict).To(gomega.Equal(flaggedtriage.NeedsOperator))
 		gomega.Expect(report.Rows[0].Question).To(gomega.Equal("Bash: git push"))
 		gomega.Expect(report.Green).To(gomega.BeFalse())
-	})
-	ginkgo.It("does not decide an idle session's own ⏰ Ends: yet", func() {
-		w := one(pkg.VaultWaitPage{})
-		w.sessions = live("idle", time.Minute)
-		state := w.sessions[sid]
-		state.Ends = "o/r#1 reviewed"
-		w.sessions[sid] = state
-		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
 	})
 })
 
@@ -262,6 +260,7 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 		ginkgo.Entry("open", "task", "in_progress", "", "", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("completed", "task", "completed", "", "", flaggedtriage.ShouldRun),
 		ginkgo.Entry("missing", "", "", "", "", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("aborted", "task", "aborted", "", "", flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.DescribeTable("defer_date",
 		func(deferDate, event, recurring string, want flaggedtriage.Verdict) {
@@ -296,7 +295,7 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 var _ = ginkgo.Describe("Triage observables", func() {
 	ginkgo.DescribeTable("a named pull request",
 		func(pr map[string]any, want flaggedtriage.Verdict) {
-			w := parked("bot review on o/r#1 by 2026-12-28")
+			w := parked("bot review on o/r#1")
 			w.prs = map[string]map[string]any{"o/r#1": pr}
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
 		},
@@ -307,7 +306,8 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("changes requested on head", openPR("MERGEABLE", "SUCCESS", review("CHANGES_REQUESTED", head)), flaggedtriage.ShouldRun),
 		ginkgo.Entry("changes requested on an old head", openPR("MERGEABLE", "SUCCESS", review("CHANGES_REQUESTED", "old")), flaggedtriage.ReasonVerified),
 		ginkgo.Entry("conflicting", openPR("CONFLICTING", "SUCCESS"), flaggedtriage.ShouldRun),
-		ginkgo.Entry("failed check", openPR("MERGEABLE", "FAILURE"), flaggedtriage.ShouldRun),
+		ginkgo.Entry("failed check", openPR("MERGEABLE", "FAILURE"), flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("draft", draftPR(), flaggedtriage.ShouldRun),
 		ginkgo.Entry("no review yet", openPR("MERGEABLE", "SUCCESS"), flaggedtriage.ReasonVerified),
 		ginkgo.Entry("approved, checks running", openPR("MERGEABLE", "", review("APPROVED", head)), flaggedtriage.ReasonVerified),
 		ginkgo.Entry("mergeability not computed", openPR("UNKNOWN", "SUCCESS"), flaggedtriage.CouldNotVerify),
@@ -359,6 +359,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("missing", future, nil, nil, flaggedtriage.ShouldRun),
 		ginkgo.Entry("no state", future, map[string]any{}, nil, flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("store down", future, nil, errDown, flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("store down past the defer", past, nil, errDown, flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.It("cannot look up a shortened card id", func() {
 		gomega.Expect(only(parked("card `1e0f6f61…` until 2026-12-28")).Verdict).
@@ -391,6 +392,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		},
 		ginkgo.Entry("page", func(w *world) { w.pageErr = errDown }),
 		ginkgo.Entry("page missing", func(w *world) { w.pages = nil }),
+		ginkgo.Entry("session changed since the census", func(w *world) { w.rows[0]["session_id"] = "" }),
 		ginkgo.Entry("session registry", func(w *world) { w.sessionsErr = errDown }),
 		ginkgo.Entry("open cards", func(w *world) { w.openErr = errDown }),
 	)

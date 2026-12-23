@@ -116,13 +116,40 @@ var _ = ginkgo.Describe("Triage waits that are not read yet", func() {
 		gomega.Expect(only(one(pkg.VaultWaitPage{Body: progress + "started\n"})).Verdict).
 			To(gomega.Equal(flaggedtriage.ShouldRun))
 	})
-	ginkgo.DescribeTable("a session that may be there is not started twice",
+	ginkgo.DescribeTable("a merged reference does not clear the rest of the sentence",
+		func(event string, want flaggedtriage.Verdict) {
+			w := parked(event)
+			w.prs = map[string]map[string]any{"o/r#2": {"state": "MERGED"}}
+			w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("the reference alone", "bot review verdict on [o/r#2](https://github.com/o/r/pull/2) at head abc1234",
+			flaggedtriage.ShouldRun),
+		ginkgo.Entry("a date", "o/r#2 merged, 2026-12-28", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a person", "Jana signs off after o/r#2 merged", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a person after a blocker", "Jana signs off after [[B]]", flaggedtriage.CouldNotVerify),
+	)
+	ginkgo.It("does not decide an idle session, whose closer is not read", func() {
+		w := one(pkg.VaultWaitPage{})
+		w.sessions = live("idle", time.Second)
+		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
+	ginkgo.It("does not restart a row whose undeferred park_event is prose", func() {
+		gomega.Expect(only(one(pkg.VaultWaitPage{ParkEvent: "Jana signs off"})).Verdict).
+			To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
+	ginkgo.DescribeTable("only an allowed census reason restarts an absent session",
 		func(reason string, want flaggedtriage.Verdict) {
 			w := one(pkg.VaultWaitPage{})
 			w.rows[0]["reason"] = reason
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
 		},
-		ginkgo.Entry("still starting", "recently-spawned", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("open", "", flaggedtriage.ShouldRun),
+		ginkgo.Entry("blocked", "blocked", flaggedtriage.ShouldRun),
+		ginkgo.Entry("parked with a detail", "parked-on-pr: x", flaggedtriage.ShouldRun),
+		ginkgo.Entry("still starting", "recently-spawned", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("not proven gone", "not-absent", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("sleeping", "sleeping", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a reason added later", "something-new", flaggedtriage.CouldNotVerify),
 	)
 })

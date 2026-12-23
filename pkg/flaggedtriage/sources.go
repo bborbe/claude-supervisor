@@ -19,7 +19,6 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
-	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/observablereprobe"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
@@ -27,7 +26,7 @@ import (
 )
 
 // pullRequestFields is everything pullRequestFinding reads, in one call.
-const pullRequestFields = "state,headRefOid,mergeable,reviews,statusCheckRollup"
+const pullRequestFields = "state,isDraft,headRefOid,mergeable,reviews,statusCheckRollup"
 
 // readCensus fetches the openable census from the daemon.
 func readCensus(ctx context.Context) ([]byte, error) {
@@ -147,8 +146,8 @@ func holdReader() func(ctx context.Context, sessionID string) (string, bool, err
 	}
 }
 
-// sessionReader joins the session registry, the transcripts and the declared
-// waits for the sessions asked about.
+// sessionReader joins the session registry and the transcripts for the sessions
+// asked about.
 func sessionReader(
 	now libtime.CurrentDateTimeGetter,
 ) func(ctx context.Context, ids []string) (map[string]SessionState, error) {
@@ -173,17 +172,16 @@ func sessionReader(
 			if !ok {
 				continue
 			}
-			states[id] = sessionState(ctx, entry, clock(), ages, transcripts)
+			states[id] = sessionState(ctx, entry, ages, transcripts)
 		}
 		return states, nil
 	}
 }
 
-// sessionState reads what one live session's transcript and closer say.
+// sessionState reads what one live session's transcript says.
 func sessionState(
 	ctx context.Context,
 	entry pkg.RegistryEntry,
-	now time.Time,
 	ages *transcriptage.Reader,
 	transcripts pkg.TranscriptReader,
 ) SessionState {
@@ -200,10 +198,6 @@ func sessionState(
 		if err == nil && read.CurrentToolCall != nil {
 			state.PendingCall = read.CurrentToolCall.Name + ": " + read.CurrentToolCall.InputSummary
 		}
-	}
-	record, ok := declaredwait.WaitRecord(declaredwait.Config{Now: now}, entry.SessionID)
-	if ok && record.Verdict == declaredwait.VerdictDeclared {
-		state.Ends = record.Ends
 	}
 	return state
 }
