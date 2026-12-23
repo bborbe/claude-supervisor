@@ -308,6 +308,62 @@ var _ = ginkgo.Describe("Triage unread waits", func() {
 		gomega.Expect(report.Rows[0].Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
 		gomega.Expect(time.Since(start)).To(gomega.BeNumerically("<", 4*time.Second))
 	})
+	ginkgo.It("asks GitHub for the draft state and the labels", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		script := "#!/bin/sh\ncase \"$*\" in *isDraft*labels*) draft='\"isDraft\":true,\"labels\":[],' ;; esac\n" +
+			"echo \"{\\\"state\\\":\\\"OPEN\\\",$draft\\\"headRefOid\\\":\\\"" + head +
+			"\\\",\\\"mergeable\\\":\\\"MERGEABLE\\\",\\\"reviews\\\":[],\\\"statusCheckRollup\\\":[]}\"\n"
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700)).To(gomega.Succeed())
+		ginkgo.GinkgoT().Setenv("PATH", dir+":"+os.Getenv("PATH"))
+		deps := parked("bot review on o/r#1").deps()
+		deps.PullRequest = nil
+		report, err := flaggedtriage.Triage(context.Background(), deps)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(report.Rows[0].Reason).To(gomega.ContainSubstring("is a draft"))
+	})
+	ginkgo.DescribeTable("a finished live row follows the census reasons too",
+		func(reason string, want flaggedtriage.Verdict) {
+			w := one(pkg.VaultWaitPage{Body: "# Success Criteria\n- [x] a\n"})
+			w.sessions = live("idle", time.Minute)
+			w.rows[0]["reason"] = reason
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("sleeping", "sleeping", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("refused by the daemon", "mode-switch-refused:busy-target", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("only live", "not-absent", flaggedtriage.ShouldRun),
+	)
+	ginkgo.DescribeTable("work to do beside unread prose, in every text source",
+		func(page pkg.VaultWaitPage, ends, reason string, on map[string]any) {
+			w := one(page)
+			w.prs = map[string]map[string]any{"o/r#3": openPR("CONFLICTING", "SUCCESS")}
+			if ends != "" {
+				w.sessions = live("idle", time.Minute)
+				state := w.sessions[sid]
+				state.Ends = ends
+				w.sessions[sid] = state
+			}
+			w.rows[0]["reason"] = reason
+			if on != nil {
+				w.rows[0]["waiting_on"] = on
+			}
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+		},
+		ginkgo.Entry("Progress entry", pkg.VaultWaitPage{DeferDate: future,
+			Body: "# Progress\n- 2026-12-23 waiting for Jana and o/r#3\n"}, "", "deferred", nil),
+		ginkgo.Entry("Progress entry with a second reference", pkg.VaultWaitPage{DeferDate: future,
+			Body: "# Progress\n- 2026-12-23 waiting for o/r#3. Review of o/r#9\n"}, "", "deferred", nil),
+		ginkgo.Entry("live closer", pkg.VaultWaitPage{}, "Jana signs off, then o/r#3", "not-absent", nil),
+		ginkgo.Entry("census", pkg.VaultWaitPage{}, "", "parked-until",
+			map[string]any{"summary": noDeadline + "Jana signs off, then o/r#3"}),
+	)
+	ginkgo.It("says that the daemon may have just opened an open row without a session", func() {
+		w := one(pkg.VaultWaitPage{DeferDate: past})
+		page := w.pages["task:T"]
+		page.SessionID = ""
+		w.pages["task:T"] = page
+		w.rows[0]["session_id"], w.rows[0]["reason"] = "", ""
+		gomega.Expect(only(w).Reason).To(gomega.Equal("the daemon may have just opened it"))
+	})
 	ginkgo.It("does not clear a Progress wait whose entry goes on", func() {
 		w := one(pkg.VaultWaitPage{
 			DeferDate: future, Body: "# Progress\n- 2026-12-23 waiting for o/r#2. Then Jana signs off\n",

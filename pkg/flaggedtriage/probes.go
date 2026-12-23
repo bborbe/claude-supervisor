@@ -164,9 +164,9 @@ var (
 	wikilinkRe  = regexp.MustCompile(`\[\[[^\[\]]+\]\]`)
 	// referenceRe and referenceWordRe are all a wait on references alone consists of.
 	referenceRe = regexp.MustCompile(`(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+[^\s)]*|` +
-		`(?:[\w.-]+/[\w.-]+)?#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
+		`[\w.-]+/[\w.-]+#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
 	referenceWordRe = regexp.MustCompile(`(?i)\b(?:PRs?|pull|requests?|merged?|closed?|(?:re-)?review(?:s|ed)?|` +
-		`bot|verdict|approv(?:al|ed)|later|parked|next|ends|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
+		`bot|verdict|operator\s+answers?|cards?|answer(?:s|ed)|approv(?:al|ed)|later|parked|next|ends|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
 	wordRe        = regexp.MustCompile(`[\p{L}\p{N}]`)
 	prWordRe      = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
 	releaseWordRe = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?|contain(?:s|ing)?|with|commit|in|a)\b`)
@@ -177,14 +177,14 @@ var (
 )
 
 // observables probes everything the wait text names.
-func (p *probes) observables(ctx context.Context, vault, text string) []finding {
+func (p *probes) observables(ctx context.Context, self Key, text string) []finding {
 	findings := p.pullRequests(ctx, text)
 	if repo, commit, ok := namedRelease(text); ok {
 		findings = append(findings, p.release(ctx, repo, commit))
 	}
 	findings = append(findings, p.namedCards(ctx, text)...)
 	for _, link := range distinct(wikilinkRe.FindAllString(text, -1)) {
-		findings = append(findings, p.blocker(ctx, vault, link))
+		findings = append(findings, p.blocker(ctx, self, link))
 	}
 	return findings
 }
@@ -615,31 +615,46 @@ func cardQuestion(card map[string]any) string {
 	return "card " + stringField(card, "item_id") + " carries no question text"
 }
 
-// blocker reads the page a wikilink names, whatever its kind.
-func (p *probes) blocker(ctx context.Context, vault, link string) finding {
+// blocker reads every page a wikilink can name. A task, a goal and a topic may share
+// a title, so one that is done says nothing about the others: an open one holds.
+func (p *probes) blocker(ctx context.Context, self Key, link string) finding {
 	name := flaggedblockers.NormaliseGoalLink(link)
+	if name == self.Name {
+		// Found by title it would always be open, and hold the row for ever.
+		return finding{
+			reason:   fmt.Sprintf("blocked by its own title %q, drop the edge", name),
+			evidence: "the row names itself as its blocker",
+		}
+	}
+	var evidence []string
+	statuses := map[string]bool{}
 	for _, kind := range []string{"task", "goal", "topic"} {
-		answer, err := p.page(ctx, Key{Vault: vault, Kind: kind, Name: name})
+		answer, err := p.page(ctx, Key{Vault: self.Vault, Kind: kind, Name: name})
 		if err != nil {
 			return failed("blocker "+name, err)
 		}
 		if !answer.found {
 			continue
 		}
-		evidence := fmt.Sprintf("blocker %s %q: status %s", kind, name, answer.page.Status)
-		switch answer.page.Status {
-		case "completed":
-			return finding{outcome: cleared, evidence: evidence,
-				reason: fmt.Sprintf("blocker %q is completed", name)}
-		case "aborted":
-			// The daemon keeps the row blocked, and nobody said the work is not needed.
-			return finding{evidence: evidence,
-				reason: fmt.Sprintf("blocker %q aborted, drop the edge", name)}
+		evidence = append(evidence, fmt.Sprintf("blocker %s %q: status %s", kind, name, answer.page.Status))
+		status := answer.page.Status
+		if status != "completed" && status != "aborted" {
+			status = "open"
 		}
-		return finding{outcome: waiting, evidence: evidence, reason: fmt.Sprintf("blocker %q is open", name)}
+		statuses[status] = true
 	}
-	return finding{
-		reason:   fmt.Sprintf("blocker %q has no page", name),
-		evidence: fmt.Sprintf("no task, goal or topic %q in vault %s", name, vault),
+	found := finding{evidence: strings.Join(evidence, " · ")}
+	switch {
+	case statuses["open"]:
+		found.outcome, found.reason = waiting, fmt.Sprintf("blocker %q is open", name)
+	case statuses["aborted"]:
+		// The daemon keeps the row blocked, and nobody said the work is not needed.
+		found.reason = fmt.Sprintf("blocker %q aborted, drop the edge", name)
+	case statuses["completed"]:
+		found.outcome, found.reason = cleared, fmt.Sprintf("blocker %q is completed", name)
+	default:
+		found.reason = fmt.Sprintf("blocker %q has no page", name)
+		found.evidence = fmt.Sprintf("no task, goal or topic %q in vault %s", name, self.Vault)
 	}
+	return found
 }
