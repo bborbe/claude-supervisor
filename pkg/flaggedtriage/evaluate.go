@@ -28,6 +28,9 @@ var restartable = []string{"deferred", "blocked", "resume-churn", "progress-stal
 // live, which the registry has confirmed by then.
 var ofLiveSession = []string{"not-absent", "not-absent-dead", "already-live"}
 
+// gaveUp are the census reasons of a row the daemon stopped reopening by itself.
+var gaveUp = []string{"resume-churn", "progress-stalled", "held-no-park"}
+
 func mayRestart(reason string, live bool) bool {
 	token, _, _ := strings.Cut(reason, ":")
 	if live && slices.Contains(ofLiveSession, token) {
@@ -318,7 +321,7 @@ func (e *evaluator) unlessHeld(
 		}
 	}
 	token, _, _ := strings.Cut(entry.Reason, ":")
-	if token != "" && token != "deferred" && token != "blocked" && len(progressEntries(page.Body)) > 0 {
+	if slices.Contains(gaveUp, token) && len(progressEntries(page.Body)) > 0 {
 		return withSource(decision{verdict: CouldNotVerify, reason: needsReading, evidence: d.evidence},
 			waitText{Text: noWaitText, Source: "page"})
 	}
