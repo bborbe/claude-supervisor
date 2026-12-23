@@ -110,6 +110,10 @@ func (s *RosterToolServer) answerPermission(
 	unconfirmed := tierReadFailure != "" ||
 		tier.Tier == AnswerTierCannotTell ||
 		tier.Expected == ""
+	// acceptedVia names how the answer was accepted (for the audit log written
+	// only AFTER the park is settled, so a second answer that fails to settle is
+	// not logged as accepted a second time).
+	acceptedVia, acceptedDetail := "", ""
 	if unconfirmed {
 		if tierReadFailure != "" {
 			logTierProbeFailure(session.ID, tierReadFailure)
@@ -125,10 +129,10 @@ func (s *RosterToolServer) answerPermission(
 			s.logAnswerRefusal(session.ID, sessionID, tier.Expected, refusal)
 			return "", errors.Errorf(ctx, "answer_permission refused: %s", refusal)
 		}
-		s.logAcceptedUnconfirmedAnswer(session.ID, sessionID, reason)
+		acceptedVia, acceptedDetail = "cannot-tell", reason
 	} else if tier.Mismatch() {
 		if cardTargetFound && s.callerAnswersTarget(ctx, cardTarget, sessionID) {
-			s.logAcceptedEscalatedAnswer(session.ID, sessionID, cardTarget)
+			acceptedVia, acceptedDetail = "escalated", cardTarget
 		} else {
 			reason := fmt.Sprintf(
 				"the expected tier for %q is %q (%s), not the caller %q — that tier is routed the park, and a spawner answer is the behaviour this task ends",
@@ -154,6 +158,14 @@ func (s *RosterToolServer) answerPermission(
 		Message: QuestionDenyMessage(kind, body.Behavior, body.Answers, body.Message),
 	}); err != nil {
 		return "", errors.Wrapf(ctx, err, "answer permission failed")
+	}
+	// The audit line is written only after the park settled: a second answer to
+	// the same park fails above and must not be logged as accepted again.
+	switch acceptedVia {
+	case "cannot-tell":
+		s.logAcceptedUnconfirmedAnswer(session.ID, sessionID, acceptedDetail)
+	case "escalated":
+		s.logAcceptedEscalatedAnswer(session.ID, sessionID, acceptedDetail)
 	}
 	// The settle instant, captured before the bookkeeping below so `latency_ms`
 	// measures park-to-settle and excludes the post-settle work. ⚠️ It DOES include

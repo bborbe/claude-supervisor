@@ -93,6 +93,25 @@ type Index struct {
 	Meta map[string]TaskMeta
 }
 
+// TitleStamped reports whether ANY session's stamped page carries this title
+// (case-insensitive). A page stamped by another session — a freshly spawned
+// worker whose page still names its predecessor — is a stamped page, not an
+// unstamped one, and must not be read as a page whose owner was lost.
+func (i Index) TitleStamped(title string) bool {
+	key := strings.ToLower(strings.TrimSpace(title))
+	if key == "" {
+		return false
+	}
+	for _, titles := range i.Titles {
+		for _, stamped := range titles {
+			if strings.ToLower(strings.TrimSpace(stamped)) == key {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // Config are the walk's inputs. A zero value reads the operator's own machine.
 type Config struct {
 	// ObsidianDir is the vault root; default OBSIDIAN_DIR, then
@@ -212,7 +231,7 @@ type pageState struct {
 func buildTaskIndexFrom(pages []pageFile) Index {
 	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
 	for _, file := range pages {
-		sessionID, state, ok := readStamped(file.path)
+		sessionID, state, ok, _ := readStamped(file.path)
 		if !ok {
 			continue
 		}
@@ -280,9 +299,9 @@ func listPageFilesChecked(ctx context.Context, cfg Config) ([]pageFile, bool) {
 	if err != nil {
 		return nil, false
 	}
-	known := readVaultDirs(ctx, cfg)
+	known, dirsOK := readVaultDirsChecked(ctx, cfg)
 	out := make([]pageFile, 0, 64)
-	complete := true
+	complete := dirsOK
 	for _, vault := range vaults {
 		if ctx.Err() != nil {
 			return out, false
@@ -367,30 +386,30 @@ func listPageDirChecked(ctx context.Context, dir string) ([]pageFile, bool) {
 // Head first, whole file only when stamped. The regexes run over bytes and every
 // retained capture is copied with string([]byte), so no TaskMeta field pins the
 // page's full text in the heap.
-func readStamped(path string) (sessionID string, state pageState, ok bool) {
+func readStamped(path string) (sessionID string, state pageState, ok bool, readErr bool) {
 	file, err := os.Open(path)
 	if err != nil {
-		return "", pageState{}, false
+		return "", pageState{}, false, true
 	}
 	defer func() { _ = file.Close() }()
 	head := make([]byte, headBytes)
 	read, err := io.ReadFull(file, head)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
-		return "", pageState{}, false
+		return "", pageState{}, false, true
 	}
 	head = head[:read]
 	match := stampRe.FindSubmatch(head)
 	if match == nil {
-		return "", pageState{}, false
+		return "", pageState{}, false, false
 	}
 	rest, err := io.ReadAll(file)
 	if err != nil {
-		return "", pageState{}, false
+		return "", pageState{}, false, true
 	}
 	buf := make([]byte, 0, read+len(rest))
 	buf = append(buf, head...)
 	buf = append(buf, rest...)
-	return string(match[1]), parsePageState(buf), true
+	return string(match[1]), parsePageState(buf), true, false
 }
 
 // parsePageState scans one stamped page's bytes for its frontmatter state and
@@ -415,11 +434,19 @@ func parsePageState(buf []byte) pageState {
 // It reads vault-api in process — never a `vault-cli config list` subprocess: this
 // runs inside the daemon, which starts no vault-cli process.
 func readVaultDirs(ctx context.Context, cfg Config) map[string][]string {
+	dirs, _ := readVaultDirsChecked(ctx, cfg)
+	return dirs
+}
+
+// readVaultDirsChecked is readVaultDirs with a completeness report: ok is false
+// when the vault-api list failed, so a caller that must not confuse "no page"
+// with "could not read" cannot trust the probe-dirs fallback as the whole set.
+func readVaultDirsChecked(ctx context.Context, cfg Config) (map[string][]string, bool) {
 	if cfg.ReadVaultDirs != nil {
-		return cfg.ReadVaultDirs(ctx)
+		return cfg.ReadVaultDirs(ctx), true
 	}
 	if cfg.VaultDirs != nil {
-		return cfg.VaultDirs
+		return cfg.VaultDirs, true
 	}
 	timeoutCtx, cancel := context.WithTimeout(ctx, vaultCLITimeout)
 	defer cancel()
@@ -427,7 +454,7 @@ func readVaultDirs(ctx context.Context, cfg Config) map[string][]string {
 		pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL),
 	).List(timeoutCtx)
 	if err != nil {
-		return map[string][]string{}
+		return map[string][]string{}, false
 	}
 	dirs := make(map[string][]string, len(vaults))
 	for _, vault := range vaults {
@@ -444,7 +471,7 @@ func readVaultDirs(ctx context.Context, cfg Config) map[string][]string {
 		}
 		dirs[realPath(path)] = subs
 	}
-	return dirs
+	return dirs, true
 }
 
 // obsidianDir resolves the vault root.

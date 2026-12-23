@@ -865,6 +865,31 @@ var _ = ginkgo.Describe("Resolve: unreadable owner", func() {
 		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
 	})
 
+	ginkgo.It("does not treat a page stamped by a predecessor as an unstamped page", func() {
+		// A freshly spawned worker whose page still carries its predecessor's
+		// claude_session_id is unanchored, not a page whose owner was lost: it must
+		// fall to the spawner ladder (here: fleet), never to cannot-tell, so nobody
+		// gains the right to answer because an owner cannot be read.
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				Meta:   map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
+		gomega.Expect(verdict.Expected).To(gomega.Equal("fleet-mgr"))
+	})
+
 	ginkgo.It("never resolves the name-matched page's live manager as the owner", func() {
 		// Task One's goal (Goal One) has a live goal manager in fleetRegistry; the
 		// name match must still only ever lead to cannot-tell, never to an owner.

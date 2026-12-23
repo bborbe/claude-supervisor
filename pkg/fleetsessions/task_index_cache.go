@@ -152,12 +152,13 @@ func (c *TaskIndexCache) clock() time.Time {
 // page whose bytes change without a stat change keeps its old entry — the same
 // blind spot the previous whole-set fingerprint had.
 type cachedPage struct {
-	name      string
-	size      int64
-	modTime   time.Time
-	sessionID string
-	stamped   bool
-	state     pageState
+	name       string
+	size       int64
+	modTime    time.Time
+	sessionID  string
+	stamped    bool
+	readFailed bool
+	state      pageState
 }
 
 // NewTaskIndexCache builds an empty cache.
@@ -215,11 +216,16 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	if c.built && c.matches(pages) {
 		return c.index, ""
 	}
-	entries := c.readEntries(pages)
+	entries, readsOK := c.readEntries(pages)
 	next := make(map[string]cachedPage, len(pages))
 	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
 	for i, file := range pages {
 		entry := entries[i]
+		if entry.readFailed {
+			// Do not cache a failed read: the next call re-reads the page instead of
+			// trusting a miss that may be a read error.
+			continue
+		}
 		next[file.path] = entry
 		if !entry.stamped {
 			continue
@@ -242,13 +248,20 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	c.index = index
 	c.built = true
 	c.rebuilds.Add(1)
+	if !readsOK {
+		// A page that could not be read is not "no stamp": the index is published
+		// for the non-checked callers, and the checked caller is told the read was
+		// incomplete so it answers cannot-tell instead of trusting the gap.
+		return index, "a task page could not be read"
+	}
 	return index, ""
 }
 
-// readEntries returns one cached entry per listed page, in page order. Pages
-// already cached under the same (name, size, mtime) are reused; the added or
-// changed pages are read in parallel by up to rebuildWorkers goroutines.
-func (c *TaskIndexCache) readEntries(pages []pageFile) []cachedPage {
+// readEntries returns one cached entry per listed page, in page order, and
+// whether every changed page was read without error. Pages already cached under
+// the same (name, size, mtime) are reused; the added or changed pages are read in
+// parallel by up to rebuildWorkers goroutines.
+func (c *TaskIndexCache) readEntries(pages []pageFile) ([]cachedPage, bool) {
 	entries := make([]cachedPage, len(pages))
 	pending := make([]int, 0, len(pages))
 	for i, file := range pages {
@@ -260,25 +273,30 @@ func (c *TaskIndexCache) readEntries(pages []pageFile) []cachedPage {
 		pending = append(pending, i)
 	}
 	if len(pending) == 0 {
-		return entries
+		return entries, true
 	}
 	workers := min(runtime.GOMAXPROCS(0), rebuildWorkers, len(pending))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
+	var failed atomic.Bool
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
 				file := pages[i]
-				sessionID, state, stamped := readStamped(file.path)
+				sessionID, state, stamped, readErr := readStamped(file.path)
 				entries[i] = cachedPage{
-					name:      file.name,
-					size:      file.size,
-					modTime:   file.modTime,
-					sessionID: sessionID,
-					stamped:   stamped,
-					state:     state,
+					name:       file.name,
+					size:       file.size,
+					modTime:    file.modTime,
+					sessionID:  sessionID,
+					stamped:    stamped,
+					readFailed: readErr,
+					state:      state,
+				}
+				if readErr {
+					failed.Store(true)
 				}
 			}
 		}()
@@ -288,7 +306,7 @@ func (c *TaskIndexCache) readEntries(pages []pageFile) []cachedPage {
 	}
 	close(jobs)
 	wg.Wait()
-	return entries
+	return entries, !failed.Load()
 }
 
 // rebuildWorkers caps the parallel page reads of one rebuild.

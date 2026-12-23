@@ -371,9 +371,13 @@ func Resolve(
 	// A rung whose page exists but whose vault-api row records no session id is a
 	// partial owner read: it must resolve to cannot-tell, never fall through to
 	// the fleet.
-	if subject, branch, ok := pkg.NoSessionKeeper(
+	subject, branch, noSession, noSessionFailure := pkg.NoSessionKeeper(
 		ctx, inputs.Probes, vault, goals, taskTopics, "", "",
-	); ok {
+	)
+	if noSessionFailure != "" {
+		return TierCannotTell, "", noSessionFailure
+	}
+	if noSession {
 		return TierCannotTell, "", fmt.Sprintf(
 			"the %s page %q records no session in the vault-api index, so its owner could not be read",
 			branch, subject)
@@ -387,9 +391,10 @@ func Resolve(
 }
 
 // unstampedTaskPage reports whether the worker's registry name matches a task
-// page in any vault. A worker whose page lost its claude_session_id is absent
-// from the task index but not unanchored: the page exists and its owner cannot be
-// read, so the tier is cannot-tell, never the fleet.
+// page in any vault that records NO claude_session_id. A page stamped by another
+// session — a freshly spawned worker whose page still names its predecessor — is
+// not an unstamped page: the worker is unanchored and the spawner ladder applies,
+// so nobody gains the right to answer because an owner cannot be read.
 func unstampedTaskPage(
 	ctx context.Context,
 	worker string,
@@ -406,12 +411,23 @@ func unstampedTaskPage(
 		if index == nil {
 			return "the vault index could not be read", true
 		}
-		if index.HasTaskFile(name) {
-			return fmt.Sprintf(
-				"the worker's task page %q records no claude_session_id, so its owner could not be read",
-				name,
-			), true
+		title, found := index.TaskTitleFor(name)
+		if !found {
+			continue
 		}
+		taskIndex, failure := taskIndexOf(ctx, inputs)
+		if failure != "" {
+			return failure, true
+		}
+		if taskIndex.TitleStamped(title) {
+			// The page carries a session id (a predecessor's): the worker is a fresh
+			// spawn with no stamp of its own yet, not a page whose owner was lost.
+			return "", false
+		}
+		return fmt.Sprintf(
+			"the worker's task page %q records no claude_session_id, so its owner could not be read",
+			title,
+		), true
 	}
 	return "", false
 }

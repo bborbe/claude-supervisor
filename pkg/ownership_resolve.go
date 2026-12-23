@@ -658,7 +658,8 @@ func PageRecordsNoSession(
 // NoSessionKeeper reports the first rung of the keeper walk whose page exists in
 // the vault-api index with an empty session id — a partial owner read that must
 // resolve to cannot-tell, never to the fleet. The walk covers the goals, each
-// goal's declaring topic and the task's own topics, in KeeperDetail's order.
+// goal's declaring topic and the task's own topics, in KeeperDetail's order. A
+// walk cut short by the probe deadline returns a non-empty failure reason.
 func NoSessionKeeper(
 	ctx context.Context,
 	probes OwnershipProbes,
@@ -667,27 +668,36 @@ func NoSessionKeeper(
 	taskTopics []string,
 	directory string,
 	topicsDir string,
-) (subject, branch string, ok bool) {
+) (subject, branch string, ok bool, failure string) {
 	for _, goal := range goals {
+		if ctx.Err() != nil {
+			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
+		}
 		if PageRecordsNoSession(ctx, probes, vault, goal, "goal", directory) {
-			return goal, "goal", true
+			return goal, "goal", true, ""
 		}
 	}
 	for _, goal := range goals {
+		if ctx.Err() != nil {
+			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
+		}
 		topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
 		if why != "" || topic == "" {
 			continue
 		}
 		if PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir) {
-			return topic, "topic", true
+			return topic, "topic", true, ""
 		}
 	}
 	for _, topic := range taskTopics {
-		if PageRecordsNoSession(ctx, probes, vault, topic, "topic", "") {
-			return topic, "topic", true
+		if ctx.Err() != nil {
+			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
+		}
+		if PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir) {
+			return topic, "topic", true, ""
 		}
 	}
-	return "", "", false
+	return "", "", false, ""
 }
 
 // FellThrough records one goal whose own rung did not decide, in declaration

@@ -385,6 +385,45 @@ var _ = ginkgo.Describe("answer_permission settles a park once", func() {
 		gomega.Expect(secondErr.Error()).To(gomega.ContainSubstring("already answered"))
 		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(2))
 	})
+
+	ginkgo.It("refuses a second answer on the escalated card target branch", func() {
+		server.Board = &cardBoardStore{items: []BoardItem{permissionCard("fleet")}}
+		server.AnswerTier = fakeAnswerTier{
+			tier: AnswerTier{
+				Allowed:  false,
+				Expected: "goal-mgr",
+				Tier:     "goal",
+				Answerer: "fleet-mgr",
+				Reason:   "the goal manager owns 'Task One'",
+			},
+		}
+		server.CallerResolver = fakeCallerResolver{
+			callers: map[string]AnswerCaller{"fleet-mgr": liveManager("fleet", "Fleet Manager")},
+		}.Resolve
+		_, firstErr := server.answerPermission(ctx, permissionAnswerBody(), "fleet-mgr")
+		gomega.Expect(firstErr).ToNot(gomega.HaveOccurred())
+		_, secondErr := server.answerPermission(ctx, permissionAnswerBody(), "fleet-mgr")
+		gomega.Expect(secondErr).To(gomega.HaveOccurred())
+		gomega.Expect(secondErr.Error()).To(gomega.ContainSubstring("already answered"))
+	})
+
+	ginkgo.It("refuses a second answer on the cannot-tell branch", func() {
+		server.AnswerTier = fakeAnswerTier{
+			tier: AnswerTier{
+				Tier:     AnswerTierCannotTell,
+				Answerer: "fleet-mgr",
+				Reason:   "the vault index could not be read",
+			},
+		}
+		server.CallerResolver = fakeCallerResolver{
+			callers: map[string]AnswerCaller{"fleet-mgr": liveManager("fleet", "Fleet Manager")},
+		}.Resolve
+		_, firstErr := server.answerPermission(ctx, permissionAnswerBody(), "fleet-mgr")
+		gomega.Expect(firstErr).ToNot(gomega.HaveOccurred())
+		_, secondErr := server.answerPermission(ctx, permissionAnswerBody(), "fleet-mgr")
+		gomega.Expect(secondErr).To(gomega.HaveOccurred())
+		gomega.Expect(secondErr.Error()).To(gomega.ContainSubstring("already answered"))
+	})
 })
 
 var _ = ginkgo.Describe("answer_permission unreadable owner", func() {
@@ -547,5 +586,76 @@ var _ = ginkgo.Describe("answer_permission unreadable owner — local manager re
 		gomega.Expect(caller).To(gomega.Equal(AnswerCaller{
 			Registered: true, Branch: "fleet", Subject: "Fleet Manager", Live: true,
 		}))
+	})
+
+	ginkgo.It("refuses an empty caller session id", func() {
+		alive := true
+		reader := localAnswerCaller{
+			registration: registration,
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return map[string]sessionidentity.Entry{
+					"fleet-mgr": {Name: "Fleet Manager", Alive: &alive},
+				}, true
+			},
+		}
+		caller, failure := reader.resolve(context.Background(), "  ")
+		gomega.Expect(failure).To(gomega.ContainSubstring("empty"))
+		gomega.Expect(caller.Registered).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a caller whose manager registration cannot be read", func() {
+		alive := true
+		reader := localAnswerCaller{
+			registration: registration,
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return map[string]sessionidentity.Entry{
+					"fleet-mgr": {Name: "Fleet Manager", Alive: &alive},
+				}, true
+			},
+		}
+		caller, failure := reader.resolve(context.Background(), "nobody")
+		gomega.Expect(failure).To(gomega.ContainSubstring("registration could not be read"))
+		gomega.Expect(caller.Registered).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a caller whose registration branch is not a manager tier", func() {
+		alive := true
+		reader := localAnswerCaller{
+			registration: func(string) (string, string, string) {
+				return "Task One", "task", ""
+			},
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return map[string]sessionidentity.Entry{
+					"worker-1": {Name: "Task One", Alive: &alive},
+				}, true
+			},
+		}
+		caller, failure := reader.resolve(context.Background(), "worker-1")
+		gomega.Expect(failure).To(gomega.ContainSubstring("not a manager tier"))
+		gomega.Expect(caller.Registered).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses when the session registry cannot be read", func() {
+		reader := localAnswerCaller{
+			registration: registration,
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return nil, false
+			},
+		}
+		caller, failure := reader.resolve(context.Background(), "fleet-mgr")
+		gomega.Expect(failure).To(gomega.ContainSubstring("session registry could not be read"))
+		gomega.Expect(caller.Registered).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a caller the session registry does not list", func() {
+		reader := localAnswerCaller{
+			registration: registration,
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return map[string]sessionidentity.Entry{}, true
+			},
+		}
+		caller, failure := reader.resolve(context.Background(), "fleet-mgr")
+		gomega.Expect(failure).To(gomega.ContainSubstring("does not list the caller"))
+		gomega.Expect(caller.Registered).To(gomega.BeFalse())
 	})
 })

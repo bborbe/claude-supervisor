@@ -172,3 +172,18 @@ func (v *VaultIndex) HasTaskFile(name string) bool {
 	}
 	return MatchesOneTitle(key, v.normalizedTitles())
 }
+
+// TaskTitleFor returns the task page title this session's registry name matches,
+// with the same exact-then-unique-prefix rule HasTaskFile applies. It returns the
+// page's own title so a caller can look the page up in the task index.
+func (v *VaultIndex) TaskTitleFor(name string) (string, bool) {
+	key := NormSessionName(name)
+	if key == "" {
+		return "", false
+	}
+	titles := v.normalizedTitles()
+	if title, ok := titles[key]; ok {
+		return title, true
+	}
+	return PrefixTitle(key, titles)
+}

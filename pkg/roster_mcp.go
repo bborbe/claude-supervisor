@@ -244,10 +244,12 @@ type RosterToolServer struct {
 	// nothing; the refusal text is unaffected.
 	TierRefusalRecorder RefusalRecorder
 	// AnswerTier records which manager tier must answer a worker's park and
-	// whether the caller is that tier. Nil disables the observation — the answer
-	// still lands, it is just not compared against the expected tier. ⚠️ It is
-	// deliberately NOT a gate: refusing the spawner without a delivery path would
-	// strand the worker on the 15-minute deny.
+	// whether the caller is that tier. It is a GATE on the answer path: a caller
+	// that is neither the expected tier nor the manager the attention card's
+	// current target names is refused. A nil resolver, a probe failure or a
+	// cannot-tell verdict is unreadable-owner: the answer is recorded only from a
+	// live, registered manager session (goal, topic or fleet) read from local
+	// state, never from the parked worker, and refused when that local read fails.
 	AnswerTier AnswerTierResolver
 	// Runner runs the `vault-cli` bind of a spawned session to its task. Nil means
 	// a task-bearing spawn reports a failed bind and writes nothing — the correct
