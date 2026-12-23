@@ -985,4 +985,15 @@ var _ = ginkgo.Describe("FleetManagerSessionLive: a dead registration does not h
 		gomega.Expect(answertier.FleetManagerSessionLive(registry, nil)).
 			To(gomega.Equal("fleet-a"))
 	})
+
+	ginkgo.It("returns empty when no Fleet Manager is registered", func() {
+		registry := fleetboard.Registry{"goal-mgr": {Name: "Goal One Goal Manager"}}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, nil)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("returns empty when the only Fleet Manager is dead and no other is listed", func() {
+		registry := fleetboard.Registry{"fleet-dead": {Name: "Fleet Manager"}}
+		liveness := map[string]bool{"fleet-dead": false}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, liveness)).To(gomega.BeEmpty())
+	})
 })

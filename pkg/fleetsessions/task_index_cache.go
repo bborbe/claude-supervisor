@@ -198,8 +198,9 @@ func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 }
 
 // IndexChecked is Index with a read-failure report: a non-empty reason means
-// the page listing was incomplete or cut short, so the empty index it returns
-// must be read as "could not tell", never as "no session has a task page".
+// the page listing was incomplete or cut short, or a page could not be read, so
+// the index it returns must be read as "could not tell", never as "no session
+// has a task page".
 func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, string) {
 	select {
 	case <-ctx.Done():
@@ -208,12 +209,12 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	}
 	defer func() { c.gate <- struct{}{} }()
 	pages, complete := listPageFilesChecked(ctx, cfg)
-	if !complete || ctx.Err() != nil {
-		// A partial listing must not be cached as the whole vault set: its
+	if ctx.Err() != nil {
+		// A listing cut short must not be cached as the whole vault set: its
 		// entries would match only themselves, and the next call would trust them.
 		return emptyIndex(), "the task page listing could not be read completely"
 	}
-	if c.built && c.matches(pages) {
+	if c.built && complete && c.matches(pages) {
 		return c.index, ""
 	}
 	entries, readsOK := c.readEntries(pages)
@@ -248,6 +249,12 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	c.index = index
 	c.built = true
 	c.rebuilds.Add(1)
+	if !complete {
+		// The readable vaults are kept for the non-checked callers, and the checked
+		// caller is told the listing was incomplete so it answers cannot-tell
+		// instead of trusting the gap.
+		return index, "the task page listing could not be read completely"
+	}
 	if !readsOK {
 		// A page that could not be read is not "no stamp": the index is published
 		// for the non-checked callers, and the checked caller is told the read was

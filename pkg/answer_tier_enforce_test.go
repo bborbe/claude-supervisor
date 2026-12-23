@@ -297,6 +297,39 @@ var _ = ginkgo.Describe("answer_permission escalated tier", func() {
 		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(1))
 	})
 
+	ginkgo.It("accepts the goal manager the card's current target names", func() {
+		server.AnswerTier = fakeAnswerTier{
+			tier: AnswerTier{
+				Allowed:  false,
+				Expected: "other-goal-mgr",
+				Tier:     "goal",
+				Answerer: "goal-mgr",
+				Reason:   "the goal manager owns 'Task One'",
+			},
+		}
+		board.items = []BoardItem{permissionCard("goal:Goal One")}
+		_, err := server.answerPermission(ctx, permissionAnswerBody(), "goal-mgr")
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("refuses a manager when the card carries no target", func() {
+		server.AnswerTier = fakeAnswerTier{
+			tier: AnswerTier{
+				Allowed:  true,
+				Expected: "goal-mgr",
+				Tier:     "goal",
+				Answerer: "goal-mgr",
+				Reason:   "the goal manager owns 'Task One'",
+			},
+		}
+		board.items = []BoardItem{permissionCard("")}
+		_, err := server.answerPermission(ctx, permissionAnswerBody(), "goal-mgr")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("targeted at the operator"))
+		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+	})
+
 	ginkgo.It("refuses a manager when the card's current target is the operator", func() {
 		server.AnswerTier = fakeAnswerTier{
 			tier: AnswerTier{
@@ -507,6 +540,20 @@ var _ = ginkgo.Describe("answer_permission unreadable owner", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("local manager state could not be read"))
 		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("records a live registered manager answer when the tier probe fails", func() {
+		server.AnswerTier = fakeAnswerTier{
+			failure: "the answer-tier probe could not run: context deadline exceeded",
+		}
+		_, err := server.answerPermission(ctx, permissionAnswerBody(), "fleet-mgr")
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(1))
+		gomega.Expect(logs).To(gomega.ContainElement(gomega.SatisfyAll(
+			gomega.ContainSubstring("accepted on cannot-tell"),
+			gomega.ContainSubstring(`caller="fleet-mgr"`),
+			gomega.ContainSubstring("context deadline exceeded"),
+		)))
 	})
 
 	ginkgo.It("logs a refusal with worker, caller, expected tier and reason", func() {

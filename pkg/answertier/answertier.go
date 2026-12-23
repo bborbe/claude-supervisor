@@ -407,6 +407,9 @@ func unstampedTaskPage(
 		return "", false
 	}
 	for _, vault := range rootsOf(inputs) {
+		if ctx.Err() != nil {
+			return "the answer-tier probe was cut short by the probe deadline", true
+		}
 		index := vaultIndexFor(ctx, inputs, vault)
 		if index == nil {
 			return "the vault index could not be read", true

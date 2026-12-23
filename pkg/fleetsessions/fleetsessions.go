@@ -137,11 +137,14 @@ func BuildTaskIndex(ctx context.Context, cfg Config) Index {
 // from the index must be read as "could not tell", never as "has no task page".
 func BuildTaskIndexChecked(ctx context.Context, cfg Config) (Index, string) {
 	pages, ok := listPageFilesChecked(ctx, cfg)
+	index, readsOK := buildTaskIndexChecked(pages)
 	if !ok || ctx.Err() != nil {
-		return Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}},
-			"the task page listing could not be read completely"
+		return index, "the task page listing could not be read completely"
 	}
-	return buildTaskIndexFrom(pages), ""
+	if !readsOK {
+		return index, "a task page could not be read"
+	}
+	return index, ""
 }
 
 // TaskStamp is one stamped page: the session id its `claude_session_id` frontmatter carries
@@ -229,9 +232,21 @@ type pageState struct {
 // buildTaskIndexFrom builds the index from an already-listed page set, so the
 // cache can build from the very pages it fingerprinted.
 func buildTaskIndexFrom(pages []pageFile) Index {
+	index, _ := buildTaskIndexChecked(pages)
+	return index
+}
+
+// buildTaskIndexChecked is buildTaskIndexFrom with a read-failure report: a page
+// whose head could not be read is not "no stamp".
+func buildTaskIndexChecked(pages []pageFile) (Index, bool) {
 	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
+	readsOK := true
 	for _, file := range pages {
-		sessionID, state, ok, _ := readStamped(file.path)
+		sessionID, state, ok, readErr := readStamped(file.path)
+		if readErr {
+			readsOK = false
+			continue
+		}
 		if !ok {
 			continue
 		}
@@ -249,7 +264,7 @@ func buildTaskIndexFrom(pages []pageFile) Index {
 			DeferDate: state.DeferDate,
 		}
 	}
-	return index
+	return index, readsOK
 }
 
 // HumanAge formats a session's transcript age the way the roster does.
@@ -292,14 +307,14 @@ func listPageFiles(ctx context.Context, cfg Config) []pageFile {
 // uses this so a partial index answers cannot-tell instead of fleet.
 func listPageFilesChecked(ctx context.Context, cfg Config) ([]pageFile, bool) {
 	root := obsidianDir(cfg.ObsidianDir)
-	if !isDir(root) {
+	if isDir, known := dirPresence(root); !isDir || !known {
 		return nil, false
 	}
 	vaults, err := os.ReadDir(root)
 	if err != nil {
 		return nil, false
 	}
-	known, dirsOK := readVaultDirsChecked(ctx, cfg)
+	dirs, dirsOK := readVaultDirsChecked(ctx, cfg)
 	out := make([]pageFile, 0, 64)
 	complete := dirsOK
 	for _, vault := range vaults {
@@ -307,10 +322,17 @@ func listPageFilesChecked(ctx context.Context, cfg Config) ([]pageFile, bool) {
 			return out, false
 		}
 		vaultPath := filepath.Join(root, vault.Name())
-		if !isDir(vaultPath) {
+		isVaultDir, vaultKnown := dirPresence(vaultPath)
+		if !vaultKnown {
+			// A vault whose stat failed for a reason other than "not found" is
+			// unreadable, not absent: its task directories cannot be skipped as empty.
+			complete = false
 			continue
 		}
-		subs, ok := known[realPath(vaultPath)]
+		if !isVaultDir {
+			continue
+		}
+		subs, ok := dirs[realPath(vaultPath)]
 		if !ok || len(subs) == 0 {
 			subs = probeDirs
 		}
@@ -319,7 +341,12 @@ func listPageFilesChecked(ctx context.Context, cfg Config) ([]pageFile, bool) {
 				return out, false
 			}
 			dir := filepath.Join(vaultPath, sub)
-			if !isDir(dir) {
+			isTaskDir, dirKnown := dirPresence(dir)
+			if !dirKnown {
+				complete = false
+				continue
+			}
+			if !isTaskDir {
 				continue
 			}
 			files, dirOK := listPageDirChecked(ctx, dir)
@@ -332,6 +359,22 @@ func listPageFilesChecked(ctx context.Context, cfg Config) ([]pageFile, bool) {
 	return out, complete
 }
 
+// dirPresence reports whether path is a directory and whether the stat can be
+// trusted: (true, true) a directory, (false, true) a known absence (not found,
+// or a non-directory), (false, false) a stat that failed for another reason —
+// an unreadable path that must make the listing incomplete, never read as
+// "no task directory".
+func dirPresence(path string) (isDir bool, known bool) {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return false, true
+		}
+		return false, false
+	}
+	return info.IsDir(), true
+}
+
 // listPageDir lists the markdown page files directly in dir, with their size
 // and modification time. A directory named like a page is skipped, and a
 // symlinked page is resolved with os.Stat so a changed target moves the
@@ -342,13 +385,15 @@ func listPageDir(ctx context.Context, dir string) []pageFile {
 }
 
 // listPageDirChecked is listPageDir with a completeness report: ok is false when
-// the directory could not be scanned or the walk was cut short.
+// the directory could not be listed, a symlinked page could not be stat'ed for a
+// reason other than "not found", or the walk was cut short.
 func listPageDirChecked(ctx context.Context, dir string) ([]pageFile, bool) {
-	entries, err := bulkdir.ScanDir(ctx, dir)
+	entries, err := bulkdir.ScanDirChecked(ctx, dir)
 	if err != nil {
 		return nil, false
 	}
 	files := make([]pageFile, 0, len(entries))
+	complete := true
 	for _, entry := range entries {
 		if ctx.Err() != nil {
 			return files, false
@@ -363,7 +408,13 @@ func listPageDirChecked(ctx context.Context, dir string) ([]pageFile, bool) {
 		// readStamped opens, so a changed target moves the fingerprint.
 		if !entry.IsRegular || !entry.SizeKnown {
 			info, err := os.Stat(path)
-			if err != nil || info.IsDir() {
+			if err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					complete = false
+				}
+				continue
+			}
+			if info.IsDir() {
 				continue
 			}
 			size, modTime = info.Size(), info.ModTime()
@@ -378,7 +429,7 @@ func listPageDirChecked(ctx context.Context, dir string) ([]pageFile, bool) {
 	// Sorted so a walk is reproducible; the Python's glob order was the
 	// directory's own, which is stable enough on APFS but not contractual.
 	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
-	return files, true
+	return files, complete
 }
 
 // readStamped returns a page's stamp, its parsed state, and whether it is stamped.

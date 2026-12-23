@@ -42,8 +42,16 @@ type localAnswerCaller struct {
 	liveness     func() (map[string]sessionidentity.Entry, bool)
 }
 
-// resolve reads the caller's manager registration and liveness.
-func (c localAnswerCaller) resolve(_ context.Context, callerID string) (AnswerCaller, string) {
+// resolve reads the caller's manager registration and liveness. The caller's
+// context bounds the liveness read: a cancelled answer must not start a
+// registry walk, and the walk it does start is cut short with it.
+func (c localAnswerCaller) resolve(ctx context.Context, callerID string) (AnswerCaller, string) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return AnswerCaller{}, "the local manager read was cancelled"
+	}
 	registration := c.registration
 	if registration == nil {
 		registration = ManagerRegistration
@@ -51,7 +59,7 @@ func (c localAnswerCaller) resolve(_ context.Context, callerID string) (AnswerCa
 	liveness := c.liveness
 	if liveness == nil {
 		liveness = func() (map[string]sessionidentity.Entry, bool) {
-			return sessionidentity.NewRegistry("").Read()
+			return sessionidentity.NewRegistry("").ReadContext(ctx)
 		}
 	}
 	if strings.TrimSpace(callerID) == "" {
