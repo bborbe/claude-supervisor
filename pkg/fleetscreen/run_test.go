@@ -15,6 +15,8 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/fleetscreen"
 )
 
+func fixedNow() string { return "2026-12-23T00:00:00Z" }
+
 var _ = ginkgo.Describe("Run", func() {
 	ginkgo.It("writes <round>.screen under XDG_STATE_HOME/claude-supervisor/fleet-handback", func() {
 		root := ginkgo.GinkgoT().TempDir()
@@ -29,7 +31,7 @@ var _ = ginkgo.Describe("Run", func() {
 			"--round", "r",
 			"--ledger", filepath.Join(root, "missing.json"),
 			"--board", "http://127.0.0.1:1",
-		}, &out, &errOut)
+		}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
 		data, err := os.ReadFile(filepath.Join(dir, "r.screen"))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -40,7 +42,8 @@ var _ = ginkgo.Describe("Run", func() {
 	ginkgo.It("expands a ~ in XDG_STATE_HOME", func() {
 		home := ginkgo.GinkgoT().TempDir()
 		gomega.Expect(os.Setenv("HOME", home)).To(gomega.Succeed())
-		gomega.Expect(os.Setenv("XDG_STATE_HOME", "~/xdgstate")).To(gomega.Succeed())
+		tildeState := "~" + string(filepath.Separator) + "xdgstate"
+		gomega.Expect(os.Setenv("XDG_STATE_HOME", tildeState)).To(gomega.Succeed())
 		defer func() {
 			_ = os.Unsetenv("XDG_STATE_HOME")
 		}()
@@ -49,7 +52,7 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.render"), []byte(fixtureRender(false)), 0o600)).To(gomega.Succeed())
 
 		var out, errOut strings.Builder
-		code := fleetscreen.Run([]string{"--round", "r", "--board", "http://127.0.0.1:1"}, &out, &errOut)
+		code := fleetscreen.Run([]string{"--round", "r", "--board", "http://127.0.0.1:1"}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
 		_, err := os.Stat(filepath.Join(dir, "r.screen"))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -64,7 +67,7 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(os.WriteFile(tailPath, []byte("NO-ARTIFACT ROUND — nothing to render\n"), 0o600)).To(gomega.Succeed())
 
 		var out, errOut strings.Builder
-		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut)
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
 		screen, err := os.ReadFile(filepath.Join(dir, "r.screen"))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -77,9 +80,9 @@ var _ = ginkgo.Describe("Run", func() {
 
 	ginkgo.It("refuses an unsafe --round or --session", func() {
 		var out, errOut strings.Builder
-		code := fleetscreen.Run([]string{"--round", "../etc"}, &out, &errOut)
+		code := fleetscreen.Run([]string{"--round", "../etc"}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
-		code = fleetscreen.Run([]string{"--round", "r", "--session", "../x"}, &out, &errOut)
+		code = fleetscreen.Run([]string{"--round", "r", "--session", "../x"}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
 	})
 })

@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/openitems"
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
@@ -36,8 +35,9 @@ type options struct {
 }
 
 // Run is `fleet-screen --round ROUND [--session SID] [--dir DIR] [--ledger PATH] [--board URL]`
-// or `fleet-screen --round ROUND --append-tail FILE [--dir DIR]`.
-func Run(argv []string, out, errOut io.Writer) int {
+// or `fleet-screen --round ROUND --append-tail FILE [--dir DIR]`. now supplies the
+// timestamp a ledger heal writes; package main passes the clock.
+func Run(argv []string, out, errOut io.Writer, now func() string) int {
 	opts, code, ok := parseArgs(argv, errOut)
 	if !ok {
 		return code
@@ -55,7 +55,7 @@ func Run(argv []string, out, errOut io.Writer) int {
 	if opts.appendTail != "" {
 		return runAppendTail(opts, screenPath, renderPath, out, errOut)
 	}
-	return runRender(opts, screenPath, renderPath, out, errOut)
+	return runRender(opts, screenPath, renderPath, out, errOut, now)
 }
 
 // parseArgs parses the command line and validates the path-bearing arguments.
@@ -103,13 +103,13 @@ func parseArgs(argv []string, errOut io.Writer) (options, int, bool) {
 }
 
 // runRender writes the one-screen short form from the render, the ledger and the board.
-func runRender(opts options, screenPath, renderPath string, out, errOut io.Writer) int {
+func runRender(opts options, screenPath, renderPath string, out, errOut io.Writer, now func() string) int {
 	render, err := os.ReadFile(renderPath)
 	if err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
 		return ExitFailed
 	}
-	items, ledgerOK := loadLedger(opts, errOut)
+	items, ledgerOK := loadLedger(opts, errOut, now)
 	screen := Render(Input{
 		Round:      opts.round,
 		RenderPath: renderPath,
@@ -158,7 +158,7 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 // loadLedger reads the manager's open-items ledger: an explicit --ledger path, else the
 // session's ledger through openitems.Load (which carries the legacy fallback and the
 // migration heal). An unreadable ledger reports false so every item renders uncarded.
-func loadLedger(opts options, errOut io.Writer) ([]LedgerItem, bool) {
+func loadLedger(opts options, errOut io.Writer, now func() string) ([]LedgerItem, bool) {
 	if opts.ledgerPath != "" {
 		data, err := os.ReadFile(opts.ledgerPath)
 		if err != nil {
@@ -175,9 +175,7 @@ func loadLedger(opts options, errOut io.Writer) ([]LedgerItem, bool) {
 	if opts.session == "" {
 		return nil, false
 	}
-	ledger, err := openitems.Load(opts.session, func() string {
-		return time.Now().UTC().Format(time.RFC3339)
-	})
+	ledger, err := openitems.Load(opts.session, now)
 	if err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: ledger for session %s unreadable (%v) — every operator item is reported uncarded\n", opts.session, err)
 		return nil, false

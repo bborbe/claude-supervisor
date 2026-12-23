@@ -6,6 +6,7 @@ package main
 
 import (
 	"os"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetscreen"
 )
@@ -18,6 +19,8 @@ import (
 // init registers the helper with the subcommand dispatcher.
 func init() {
 	registerSubcommand("fleet-screen", func(argv []string) int {
-		return fleetscreen.Run(argv, os.Stdout, os.Stderr)
+		return fleetscreen.Run(argv, os.Stdout, os.Stderr, func() string {
+			return time.Now().UTC().Format(time.RFC3339)
+		})
 	})
 }
