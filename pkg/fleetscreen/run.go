@@ -135,8 +135,16 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", opts.appendTail, err)
 		return ExitFailed
 	}
-	screen, screenExists := readOptional(screenPath)
-	render, renderExists := readOptional(renderPath)
+	screen, screenExists, err := readOptional(screenPath)
+	if err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", screenPath, err)
+		return ExitFailed
+	}
+	render, renderExists, err := readOptional(renderPath)
+	if err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
+		return ExitFailed
+	}
 	if !screenExists {
 		screen = emptyScreenHeader(opts.round, renderPath)
 	}
@@ -214,13 +222,18 @@ func emptyScreenHeader(round, renderPath string) string {
 	}, "\n") + "\n"
 }
 
-// readOptional reads a file and reports whether it existed.
-func readOptional(path string) (string, bool) {
+// readOptional reads a file and reports whether it existed. Only a missing file is
+// "absent"; any other read error is returned so the caller refuses instead of clobbering
+// an unreadable file or silently skipping it.
+func readOptional(path string) (string, bool, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", false
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
 	}
-	return string(data), true
+	return string(data), true, nil
 }
 
 // writeFileKeepingMode writes data atomically with the file's existing mode, or 0o600 when

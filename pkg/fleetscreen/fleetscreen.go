@@ -210,7 +210,7 @@ func changedSummary(renderLines []string) string {
 	}
 	parts := []string{}
 	if classification != "" {
-		parts = append(parts, classification)
+		parts = append(parts, neutralizeTokens(classification))
 	}
 	parts = append(parts, fmt.Sprintf("%d non-progressing row(s)", rows))
 	return strings.Join(parts, " · ")
@@ -239,7 +239,7 @@ func doneSummary(renderLines []string) string {
 	if len(parts) == 0 {
 		return "(none)"
 	}
-	return strings.Join(parts, " · ")
+	return neutralizeTokens(strings.Join(parts, " · "))
 }
 
 // operatorLines renders the operator block: exactly one `operator: ` line, then one
@@ -288,6 +288,12 @@ func operatorLines(in Input, renderLines []string) []string {
 // summaryText renders a free-text summary on one line with the seven-token phrases broken
 // up, so a summary cannot add a token match the render does not have (SC4 count equality).
 func summaryText(s string) string {
+	return truncateRunes(neutralizeTokens(oneLine(s)), maxSummaryRunes)
+}
+
+// neutralizeTokens breaks up every seven-token phrase so a synthesized line (changed, done,
+// operator, card, uncarded) cannot add a token match the render does not have.
+func neutralizeTokens(s string) string {
 	r := strings.NewReplacer(
 		"INCOMPLETE ROUND", "INCOMPLETE-ROUND",
 		"ROUND OVER BUDGET", "ROUND-OVER-BUDGET",
@@ -297,7 +303,7 @@ func summaryText(s string) string {
 		": refused", ":refused",
 		"not-run", "not\u2011run",
 	)
-	return truncateRunes(r.Replace(oneLine(s)), maxSummaryRunes)
+	return r.Replace(s)
 }
 
 // tokenLines returns every render line matching the seven-token pattern.
@@ -387,60 +393,69 @@ func truncateRunes(s string, max int) string {
 	return string(r[:max-1]) + "…"
 }
 
-// fit enforces MaxLines and MaxBytes, including the trailing newline. Non-essential lines
-// are shortened first, then dropped from the end; only if that is not enough are the
-// operator and token lines shortened — never dropped, so every item id and token survives.
-// When an essential line had to be shortened the screen carries a `truncated:` line naming
-// how many were cut.
+// fit enforces MaxLines and MaxBytes, including the trailing newline. The header, the
+// changed:/done: lines and the single operator: line are mandatory and never dropped;
+// every other line (card:, uncarded:, token and tail-verdict lines) is essential and is
+// only dropped as a last resort when the mandatory + essential lines cannot fit — the
+// dropped count is then reported in a `truncated:` line, never silently.
 func fit(lines []string) string {
 	lines = append([]string(nil), lines...)
 	measure := func(ls []string) (int, int) {
 		text := strings.Join(ls, "\n") + "\n"
 		return len(ls), len(text)
 	}
-	essential := func(line string) bool {
-		return strings.HasPrefix(line, "operator: ") ||
-			strings.HasPrefix(line, "card: ") ||
-			strings.HasPrefix(line, "uncarded: ") ||
-			TokenPattern.MatchString(line)
+	over := func(ls []string) bool {
+		n, b := measure(ls)
+		return n > MaxLines || b > MaxBytes
 	}
-	shortened := 0
+	mandatory := func(line string) bool {
+		return strings.HasPrefix(line, "changed: ") ||
+			strings.HasPrefix(line, "done: ") ||
+			strings.HasPrefix(line, "operator: ")
+	}
+	isToken := func(line string) bool {
+		return TokenPattern.MatchString(line) || isTailVerdictLine(line)
+	}
+	essential := func(line string) bool {
+		return mandatory(line) || strings.HasPrefix(line, "card: ") ||
+			strings.HasPrefix(line, "uncarded: ") || isToken(line)
+	}
+	shortened, omitted := 0, 0
 	for i := 1; i < len(lines); i++ {
-		if essential(lines[i]) {
-			if TokenPattern.MatchString(lines[i]) && len([]rune(lines[i])) > maxTokenRunes {
+		if isToken(lines[i]) {
+			if len([]rune(lines[i])) > maxTokenRunes {
 				lines[i] = shortenTokenLine(lines[i], maxTokenRunes)
 				shortened++
 			}
 			continue
 		}
-		if len([]rune(lines[i])) > 120 {
+		if !essential(lines[i]) && len([]rune(lines[i])) > 120 {
 			lines[i] = truncateRunes(lines[i], 120)
 		}
 	}
-	for {
-		n, b := measure(lines)
-		if n <= MaxLines && b <= MaxBytes {
-			return fitResult(lines, shortened, measure)
-		}
-		dropped := false
+	for over(lines) {
+		idx := -1
 		for i := len(lines) - 1; i >= 1; i-- {
 			if !essential(lines[i]) {
-				lines = append(lines[:i], lines[i+1:]...)
-				dropped = true
+				idx = i
 				break
 			}
 		}
-		if !dropped {
+		if idx < 0 {
 			break
 		}
+		lines = append(lines[:idx], lines[idx+1:]...)
 	}
 	for _, limit := range []int{120, 80, 40, 20} {
+		if !over(lines) {
+			break
+		}
 		for i := 1; i < len(lines); i++ {
 			if len([]rune(lines[i])) <= limit {
 				continue
 			}
 			before := lines[i]
-			if TokenPattern.MatchString(lines[i]) {
+			if isToken(lines[i]) {
 				lines[i] = shortenTokenLine(lines[i], limit)
 			} else {
 				lines[i] = truncateRunes(lines[i], limit)
@@ -449,23 +464,66 @@ func fit(lines []string) string {
 				shortened++
 			}
 		}
-		if n, b := measure(lines); n <= MaxLines && b <= MaxBytes {
-			return fitResult(lines, shortened, measure)
-		}
 	}
-	return fitResult(lines, shortened, measure)
-}
-
-// fitResult appends the `truncated:` note when essential lines were shortened, if it fits.
-func fitResult(lines []string, shortened int, measure func([]string) (int, int)) string {
-	if shortened > 0 {
-		note := fmt.Sprintf("truncated: %d line(s) shortened to fit", shortened)
-		cand := append(append([]string(nil), lines...), note)
-		if n, b := measure(cand); n <= MaxLines && b <= MaxBytes {
+	for over(lines) {
+		idx := droppableIndex(lines, mandatory, isToken)
+		if idx < 0 {
+			break
+		}
+		lines = append(lines[:idx], lines[idx+1:]...)
+		omitted++
+	}
+	if shortened > 0 || omitted > 0 {
+		cand := append(append([]string(nil), lines...), truncationNote(shortened, omitted))
+		for over(cand) {
+			idx := droppableIndex(cand[:len(cand)-1], mandatory, isToken)
+			if idx < 0 {
+				break
+			}
+			cand = append(cand[:idx], cand[idx+1:]...)
+			omitted++
+			cand[len(cand)-1] = truncationNote(shortened, omitted)
+		}
+		if !over(cand) {
 			lines = cand
 		}
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// droppableIndex picks the line to drop when the cap cannot be met otherwise: the earliest
+// card:/uncarded: line first, then the earliest token/tail-verdict line, then any other
+// non-mandatory line. Mandatory lines (header, changed:, done:, operator:) are never picked.
+func droppableIndex(lines []string, mandatory, isToken func(string) bool) int {
+	for i := 1; i < len(lines); i++ {
+		if !mandatory(lines[i]) &&
+			(strings.HasPrefix(lines[i], "card: ") || strings.HasPrefix(lines[i], "uncarded: ")) {
+			return i
+		}
+	}
+	for i := 1; i < len(lines); i++ {
+		if !mandatory(lines[i]) && isToken(lines[i]) {
+			return i
+		}
+	}
+	for i := 1; i < len(lines); i++ {
+		if !mandatory(lines[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// truncationNote names how many lines were shortened and how many were omitted to fit.
+func truncationNote(shortened, omitted int) string {
+	parts := []string{}
+	if shortened > 0 {
+		parts = append(parts, fmt.Sprintf("%d shortened", shortened))
+	}
+	if omitted > 0 {
+		parts = append(parts, fmt.Sprintf("%d omitted", omitted))
+	}
+	return "truncated: " + strings.Join(parts, " · ") + " to fit"
 }
 
 // AppendTail appends the tail's verdict lines from tailOutput (the manager-receipt --check

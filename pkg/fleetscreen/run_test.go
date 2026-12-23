@@ -41,11 +41,17 @@ var _ = ginkgo.Describe("Run", func() {
 
 	ginkgo.It("expands a ~ in XDG_STATE_HOME", func() {
 		home := ginkgo.GinkgoT().TempDir()
+		oldHome, hadHome := os.LookupEnv("HOME")
 		gomega.Expect(os.Setenv("HOME", home)).To(gomega.Succeed())
 		tildeState := "~" + string(filepath.Separator) + "xdgstate"
 		gomega.Expect(os.Setenv("XDG_STATE_HOME", tildeState)).To(gomega.Succeed())
 		defer func() {
 			_ = os.Unsetenv("XDG_STATE_HOME")
+			if hadHome {
+				_ = os.Setenv("HOME", oldHome)
+			} else {
+				_ = os.Unsetenv("HOME")
+			}
 		}()
 		dir := filepath.Join(home, "xdgstate", "claude-supervisor", "fleet-handback")
 		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
@@ -84,5 +90,50 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
 		code = fleetscreen.Run([]string{"--round", "r", "--session", "../x"}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+	})
+
+	ginkgo.It("creates the screen on --append-tail when the render is absent too", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		tailPath := filepath.Join(root, "tail.txt")
+		gomega.Expect(os.WriteFile(tailPath, []byte("ROUND OVER BUDGET — ran 900s\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		screen, err := os.ReadFile(filepath.Join(dir, "r.screen"))
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(screen)).To(gomega.ContainSubstring("ROUND OVER BUDGET — ran 900s"))
+		_, err = os.Stat(filepath.Join(dir, "r.render"))
+		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("refuses when an existing screen or render is unreadable instead of clobbering it", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		screenPath := filepath.Join(dir, "r.screen")
+		renderPath := filepath.Join(dir, "r.render")
+		gomega.Expect(os.WriteFile(screenPath, []byte("old screen\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(renderPath, []byte("FLEET ROUND r — render (row 20)\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(screenPath, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(screenPath, 0o600) }()
+		tailPath := filepath.Join(root, "tail.txt")
+		gomega.Expect(os.WriteFile(tailPath, []byte("INCOMPLETE ROUND — skipped: digest — why\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot read"))
+
+		gomega.Expect(os.Chmod(screenPath, 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.Chmod(renderPath, 0o000)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(renderPath, 0o600) }()
+		out.Reset()
+		errOut.Reset()
+		code = fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot read"))
 	})
 })
