@@ -1077,6 +1077,12 @@ What this file still owns is the part that is about the plugin rather than the f
 The table is the dashboard; TTS stays problem-only and voice-mode gated; the action lines
 appear only when non-empty.
 
+**The round's chat print is the one-screen `<round>.screen`, not the render.** The full
+`<round>.render` (the table above plus every output-shape item) stays on disk as the archive;
+the delegate writes the short form with `claude-wrapper fleet-screen --round <round>
+--session <manager session id>`, and the manager prints `<round>.screen` verbatim after its
+row 19 tail and never reads `<round>.render` into context.
+
 ## Session stamps
 
 A task's `claude_session_id` names the session working it, and a session answers "what am I

@@ -6,7 +6,6 @@ package sweepgate
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -310,6 +309,12 @@ func SessionInFlight(
 			return false
 		}
 	}
+	if cfg.inFlight != nil {
+		if cfg.inFlight.marker(cfg, sid).inFlight(now) {
+			return true
+		}
+		return cfg.inFlight.transcript(cfg, sid).inFlight(now)
+	}
 	if markerInFlight(filepath.Join(cfg.ToolMarkerDir, sid+".tool.json"), now) {
 		return true
 	}
@@ -318,22 +323,7 @@ func SessionInFlight(
 
 // markerInFlight reads one `<sid>.tool.json` marker.
 func markerInFlight(path string, now time.Time) bool {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	var marker struct {
-		State string  `json:"state"`
-		TS    float64 `json:"ts"`
-	}
-	if err := json.Unmarshal(raw, &marker); err != nil {
-		return false
-	}
-	if marker.State != "open" {
-		return false
-	}
-	age := now.Sub(time.Unix(int64(marker.TS), 0))
-	return age < stuckMarkerSeconds*time.Second
+	return readMarkerFact(path).inFlight(now)
 }
 
 // transcriptInFlight checks both transcript shapes against the live window.
@@ -342,26 +332,5 @@ func markerInFlight(path string, now time.Time) bool {
 // them for ONE session id. A pass that carries a transcript index (PrepareShared)
 // answers the same candidates from its one listing instead.
 func transcriptInFlight(cfg Config, sid string, now time.Time) bool {
-	projectsDir := cfg.TranscriptDir
-	candidates := []string{filepath.Join(projectsDir, sid+".jsonl")}
-	if cfg.transcripts != nil {
-		candidates = append(candidates, cfg.transcripts[sid]...)
-	} else if nested, err := filepath.Glob(filepath.Join(projectsDir, "*", sid+".jsonl")); err == nil {
-		candidates = append(candidates, nested...)
-	}
-	best := time.Duration(-1)
-	for _, path := range candidates {
-		info, err := os.Stat(path)
-		if err != nil {
-			continue
-		}
-		age := now.Sub(info.ModTime())
-		if best < 0 || age < best {
-			best = age
-		}
-	}
-	if best < 0 {
-		return false
-	}
-	return best < liveWindow*time.Second
+	return readTranscriptFact(cfg, sid).inFlight(now)
 }
