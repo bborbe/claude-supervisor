@@ -123,37 +123,6 @@
     "held_out": false
   },
   {
-    "name": "a failed assignee write rolls the claim back",
-    "args": [
-      "claim",
-      "--vault",
-      "/tmp/stubvault/private-personal",
-      "--task",
-      "Some Task",
-      "--manager",
-      "Goal Manager",
-      "--manager-session-id",
-      "aaaa-1111",
-      "--goal",
-      "A Goal",
-      "--round",
-      "r-1"
-    ],
-    "managers": {
-      "A Goal": "Goal Manager"
-    },
-    "seed": null,
-    "vault_cli_exit": 3,
-    "stdout": "",
-    "stderr": "refused private-personal/Some Task: vault-cli task set exited 3: \n",
-    "exit": 2,
-    "ledger_after": {
-      "claims": {},
-      "version": 1
-    },
-    "held_out": false
-  },
-  {
     "name": "a claim takes over a different manager's entry",
     "args": [
       "claim",

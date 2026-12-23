@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`task-claim claim` no longer writes the manager's name into the task's `assignee`.** The claim ran `vault-cli task set <task> assignee <manager>`, so 170 pages of one vault carried session names such as "… Goal Manager" and the vault-ui assignee filter listed 33 of them next to the real assignees. The claim now lives in its ledger alone, and `approved-not-started --cohort` already reads that ledger first, so a claimed row still counts as claimed.
+
 ## v0.587.0
 
 - test: test fixtures name the new vault and code folders instead of ~/Documents
