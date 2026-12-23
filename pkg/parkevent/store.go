@@ -351,7 +351,21 @@ func (s *Store) WithSubjectLock(ctx context.Context, subject string, fn func() e
 	return s.withLockFile(ctx, filepath.Join(s.Dir, "_"+slug+".lock"), fn)
 }
 
+// WithTryLock is WithLock for a caller that must not wait: a watch another process
+// is writing is an error, and fn does not run.
+func (s *Store) WithTryLock(ctx context.Context, key string, fn func() error) error {
+	path, err := s.Path(key)
+	if err != nil {
+		return err
+	}
+	return s.lockFile(ctx, strings.TrimSuffix(path, ".json")+".lock", unix.LOCK_EX|unix.LOCK_NB, fn)
+}
+
 func (s *Store) withLockFile(ctx context.Context, lockPath string, fn func() error) error {
+	return s.lockFile(ctx, lockPath, unix.LOCK_EX, fn)
+}
+
+func (s *Store) lockFile(ctx context.Context, lockPath string, how int, fn func() error) error {
 	if mkErr := os.MkdirAll(s.Dir, 0o750); mkErr != nil {
 		return errors.Wrap(ctx, mkErr, "create state dir "+s.Dir)
 	}
@@ -360,7 +374,7 @@ func (s *Store) withLockFile(ctx context.Context, lockPath string, fn func() err
 		return errors.Wrap(ctx, openErr, "open lock "+lockPath)
 	}
 	defer func() { _ = handle.Close() }()
-	if lockErr := unix.Flock(int(handle.Fd()), unix.LOCK_EX); lockErr != nil {
+	if lockErr := unix.Flock(int(handle.Fd()), how); lockErr != nil {
 		return errors.Wrap(ctx, lockErr, "lock "+lockPath)
 	}
 	defer func() { _ = unix.Flock(int(handle.Fd()), unix.LOCK_UN) }()

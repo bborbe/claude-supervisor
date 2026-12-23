@@ -232,7 +232,16 @@ page's `park_event` is the event text followed by ` [wake-on <event>]`; that val
 still names the watch wherever an event key is accepted.
 
 A re-park under a **new** event text without `--wake-on` drops the old event. The
-same text keeps it.
+same text keeps it, but an event that has already fired stays **not armed** until
+`--wake-on` is passed again; `register` prints which of the two it is.
+
+A register that would change or drop the event another task on the watch is still
+waiting for is refused, a re-park included. A peer that joins with an earlier
+`--recheck` moves the others' pages along with the watch, except a page whose
+`defer_date` was moved on purpose; `register` names each page it left.
+
+A subject's `.sleeping` marker is checked before `defer_date` and an event wake does
+not move it, so `/supervisor:defer` leaves none for a task parked with `--wake-on`.
 
 ### Where it runs
 
@@ -271,13 +280,21 @@ Any doubt leaves the park exactly as it was, with one
 
 - the read failed, timed out, was rate-limited or could not be decoded, or the
   watch file is unreadable;
-- a member page is `hold`, `completed` or `aborted`;
+- a member page is `hold`, or no member is left that is not `completed` or
+  `aborted`;
+- another process is writing the watch;
 - a member session carries an operator hold, or its hold cannot be read;
 - a page's `defer_date` is no longer the watch's `recheck_at` instant: someone
   moved it on purpose.
 
 One watch has one instant, so one member that must not wake holds the others too.
-The clock still wakes them at `recheck_at`.
+A `completed` or `aborted` member is passed over and holds nobody. The clock still
+wakes them at `recheck_at`.
+
+A daemon killed between moving a page and stamping the watch leaves a page that is
+due and a watch that has not fired. Later probes then hold on the moved
+`defer_date`, and the task is woken by the clock at `recheck_at`, or earlier by the
+flagged tick when its row is flagged.
 
 ### Once per occurrence
 

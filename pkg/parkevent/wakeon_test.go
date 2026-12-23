@@ -63,11 +63,12 @@ var _ = ginkgo.Describe("SC7 register --wake-on", func() {
 	var now time.Time
 	var deps *Deps
 	var fields map[string]string
+	var status map[string]string
 
 	ginkgo.BeforeEach(func() {
 		dir = ginkgo.GinkgoT().TempDir()
 		now = time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
-		fields = map[string]string{}
+		fields, status = map[string]string{}, map[string]string{}
 		page := filepath.Join(dir, "page.md")
 		gomega.Expect(os.WriteFile(page, []byte("# Progress\n"), 0o600)).To(gomega.Succeed())
 		deps = &Deps{
@@ -82,7 +83,12 @@ var _ = ginkgo.Describe("SC7 register --wake-on", func() {
 				if args[2] == "Missing" {
 					return "", "not found", 1, nil
 				}
-				return `{"name":"` + args[2] + `","vault":"private-personal","status":"next","file_path":"` + page + `"}`, "", 0, nil
+				state := "next"
+				if set, ok := status[args[2]]; ok {
+					state = set
+				}
+				return `{"name":"` + args[2] + `","vault":"private-personal","status":"` + state +
+					`","defer_date":"` + fields[args[2]+"/defer_date"] + `","file_path":"` + page + `"}`, "", 0, nil
 			},
 		}
 	})
@@ -212,6 +218,85 @@ var _ = ginkgo.Describe("SC7 register --wake-on", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring("shared with other tasks"))
 		gomega.Expect(only().WakeOn).To(gomega.BeNil())
 		gomega.Expect(only().Sessions).To(gomega.Equal([]string{"s2"}))
+	})
+
+	ginkgo.DescribeTable("refuses a re-park that takes away the event a peer waits for",
+		func(event string, extra ...string) {
+			register("Task", "s1", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+			register("Peer", "s2", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+			before := *only()
+			code, out := register("Task", "s1", event, append([]string{"--repark"}, extra...)...)
+			gomega.Expect(code).To(gomega.Equal(ExitUsage), out)
+			gomega.Expect(out).To(gomega.ContainSubstring("shared with other tasks"))
+			gomega.Expect(*only()).To(gomega.Equal(before))
+
+			// The way out the refusal names.
+			code, out = run("release", "--event", before.Slug, "--session", "s1")
+			gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+			code, out = register("Task", "s1", "something else", extra...)
+			gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+			gomega.Expect(deps.Store.Find(before.Slug).WakeOn).To(gomega.Equal(before.WakeOn))
+			gomega.Expect(deps.Store.Find("something else").Slug).NotTo(gomega.Equal(before.Slug))
+		},
+		ginkgo.Entry("another event", "the merge", "--wake-on", "pr:bborbe/repo#8:merged"),
+		ginkgo.Entry("no event under a new text", "a 24 h window"),
+	)
+
+	ginkgo.It("lets a new session of the same task replace the event", func() {
+		register("Task", "s1", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+		code, out := register("Task", "s9", "the next merge", "--repark", "--wake-on", "pr:bborbe/repo#8:merged")
+		gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+		gomega.Expect(only().WakeOn.Number).To(gomega.Equal(8))
+	})
+
+	ginkgo.Context("a peer that joins with an earlier re-check", func() {
+		const earlier = "2026-12-23T18:00:00+01:00"
+
+		ginkgo.It("moves the waiting pages with the watch", func() {
+			register("Task", "s1", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+			_, out := register("Peer", "s2", "the merge", "--recheck", earlier)
+			gomega.Expect(only().RecheckAt).To(gomega.Equal(earlier))
+			gomega.Expect(fields["Task/defer_date"]).To(gomega.Equal(earlier))
+			gomega.Expect(out).To(gomega.ContainSubstring("advanced: Task\n"))
+		})
+
+		ginkgo.DescribeTable("leaves a page alone and says so",
+			func(change func(), reason string) {
+				register("Task", "s1", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+				change()
+				before := fields["Task/defer_date"]
+				code, out := register("Peer", "s2", "the merge", "--recheck", earlier)
+				gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+				gomega.Expect(fields["Task/defer_date"]).To(gomega.Equal(before))
+				gomega.Expect(out).To(gomega.ContainSubstring("not advanced: Task ("))
+				gomega.Expect(out).To(gomega.ContainSubstring(reason))
+			},
+			ginkgo.Entry("moved on purpose", func() { fields["Task/defer_date"] = "2026-12-30T08:00:00Z" }, "is not the watch's re-check"),
+			ginkgo.Entry("finished", func() { status["Task"] = "completed" }, "status completed"),
+		)
+
+		ginkgo.It("changes nothing on a watch without a structured event", func() {
+			register("Task", "s1", "the window")
+			_, out := register("Peer", "s2", "the window", "--recheck", earlier)
+			gomega.Expect(only().RecheckAt).To(gomega.Equal(earlier))
+			gomega.Expect(fields["Task/defer_date"]).To(gomega.Equal(recheck))
+			gomega.Expect(out).NotTo(gomega.ContainSubstring("advanced"))
+		})
+	})
+
+	ginkgo.It("says a fired event is not armed until --wake-on is passed again", func() {
+		register("Task", "s1", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+		record := only()
+		record.FiredAt, record.FiredEvent = "2026-12-23T08:00:00+00:00", "merged"
+		_, err := deps.Store.Write(context.Background(), record.Slug, record)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		_, out := register("Task", "s1", "the merge", "--repark")
+		gomega.Expect(out).To(gomega.ContainSubstring("wake-on: NOT ARMED"))
+		gomega.Expect(out).To(gomega.ContainSubstring("register with --wake-on"))
+
+		_, out = register("Task", "s1", "the merge", "--repark", "--wake-on", "pr:bborbe/repo#7:merged")
+		gomega.Expect(out).NotTo(gomega.ContainSubstring("NOT ARMED"))
 	})
 
 	ginkgo.It("pins a blocking task to the vault it resolved in", func() {

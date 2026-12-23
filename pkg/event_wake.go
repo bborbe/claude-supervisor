@@ -8,6 +8,7 @@ import (
 	"context"
 	stderrors "errors"
 	"log"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -231,9 +232,6 @@ func (j *EventWakeJob) resumeFired(ctx context.Context) {
 	}
 	j.retryDelay = min(max(2*j.retryDelay, EventWakeInterval), eventWakeMaxRetryDelay)
 	j.nextResume = now.Add(j.retryDelay)
-	if j.RefreshRows != nil {
-		j.RefreshRows()
-	}
 	procedure := *j.Due
 	procedure.DueTasks = j.dueTasks
 	procedure.MaxResumes = eventWakeMaxResumes
@@ -262,26 +260,25 @@ func (j *EventWakeJob) fired(now time.Time) []*parkevent.Watch {
 }
 
 // dueTasks is the due-park procedure's population: the tasks of the fired watches
-// whose parked sessions are gone and not held. A session that is still live is
+// whose parked sessions are gone and not held. Only when there is one does it drop
+// the cached rows, which every reader in the daemon shares. A session that is still live is
 // left to the keep-alive's due scan, which re-parks it or resumes it later.
 func (j *EventWakeJob) dueTasks(ctx context.Context) ([]DueParkTask, error) {
 	due := ParkEventDue{Store: parkevent.StoreReadable}
 	for _, watch := range j.fired(j.Deps.Now()) {
 		entry := ParkEventWatch{
-			Slug: watch.Slug, Tasks: watch.Tasks, Sessions: watch.Sessions, Live: map[string]string{},
+			Slug: watch.Slug, Tasks: maps.Clone(watch.Tasks), Sessions: watch.Sessions, Live: map[string]string{},
 		}
-		held := false
 		for _, session := range watch.Sessions {
+			task := watch.Tasks[session]
 			if err := j.sessionHeld(ctx, session); err != nil {
-				j.log("resume", "watch", watch.Slug, "result", "hold", "reason", oneLine(err.Error()))
-				held = true
-				break
+				j.log("resume", "id", task, "result", "hold", "reason", oneLine(err.Error()))
+				maps.DeleteFunc(entry.Tasks, func(_, name string) bool { return name == task })
+				continue
 			}
 			entry.Live[session] = j.Deps.Liveness(ctx, session)
 		}
-		if !held {
-			due.Due = append(due.Due, entry)
-		}
+		due.Due = append(due.Due, entry)
 	}
 	rows := due.DueTaskRows()
 	gone := make([]DueParkTask, 0, len(rows))
@@ -291,6 +288,9 @@ func (j *EventWakeJob) dueTasks(ctx context.Context) ([]DueParkTask, error) {
 			continue
 		}
 		gone = append(gone, row)
+	}
+	if len(gone) > 0 && j.RefreshRows != nil {
+		j.RefreshRows()
 	}
 	return gone, nil
 }

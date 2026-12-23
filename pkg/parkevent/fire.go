@@ -72,17 +72,19 @@ type FireRequest struct {
 // member page's `defer_date` and the watch's re-check to now and stamps
 // `fired_at`. It opens nothing — the due path does, with its own checks.
 //
-// Any doubt is an error and leaves the park as it was: a page that is terminal or
-// on hold, a held session, or a `defer_date` that is no longer the watch's
-// re-check, which means someone moved it on purpose.
+// Any doubt is an error and leaves the park as it was: a page on hold, a held
+// session, a watch another process is writing, or a `defer_date` that is no longer
+// the watch's re-check, which means someone moved it on purpose. A finished member
+// is passed over; the wake needs at least one that is not.
 //
-// The pages are written first and restored when a later write fails. The other
-// order could leave a watch marked fired over a page still deferred, and that
-// event would never be tried again.
+// The pages are written first and restored when a later write fails. A process
+// killed between the two writes restores nothing: the page is due, the watch is
+// not fired, and every later probe refuses the moved `defer_date`. The watch's
+// clock then wakes the task at its re-check.
 func Fire(ctx context.Context, deps *Deps, request FireRequest) ([]TaskPage, error) {
 	var pages []TaskPage
 	slug := request.Watch.Slug
-	err := deps.Store.WithLock(ctx, slug, func() error {
+	err := deps.Store.WithTryLock(ctx, slug, func() error {
 		record, err := deps.Store.Read(ctx, slug)
 		if err != nil {
 			return errors.Wrapf(ctx, err, "re-read watch %s", slug)
@@ -142,51 +144,49 @@ func unchangedSince(stored *Watch, probed *Watch) bool {
 	return *stored.WakeOn == *probed.WakeOn && stored.RecheckAt == probed.RecheckAt
 }
 
-// wakeablePages reads every member task's page and refuses unless all of them may
-// be woken. One watch has one instant, so one member that must not wake holds all.
+// wakeablePages reads every member task's page and returns the unfinished ones. It
+// refuses unless all of those may be woken: one watch has one instant, so one
+// member that must not wake holds the others.
 func wakeablePages(
 	ctx context.Context,
 	deps *Deps,
 	record *Watch,
 	request FireRequest,
 ) ([]TaskPage, error) {
-	recheck, err := ParseInstant(record.RecheckAt, "recheck_at")
-	if err != nil {
-		return nil, err
-	}
-	sessions := append([]string{}, record.Sessions...)
+	finished := map[string]bool{}
+	lastFinished := ""
+	sessions := make([]string, 0, len(record.Sessions)+len(record.Tasks))
 	tasks := memberTasks(record)
 	if len(tasks) == 0 {
 		return nil, errors.Errorf(ctx, "watch %s names no task to wake", record.Slug)
 	}
 	pages := make([]TaskPage, 0, len(tasks))
 	for _, task := range tasks {
-		vault, err := request.VaultName(ctx, task)
-		if err != nil {
-			return nil, errors.Wrapf(ctx, err, "resolve vault of '%s'", task)
-		}
-		page, err := ReadTaskPage(ctx, deps.VaultCLI, task, vault)
+		page, err := memberPage(ctx, deps, request, task)
 		if err != nil {
 			return nil, err
 		}
-		page.Vault = vault
-		if page.Name != task {
-			return nil, errors.Errorf(ctx, "'%s' resolved to another page '%s'", task, page.Name)
+		if isFinished(page) {
+			finished[task] = true
+			lastFinished = "'" + task + "' is status " + page.Status
+			continue
 		}
-		switch strings.ToLower(strings.TrimSpace(page.Status)) {
-		case "hold", "completed", "aborted":
+		if strings.EqualFold(strings.TrimSpace(page.Status), "hold") {
 			return nil, errors.Errorf(ctx, "'%s' is status %s", task, page.Status)
 		}
-		deferred, err := ParseInstant(page.DeferDate, "defer_date")
-		if err != nil {
-			return nil, errors.Wrapf(ctx, err, "'%s' has no comparable defer_date", task)
-		}
-		if !deferred.Truncate(time.Second).Equal(recheck.Truncate(time.Second)) {
-			return nil, errors.Errorf(ctx, "'%s' defer_date %s is not the watch's re-check %s",
-				task, page.DeferDate, record.RecheckAt)
+		if err := sameInstant(ctx, page.DeferDate, record.RecheckAt); err != nil {
+			return nil, errors.Wrapf(ctx, err, "'%s'", task)
 		}
 		sessions = append(sessions, page.SessionID)
 		pages = append(pages, page)
+	}
+	if len(pages) == 0 {
+		return nil, errors.Errorf(ctx, "no unfinished task on watch %s: %s", record.Slug, lastFinished)
+	}
+	for _, session := range record.Sessions {
+		if !finished[record.Tasks[session]] {
+			sessions = append(sessions, session)
+		}
 	}
 	for _, session := range sessions {
 		if session == "" {
@@ -197,6 +197,50 @@ func wakeablePages(
 		}
 	}
 	return pages, nil
+}
+
+// memberPage reads one member task's page in the vault the resume would open it in.
+func memberPage(ctx context.Context, deps *Deps, request FireRequest, task string) (TaskPage, error) {
+	vault, err := request.VaultName(ctx, task)
+	if err != nil {
+		return TaskPage{}, errors.Wrapf(ctx, err, "resolve vault of '%s'", task)
+	}
+	page, err := ReadTaskPage(ctx, deps.VaultCLI, task, vault)
+	if err != nil {
+		return TaskPage{}, err
+	}
+	if page.Name != task {
+		return TaskPage{}, errors.Errorf(ctx, "'%s' resolved to another page '%s'", task, page.Name)
+	}
+	page.Vault = vault
+	return page, nil
+}
+
+// isFinished reports a page no wake applies to any more.
+func isFinished(page TaskPage) bool {
+	switch strings.ToLower(strings.TrimSpace(page.Status)) {
+	case "completed", "aborted":
+		return true
+	default:
+		return false
+	}
+}
+
+// sameInstant refuses a page `defer_date` that does not name the re-check's
+// instant. The two are compared as instants: vault-cli rewrites the text.
+func sameInstant(ctx context.Context, deferDate string, recheckAt string) error {
+	recheck, err := ParseInstant(recheckAt, "recheck_at")
+	if err != nil {
+		return err
+	}
+	deferred, err := ParseInstant(deferDate, "defer_date")
+	if err != nil {
+		return errors.Wrap(ctx, err, "no comparable defer_date")
+	}
+	if !deferred.Truncate(time.Second).Equal(recheck.Truncate(time.Second)) {
+		return errors.Errorf(ctx, "defer_date %s is not the watch's re-check %s", deferDate, recheckAt)
+	}
+	return nil
 }
 
 // memberTasks returns the watch's distinct task names, sorted.

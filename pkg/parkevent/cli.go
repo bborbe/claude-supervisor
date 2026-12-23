@@ -304,6 +304,8 @@ type registerResult struct {
 	record  *Watch
 	created bool
 	moved   []string
+	// notMoved names the peers whose page does not follow an earlier re-check.
+	notMoved []string
 }
 
 func registerLocked(
@@ -330,7 +332,7 @@ func registerLocked(
 	}
 	created := record == nil
 	reparked := false
-	previousEvent := ""
+	previousEvent, previousRecheck := "", ""
 	if created {
 		record = &Watch{
 			Event:       event,
@@ -343,7 +345,7 @@ func registerLocked(
 			Subject:     subject,
 		}
 	} else {
-		previousEvent = record.Event
+		previousEvent, previousRecheck = record.Event, record.RecheckAt
 		held := heldInstant(record.RecheckAt)
 		// A RE-PARK (the --repark flag, or a subject-matched reuse carrying a new
 		// event text) reuses the record in place — same slug and created_at — with
@@ -368,7 +370,7 @@ func registerLocked(
 			}
 		}
 	}
-	if err := applyWakeOn(ctx, record, wake, previousEvent, task, reparked, deps.Now()); err != nil {
+	if err := applyWakeOn(ctx, record, wake, previousEvent, session, task, deps.Now()); err != nil {
 		return nil, err
 	}
 	if !containsString(record.Sessions, session) {
@@ -399,6 +401,8 @@ func registerLocked(
 			return result, moveErr
 		}
 		result.moved = moved
+	} else if !created && record.WakeOn != nil && record.RecheckAt != previousRecheck {
+		result.moved, result.notMoved = followEarlierRecheck(ctx, deps, record, previousRecheck, vault, task)
 	}
 	return result, nil
 }
@@ -417,6 +421,9 @@ func printRegistered(deps *Deps, stdout io.Writer, result *registerResult) {
 	if len(result.moved) > 0 {
 		fmt.Fprintln(stdout, "advanced: "+strings.Join(result.moved, ", "))
 	}
+	if len(result.notMoved) > 0 {
+		fmt.Fprintln(stdout, "not advanced: "+strings.Join(result.notMoved, "; "))
+	}
 	printWake(stdout, record)
 }
 
@@ -426,6 +433,9 @@ func printRegistered(deps *Deps, stdout io.Writer, result *registerResult) {
 // pull request and must not wake at the merge.
 func printWake(stdout io.Writer, record *Watch) {
 	switch {
+	case record.WakeOn != nil && record.FiredAt != "":
+		fmt.Fprintf(stdout, "wake-on: NOT ARMED — %s already fired (%s), only the clock wakes this park; "+
+			"to wait for it again, register with --wake-on\n", record.WakeOn.Spec(), record.FiredEvent)
 	case record.WakeOn != nil && record.FiredEvent != "":
 		fmt.Fprintf(stdout, "wake-on: %s (already woke for %s — that occurrence does not wake it again)\n",
 			record.WakeOn.Spec(), record.FiredEvent)
@@ -542,6 +552,11 @@ func cmdRelease(ctx context.Context, deps *Deps, argv []string, stdout io.Writer
 			}
 		}
 		record.Sessions = remaining
+		if record.WakeOn != nil && record.Subject == "task:"+record.Tasks[member] {
+			// The watch stays with its peers. Keeping this subject would route the
+			// task's next register straight back to it.
+			record.Subject = ""
+		}
 		delete(record.Tasks, member)
 		if len(remaining) == 0 {
 			return deps.Store.Remove(ctx, key)

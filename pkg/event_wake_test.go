@@ -536,6 +536,89 @@ var _ = ginkgo.Describe("EventWakeJob", func() {
 			gomega.Expect(w.resumed).To(gomega.BeEmpty())
 		})
 
+		ginkgo.It("holds on a watch another process is writing, without waiting for it", func() {
+			before, page := *w.watch(), *w.pages[wakeTask]
+			release, locked := make(chan struct{}), make(chan struct{})
+			released := make(chan error, 1)
+			go func() {
+				released <- w.deps.Store.WithLock(context.Background(), before.Slug, func() error {
+					close(locked)
+					<-release
+					return nil
+				})
+			}()
+			<-locked
+			ticked := make(chan struct{})
+			go func() {
+				defer ginkgo.GinkgoRecover()
+				defer close(ticked)
+				w.tickAfter(0)
+			}()
+			select {
+			case <-ticked:
+			case <-time.After(5 * time.Second):
+				close(release)
+				ginkgo.Fail("the tick waited for the lock")
+			}
+			w.expectHeld(before, page, "lock ")
+			close(release)
+			gomega.Expect(<-released).To(gomega.Succeed())
+			expectWakes()
+		})
+
+		ginkgo.Context("with a second task on the watch", func() {
+			ginkgo.BeforeEach(func() {
+				w.pages["Peer"] = &wakePage{status: "in_progress", session: "session-2"}
+			})
+
+			ginkgo.DescribeTable("passes over a finished member, also a held one",
+				func(status string) {
+					w.park("Peer", "the pr")
+					w.pages["Peer"].status = status
+					peerDate := w.pages["Peer"].deferDate
+					w.job.Hold = func(_ context.Context, session string) (HoldState, error) {
+						if session == "session-2" {
+							return HoldHeld, nil
+						}
+						return HoldNotHeld, nil
+					}
+					w.job.Due.Repark = nil
+					expectWakes()
+					gomega.Expect(w.pages["Peer"].deferDate).To(gomega.Equal(peerDate))
+				},
+				ginkgo.Entry("completed", "completed"),
+				ginkgo.Entry("aborted", "aborted"),
+			)
+
+			ginkgo.It("still holds everyone for a member on hold", func() {
+				w.park("Peer", "the pr")
+				w.pages["Peer"].status = "hold"
+				before, page := *w.watch(), *w.pages[wakeTask]
+				w.tickAfter(0)
+				w.expectHeld(before, page, "'Peer' is status hold")
+			})
+
+			ginkgo.It("wakes both when the second one joined with an earlier re-check", func() {
+				w.park("Peer", "the pr", "--recheck", parkevent.Iso(w.now.Add(4*time.Hour)))
+				w.tickAfter(0)
+				gomega.Expect(w.resumed).To(gomega.ConsistOf(wakeTask, "Peer"), strings.Join(w.lines, "\n"))
+			})
+		})
+
+		ginkgo.It("drops the shared row cache only when a task is about to be opened", func() {
+			refreshed := 0
+			w.job.RefreshRows = func() { refreshed++ }
+			w.live = ParkLiveYes
+			w.tickAfter(0)
+			gomega.Expect(w.watch().FiredAt).NotTo(gomega.BeEmpty())
+			w.tickAfter(EventWakeInterval)
+			gomega.Expect(refreshed).To(gomega.Equal(0))
+			w.live = ParkLiveNo
+			w.tickAfter(eventWakeMaxRetryDelay)
+			gomega.Expect(w.resumed).To(gomega.HaveLen(1))
+			gomega.Expect(refreshed).To(gomega.Equal(1))
+		})
+
 		ginkgo.It("puts the first page back when a second one cannot be written", func() {
 			w.pages["Zweite"] = &wakePage{status: "in_progress", session: "session-2"}
 			w.park("Zweite", "the pr", "--subject", "task:Zweite")

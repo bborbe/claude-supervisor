@@ -206,26 +206,31 @@ func stripWakeField(event string) string {
 // With it, the event is armed again. FiredEvent survives when the event is the
 // same one, so re-parking on a pull request that already merged does not fire
 // for that merge a second time.
+//
+// Another task waiting on the watch keeps its event: a register that would change
+// or drop it is refused, a re-park included.
 func applyWakeOn(
 	ctx context.Context,
 	record *Watch,
 	wake *WakeOn,
 	previousEvent string,
+	session string,
 	task string,
-	reparked bool,
 	now time.Time,
 ) error {
+	peers := hasPeers(record, session, task)
 	if wake == nil {
 		if normaliseKey(record.Event) != normaliseKey(previousEvent) {
+			if peers && record.WakeOn != nil && record.FiredAt == "" {
+				return sharedWatchError(ctx, record, session, "is still waiting on "+record.WakeOn.Spec())
+			}
 			record.WakeOn, record.FiredAt, record.FiredEvent = nil, "", ""
 		}
 		return nil
 	}
 	same := record.WakeOn != nil && record.WakeOn.Spec() == wake.Spec()
-	peers := !reparked && hasPeers(record, task)
 	if peers && !same {
-		return errors.Errorf(ctx, "watch '%s' is shared with other tasks that did not ask to wake on %s — "+
-			"register it under its own --event text", record.Slug, wake.Spec())
+		return sharedWatchError(ctx, record, session, "did not ask to wake on "+wake.Spec())
 	}
 	armed := *wake
 	armed.Since = Iso(now)
@@ -242,10 +247,20 @@ func applyWakeOn(
 	return nil
 }
 
-// hasPeers reports whether a session parked for another task is on the watch.
-func hasPeers(record *Watch, task string) bool {
-	for _, session := range record.Sessions {
-		if record.Tasks[session] != task {
+// sharedWatchError refuses to change an event another task on the watch relies on.
+func sharedWatchError(ctx context.Context, record *Watch, session string, why string) error {
+	return errors.Errorf(ctx, "watch '%s' is shared with other tasks and one of them %s — register under "+
+		"a different --event text (a member leaves first: park-event release --event %s --session %s)",
+		record.Slug, why, record.Slug, session)
+}
+
+// hasPeers reports whether another session is on the watch for another task.
+func hasPeers(record *Watch, session string, task string) bool {
+	if task == "" {
+		task = record.Tasks[session]
+	}
+	for _, member := range record.Sessions {
+		if member != session && record.Tasks[member] != task {
 			return true
 		}
 	}
