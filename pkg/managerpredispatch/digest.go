@@ -28,6 +28,19 @@ func livenessChangeTerm(item *task) int {
 	return 0
 }
 
+// liveLivenessChangeTerm is livenessChangeTerm with finished rows pinned to 0.
+// A finished task (completed or aborted) whose session reading flips between
+// ABSENT and UNKNOWN would otherwise move the live digest and make --predicate
+// read NOT-FROZEN although no actionable work changed. Used by liveDigestOf
+// only; digestOf and actionableSignature keep livenessChangeTerm unchanged.
+func liveLivenessChangeTerm(item *task) int {
+	switch strings.ToLower(strings.TrimSpace(item.Status)) {
+	case "completed", "aborted":
+		return 0
+	}
+	return livenessChangeTerm(item)
+}
+
 func (e *gateEnv) parkedNames(tracked []*task) []string {
 	names := []string{}
 	for _, item := range tracked {
@@ -85,7 +98,7 @@ func (e *gateEnv) liveDigestOf(tracked []*task, now time.Time) string {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	h := sha256.New()
 	for _, item := range items {
-		line := item.Name + "|" + strconv.Itoa(livenessChangeTerm(item)) +
+		line := item.Name + "|" + strconv.Itoa(liveLivenessChangeTerm(item)) +
 			"|" + strconv.Itoa(boolInt(item.Stuck)) +
 			"|" + strconv.Itoa(boolInt(e.isHeld(item.Session))) + "\n"
 		h.Write([]byte(line))
