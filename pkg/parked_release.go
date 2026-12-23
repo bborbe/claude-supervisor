@@ -16,6 +16,10 @@ import (
 // caps refuse for longer is held by its closer again.
 const parkReleaseWindow = time.Hour
 
+// parkReleaseSkew is how far ahead of this clock a release may be stamped. A stamp
+// further ahead is a wrong clock or a corrupt file and frees nothing.
+const parkReleaseSkew = time.Minute
+
 // ReleasePark frees a row once from the park its session's last closer declares.
 //
 // The closer outlives the park: clearing the page's defer_date is not enough, since
@@ -25,6 +29,9 @@ const parkReleaseWindow = time.Hour
 //
 // A session without a readable closer is not held by one, and a parked-on-card row
 // is released by its card alone; for both there is nothing to write.
+//
+// Release first, then clear the page's defer_date: a tick already past its release
+// check can still write the date once, so a caller reads the page again afterwards.
 //
 // sessionsDir and parkedDir are the daemon's own, as StateDirs resolves them.
 func ReleasePark(
@@ -82,5 +89,6 @@ func (g *parkedGate) released(
 		baseline.CloserHash != sha256hex(closer) {
 		return false
 	}
-	return g.now().Sub(baseline.Released) < parkReleaseWindow
+	age := g.now().Sub(baseline.Released)
+	return age >= -parkReleaseSkew && age < parkReleaseWindow
 }

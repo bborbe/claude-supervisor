@@ -101,7 +101,7 @@ var _ = ginkgo.Describe("a released park", func() {
 		gomega.Expect(run()).To(gomega.BeEmpty())
 		gomega.Expect(defers.calls).To(gomega.HaveLen(1))
 	})
-	ginkgo.DescribeTable("lasts under an hour",
+	ginkgo.DescribeTable("lasts under an hour from now",
 		func(age time.Duration, opened int) {
 			closes(futureCloser)
 			release()
@@ -110,7 +110,20 @@ var _ = ginkgo.Describe("a released park", func() {
 		},
 		ginkgo.Entry("59 minutes", 59*time.Minute, 1),
 		ginkgo.Entry("60 minutes", time.Hour, 0),
+		ginkgo.Entry("30 seconds ahead", -30*time.Second, 1),
+		ginkgo.Entry("72 hours ahead", -72*time.Hour, 0),
 	)
+	ginkgo.It("counts when it lands while the gate probes", func() {
+		closes(futureCloser)
+		gate := deferGate(sessionsDir, parkedDir, clock, defers)
+		gate.Clocks = ClockProbe{Now: libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			release()
+			return clock.Now()
+		})}
+		_, held := gate.Hold(ctx, row)
+		gomega.Expect(held).To(gomega.BeFalse())
+		gomega.Expect(defers.calls).To(gomega.BeEmpty())
+	})
 	ginkgo.It("does not cover a different closer", func() {
 		closes(futureCloser)
 		release()
