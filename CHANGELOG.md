@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **an approval card stays answerable after its worker exits.** `closeExitedWorkerCards` (`pkg/board.go`) closed every unanswered card of an exited worker, so an `approve` or `pick` card disappeared before the operator could answer it and the resumed worker posted a new one. Those cards now stay open until they are answered or expire, and an answer given after the exit is no longer recorded as `expired — park gone`. Permission cards and `ack` notices still close with their worker.
+
 ## v0.587.0
 
 - test: test fixtures name the new vault and code folders instead of ~/Documents
