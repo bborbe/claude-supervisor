@@ -94,6 +94,7 @@ Fleet triage — <YYYY-MM-DD HH:MM>
   driven 1 · parked 1 · short-wait 0 · harmed 0 · restore-failed 0
   wakes measured 18 · unmeasured 0 · stale misses 0
   flagged 60 · running 23 · verified 32 · restarted 2 · needs you 3 (uncarded 0) · not restarted 0 · unverified 0
+  flag off 2 · unflagged 95
 
   RESULT: ✅ ALL GOOD — every session is working, closed, or waiting with a named reason.
 ```
@@ -125,15 +126,14 @@ here instead of repeating a count:
 - **the managers census verified** — both Step 4m reads parsed; `managers unverified` is not green;
 - `unresolved == 0`, `harmed == 0` and `restore-failed == 0` on the managers lines —
   `harmed unverified` is not `harmed 0`;
-- **every flagged row settled** — Step 4f's check parsed, and `uncarded`, `not restarted` and
-  `unverified` on the flagged line are all 0.
+- **every flagged row settled** — `claude-wrapper flagged-triage report` exited 0
+  (`commands/steps/fleet-triage-flagged.md` § 4).
 
-**The flagged line is Step 4f's**, read from its file and never recalled. `running + verified +
-restarted + needs you + not restarted + unverified = flagged`; a line that does not add up is a hole
-in the check, not a clean bill. Each red number is a failure-list row: `NOT-RESTARTED — <name>:
-<reason> · <pending or refused reason>`, `UNVERIFIED — <name>: <reason>`, `UNCARDED — <name>:
-<question>`. On `--dry-run` nothing is restarted, so every `should-run` row counts as `not
-restarted` and the run is not green by design.
+**The flagged lines are that report's output, copied unchanged.** It counts the rows, checks that the
+parts add up and lists each red row (`NOT-RESTARTED`, `UNVERIFIED`, `UNCARDED`) with its reason; those
+lines join the failure list. Exit 5 is not green. Any other exit means the flagged rows are
+unverified, which is not green either. On `--dry-run` nothing is restarted, so a run with a
+`should-run` row is not green by design.
 
 **The two census lines are Step 4m's.** The first is the wrapper's `manager_census` fold,
 `working + wait-operator + wait-external + ready-close + unresolved = managers`; the second
