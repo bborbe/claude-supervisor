@@ -10,6 +10,8 @@ GET only, loopback only. A missing or unsafe vault or name, or a kind other than
 
 The page's fields (`status`, `claude_session_id`, `running`, `defer_date`) are read from the vault index through the same `ListVaultFields` projection the batch read uses: one vault-api list request per vault+kind, shared across rows by a short-TTL cache (`DefaultRowStateRowsCacheTTL` = 2 s, singleflight; errors are never cached). The page is matched by title; a page absent from the vault list is the page-existence error. No `vault-cli` process is spawned per read.
 
+The heartbeat rows both row-state routes read are served from one shared `HeartbeatRowsCache` (`DefaultHeartbeatRowsCacheTTL` = 2 s, singleflight, errors never cached), so the board's per-row polls collapse into one heartbeat store read per TTL. The reconcile route and the liveness decisions keep the raw reader.
+
 ## The five states
 
 | State | Means |
