@@ -113,17 +113,14 @@ func BuildTaskIndex(ctx context.Context, cfg Config) Index {
 	return buildTaskIndexFrom(listPageFiles(ctx, cfg))
 }
 
-// taskIndexReadFailure is the reason a checked task-index read reports when the
-// page listing was incomplete or cut short.
-const taskIndexReadFailure = "the task page listing could not be read completely"
-
 // BuildTaskIndexChecked is BuildTaskIndex with a read-failure report: a non-empty
 // reason means the page listing was incomplete or cut short, so a session missing
 // from the index must be read as "could not tell", never as "has no task page".
 func BuildTaskIndexChecked(ctx context.Context, cfg Config) (Index, string) {
 	pages, ok := listPageFilesChecked(ctx, cfg)
 	if !ok || ctx.Err() != nil {
-		return Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}, taskIndexReadFailure
+		return Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}},
+			"the task page listing could not be read completely"
 	}
 	return buildTaskIndexFrom(pages), ""
 }

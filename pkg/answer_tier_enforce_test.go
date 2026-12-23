@@ -496,56 +496,53 @@ var _ = ginkgo.Describe("answer_permission unreadable owner", func() {
 })
 
 var _ = ginkgo.Describe("answer_permission unreadable owner — local manager registration", func() {
-	var (
-		originalRegistration = answerCallerRegistration
-		originalLiveness     = answerCallerLiveness
-	)
-
-	ginkgo.BeforeEach(func() {
-		answerCallerRegistration = func(callerID string) (string, string, string) {
-			if callerID == "fleet-mgr" {
-				return "Fleet Manager", "fleet", ""
-			}
-			return "", "", "no manager registration for " + callerID
+	registration := func(callerID string) (string, string, string) {
+		if callerID == "fleet-mgr" {
+			return "Fleet Manager", "fleet", ""
 		}
-	})
-
-	ginkgo.AfterEach(func() {
-		answerCallerRegistration = originalRegistration
-		answerCallerLiveness = originalLiveness
-	})
+		return "", "", "no manager registration for " + callerID
+	}
 
 	ginkgo.It("counts a manager registration only when its session is live", func() {
 		dead := false
-		answerCallerLiveness = func() (map[string]sessionidentity.Entry, bool) {
-			return map[string]sessionidentity.Entry{
-				"fleet-mgr": {Name: "Fleet Manager", Alive: &dead},
-			}, true
+		reader := localAnswerCaller{
+			registration: registration,
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return map[string]sessionidentity.Entry{
+					"fleet-mgr": {Name: "Fleet Manager", Alive: &dead},
+				}, true
+			},
 		}
-		caller, failure := LocalAnswerCaller(context.Background(), "fleet-mgr")
+		caller, failure := reader.resolve(context.Background(), "fleet-mgr")
 		gomega.Expect(failure).To(gomega.ContainSubstring("not proven live"))
 		gomega.Expect(caller.Registered).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("counts a manager registration only when its liveness is proven", func() {
-		answerCallerLiveness = func() (map[string]sessionidentity.Entry, bool) {
-			return map[string]sessionidentity.Entry{
-				"fleet-mgr": {Name: "Fleet Manager", Alive: nil},
-			}, true
+		reader := localAnswerCaller{
+			registration: registration,
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return map[string]sessionidentity.Entry{
+					"fleet-mgr": {Name: "Fleet Manager", Alive: nil},
+				}, true
+			},
 		}
-		caller, failure := LocalAnswerCaller(context.Background(), "fleet-mgr")
+		caller, failure := reader.resolve(context.Background(), "fleet-mgr")
 		gomega.Expect(failure).To(gomega.ContainSubstring("not proven live"))
 		gomega.Expect(caller.Registered).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("counts a live registered manager", func() {
 		alive := true
-		answerCallerLiveness = func() (map[string]sessionidentity.Entry, bool) {
-			return map[string]sessionidentity.Entry{
-				"fleet-mgr": {Name: "Fleet Manager", Alive: &alive},
-			}, true
+		reader := localAnswerCaller{
+			registration: registration,
+			liveness: func() (map[string]sessionidentity.Entry, bool) {
+				return map[string]sessionidentity.Entry{
+					"fleet-mgr": {Name: "Fleet Manager", Alive: &alive},
+				}, true
+			},
 		}
-		caller, failure := LocalAnswerCaller(context.Background(), "fleet-mgr")
+		caller, failure := reader.resolve(context.Background(), "fleet-mgr")
 		gomega.Expect(failure).To(gomega.BeEmpty())
 		gomega.Expect(caller).To(gomega.Equal(AnswerCaller{
 			Registered: true, Branch: "fleet", Subject: "Fleet Manager", Live: true,

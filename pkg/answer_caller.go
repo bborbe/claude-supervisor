@@ -33,30 +33,31 @@ type AnswerCaller struct {
 	Live bool
 }
 
-// answerCallerRegistration and answerCallerLiveness are the two local-state
-// reads LocalAnswerCaller makes. They are variables so a spec can drive the
-// registration and liveness verdicts without a live registration directory or
-// session registry.
-var (
-	answerCallerRegistration = ManagerRegistration
-	answerCallerLiveness     = func() (map[string]sessionidentity.Entry, bool) {
-		return sessionidentity.NewRegistry("").Read()
-	}
-)
+// localAnswerCaller is the local-state reader behind LocalAnswerCaller. The two
+// reads are fields so a spec can drive the registration and liveness verdicts
+// without a live registration directory or session registry; a nil field falls
+// back to the live read.
+type localAnswerCaller struct {
+	registration func(sessionID string) (subject, branch, reason string)
+	liveness     func() (map[string]sessionidentity.Entry, bool)
+}
 
-// LocalAnswerCaller reads a caller's manager registration and liveness from local
-// state only: the registration file under the manager state dir and the session
-// registry. It returns a non-empty failure reason when that local read cannot be
-// made — a failed local read refuses, never accepts.
-//
-// A registration counts only when its session is live: a registration file whose
-// session is absent from the registry, or whose registry entry is not proven
-// alive, is refused.
-func LocalAnswerCaller(_ context.Context, callerID string) (AnswerCaller, string) {
+// resolve reads the caller's manager registration and liveness.
+func (c localAnswerCaller) resolve(_ context.Context, callerID string) (AnswerCaller, string) {
+	registration := c.registration
+	if registration == nil {
+		registration = ManagerRegistration
+	}
+	liveness := c.liveness
+	if liveness == nil {
+		liveness = func() (map[string]sessionidentity.Entry, bool) {
+			return sessionidentity.NewRegistry("").Read()
+		}
+	}
 	if strings.TrimSpace(callerID) == "" {
 		return AnswerCaller{}, "the caller session id is empty"
 	}
-	subject, branch, why := answerCallerRegistration(callerID)
+	subject, branch, why := registration(callerID)
 	if why != "" {
 		return AnswerCaller{}, fmt.Sprintf(
 			"the caller's manager registration could not be read: %s", why,
@@ -69,7 +70,7 @@ func LocalAnswerCaller(_ context.Context, callerID string) (AnswerCaller, string
 			"the caller's registration branch %q is not a manager tier", branch,
 		)
 	}
-	entries, ok := answerCallerLiveness()
+	entries, ok := liveness()
 	if !ok {
 		return AnswerCaller{}, "the session registry could not be read"
 	}
@@ -81,6 +82,18 @@ func LocalAnswerCaller(_ context.Context, callerID string) (AnswerCaller, string
 		return AnswerCaller{}, "the caller's session is not proven live"
 	}
 	return AnswerCaller{Registered: true, Branch: branch, Subject: subject, Live: true}, ""
+}
+
+// LocalAnswerCaller reads a caller's manager registration and liveness from local
+// state only: the registration file under the manager state dir and the session
+// registry. It returns a non-empty failure reason when that local read cannot be
+// made — a failed local read refuses, never accepts.
+//
+// A registration counts only when its session is live: a registration file whose
+// session is absent from the registry, or whose registry entry is not proven
+// alive, is refused.
+func LocalAnswerCaller(ctx context.Context, callerID string) (AnswerCaller, string) {
+	return localAnswerCaller{}.resolve(ctx, callerID)
 }
 
 // callerResolver returns the injected caller resolver, or the live local reader.
