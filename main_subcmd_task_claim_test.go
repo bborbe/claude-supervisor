@@ -24,7 +24,7 @@ import (
 // ⚠️ The fixture is the oracle and is never regenerated from this code — that would
 // make the comparison self-referential.
 //
-// The fixture records the INPUTS as well as the run: the ledger it was seeded with, the
+// The fixture records the INPUTS as well as the run: the ledger it was seeded with and the
 // goal→manager map the `manager-for.py` stub answered from. The test feeds those into
 // the dependency seams, so it never execs a script.
 //
@@ -138,8 +138,8 @@ var _ = ginkgo.Describe("task-claim parity", func() {
 			gomega.Expect(scrubDetail(stderr.String())).
 				To(gomega.Equal(scrubDetail(test.Stderr)), test.Name+": stderr")
 
-			// The ledger after the run is a refusal's only witness: a claim that
-			// must be gone again looks identical on stdout to one that never ran.
+			// The ledger is compared after every run: a refused claim must leave it as
+			// it was, which the exit code and the output alone do not show.
 			body, readErr := os.ReadFile(ledgerPath)
 			if string(test.LedgerAfter) == "null" {
 				gomega.Expect(os.IsNotExist(readErr)).To(gomega.BeTrue(), test.Name+": no ledger")

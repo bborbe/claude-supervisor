@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -77,14 +76,4 @@ func taskClaimManagerFor(goal, vault string) (string, bool, string) {
 		manager = *answer.Manager
 	}
 	return manager, true, ""
-}
-
-// asExitError narrows a wait error to its exit code without importing errors here.
-func asExitError(err error, target **exec.ExitError) bool {
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok {
-		return false
-	}
-	*target = exitErr
-	return true
 }
