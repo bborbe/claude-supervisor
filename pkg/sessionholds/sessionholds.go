@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -1066,23 +1067,73 @@ func registryFiles(ctx context.Context, dir string) ([]string, error) {
 	return paths, nil
 }
 
+// registryFileCached is one registry file's parsed entry and the stamp it was
+// parsed at.
+type registryFileCached struct {
+	size    int64
+	modTime time.Time
+	entry   registryEntry
+	ok      bool
+}
+
+// registryDirCache holds the parsed registry files of one directory. The file
+// listing is re-read on every call, and only a file whose size or mtime moved is
+// read and parsed again, so a name lookup does not read every session file on
+// every call while still seeing a new, changed or removed entry immediately.
+type registryDirCache struct {
+	mu    sync.Mutex
+	files map[string]registryFileCached
+}
+
+var registryDirCaches sync.Map // dir string -> *registryDirCache
+
 // readRegistry parses every registry file, skipping the unreadable ones.
 func readRegistry(ctx context.Context, dir string) ([]registryEntry, error) {
 	paths, err := registryFiles(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
+	cacheAny, _ := registryDirCaches.LoadOrStore(dir, &registryDirCache{
+		files: map[string]registryFileCached{},
+	})
+	cache := cacheAny.(*registryDirCache)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	present := make(map[string]bool, len(paths))
 	entries := make([]registryEntry, 0, len(paths))
 	for _, path := range paths {
-		raw, err := os.ReadFile(path)
-		if err != nil {
+		present[path] = true
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			delete(cache.files, path)
+			continue
+		}
+		if cached, ok := cache.files[path]; ok &&
+			cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
+			if cached.ok {
+				entries = append(entries, cached.entry)
+			}
+			continue
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			delete(cache.files, path)
 			continue
 		}
 		var entry registryEntry
-		if err := json.Unmarshal(raw, &entry); err != nil {
+		if unmarshalErr := json.Unmarshal(raw, &entry); unmarshalErr != nil {
+			cache.files[path] = registryFileCached{size: info.Size(), modTime: info.ModTime()}
 			continue
 		}
+		cache.files[path] = registryFileCached{
+			size: info.Size(), modTime: info.ModTime(), entry: entry, ok: true,
+		}
 		entries = append(entries, entry)
+	}
+	for path := range cache.files {
+		if !present[path] {
+			delete(cache.files, path)
+		}
 	}
 	return entries, nil
 }

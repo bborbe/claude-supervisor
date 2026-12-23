@@ -16,19 +16,19 @@ import { applyHumanLauncherRule, managerLauncherSibling, parseLauncherModel, res
 const VAULTS = [
   {
     name: 'private-personal',
-    path: '/Users/x/Documents/Obsidian/private-personal',
+    path: '/Users/x/vaults/private-personal',
     claude_script: '/scripts/cc-private-deepseek',
     // The role defaults a current vault-cli emits, already resolved from the config keys.
     worker_launcher: '/scripts/cc-private-deepseek',
     manager_launcher: '/scripts/cc-private-claude',
   },
-  { name: 'private-boss', path: '/Users/x/Documents/Obsidian/private-boss', claude_script: '/scripts/cc-private' },
+  { name: 'private-boss', path: '/Users/x/vaults/private-boss', claude_script: '/scripts/cc-private' },
   // Configured, but with no launcher — the state the `personal` fallback used to paper over.
-  { name: 'private-agent', path: '/Users/x/Documents/Obsidian/private-agent' },
+  { name: 'private-agent', path: '/Users/x/vaults/private-agent' },
   // Nested inside private-personal, to pin the longest-match rule.
   {
     name: 'nested',
-    path: '/Users/x/Documents/Obsidian/private-personal/nested',
+    path: '/Users/x/vaults/private-personal/nested',
     claude_script: '/scripts/cc-nested',
   },
 ]
@@ -49,13 +49,13 @@ claude \\
 `
 
 test('refuses a spawn with neither cwd nor vault, rather than defaulting to the server cwd', () => {
-  const res = call({ serverCwd: '/Users/x/Documents/workspaces/claude-supervisor/server' })
+  const res = call({ serverCwd: '/Users/x/code/claude-supervisor/server' })
   assert.ok(res.error, 'expected a refusal')
   assert.equal(res.cwd, undefined)
 })
 
 test("names the server's own directory in the refusal, since that is where the 27 workers went", () => {
-  const res = call({ serverCwd: '/Users/x/Documents/workspaces/claude-supervisor/server' })
+  const res = call({ serverCwd: '/Users/x/code/claude-supervisor/server' })
   assert.match(res.error, /claude-supervisor\/server/)
   assert.match(res.error, /27 workers/)
 })
@@ -75,13 +75,13 @@ test('refuses a vault with no claude_script rather than falling back to the bare
 })
 
 test('refuses a cwd outside every vault rather than falling back to the bare claude binary', () => {
-  const res = call({ cwd: '/Users/x/Documents/workspaces/claude-supervisor/server' })
+  const res = call({ cwd: '/Users/x/code/claude-supervisor/server' })
   assert.match(res.error, /outside every configured vault/)
   assert.match(res.error, /bare `claude` binary/)
 })
 
 test('refuses a cwd whose vault has no claude_script, naming both', () => {
-  const res = call({ cwd: '/Users/x/Documents/Obsidian/private-agent/notes' })
+  const res = call({ cwd: '/Users/x/vaults/private-agent/notes' })
   assert.match(res.error, /private-agent/)
   assert.match(res.error, /claude_script/)
 })
@@ -93,7 +93,7 @@ test('refuses when the vault list could not be read, rather than resolving again
 
 test('a vault name resolves both the directory and the launcher, so they cannot disagree', () => {
   assert.deepEqual(call({ vault: 'private-personal' }), {
-    cwd: '/Users/x/Documents/Obsidian/private-personal',
+    cwd: '/Users/x/vaults/private-personal',
     vault: 'private-personal',
     launcher: '/scripts/cc-private-deepseek',
     workerLauncher: '/scripts/cc-private-deepseek',
@@ -102,8 +102,8 @@ test('a vault name resolves both the directory and the launcher, so they cannot 
 })
 
 test('a cwd inside a vault resolves to that vault, its launcher and its role defaults', () => {
-  assert.deepEqual(call({ cwd: '/Users/x/Documents/Obsidian/private-personal/25 Tasks' }), {
-    cwd: '/Users/x/Documents/Obsidian/private-personal/25 Tasks',
+  assert.deepEqual(call({ cwd: '/Users/x/vaults/private-personal/25 Tasks' }), {
+    cwd: '/Users/x/vaults/private-personal/25 Tasks',
     vault: 'private-personal',
     launcher: '/scripts/cc-private-deepseek',
     workerLauncher: '/scripts/cc-private-deepseek',
@@ -123,11 +123,11 @@ test('a vault whose config carries no role keys resolves them as undefined, not 
 test('the cwd the caller gave is kept, not replaced by the vault root', () => {
   // The vault decides the LAUNCHER; the caller still decides the directory. Returning the
   // vault root here would silently relocate a worker the caller had placed deliberately.
-  assert.equal(call({ cwd: '/Users/x/Documents/Obsidian/private-boss/sub' }).cwd, '/Users/x/Documents/Obsidian/private-boss/sub')
+  assert.equal(call({ cwd: '/Users/x/vaults/private-boss/sub' }).cwd, '/Users/x/vaults/private-boss/sub')
 })
 
 test('a nested vault wins over the vault that contains it', () => {
-  const res = call({ cwd: '/Users/x/Documents/Obsidian/private-personal/nested/deep' })
+  const res = call({ cwd: '/Users/x/vaults/private-personal/nested/deep' })
   assert.equal(res.vault, 'nested')
   assert.equal(res.launcher, '/scripts/cc-nested')
 })
@@ -135,17 +135,17 @@ test('a nested vault wins over the vault that contains it', () => {
 test('a sibling directory sharing a name prefix is not inside the vault', () => {
   // Without the trailing-slash guard this resolves to private-personal's launcher, which is
   // a wrong answer that looks like a working call.
-  const res = call({ cwd: '/Users/x/Documents/Obsidian/private-personal-archive' })
+  const res = call({ cwd: '/Users/x/vaults/private-personal-archive' })
   assert.match(res.error, /outside every configured vault/)
 })
 
 test('refuses a cwd and a vault that disagree, rather than picking one', () => {
-  const res = call({ cwd: '/Users/x/Documents/Obsidian/private-boss', vault: 'private-personal' })
+  const res = call({ cwd: '/Users/x/vaults/private-boss', vault: 'private-personal' })
   assert.match(res.error, /not inside vault/)
 })
 
 test('accepts a cwd and a vault that agree', () => {
-  const res = call({ cwd: '/Users/x/Documents/Obsidian/private-personal/25 Tasks', vault: 'private-personal' })
+  const res = call({ cwd: '/Users/x/vaults/private-personal/25 Tasks', vault: 'private-personal' })
   assert.equal(res.launcher, '/scripts/cc-private-deepseek')
 })
 
