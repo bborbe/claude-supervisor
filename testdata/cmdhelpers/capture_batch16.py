@@ -14,6 +14,9 @@ The ledger lives at `$SUPERVISOR_TASK_CLAIMS`, one file per case, and the fixtur
 records it AFTER the run: the rollback branch is a claim that must be gone again,
 and only the ledger shows whether it is.
 
+The fixture has since dropped the rollback case and the `vault_cli_exit` field: a claim
+no longer writes the task page. The captured script is deleted, so this stays as record.
+
 Usage: python3 testdata/cmdhelpers/capture_batch16.py > testdata/cmdhelpers/task_claim.json
 """
 import json
