@@ -450,6 +450,11 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		}
 		gomega.Expect(listings).To(gomega.Equal(1), "subjects of one pass share the listing")
 
+		// A pass longer than the old 10 s bound still shares the one listing.
+		clock = clock.Add(30 * time.Second)
+		runner.tickSubject(context.Background(), cfg, nil)
+		gomega.Expect(listings).To(gomega.Equal(1), "a 30 s pass keeps the same listing")
+
 		clock = clock.Add(eventScanTTL)
 		runner.tickSubject(context.Background(), cfg, nil)
 		gomega.Expect(listings).To(gomega.Equal(2), "the TTL expiring re-lists the directory")
