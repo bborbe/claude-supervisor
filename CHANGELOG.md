@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.587.0
 
 - test: test fixtures name the new vault and code folders instead of ~/Documents
 - fix: **a finished row no longer moves the live digest when its session reading flips.** `liveDigestOf` (`pkg/managerpredispatch/digest.go`) hashed `livenessChangeTerm` for every tracked row, so a `completed` or `aborted` task whose session reading flipped between ABSENT and UNKNOWN changed the digest and made `--predicate` read NOT-FROZEN although no actionable work changed. `liveDigestOf` now uses `liveLivenessChangeTerm`, which returns 0 for a `completed`/`aborted` row and `livenessChangeTerm` otherwise; `digestOf` and the actionable signature are unchanged. Tests: `pkg/managerpredispatch/live_digest_finished_test.go` (a completed row and an aborted row stay FROZEN when their session becomes live; an active row's flip still reads NOT-FROZEN); `testdata/cmdhelpers/manager_predispatch_gate.json`'s `live_digest` expectations re-baselined for the rule (documented in `testdata/cmdhelpers/README.md`). Change set: `pkg/managerpredispatch/digest.go`, `pkg/managerpredispatch/live_digest_finished_test.go`, `testdata/cmdhelpers/manager_predispatch_gate.json`, `testdata/cmdhelpers/README.md`, `CHANGELOG.md`. Task: 4fc0a6ce-92f1-4552-85da-87855b789b07
