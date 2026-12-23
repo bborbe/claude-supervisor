@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -111,6 +112,67 @@ var _ = ginkgo.Describe("RowStateBatchSurface", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(result.Rows[0].SessionID).To(gomega.Equal("s1"))
 		gomega.Expect(result.Rows[0].State).To(gomega.Equal(RowSessionStateLive))
+	})
+
+	ginkgo.It("keeps the first row a duplicated title carries through the cached index", func() {
+		rows.rows["task|private-personal"] = []VaultAPIRow{
+			{Title: "Dup", SessionID: "s1", Status: "in_progress", Running: true, RunningSet: true},
+			{Title: "Dup", SessionID: "s2", Status: "in_progress", Running: true, RunningSet: true},
+		}
+
+		result, err := surface.ServeBatch(ctx, RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "private-personal", Kind: "task", Name: "Dup"},
+			{Vault: "private-personal", Kind: "task", Name: "Missing"},
+		}})
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.Rows[0].SessionID).To(gomega.Equal("s1"))
+		gomega.Expect(result.Rows[1].State).To(gomega.Equal(RowSessionStateUnknown))
+	})
+
+	ginkgo.It("reuses the title index across batches while the row list is the same", func() {
+		request := RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "private-personal", Kind: "task", Name: "Idle"},
+			{Vault: "private-personal", Kind: "task", Name: "Live"},
+		}}
+
+		_, err := surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		group := rowStateGroup{vault: "private-personal", kind: "task"}
+		first, cached := surface.titleIndexes.byGroup[group]
+		gomega.Expect(cached).To(gomega.BeTrue())
+
+		_, err = surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		second, cached := surface.titleIndexes.byGroup[group]
+		gomega.Expect(cached).To(gomega.BeTrue())
+		gomega.Expect(fmt.Sprintf("%p", second.index)).
+			To(gomega.Equal(fmt.Sprintf("%p", first.index)))
+		gomega.Expect(&second.rows[0] == &first.rows[0]).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("rebuilds the title index when the row list changes", func() {
+		request := RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "private-personal", Kind: "task", Name: "Idle"},
+			{Vault: "private-personal", Kind: "task", Name: "Live"},
+		}}
+		_, err := surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		group := rowStateGroup{vault: "private-personal", kind: "task"}
+		first := surface.titleIndexes.byGroup[group]
+
+		rows.rows["task|private-personal"] = []VaultAPIRow{
+			{Title: "Idle", SessionID: "s2", Status: "in_progress", Running: true, RunningSet: true},
+			{Title: "Live", SessionID: "s1", Status: "in_progress", Running: true, RunningSet: true},
+		}
+		result, err := surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.Rows[0].SessionID).To(gomega.Equal("s2"))
+		gomega.Expect(result.Rows[0].State).To(gomega.Equal(RowSessionStateLive))
+
+		second := surface.titleIndexes.byGroup[group]
+		gomega.Expect(fmt.Sprintf("%p", second.index)).
+			ToNot(gomega.Equal(fmt.Sprintf("%p", first.index)))
 	})
 
 	ginkgo.It("refuses every row of a foreign vault with the same detail", func() {
