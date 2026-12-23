@@ -646,7 +646,7 @@ func startBoardDelivery(
 		Store:      pkg.NewBoardStore(attentionURL, nil),
 		Decider:    decider,
 		SessionDir: sessionDir,
-		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
+		CardCloser: pkg.NewAttentionReasonCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
 		AnswerTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
