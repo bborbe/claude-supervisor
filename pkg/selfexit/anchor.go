@@ -25,8 +25,12 @@ func newPageReader() PageReader {
 	return client
 }
 
-// PageReader reads vault pages. vault-api answers an outage with an error, never
-// with an empty list, so "no page" is a proven answer.
+// PageReader reads vault pages. An outage is an error, never an empty list.
+//
+// ⚠️ A page whose frontmatter does not parse is served without its session id or
+// left out, so its claim is invisible here. Alone that refuses (nothing proves the
+// work is finished). It frees the session only when another page of its own is
+// finished, which the Python allowed too.
 type PageReader interface {
 	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
 	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
@@ -234,9 +238,18 @@ var deferLayouts = []string{
 	"2006-01-02 15:04:05Z07:00", "2006-01-02 15:04Z07:00",
 }
 
+// goTimeLayout is how vault-api serves an unquoted goal or topic `defer_date`. A
+// bare date arrives in it as midnight UTC, which therefore names no instant.
+const goTimeLayout = "2006-01-02 15:04:05 -0700"
+
 func deferInstant(value string) (time.Time, bool) {
 	for _, layout := range deferLayouts {
 		if instant, err := time.Parse(layout, value); err == nil {
+			return instant, true
+		}
+	}
+	if len(value) > len(goTimeLayout) && !strings.HasSuffix(value, " 00:00:00 +0000 UTC") {
+		if instant, err := time.Parse(goTimeLayout, value[:len(goTimeLayout)]); err == nil {
 			return instant, true
 		}
 	}

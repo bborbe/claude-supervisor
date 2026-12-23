@@ -474,6 +474,12 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 				f.expectStay("no registered park watch")
 				watch(sid)
 				f.expectExit("parked until ")
+				put("in_progress", sid, row{DeferDate: "2999-12-24 15:30:00 +0100 +0100"})
+				f.expectExit("parked until 2999-12-24 15:30:00 +0100")
+				put("in_progress", sid, row{DeferDate: "2999-12-24 00:00:00 +0000 UTC"})
+				f.expectStay("is not a future instant")
+				put("in_progress", sid, row{DeferDate: "2020-12-24 15:30:00 +0100 +0100"})
+				f.expectStay("has already elapsed")
 			})
 
 			It("refuses a headless session on any of them", func() {
