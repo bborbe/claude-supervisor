@@ -84,12 +84,15 @@ type eventLogCache struct {
 // entries) does not need to be repeated per subject. The listing carries each
 // file's size and mtime, so a log appended or created inside the window is
 // folded on the first tick after the TTL expires — a feed at most
-// eventScanTTL old, never a pass-length-old one — while each subject's refresh
-// still re-reads every log whose size or mtime moved since the listing.
+// eventScanTTL old — while each subject's refresh still re-reads every log
+// whose size or mtime moved since the listing.
 //
-// Measured 2026-12-21 on v0.571.3: bulkdir.ScanDir 2.68 s of a 240 s profile
-// across 19 subjects in one pass.
-const eventScanTTL = 10 * time.Second
+// A pass over ~20 subjects runs for ~20–40 s, so the earlier 10 s bound
+// re-listed the directory 2–4 times per pass: bulkdir.ScanDir 0.50 s of a 300 s
+// profile on v0.588.0 and 0.97 s on v0.587.3. 60 s covers a whole pass with one
+// listing while still bounding the listing's age to well under the pass
+// cadence.
+const eventScanTTL = 60 * time.Second
 
 // eventSnapshot is one read of the event logs, handed to every consumer of one
 // subject's tick so they fold the directory once between them.
