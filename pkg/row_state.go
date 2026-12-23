@@ -75,6 +75,11 @@ type RowStateFacts struct {
 	Child *Session
 	// RegistryEntry is the session's live registry entry, nil when absent.
 	RegistryEntry *RegistryEntry
+	// Mode is the page's wanted mode (`headless` / `interactive`), empty when
+	// the page names none. It is the last fallback for the session type: a
+	// launch in flight has no child row and no registry entry yet, so the page
+	// is the only source that names the mode being launched.
+	Mode string
 }
 
 // DeriveRowSessionState derives the state string and session type for one row.
@@ -119,8 +124,9 @@ func DeriveRowSessionState(facts RowStateFacts) (RowSessionState, RowSessionType
 
 // rowSessionTypeOf answers the session's real type: a wrapper child's own mode
 // when it names one, otherwise the registry entrypoint (sdk-cli is headless,
-// anything else is an interactive tab). Empty when neither source names the
-// session.
+// anything else is an interactive tab), otherwise the page's wanted mode for a
+// launch in flight that has neither a child row nor a registry entry yet. Empty
+// when no source names the session.
 func rowSessionTypeOf(facts RowStateFacts) RowSessionType {
 	if facts.Child != nil && facts.Child.State != StateExited {
 		switch facts.Child.Mode {
@@ -134,6 +140,10 @@ func rowSessionTypeOf(facts RowStateFacts) RowSessionType {
 			return RowSessionTypeHeadless
 		}
 		return RowSessionTypeInteractive
+	}
+	switch facts.Mode {
+	case string(RowSessionTypeHeadless), string(RowSessionTypeInteractive):
+		return RowSessionType(facts.Mode)
 	}
 	return ""
 }

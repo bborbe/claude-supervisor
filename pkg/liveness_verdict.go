@@ -155,7 +155,18 @@ func LivenessVerdicts(
 	if err != nil {
 		return nil, errors.Wrapf(ctx, err, "read live registry entries failed")
 	}
+	return LivenessVerdictsFromEntries(live, children, heartbeats), nil
+}
 
+// LivenessVerdictsFromEntries is LivenessVerdicts over registry entries the
+// caller already read, so a surface that also needs the entries — the row-state
+// read builds its registry entry from the same list — reads the registry once
+// instead of twice per request.
+func LivenessVerdictsFromEntries(
+	live []RegistryEntry,
+	children []Session,
+	heartbeats []HeartbeatRow,
+) []LivenessVerdict {
 	registryByID := registryEntriesByID(live)
 	childrenByID := sessionsByID(children)
 	heartbeatByID := heartbeatsByID(heartbeats)
@@ -169,7 +180,7 @@ func LivenessVerdicts(
 	sort.Slice(verdicts, func(i, j int) bool {
 		return verdicts[i].SessionID < verdicts[j].SessionID
 	})
-	return verdicts, nil
+	return verdicts
 }
 
 // verdictFor derives one session's verdict from the three source maps.
