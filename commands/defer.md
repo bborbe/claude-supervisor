@@ -168,6 +168,8 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`. Report it as `✓ sleep marker — <path>`.
 
+   ⚠️ **A task that step 9 registers with `--wake-on` gets no sleep — decide that first.** Its `defer_date` already parks it and the event wake moves that date; a marker naming `$INSTANT` would keep refusing the open (`parked`) until then. Pass the current time instead, `--until "$(date -u +%Y-%m-%dT%H:%M:%SZ)"`, which expires any marker an earlier defer left, and report `✓ no sleep marker — wakes on <event>`.
+
 9. **Register the park watch, unless `--dry-run`** — the record `session-close`'s exit guard reads, so the parking session can end its own pane:
 
    ```bash
@@ -225,7 +227,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 <report>
 The header is the contract: `⏸️ DEFER — <name> (<type> · <vault>) · <defer_date>`. Print only the rows this run filled — a slot whose read did not happen is omitted, never fabricated, because a fabricated `✓` reads as "checked and clean".
 
-**Three objects, three jobs — do not let one stand in for another:** the `.sleeping` marker keeps `--state` honest (SLEEPING, not STALE, while the instant is future); the subject's `defer_date` brings it back; the park watch lets the session exit. A park missing any one of them fails differently, so report each separately.
+**Three objects, three jobs — do not let one stand in for another:** the `.sleeping` marker keeps `--state` honest (SLEEPING, not STALE, while the instant is future); the subject's `defer_date` brings it back; the park watch lets the session exit. A park missing any one of them fails differently, so report each separately. The one exception is a task parked with `--wake-on`, which carries no live marker (step 8).
 
 **On the defer date, clear only the dates this park wrote.** An expired `defer_date` is a dead park (`vault-cli task lint` reports `EXPIRED_DEFER_DATE`), so the wake step must strip them per row rather than leaving a large park to become a mass cleanup — but **only where the row's value equals the subject's own `defer_date` read back in step 7**, never by mere expiry. A row carrying a date another parent or the operator set must keep it: clearing it on expiry would un-park another subject's work as a side effect of waking this one. The check is a string equality, on the raw value `vault-cli` wrote (date-only or instant), so it needs no new frontmatter field:
 

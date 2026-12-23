@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -54,6 +55,30 @@ var _ = ginkgo.Describe("sweepGateParkReader", func() {
 		)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(park.Kind).To(gomega.BeEmpty())
+	})
+
+	// commands/defer.md step 8: a marker naming the fallback instant outlives the
+	// `defer_date` an event wake moves, so a --wake-on task must carry none.
+	ginkgo.It("keeps a task parked on a live marker after an event wake, but not on an expired one", func() {
+		row := OpenRow{Kind: OpenKindTask, Name: "Parked Task"}
+		page := OpenPage{Found: true, Fields: map[string]string{"defer_date": now.Format(time.RFC3339)}}
+		parkWith := func(until time.Time) OpenPark {
+			dir := parkStateDir(map[string]string{"task--parked-task.sleeping": until.Format(time.RFC3339) + "\n"})
+			park, err := NewSweepGateParkReader(dir, fixedNow(now)).Park(ctx, row, page)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			return park
+		}
+		gomega.Expect(parkWith(now.Add(8 * time.Hour)).Kind).To(gomega.Equal(OpenParkSleeping))
+		gomega.Expect(parkWith(now).Kind).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("has defer.md write no live sleep for a --wake-on task", func() {
+		_, rest, found := strings.Cut(readRepoFile("../commands/defer.md"), "\n8. **Record the sleep")
+		gomega.Expect(found).To(gomega.BeTrue())
+		step, _, found := strings.Cut(rest, "\n9. ")
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(step).To(gomega.ContainSubstring("with `--wake-on` gets no sleep"))
+		gomega.Expect(step).To(gomega.ContainSubstring("--until \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\""))
 	})
 
 	ginkgo.It("reads a future defer_date", func() {
