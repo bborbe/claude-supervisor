@@ -230,14 +230,15 @@ func writeTaskKey(
 	ctx context.Context,
 	cli VaultCLI,
 	task string,
+	record *Watch,
 	key string,
 	previousKey string,
-	recheck string,
 	vault string,
 	action string,
 	now time.Time,
 ) error {
-	if err := setField(ctx, cli, task, "park_event", key, vault); err != nil {
+	recheck := record.RecheckAt
+	if err := setField(ctx, cli, task, "park_event", parkEventField(record, key), vault); err != nil {
 		return err
 	}
 	if err := setField(ctx, cli, task, "defer_date", recheck, vault); err != nil {

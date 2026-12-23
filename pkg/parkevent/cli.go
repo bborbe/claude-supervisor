@@ -195,6 +195,8 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	action := flags.String("action", "", "what replaces the session's live watcher")
 	repark := flags.Bool("repark", false, "count this as a re-park of the same event")
 	subjectFlag := flags.String("subject", "", "stable subject identity (e.g. topic:<name>, goal:<name>, task:<name>); a re-park of a due watch with the same subject updates that watch in place")
+	wakeRaw := flags.String("wake-on", "", "machine-checkable event that ends the wait early: "+
+		"pr:owner/repo#N:<reviewed|merged|closed|conflicting>, release:owner/repo@<sha>[:<tag prefix>] or task:[<vault>/]<title>")
 	if err := flags.Parse(argv); err != nil {
 		return errors.Wrap(ctx, err, "parse register flags")
 	}
@@ -205,8 +207,8 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	if subject == "" && strings.TrimSpace(*task) != "" {
 		subject = "task:" + strings.TrimSpace(*task)
 	}
-	rawEvent := strings.TrimSpace(*event)
-	normalisedEvent := strings.Join(strings.Fields(rawEvent), " ")
+	rawEvent := strings.TrimSpace(stripWakeField(*event))
+	normalisedEvent := normaliseKey(rawEvent)
 	recheck, err := ParseInstant(*recheckRaw, "--recheck")
 	if err != nil {
 		return err
@@ -218,6 +220,10 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	if session == "" {
 		return errors.New(ctx, "no session id — pass --session or set $CLAUDE_CODE_SESSION_ID; a watch "+
 			"with no member can never be released and names no resume owner")
+	}
+	wake, err := parseRegisterWake(ctx, deps, *wakeRaw, *task, *vault)
+	if err != nil {
+		return err
 	}
 	var result *registerResult
 	// The whole resolve → lookup → lock → register sequence runs under the
@@ -261,7 +267,7 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 		return deps.Store.WithLock(ctx, key, func() error {
 			var registerErr error
 			result, registerErr = registerLocked(
-				ctx, deps, key, eventText, subject, recheck, session, *task, *vault, *action, *repark || reusing)
+				ctx, deps, key, eventText, subject, recheck, session, *task, *vault, *action, *repark || reusing, wake)
 			return registerErr
 		})
 	}
@@ -270,6 +276,26 @@ func cmdRegister(ctx context.Context, deps *Deps, argv []string, stdout io.Write
 	}
 	printRegistered(deps, stdout, result)
 	return nil
+}
+
+// parseRegisterWake reads `--wake-on`, or returns nil when it was not given.
+func parseRegisterWake(ctx context.Context, deps *Deps, raw string, task string, vault string) (*WakeOn, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	if strings.TrimSpace(task) == "" {
+		return nil, errors.New(ctx, "--wake-on needs --task — an event wake resumes a task, and this watch would name none")
+	}
+	wake, err := ParseWakeOn(ctx, raw)
+	if err != nil {
+		return nil, err
+	}
+	if wake.Kind == WakeKindTask {
+		if err := resolveWakeTask(ctx, deps.VaultCLI, wake, task, vault); err != nil {
+			return nil, err
+		}
+	}
+	return wake, nil
 }
 
 // registerResult is what `register` reports: the record, whether this call
@@ -292,6 +318,7 @@ func registerLocked(
 	vault string,
 	action string,
 	repark bool,
+	wake *WakeOn,
 ) (*registerResult, error) {
 	record, err := deps.Store.Read(ctx, key)
 	var missing WatchMissingError
@@ -341,6 +368,9 @@ func registerLocked(
 			}
 		}
 	}
+	if err := applyWakeOn(ctx, record, wake, previousEvent, task, reparked, deps.Now()); err != nil {
+		return nil, err
+	}
 	if !containsString(record.Sessions, session) {
 		record.Sessions = append(record.Sessions, session)
 	}
@@ -357,7 +387,7 @@ func registerLocked(
 		return nil, err
 	}
 	if task != "" {
-		if err := writeTaskKey(ctx, deps.VaultCLI, task, event, previousEvent, record.RecheckAt, vault, action, deps.Now()); err != nil {
+		if err := writeTaskKey(ctx, deps.VaultCLI, task, record, event, previousEvent, vault, action, deps.Now()); err != nil {
 			return nil, err
 		}
 	}
@@ -386,6 +416,25 @@ func printRegistered(deps *Deps, stdout io.Writer, result *registerResult) {
 	fmt.Fprintf(stdout, "sessions: %d (%s)\n", len(record.Sessions), shortMembers(record.Sessions))
 	if len(result.moved) > 0 {
 		fmt.Fprintln(stdout, "advanced: "+strings.Join(result.moved, ", "))
+	}
+	printWake(stdout, record)
+}
+
+// printWake reports what, besides the clock, ends the wait.
+//
+// The hint never becomes an inference: "PR merged, then a 24 h window" names a
+// pull request and must not wake at the merge.
+func printWake(stdout io.Writer, record *Watch) {
+	switch {
+	case record.WakeOn != nil && record.FiredEvent != "":
+		fmt.Fprintf(stdout, "wake-on: %s (already woke for %s — that occurrence does not wake it again)\n",
+			record.WakeOn.Spec(), record.FiredEvent)
+	case record.WakeOn != nil:
+		fmt.Fprintln(stdout, "wake-on: "+record.WakeOn.Spec())
+	case namesPRPattern.MatchString(record.Event):
+		fmt.Fprintln(stdout, "hint: the event names a pull request but no --wake-on was given, so only the "+
+			"clock wakes this park. When the pull request is the whole wait, register again with "+
+			"--wake-on pr:owner/repo#N:<reviewed|merged|closed|conflicting>")
 	}
 }
 
@@ -737,6 +786,15 @@ func watchMap(record *Watch) map[string]any {
 	// carry no subject — stay byte-identical.
 	if record.Subject != "" {
 		payload["subject"] = record.Subject
+	}
+	if record.WakeOn != nil {
+		payload["wake_on"] = record.WakeOn
+	}
+	if record.FiredAt != "" {
+		payload["fired_at"] = record.FiredAt
+	}
+	if record.FiredEvent != "" {
+		payload["fired_event"] = record.FiredEvent
 	}
 	return payload
 }

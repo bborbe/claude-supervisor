@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a parked task wakes when its pull request, release or blocking task is done, instead of only when its re-check time passes.** `park-event register --wake-on` takes `pr:owner/repo#N:<reviewed|merged|closed|conflicting>`, `release:owner/repo@<sha>[:<tag prefix>]` or `task:[<vault>/]<title>`. A new `event-wake` job in the `-keepalive` daemon probes those watches every 2 minutes (at most 20 GitHub reads per cycle), moves the watch and the page's `defer_date` to now and opens the task through the ordinary due-park checks. A failed read, an operator hold, a terminal page or a `defer_date` someone moved holds the park, and one occurrence wakes a task once. Watches without `--wake-on` keep waking on the clock alone; `register` prints a hint when the free text names a pull request. Contract: `docs/parked-waits.md` § Event wake.
+
 ## v0.587.1
 
 - fix: **`task-claim claim` no longer writes the manager's name into the task's `assignee`.** The claim ran `vault-cli task set <task> assignee <manager>`, so 170 pages of one vault carried session names such as "… Goal Manager" and the vault-ui assignee filter listed 33 of them next to the real assignees. The claim now lives in its ledger alone, and `approved-not-started --cohort` already reads that ledger first, so a claimed row still counts as claimed.

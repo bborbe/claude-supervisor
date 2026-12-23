@@ -194,6 +194,95 @@ duplicate-session hazard the gate exists to prevent. It is bounded by the probe
 being fixed, not by the clock, and "a broken probe costs freshness" describes the
 successful-but-stale case only.
 
+## Event wake
+
+The sections above are about a flagged row whose session closed on `⏰ Ends:`. A
+row parked with `park-event register` is a different case: its future
+`defer_date` keeps it out of the tick altogether, and it comes back when its
+watch's `recheck_at` passes. A watch can also name **one machine-checkable
+event**, and then the daemon wakes the task when that event happens.
+
+```
+park-event register --task "<task>" --event "<words>" --recheck "<instant>" --wake-on <event>
+```
+
+| `--wake-on` | Happens when |
+|---|---|
+| `pr:owner/repo#N:reviewed` | a review (approve, request changes or comment) is submitted on the current head **after** the registration |
+| `pr:owner/repo#N:merged` | the state is `MERGED` |
+| `pr:owner/repo#N:closed` | the state is `CLOSED` or `MERGED` |
+| `pr:owner/repo#N:conflicting` | the pull request is open and `mergeable` is `CONFLICTING` |
+| `release:owner/repo@<sha>[:<tag prefix>]` | one of the repo's 20 newest tags (with that prefix) contains the commit |
+| `task:[<vault>/]<title>` | the task's `status` is `completed`; without a vault, `--vault` names it |
+
+The free text of `--event` never wakes anything. `register` prints a `hint:` when
+it names a pull request and no `--wake-on` was given, and infers nothing: "PR
+merged, then a 24 h window" must not wake at the merge.
+
+### The watch record
+
+`wake_on`, `fired_at` and `fired_event` are optional fields of the watch file. A
+record without `wake_on` — every record older than the field, and every date-only
+or free-text park — is woken by the clock alone. While the watch is armed, the
+page's `park_event` is the event text followed by ` [wake-on <event>]`; that value
+still names the watch wherever an event key is accepted.
+
+A re-park under a **new** event text without `--wake-on` drops the old event. The
+same text keeps it.
+
+### Where it runs
+
+`EventWakeJob` (`pkg/event_wake.go`) is its own job in the `-keepalive` daemon. It
+is not a step of the keep-alive tick, because that tick runs every 15 minutes. It
+looks at the store every 15 seconds and at most every 2 minutes runs a probe cycle:
+
+1. **Probe** every armed watch, longest unprobed first. One read answers every
+   watch on the same pull request, release or task.
+2. **Fire**: move the member pages' `defer_date` and the watch's `recheck_at` to
+   now, stamp `fired_at`, lift the rows' `resume-churn` hold. Firing opens nothing.
+3. **Resume** through the ordinary due-park procedure over the fired watches only,
+   at most three per run, so the terminal, blocker and live-session checks are the
+   clock wake's own. A refused open is retried for 10 minutes; after that the
+   keep-alive's due scan still has the watch.
+
+### Bounds
+
+| Bound | Value | Constant |
+|---|---|---|
+| time between two probe cycles | 2 min | `eventWakeProbeInterval` |
+| GitHub reads per cycle | 20 (at most 600 an hour) | `eventWakeMaxGitHubReads` |
+| one read | 10 s | `eventWakeReadTimeout` |
+| one cycle | 45 s | `eventWakeCycleTimeout` |
+
+An event is seen at most 2 min 15 s after it happens plus the cycle's own reads,
+and the open follows in the same tick or, when the vault index has not caught up,
+15 to 45 seconds later. That stays under 5 minutes while GitHub and the vault index
+answer and at most 20 distinct pull requests and releases are armed; each further
+20 add 2 minutes.
+
+### What holds the park
+
+Any doubt leaves the park exactly as it was, with one
+`job=event-wake action=probe … result=hold reason=…` line:
+
+- the read failed, timed out, was rate-limited or could not be decoded, or the
+  watch file is unreadable;
+- a member page is `hold`, `completed` or `aborted`;
+- a member session carries an operator hold, or its hold cannot be read;
+- a page's `defer_date` is no longer the watch's `recheck_at` instant: someone
+  moved it on purpose.
+
+One watch has one instant, so one member that must not wake holds the others too.
+The clock still wakes them at `recheck_at`.
+
+### Once per occurrence
+
+A watch with `fired_at` is not probed again. Registering the same event again
+re-arms it, but `fired_event` remembers the occurrence, so parking a second time on
+a pull request that has already merged does not wake for that merge. A new review is
+a new occurrence. Once the task is resumed the watch follows the ordinary clock rule
+and is re-parked like every other due watch.
+
 ## Where the vocabulary comes from
 
 The four class names are `claude-supervisor`'s `parked-wait` vocabulary refined

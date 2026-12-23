@@ -62,9 +62,10 @@ func (s *Store) State() (string, string) {
 }
 
 // normaliseKey trims and collapses whitespace the way Slugify does, so a key
-// and the same event text with different spacing name the same watch.
+// and the same event text with different spacing name the same watch. A
+// `park_event` value copied off a page names it too, structured suffix or not.
 func normaliseKey(key string) string {
-	return strings.Join(strings.Fields(key), " ")
+	return strings.Join(strings.Fields(stripWakeField(key)), " ")
 }
 
 // slugTokenPattern matches the shape Slugify produces: lowercase alphanumerics
@@ -108,7 +109,7 @@ func (s *Store) Path(key string) (string, error) {
 			return filepath.Join(s.Dir, record.Slug+".json"), nil
 		}
 	}
-	slug, err := Slugify(key)
+	slug, err := Slugify(normalised)
 	if err != nil {
 		return "", err
 	}

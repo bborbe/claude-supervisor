@@ -173,8 +173,10 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
    ```bash
    park-event register \
      --event "<what is awaited, in words>" --recheck "$INSTANT" --vault "<VAULT>" \
-     --subject "<branch>:<name>" [--task "<name>"]
+     --subject "<branch>:<name>" [--task "<name>"] [--wake-on "<event>"]
    ```
+
+   Pass `--wake-on` only for a **task** whose whole wait is one checkable event: `pr:owner/repo#N:<reviewed|merged|closed|conflicting>`, `release:owner/repo@<commit sha>` or `task:<vault>/<title>`. The daemon then reopens the task when it happens, and `$INSTANT` is the fallback. ⚠️ A defer the operator chose as a **date** gets none: it must last until that date. The same holds for a window that starts at the event. Contract: `docs/parked-waits.md` § Event wake.
 
    `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ **Always pass `--subject "<branch>:<name>"`** — it is the stable identity of the deferred subject (`topic:AI Character Studio`, `goal:…`, `task:…`). The event text embeds the new defer instant, so a re-park of the same subject would otherwise slug to a new file and leave the old due watch behind as a second record; with the subject, a register for the same subject reuses that watch in place (same slug and `created_at`, new `recheck_at` and event text) — one watch per subject, whether the old one is due or still future. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written (the subject then defaults to `task:<name>`); a goal or topic park needs none. Report it as `✓ park watch — <event>`.
 

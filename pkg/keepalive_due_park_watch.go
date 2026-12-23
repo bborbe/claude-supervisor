@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"strings"
+	"sync"
 
 	"github.com/bborbe/errors"
 )
@@ -62,6 +63,12 @@ type DueParkWatchProcedure struct {
 	// registry are read once, not once per watch. nil means never detached (the
 	// pre-fix behaviour).
 	Detached func(ctx context.Context, sessionIDs []string) map[string]bool
+	// MaxResumes overrides the depth-gated resume budget when it is positive.
+	MaxResumes int
+	// Guard is held for a whole run. The keep-alive tick and the event wake run
+	// this procedure from two goroutines; without a shared guard both could read
+	// the same watch as due and open its task twice. nil means a single caller.
+	Guard sync.Locker
 }
 
 // Name is the `action=` value this procedure writes.
@@ -107,6 +114,10 @@ func (p *DueParkWatchProcedure) Run(ctx context.Context) (KeepaliveEffect, error
 	}
 	if p.Index != nil && p.Release == nil {
 		return KeepaliveEffect{}, errors.New(ctx, "due-park-watch has an index but no release action")
+	}
+	if p.Guard != nil {
+		p.Guard.Lock()
+		defer p.Guard.Unlock()
 	}
 	tasks, err := p.DueTasks(ctx)
 	if err != nil {
@@ -179,6 +190,9 @@ func (p *DueParkWatchProcedure) actOnFirstFree(
 	tasks []DueParkTask,
 ) (KeepaliveEffect, error) {
 	budget := resumeBudget(len(tasks))
+	if p.MaxResumes > 0 {
+		budget = p.MaxResumes
+	}
 	detached := p.detachedSessions(ctx, tasks)
 	resumed := 0
 	var firstResume *KeepaliveEffect
