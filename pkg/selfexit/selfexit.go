@@ -2,24 +2,6 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
-// Package selfexit ends a finished session's own process, so its memory and its
-// spawn-cap slot are released without anyone typing `/exit`.
-//
-// It refuses unless every condition holds, because a wrong exit kills work in
-// flight. In order, first failure wins:
-//
-//  1. The session id is known and the session registry names its pid.
-//  2. The session has a terminal of its own to end (see terminal.go). A headless
-//     worker has none: it inherits its spawner's `$WEZTERM_PANE`, and ending that
-//     would kill the manager.
-//  3. A task, goal or topic page proves the work is finished, handed over or
-//     parked on a watched future instant (see anchor.go, park.go).
-//  4. The attention store holds no open question of this session (see gate.go).
-//
-// ⚠️ Closing the tab is not enough. A cc-* launcher runs claude under a dtach
-// server, and killing the pane only kills the viewer: the session keeps running
-// with no terminal, where nobody can type `/exit` into it. A dtach-held session is
-// therefore ended through its dtach socket, whether or not a tab shows it.
 package selfexit
 
 import (
@@ -62,8 +44,10 @@ type Deps struct {
 	VaultConfigs func(ctx context.Context) []VaultConfig
 	// KillPane closes one WezTerm pane.
 	KillPane func(ctx context.Context, paneID string) error
-	// EndDtach ends the session a dtach socket holds.
-	EndDtach func(ctx context.Context, socket string) error
+	// Terminate signals one process and reports whether it is gone.
+	Terminate func(ctx context.Context, pid int) bool
+	// SelfPID is this command's own pid.
+	SelfPID int
 
 	Stdout io.Writer
 	Stderr io.Writer
@@ -80,7 +64,8 @@ func NewDeps() Deps {
 		Panes:        listPanes,
 		VaultConfigs: listVaultConfigs,
 		KillPane:     killPane,
-		EndDtach:     pkg.DtachKill,
+		Terminate:    terminate,
+		SelfPID:      os.Getpid(),
 		Stdout:       os.Stdout,
 		Stderr:       os.Stderr,
 	}
@@ -93,12 +78,16 @@ func Run(ctx context.Context, deps Deps, sid string, dryRun bool) int {
 	if sid == "" {
 		return deps.refuse("no session id — pass --session or set $CLAUDE_CODE_SESSION_ID")
 	}
-	rec := deps.registryRecord(sid)
-	target, why := deps.resolveTerminal(ctx, rec)
+	target, why := deps.resolveTerminal(ctx, sid)
 	if why != "" {
 		return deps.refuse(why)
 	}
-	reason, why := deps.finishedReason(ctx, sid, rec.Entrypoint == headlessEntrypoint)
+	if !dryRun && !target.isCaller {
+		// A foreign id, or a stale registry entry whose pid was reused: the checks
+		// below would judge one session and the signal would hit another.
+		return deps.refuse(fmt.Sprintf("pid %d does not run this command — a session may only end itself", target.pid))
+	}
+	reason, why := deps.finishedReason(ctx, sid, target.headless)
 	if why != "" {
 		return deps.refuse(why)
 	}
@@ -113,23 +102,20 @@ func Run(ctx context.Context, deps Deps, sid string, dryRun bool) int {
 	return deps.end(ctx, target)
 }
 
-// end takes the exit. Nothing after a successful EndDtach is guaranteed to run:
-// this process is a child of the session it just ended.
+// end takes the exit. A dtach-held session is ended before the tabs showing it are
+// closed: the other order leaves claude running with no terminal when it fails.
 func (d Deps) end(ctx context.Context, target terminal) int {
+	if target.socket != "" && !d.Terminate(ctx, target.pid) {
+		return d.refuse(fmt.Sprintf("pid %d is still running after SIGTERM", target.pid))
+	}
 	for _, pane := range target.panes {
 		if err := d.KillPane(ctx, pane); err != nil {
 			if target.socket == "" {
 				return d.refuse(fmt.Sprintf("kill-pane failed (%v)", err))
 			}
-			// The tab only shows the session; ending the session is what counts.
-			d.warn(fmt.Sprintf("kill-pane %s failed (%v) — ending the dtach session anyway", pane, err))
+			// The session is gone, and most tabs close with it.
+			d.warn(fmt.Sprintf("kill-pane %s failed (%v)", pane, err))
 		}
-	}
-	if target.socket == "" {
-		return ExitTaken
-	}
-	if err := d.EndDtach(ctx, target.socket); err != nil {
-		return d.refuse(fmt.Sprintf("ending the dtach session failed (%v)", err))
 	}
 	return ExitTaken
 }

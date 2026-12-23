@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/selfexit"
 )
 
@@ -54,6 +55,14 @@ const (
 4100 4000 ??      /bin/zsh -c claude --print
 4242 4100 ??      claude --print
 `
+	// The same, where the parent does not show up as `claude`.
+	nestedInNode = `5000 1    ??      dtach -A ` + sock + ` -r winch -z cc-private
+4000 5000 ttys040 node /opt/claude/cli.js
+4242 4000 ??      claude
+`
+	inside  = "7000 4242 ?? /bin/zsh -c x\n7001 7000 ?? claude-wrapper self-exit\n"
+	outside = "7000 9999 ?? /bin/zsh -c x\n7001 7000 ?? claude-wrapper self-exit\n9999 1 ttys001 claude\n"
+
 	daemonWorker = "300 1 ?? claude-wrapper\n4242 300 ?? claude --print\n"
 )
 
@@ -61,16 +70,17 @@ type fixture struct {
 	root   string
 	env    map[string]string
 	ps     string
+	caller string // the processes above this command
 	cards  string
 	out    bytes.Buffer
 	errOut bytes.Buffer
 	killed []string
-	ended  []string
+	ended  []int
 	deps   selfexit.Deps
 }
 
 func newFixture() *fixture {
-	f := &fixture{root: GinkgoT().TempDir(), ps: plainTab, cards: "[]"}
+	f := &fixture{root: GinkgoT().TempDir(), ps: plainTab, caller: inside, cards: "[]"}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(f.cards))
 	}))
@@ -91,7 +101,7 @@ func newFixture() *fixture {
 		Home:   f.root,
 		Now:    time.Now(),
 		Processes: func(context.Context) (pkg.DtachSnapshot, error) {
-			return pkg.ParseDtachProcs(f.ps), nil
+			return pkg.ParseDtachProcs(f.ps + f.caller), nil
 		},
 		Panes: func(context.Context) ([]selfexit.Pane, error) {
 			return []selfexit.Pane{{ID: 777, TTY: "/dev/ttys777"}, {ID: 300, TTY: "/dev/ttys300"}}, nil
@@ -101,11 +111,13 @@ func newFixture() *fixture {
 			f.killed = append(f.killed, pane)
 			return nil
 		},
-		EndDtach: func(_ context.Context, socket string) error {
-			f.ended = append(f.ended, socket)
-			return nil
+		Terminate: func(_ context.Context, pid int) bool {
+			Expect(f.killed).To(BeEmpty(), "the session ends before its tab closes")
+			f.ended = append(f.ended, pid)
+			return true
 		},
-		Stdout: &f.out, Stderr: &f.errOut,
+		SelfPID: 7001,
+		Stdout:  &f.out, Stderr: &f.errOut,
 	}
 	return f
 }
@@ -181,17 +193,17 @@ var _ = Describe("Run", func() {
 
 	Describe("the terminal it ends", func() {
 		DescribeTable("ends exactly this session",
-			func(ps string, panes, sockets []string) {
+			func(ps string, panes []string, pids []int) {
 				f.ps = ps
 				Expect(f.run(false)).To(Equal(selfexit.ExitTaken), f.out.String())
 				Expect(f.killed).To(Equal(panes))
-				Expect(f.ended).To(Equal(sockets))
+				Expect(f.ended).To(Equal(pids))
 			},
 			Entry("a tab without dtach", plainTab, []string{"777"}, nil),
-			Entry("a dtach session its tab still shows", attached, []string{"777"}, []string{sock}),
+			Entry("a dtach session its tab still shows", attached, []string{"777"}, []int{4242}),
 			Entry("a session reattached elsewhere: the tab showing it, not $WEZTERM_PANE",
-				reattached, []string{"300"}, []string{sock}),
-			Entry("a session whose tab is gone", detached, nil, []string{sock}),
+				reattached, []string{"300"}, []int{4242}),
+			Entry("a session whose tab is gone", detached, nil, []int{4242}),
 		)
 
 		It("derives the pane when $WEZTERM_PANE is unset", func() {
@@ -208,7 +220,23 @@ var _ = Describe("Run", func() {
 			Entry("spawned by the daemon", daemonWorker, "sdk-cli"),
 			Entry("started from a dtach-held session's shell", nested, "sdk-cli"),
 			Entry("the same, even if the registry calls it a tab", nested, "cli"),
+			Entry("a parent that does not show up as claude", nestedInNode, "cli"),
 		)
+
+		It("ends only the session that runs it, and lets a dry run ask about others", func() {
+			for _, ps := range []string{detached, plainTab} {
+				f.ps, f.caller = ps, outside
+				f.expectStay("a session may only end itself")
+				f.expectExit("Anchor.md is completed")
+			}
+		})
+
+		It("picks the entry of the running process over a stale one", func() {
+			f.write("SESSIONS_DIR", "1111.json", fmt.Sprintf(`{"pid": 1111, "sessionId": %q, "entrypoint": "cli"}`, sid))
+			f.ps = detached + "1110 1 ?? dtach -A /tmp/other.sock\n1111 1110 ttys050 claude --resume someone-else\n"
+			Expect(f.run(false)).To(Equal(selfexit.ExitTaken), f.out.String())
+			Expect(f.ended).To(Equal([]int{4242}))
+		})
 
 		It("does not end a dtach session for a headless entrypoint", func() {
 			f.ps = detached
@@ -247,16 +275,17 @@ var _ = Describe("Run", func() {
 			Expect(f.run(false)).To(Equal(selfexit.ExitTaken))
 			f.deps.Panes = func(context.Context) ([]selfexit.Pane, error) { return nil, errors.New("wezterm down") }
 			Expect(f.run(false)).To(Equal(selfexit.ExitTaken))
-			Expect(f.ended).To(Equal([]string{sock, sock}))
+			Expect(f.ended).To(Equal([]int{4242, 4242}))
 		})
 
 		It("reports a failed act as a refusal", func() {
 			f.deps.KillPane = func(context.Context, string) error { return errors.New("no such pane") }
 			Expect(f.run(false)).To(Equal(selfexit.ExitRefused))
-			f.ps = detached
-			f.deps.EndDtach = func(context.Context, string) error { return errors.New("still there") }
+			f.ps = attached
+			f.deps.KillPane = func(context.Context, string) error { Fail("the tab must stay open"); return nil }
+			f.deps.Terminate = func(context.Context, int) bool { return false }
 			Expect(f.run(false)).To(Equal(selfexit.ExitRefused))
-			Expect(f.out.String()).To(ContainSubstring("still there"))
+			Expect(f.out.String()).To(ContainSubstring("SELF-EXIT: stay — pid 4242 is still running after SIGTERM"))
 		})
 
 		It("ends a real detached session and never a parent one", func() {
@@ -289,11 +318,11 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 
 			f.write("SESSIONS_DIR", "4242.json",
 				fmt.Sprintf(`{"pid": %d, "sessionId": %q, "entrypoint": "cli"}`, pidOf("parent"), sid))
-			f.deps.Processes, f.deps.EndDtach = pkg.ReadDtachSnapshot, pkg.DtachKill
+			f.deps.Processes, f.deps.Terminate = pkg.ReadDtachSnapshot, managerfleet.TerminateSession
+			f.deps.SelfPID = pidOf("child")
 			Expect(f.run(false)).To(Equal(selfexit.ExitTaken), f.out.String())
-			Expect(socket).NotTo(BeAnExistingFile())
-			Eventually(func() error { return syscall.Kill(pidOf("parent"), 0) }, 5*time.Second).
-				Should(Equal(syscall.ESRCH))
+			Expect(syscall.Kill(pidOf("parent"), 0)).To(Equal(syscall.ESRCH))
+			Eventually(socket, 5*time.Second).ShouldNot(BeAnExistingFile())
 		})
 	})
 
@@ -341,6 +370,15 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 		It("frees a session that handed its task over", func() {
 			f.page("TASKS_ROOTS", "Anchor.md", "in_progress", other, handover, "")
 			f.expectExit("handed off to " + other)
+			f.page("TASKS_ROOTS", "Anchor.md", "in_progress", "", handover, "")
+			f.expectStay("nothing proves the work is finished")
+		})
+
+		It("refuses when another task file cannot be read", func() {
+			f.write("TASKS_ROOTS", "Broken.md", "---\nstatus: in_progress\nclaude_session_id: "+sid+"\n")
+			f.expectStay("unreadable task file")
+			f.write("TASKS_ROOTS", "Broken.md", "---\nstatus: in_progress\nclaude_session_id: "+sid+"\n---")
+			f.expectStay("Broken.md: task status is in_progress")
 		})
 
 		It("refuses when no page records the session, or one is unreadable", func() {

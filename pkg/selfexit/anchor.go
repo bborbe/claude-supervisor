@@ -23,8 +23,9 @@ import (
 const (
 	vaultConfigTimeout = 20 * time.Second
 	// The fallbacks vault-cli applies when a vault configures no directory
-	// (`pkg/config/config.go` GetGoalsDir / GetTopicsDir); `config list` omits an
+	// (`pkg/config/config.go` GetTasksDir / GetGoalsDir / GetTopicsDir); `config list` omits an
 	// unset key, so they are repeated here. Change both together.
+	defaultTasksDir  = "Tasks"
 	defaultGoalsDir  = "Goals"
 	defaultTopicsDir = "23 Topics"
 )
@@ -62,27 +63,29 @@ type page struct {
 func (p page) owner() string { return orNone(p.meta["claude_session_id"]) }
 
 // pageScan is every page of one kind that records the session. All of them are
-// kept, not the first: pages stay stamped after they end, so one session can hold
-// a completed goal and a live topic, and the live one must decide.
+// kept, not the first: pages stay stamped after they end, so one session can hold a
+// completed page and a live one, and the live one must decide.
 type pageScan struct {
 	held   []page   // `claude_session_id` is this session
-	handed []page   // listed only under `metrics_sessions`: handed over
+	handed []page   // listed only under `metrics_sessions`, and owned by a successor
 	errors []string // unreadable, so any of them could be the live claim
 }
 
 // finishedReason names why the session's work is over, or why it is not proven.
 func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (reason, refusal string) {
 	tasksRoots, goalsRoots, topicsRoots := d.pageRoots(ctx)
-	tasks := scanPages("task", tasksRoots, sid)
-	if len(tasks.held) > 0 {
-		// A task the session holds decides alone, whatever goals it also records.
-		return d.heldTasksReason(sid, tasks.held, headless)
-	}
+	tasks := scanPages(ctx, "task", tasksRoots, sid)
 	if len(tasks.errors) > 0 {
 		return "", fmt.Sprintf("unreadable task file %s — it could be this session's live claim", tasks.errors[0])
 	}
-	pages := scanPages("goal", goalsRoots, sid)
-	topics := scanPages("topic", topicsRoots, sid)
+	if len(tasks.held) > 0 {
+		// Held tasks decide alone, even over a live goal or topic: a session that
+		// opened a goal and then worked its task stays stamped on both, and must be
+		// able to close when the task is done.
+		return d.heldTasksReason(sid, tasks.held, headless)
+	}
+	pages := scanPages(ctx, "goal", goalsRoots, sid)
+	topics := scanPages(ctx, "topic", topicsRoots, sid)
 	pages.held = append(pages.held, topics.held...)
 	pages.handed = append(pages.handed, topics.handed...)
 	pages.errors = append(pages.errors, topics.errors...)
@@ -191,7 +194,7 @@ func taskVerdict(task page, now time.Time, headless bool) (bool, string) {
 // whole life, so gating on them would make every manager refuse.
 func pageVerdict(p page, now time.Time) (bool, string) {
 	status, deferDate := p.meta["status"], p.meta["defer_date"]
-	if status == "completed" || status == "aborted" {
+	if ended(status) {
 		return true, status
 	}
 	if deferDate != "" {
@@ -201,6 +204,8 @@ func pageVerdict(p page, now time.Time) (bool, string) {
 		"%[2]s with no future defer_date — a %[1]s outlives its sessions, "+
 		"so only a handover, a completed/aborted page or a park frees it", p.kind, orNone(status))
 }
+
+func ended(status string) bool { return status == "completed" || status == "aborted" }
 
 func parkVerdict(state, deferDate string, now time.Time) (bool, string) {
 	instant, ok := deferInstant(deferDate)
@@ -246,9 +251,7 @@ func (d Deps) pageRoots(ctx context.Context) (tasks, goals, topics []string) {
 		if vault.Path == "" {
 			continue
 		}
-		if vault.TasksDir != "" {
-			fromTasks = append(fromTasks, filepath.Join(vault.Path, vault.TasksDir))
-		}
+		fromTasks = append(fromTasks, filepath.Join(vault.Path, firstNonEmpty(vault.TasksDir, defaultTasksDir)))
 		fromGoals = append(fromGoals, filepath.Join(vault.Path, firstNonEmpty(vault.GoalsDir, defaultGoalsDir)))
 		fromTopics = append(fromTopics, filepath.Join(vault.Path, firstNonEmpty(vault.TopicsDir, defaultTopicsDir)))
 	}
@@ -264,7 +267,7 @@ func orElse(values, fallback []string) []string {
 
 // scanPages reads every page under roots. A root that does not exist holds no
 // page; a file that cannot be read is reported, never skipped.
-func scanPages(kind string, roots []string, sid string) pageScan {
+func scanPages(ctx context.Context, kind string, roots []string, sid string) pageScan {
 	var scan pageScan
 	for _, root := range roots {
 		entries, err := os.ReadDir(root)
@@ -280,7 +283,7 @@ func scanPages(kind string, roots []string, sid string) pageScan {
 				continue
 			}
 			path := filepath.Join(root, entry.Name())
-			meta, sessions, body, err := readPage(path)
+			meta, sessions, body, err := readPage(ctx, path, sid)
 			if err != nil {
 				scan.errors = append(scan.errors, path)
 				continue
@@ -288,7 +291,8 @@ func scanPages(kind string, roots []string, sid string) pageScan {
 			switch p := (page{kind: kind, path: path, meta: meta, body: body}); {
 			case meta["claude_session_id"] == sid:
 				scan.held = append(scan.held, p)
-			case slices.Contains(sessions, sid):
+			case slices.Contains(sessions, sid) && (meta["claude_session_id"] != "" || ended(meta["status"])):
+				// With no successor and an open page nobody owns the work.
 				scan.handed = append(scan.handed, p)
 			}
 		}
@@ -299,14 +303,15 @@ func scanPages(kind string, roots []string, sid string) pageScan {
 const quotes = `'"`
 
 // readPage returns a page's top-level frontmatter scalars, the session ids under
-// `metrics_sessions`, and its body.
-func readPage(path string) (meta map[string]string, sessions []string, body string, err error) {
+// `metrics_sessions`, and its body. A frontmatter block that never closes is an
+// error when it names sid, because its claim cannot be read.
+func readPage(ctx context.Context, path, sid string) (meta map[string]string, sessions []string, body string, err error) {
 	raw, err := os.ReadFile(path) // #nosec G304 -- a listed vault page
 	if err != nil {
-		return nil, nil, "", errors.Wrapf(context.Background(), err, "read %s failed", path)
+		return nil, nil, "", errors.Wrapf(ctx, err, "read %s failed", path)
 	}
 	if !utf8.Valid(raw) {
-		return nil, nil, "", errors.Errorf(context.Background(), "%s is not valid UTF-8", path)
+		return nil, nil, "", errors.Errorf(ctx, "%s is not valid UTF-8", path)
 	}
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
 	meta = map[string]string{}
@@ -314,8 +319,11 @@ func readPage(path string) (meta map[string]string, sessions []string, body stri
 	if !ok {
 		return meta, nil, text, nil
 	}
-	block, body, ok := strings.Cut(rest, "\n---\n")
+	block, body, ok := strings.Cut(rest+"\n", "\n---\n")
 	if !ok {
+		if strings.Contains(rest, sid) {
+			return nil, nil, "", errors.Errorf(ctx, "%s has an unterminated frontmatter block", path)
+		}
 		return meta, nil, text, nil
 	}
 	section := ""
