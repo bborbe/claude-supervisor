@@ -15,6 +15,7 @@
 //	admit                              at least one open item behind the token
 //	skip | not a store item            no open item, and not a session
 //	skip | session has no open items   a real session with nothing open
+//	skip | acknowledgement card        the open item is an ack card no answerer kind accepts
 //	skip | registry unreadable         cannot tell a session from junk
 //	skip | store unreadable            the store could not be read
 //
@@ -50,6 +51,10 @@ const (
 	SkipNotStoreItem = "skip | not a store item"
 	// SkipSessionNoOpenItems is printed for a live session that holds nothing open.
 	SkipSessionNoOpenItems = "skip | session has no open items"
+	// SkipAcknowledgementCard is printed for an open acknowledgement card — an ack card no
+	// gate-answerer kind accepts, so dispatching one buys a turn that can only report
+	// "not a permission or pick card".
+	SkipAcknowledgementCard = "skip | acknowledgement card"
 	// SkipRegistryUnreadable is printed when the session registry cannot be read.
 	SkipRegistryUnreadable = "skip | registry unreadable"
 	// SkipStoreUnreadable is printed when the attention store cannot be read.
@@ -207,6 +212,18 @@ func ExpandSessionToken(token string, items []map[string]any) []map[string]any {
 	return out
 }
 
+// IsAcknowledgementCard reports whether an open item is an acknowledgement card: an
+// `answer_mechanism: ack` card, or an `answer_mechanism: message` card whose
+// `interrupt_class` is `ack`. Decided from the store item's fields alone, fail-open —
+// anything else (including a missing or unknown mechanism) is not an ack card.
+func IsAcknowledgementCard(item map[string]any) bool {
+	mechanism := scalarString(item["answer_mechanism"])
+	if mechanism == "ack" {
+		return true
+	}
+	return mechanism == "message" && scalarString(item["interrupt_class"]) == "ack"
+}
+
 // Admit returns the admission verdict for one wake-line token.
 //
 // ⚠️ An `hst:<item-id>` token carries its prefix, and the prefix is stripped here. The
@@ -236,10 +253,24 @@ func Admit(token string, items []map[string]any, sessions map[string]bool) strin
 
 	for _, it := range openItems {
 		if strings.ToLower(scalarString(it["item_id"])) == want {
+			if IsAcknowledgementCard(it) {
+				return SkipAcknowledgementCard
+			}
 			return VerdictAdmit
 		}
 	}
-	if len(ExpandSessionToken(want, openItems)) > 0 {
+	expanded := ExpandSessionToken(want, openItems)
+	if len(expanded) > 0 {
+		ackOnly := true
+		for _, it := range expanded {
+			if !IsAcknowledgementCard(it) {
+				ackOnly = false
+				break
+			}
+		}
+		if ackOnly {
+			return SkipAcknowledgementCard
+		}
 		return VerdictAdmit
 	}
 	if !sessionTokenRe.MatchString(want) {
