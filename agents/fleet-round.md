@@ -27,9 +27,11 @@ approval card and the blocker card, and approve the rows an answered blocker car
 manager's, and arming from here would put the loop's cadence inside a sub-agent's lifetime),
 you do not ask the operator anything (`AskUserQuestion` is not yours — a question is the
 manager's to put), you do not arm a `Monitor`, you do not compact the session and you do not
-print the render to chat. Those rows are listed in § 2 and you leave them alone. ⚠️ **Row 20 is
-not one of them** — you *do* render the round's output shape, to `<round>.render`; what stays
-the manager's is the printing of that file.
+print the full render to chat. Those rows are listed in § 2 and you leave them alone. ⚠️ **Row 20 is
+not one of them** — you *do* render the round's output shape, to `<round>.render`, and the
+one-screen short form `<round>.screen` (`claude-wrapper fleet-screen --round <round> --session
+<manager session id>`); what stays the manager's is the printing of `<round>.screen`, and the
+manager never reads `<round>.render`.
 
 ⚠️ **Answering a park is split, and the split is by whose worker it is.** Row 5d — the
 manager's **own** workers' parks — is yours to **answer**, and you hold
@@ -158,7 +160,7 @@ one of them is the reason a later row could not run:
 | 13 | Attention watchers | `Monitor` is the manager's tool |
 | 14 | Auto-compaction | compacting a session is a manager act; you only **report** `context70` and `self-context` |
 | 17 | Voice + notification | TTS and the notify gate are the manager's |
-| 19 | Round tail | it judges the manager's own `re-arm` epoch and the round's receipt — both written by the manager — and it must run before the manager prints the render file |
+| 19 | Round tail | it judges the manager's own `re-arm` epoch and the round's receipt — both written by the manager — and it must run before the manager prints `<round>.screen` (and appends its verdict lines to both `<round>.screen` and `<round>.render`) |
 
 ## 3. Read your own fill level — do not guess it
 
