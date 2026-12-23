@@ -443,6 +443,10 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 
 		DescribeTable("refuses while vault-api cannot answer", func(down, reason string) {
 			f.pages.down = down
+			if down == "goal" || down == "topic" {
+				f.expectExit("Anchor.md is completed") // the held task decides alone
+				delete(f.pages.rows["task"], "Anchor")
+			}
 			f.expectStay(reason)
 		},
 			Entry("tasks", "task", "task pages unreadable"),

@@ -62,7 +62,7 @@ func NewDeps() Deps {
 		Now:       time.Now(),
 		Processes: pkg.ReadDtachSnapshot,
 		Panes:     listPanes,
-		Pages:     pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()),
+		Pages:     newPageReader(),
 		KillPane:  killPane,
 		Terminate: terminate,
 		SelfPID:   os.Getpid(),

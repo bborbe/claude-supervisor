@@ -12,10 +12,18 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bborbe/errors"
-
 	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// pagesTimeout bounds one vault-api read. It is longer than the client's default,
+// which suits a tick that comes round again; an exit is asked for once.
+const pagesTimeout = 30 * time.Second
+
+func newPageReader() PageReader {
+	client := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
+	client.Timeout = pagesTimeout
+	return client
+}
 
 // PageReader reads vault pages. vault-api answers an outage with an error, never
 // with an empty list, so "no page" is a proven answer.
@@ -61,24 +69,24 @@ type pageScan struct {
 
 // finishedReason names why the session's work is over, or why it is not proven.
 func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (reason, refusal string) {
-	scans := map[string]pageScan{}
-	for _, kind := range []string{"task", "goal", "topic"} {
-		scan, err := d.scanPages(ctx, kind, sid)
-		if err != nil {
-			return "", fmt.Sprintf("%s pages unreadable (%v) — one could be this session's live claim", kind, err)
-		}
-		scans[kind] = scan
+	tasks, refusal := d.scanPages(ctx, "task", sid)
+	if refusal != "" {
+		return "", refusal
 	}
-	tasks := scans["task"]
 	if len(tasks.held) > 0 {
 		// Held tasks decide alone, even over a live goal or topic: a session that
 		// opened a goal and then worked its task stays stamped on both, and must be
 		// able to close when the task is done.
 		return d.heldTasksReason(ctx, sid, tasks.held, headless)
 	}
-	pages := pageScan{
-		held:   slices.Concat(scans["goal"].held, scans["topic"].held),
-		handed: slices.Concat(scans["goal"].handed, scans["topic"].handed),
+	var pages pageScan
+	for _, kind := range []string{"goal", "topic"} {
+		scan, refusal := d.scanPages(ctx, kind, sid)
+		if refusal != "" {
+			return "", refusal
+		}
+		pages.held = append(pages.held, scan.held...)
+		pages.handed = append(pages.handed, scan.handed...)
 	}
 	if headless {
 		if refusal := headlessPageRefusal(pages, len(tasks.handed) > 0); refusal != "" {
@@ -235,12 +243,12 @@ func deferInstant(value string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func (d Deps) scanPages(ctx context.Context, kind, sid string) (pageScan, error) {
+// scanPages collects one kind's pages that record sid. A failed read refuses.
+func (d Deps) scanPages(ctx context.Context, kind, sid string) (scan pageScan, refusal string) {
 	rows, err := d.Pages.ListFields(ctx, kind, pageFields[kind])
 	if err != nil {
-		return pageScan{}, errors.Wrapf(ctx, err, "list %s pages failed", kind)
+		return pageScan{}, fmt.Sprintf("%s pages unreadable (%v) — one could be this session's live claim", kind, err)
 	}
-	var scan pageScan
 	for _, row := range rows {
 		switch p := (page{kind: kind, row: row}); {
 		case row.SessionID == sid:
@@ -250,7 +258,7 @@ func (d Deps) scanPages(ctx context.Context, kind, sid string) (pageScan, error)
 			scan.handed = append(scan.handed, p)
 		}
 	}
-	return scan, nil
+	return scan, ""
 }
 
 func orNone(value string) string {
