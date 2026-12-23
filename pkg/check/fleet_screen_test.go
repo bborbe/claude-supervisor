@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package check
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+const fleetScreenTestRender = `FLEET ROUND 1798021643.205026 — render (row 20)
+
+1. Roster
+FLEET · 12 sessions
+
+2. Next focus
+Next focus: held — workers unknown
+
+3. Classification
+CLASSIFICATION  12 classified · progressing=8 · parked=1
+
+4. 📋 Open with the operator
+  f2e49e9c · asked-of-me · Operator: convert the tabs while idle
+  a1b2c3d4 · asked-of-you · Decide the rollout order
+
+7. Drive leg
+Sent: 2
+nudges: drafted 4 · sent 2 · missing 0
+
+11. The round's debt
+debt: none
+`
+
+const fleetScreenTestScreen = `Fleet round 1798021643.205026 · render: /tmp/x/r.render
+changed: 12 classified · progressing=8 · parked=1 · 0 non-progressing row(s)
+done: sent 2 · nudges: drafted 4 · sent 2 · missing 0
+operator: 2 item(s)
+card: card0001 a1b2c3d4 — Decide the rollout order
+uncarded: f2e49e9c — Operator: convert the tabs while idle
+debt: none
+`
+
+func fleetScreenWrite(dir, name, body string) string {
+	path := filepath.Join(dir, name)
+	gomega.Expect(os.WriteFile(path, []byte(body), 0o644)).To(gomega.Succeed())
+	return path
+}
+
+func fleetScreenCopyDocs(root string) {
+	repoRoot, err := RepoRoot()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	for _, rel := range fleetScreenAllDocs {
+		b11CopyFile(filepath.Join(repoRoot, filepath.FromSlash(rel)), filepath.Join(root, filepath.FromSlash(rel)))
+	}
+}
+
+var _ = ginkgo.Describe("check fleet-screen", func() {
+	ginkgo.It("passes the static docs contract on the repository docs", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		stdout, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		gomega.Expect(stdout).To(gomega.ContainSubstring("fleet-screen ok"))
+	})
+
+	ginkgo.It("fails the static contract when a doc still prints the render verbatim", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		b11Mutate(root, "commands/steps/output-shape.md",
+			"The manager prints `<round>.screen` verbatim", "The manager prints that file verbatim")
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("verbatim-print phrase"))
+	})
+
+	ginkgo.It("fails the static contract when a doc drops the screen name", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		path := filepath.Join(root, "commands/steps/round-dispatch.md")
+		data, err := os.ReadFile(path)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "<round>.screen", "the output")), 0o644)).
+			To(gomega.Succeed())
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("does not name <round>.screen"))
+	})
+
+	ginkgo.It("passes a valid live screen against its render", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		stdout, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		gomega.Expect(stdout).To(gomega.ContainSubstring("fleet-screen ok"))
+	})
+
+	ginkgo.It("fails when a token line is dropped from the screen", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen",
+			strings.ReplaceAll(fleetScreenTestScreen, "debt: none\n", ""))
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("seven-token count differs"))
+	})
+
+	ginkgo.It("fails when a render section-4 item is not represented in the screen", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen",
+			strings.ReplaceAll(fleetScreenTestScreen, "uncarded: f2e49e9c — Operator: convert the tabs while idle\n", ""))
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("section-4 row f2e49e9c is not represented"))
+	})
+
+	ginkgo.It("fails when the screen exceeds the line cap", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		extra := strings.Repeat("filler line\n", 45)
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen+extra)
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("lines (max 40)"))
+	})
+
+	ginkgo.It("checks printed card ids against the attention board", func() {
+		board := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`[{"item_id":"card0001"}]`))
+		}))
+		defer board.Close()
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		_, stderr, code := b11RunArgs(runFleetScreen, "",
+			[]string{"--screen", screen, "--render", render, "--board", board.URL})
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+
+		closed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`[{"item_id":"card9999"}]`))
+		}))
+		defer closed.Close()
+		_, stderr, code = b11RunArgs(runFleetScreen, "",
+			[]string{"--screen", screen, "--render", render, "--board", closed.URL})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("card0001 is not an open card"))
+	})
+
+	ginkgo.It("refuses with exit 2 when the screen or board cannot be read", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{
+			"--screen", filepath.Join(dir, "missing.screen"), "--render", render})
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("REFUSED"))
+	})
+})

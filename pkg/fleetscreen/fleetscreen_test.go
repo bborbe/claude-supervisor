@@ -1,0 +1,155 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package fleetscreen_test
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/fleetscreen"
+)
+
+func TestFleetScreen(t *testing.T) {
+	gomega.RegisterFailHandler(ginkgo.Fail)
+	ginkgo.RunSpecs(t, "Fleet Screen Suite")
+}
+
+// fixtureRender is a small round render carrying a change, an action, one carded and one
+// uncarded operator item, a refusal line and the debt line.
+func fixtureRender(skipped bool) string {
+	debt := "debt: none"
+	if skipped {
+		debt = "debt: digest"
+	}
+	return strings.Join([]string{
+		"FLEET ROUND 1798021643.205026 — render (row 20)",
+		"",
+		"1. Roster",
+		"FLEET · 12 sessions",
+		"",
+		"2. Next focus",
+		"Next focus: held — workers unknown",
+		"  1. A ranked row",
+		"  4. A Prototype Task Runs Repeatedly Inside One Window",
+		"",
+		"3. Classification",
+		"CLASSIFICATION  12 classified · progressing=8 · parked=1 · finished=2 · held=1",
+		"  A Parked Row [29b9ea6d] · idle · 14m ago · parked",
+		"",
+		"4. 📋 Open with the operator",
+		"  f2e49e9c · asked-of-me · Operator: convert the tabs while idle",
+		"  a1b2c3d4 · asked-of-you · Decide the rollout order",
+		"",
+		"5. Needs-input",
+		"(none blocked)",
+		"",
+		"6. Escalation report",
+		"(none)",
+		"",
+		"7. Drive leg",
+		"Sent: 2",
+		"Skipped: 1 — Some Task (held-session)",
+		"Closed: 1 — Some Task (pid 1)",
+		"nudges: drafted 4 · sent 2 · missing 0",
+		"freeable-tabs: rows 4 · closed 2 · refused 2 · skipped 0",
+		"freeable-tabs: rows 4 · linkable 0 · acted 1 · missing 0 · refused: held-session=1",
+		"next-focus consume: refused — store unreadable: HTTP Error 503",
+		"",
+		"8. Read-only context sent this sweep",
+		"(none)",
+		"",
+		"9. Course-correction drafts awaiting approval",
+		"(none)",
+		"",
+		"10. Snapshot written",
+		"~/.claude/state/fleet-snapshot.json · swept_at 2026-12-23T10:49:25Z",
+		"",
+		"11. The round's debt",
+		debt,
+	}, "\n") + "\n"
+}
+
+func ledger() []fleetscreen.LedgerItem {
+	return []fleetscreen.LedgerItem{
+		{ID: "f2e49e9c", Kind: "asked-of-me", Text: "Operator: convert the tabs while idle", State: "open", CardItemID: ""},
+		{ID: "a1b2c3d4", Kind: "asked-of-you", Text: "Decide the rollout order", State: "open", CardItemID: "card0000000000000000000000000001"},
+	}
+}
+
+var _ = ginkgo.Describe("Render", func() {
+	ginkgo.It("renders one screen with changed, done, operator and token lines", func() {
+		board := map[string]bool{"card0000000000000000000000000001": true}
+		out := fleetscreen.Render(fleetscreen.Input{
+			Round:      "1798021643.205026",
+			RenderPath: "/tmp/fleet-handback/1798021643.205026.render",
+			Render:     fixtureRender(false),
+			Ledger:     ledger(),
+			LedgerOK:   true,
+			BoardIDs:   board,
+		})
+		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
+		gomega.Expect(len([]byte(out))).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("1798021643.205026.render"))
+		gomega.Expect(out).To(gomega.MatchRegexp(`(?m)^changed: .*progressing=8.*1 non-progressing row\(s\)$`))
+		gomega.Expect(out).To(gomega.MatchRegexp(`(?m)^done: sent 2.*freeable-tabs acted 1$`))
+		gomega.Expect(strings.Count(out, "\noperator: ")).To(gomega.Equal(1))
+		gomega.Expect(out).To(gomega.ContainSubstring("operator: 2 item(s)"))
+		gomega.Expect(out).To(gomega.ContainSubstring("card: card0000000000000000000000000001 a1b2c3d4 — Decide the rollout order"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: f2e49e9c — Operator: convert the tabs while idle"))
+		gomega.Expect(out).To(gomega.ContainSubstring("debt: none"))
+		gomega.Expect(out).To(gomega.ContainSubstring("next-focus consume: refused — store unreadable: HTTP Error 503"))
+	})
+
+	ginkgo.It("reports every operator item uncarded when the board is unreadable", func() {
+		out := fleetscreen.Render(fleetscreen.Input{
+			Round:      "r",
+			RenderPath: "/tmp/x/r.render",
+			Render:     fixtureRender(false),
+			Ledger:     ledger(),
+			LedgerOK:   true,
+			BoardIDs:   nil,
+		})
+		gomega.Expect(out).NotTo(gomega.ContainSubstring("card: "))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: a1b2c3d4"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: f2e49e9c"))
+	})
+
+	ginkgo.It("reports section-4 rows uncarded when the ledger is missing", func() {
+		out := fleetscreen.Render(fleetscreen.Input{
+			Round:      "r",
+			RenderPath: "/tmp/x/r.render",
+			Render:     fixtureRender(false),
+			Ledger:     nil,
+			LedgerOK:   false,
+			BoardIDs:   map[string]bool{},
+		})
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: f2e49e9c"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: a1b2c3d4"))
+	})
+
+	ginkgo.It("makes a skipped round and a clean round differ on their skip and debt lines", func() {
+		skipped := fleetscreen.Render(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(true), LedgerOK: true})
+		clean := fleetscreen.Render(fleetscreen.Input{Round: "r", RenderPath: "/tmp/x/r.render", Render: fixtureRender(false), LedgerOK: true})
+		gomega.Expect(skipped).NotTo(gomega.Equal(clean))
+		gomega.Expect(skipped).To(gomega.ContainSubstring("debt: digest"))
+		gomega.Expect(clean).To(gomega.ContainSubstring("debt: none"))
+	})
+
+	ginkgo.It("appends the tail verdict lines to both the screen and the render once", func() {
+		screen := "Fleet round r · render: /tmp/x/r.render\nchanged: (none)\ndone: (none)\noperator: (none)\ndebt: none\n"
+		render := "FLEET ROUND r — render (row 20)\n11. The round's debt\ndebt: none\n"
+		tail := "INCOMPLETE ROUND — skipped: digest — no digest artifact this round\n"
+		screen2, render2 := fleetscreen.AppendTail(screen, render, tail)
+		gomega.Expect(screen2).To(gomega.ContainSubstring("INCOMPLETE ROUND — skipped: digest — no digest artifact this round"))
+		gomega.Expect(render2).To(gomega.ContainSubstring("INCOMPLETE ROUND — skipped: digest — no digest artifact this round"))
+		screen3, render3 := fleetscreen.AppendTail(screen2, render2, tail)
+		gomega.Expect(screen3).To(gomega.Equal(screen2))
+		gomega.Expect(render3).To(gomega.Equal(render2))
+	})
+})
