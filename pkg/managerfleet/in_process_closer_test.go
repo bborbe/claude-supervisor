@@ -112,7 +112,7 @@ var _ = ginkgo.Describe("the in-process closer", func() {
 		gomega.Expect(os.MkdirAll(managerDir, 0o755)).To(gomega.Succeed())
 		registration, err := json.Marshal(map[string]any{
 			"subject": "Waiting Goal", "branch": "goal",
-			"vault": "/Users/x/Documents/Obsidian/Private-Personal",
+			"vault": "/Users/x/vaults/Private-Personal",
 		})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(os.WriteFile(filepath.Join(managerDir, sessionID+".json"), registration, 0o600)).To(gomega.Succeed())

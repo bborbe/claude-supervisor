@@ -417,10 +417,24 @@ func consumeCloserLine(state *closerTailState, line []byte, lineStart int64) {
 	if head.Type != "assistant" {
 		return
 	}
-	if text := assistantTextBytes(trimmed); strings.TrimSpace(text) != "" {
+	if text := assistantMessageText(trimmed); strings.TrimSpace(text) != "" {
 		state.lastAssistantOffset = lineStart
 		state.assistantText = text
 	}
+}
+
+// assistantMessageText returns the joined text blocks of an assistant line whose
+// type/timestamp/result fields the head decode has already validated. It decodes
+// only the message object, so it never copies the whole message into a
+// json.RawMessage the way assistantTextBytes does.
+func assistantMessageText(line []byte) string {
+	var record struct {
+		Message messageBody `json:"message"`
+	}
+	if json.Unmarshal(line, &record) != nil {
+		return ""
+	}
+	return messageBodyText(record.Message)
 }
 
 // closerTailText resolves the state to the closer text for a file of size.
