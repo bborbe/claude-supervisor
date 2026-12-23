@@ -355,6 +355,25 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.reasons).To(gomega.Equal([]string{"park gone — owner holds no park"}))
 		})
 
+		ginkgo.It("records NO park-gone attempt for a decision card answered after its worker exited", func() {
+			// The attention-controller resumes the session to deliver this answer;
+			// a terminal expired attempt would report it lost.
+			for _, class := range []string{"approve", "pick"} {
+				supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp", State: StateExited}}}
+				item := permissionItem("")
+				item.AnswerMechanism = "message"
+				item.InterruptClass = class
+				store := &fakeBoardStore{}
+				delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+				err := delivery.deliver(context.Background(), item, "message")
+
+				gomega.Expect(err).ToNot(gomega.HaveOccurred())
+				gomega.Expect(supervisor.answered).To(gomega.BeEmpty())
+				gomega.Expect(store.attempts).To(gomega.BeEmpty(), "class=%s", class)
+			}
+		})
+
 		ginkgo.It("records delivered for an exited owner's park-gone card the wrapper already settled", func() {
 			// Same resolved-gate direction on the no-park branch: the wrapper settled
 			// the park through answer_permission, so the exited owner's gone park is
