@@ -129,6 +129,18 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 			gomega.Equal(map[string]string{"i1": "answered", "i2": "open"}))
 	})
 
+	ginkgo.It("never serves one feed directory's cached listing to another", func() {
+		other := ginkgo.GinkgoT().TempDir()
+		otherPath := filepath.Join(other, "s2.events.jsonl")
+		appendTo(path, openI1+"\n", &tick)
+		appendTo(otherPath, openI2+"\n", &tick)
+		fixed := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+		cache.now = func() time.Time { return fixed }
+
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
+		gomega.Expect(statesByID(cache.items(ctx, other))).To(gomega.Equal(map[string]string{"i2": "open"}))
+	})
+
 	ginkgo.It("folds an appended close line on top, so the item is answered", func() {
 		appendTo(path, openI1+"\n", &tick)
 		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))

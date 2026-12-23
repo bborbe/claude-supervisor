@@ -55,7 +55,10 @@ type BoardItem struct {
 	ItemID          string `json:"item_id"`
 	State           string `json:"state"`
 	AnswerMechanism string `json:"answer_mechanism"`
-	ProducerID      string `json:"producer_id"`
+	// InterruptClass is what the card asks of the operator: `approve` and `pick`
+	// ask for a decision, `ack` only informs.
+	InterruptClass string `json:"interrupt_class"`
+	ProducerID     string `json:"producer_id"`
 	// LivenessRef names the session this card's answer belongs to — its subject.
 	// A manager that relays a worker's question posts with `owner:<worker>`, so
 	// the answer must go to the worker, not the relaying manager. It is read in
@@ -536,9 +539,9 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 		log.Printf("board delivery: the store is unreadable, parks keep their own timeout: %v", err)
 		return
 	}
-	// A park whose worker exited with no answer leaves a card nobody can settle:
-	// close it here, on the same tick, so the store stops serving a gate whose
-	// session is gone.
+	// A permission park whose worker exited with no answer leaves a card nobody
+	// can settle: close it here, on the same tick, so the store stops serving a
+	// gate whose session is gone. A decision card outlives its worker and stays.
 	d.closeExitedWorkerCards(ctx, items)
 	for _, item := range items {
 		if item.AnswerMechanism == "permission" || item.AnswerMechanism == "message" {
@@ -581,6 +584,11 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 // closeExitedWorkerCards closes a card whose subject session this daemon spawned
 // and which has since exited, leaving the park unanswered.
 //
+// A decision card (see decisionCard) is left open: its answer does not depend on
+// the exited process, and the store expires it on its own deadline. Measured
+// 2026-12-23: 45 of 101 cards closed here in 24 h were unanswered decisions the
+// operator could then no longer answer, and none was a permission card.
+//
 // ⚠️ Only a session with a record under THIS daemon's own session root may be
 // closed. A card's subject absent from Supervisor.List is either exited (ours)
 // or foreign (another daemon's), and the fleet-wide ledger cannot tell them
@@ -605,7 +613,7 @@ func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []Boar
 	}
 	for _, item := range items {
 		subject := subjectSessionID(item)
-		if subject == "" || answeredCard(item) {
+		if subject == "" || answeredCard(item) || decisionCard(item) {
 			continue
 		}
 		if isLive, known := live[subject]; known && isLive {
@@ -624,6 +632,19 @@ func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []Boar
 		}
 		log.Printf("board delivery: item %s closed — worker %s exited with the park open", item.ItemID, subject)
 	}
+}
+
+// decisionCard reports whether the card asks for a decision that outlives the
+// worker that posted it: a `message` card that is not a bare notice.
+//
+// A `permission` card is bound to a tool call that died with its worker, and an
+// `ack` notice (`park:`, `compact`) describes a session that is gone. An
+// approve/pick card is neither: its answer reaches the session when it is
+// resumed. ⚠️ An absent class is not a decision, so an unknown card keeps the
+// close-on-exit behaviour.
+func decisionCard(item BoardItem) bool {
+	return item.AnswerMechanism == "message" &&
+		item.InterruptClass != "" && item.InterruptClass != "ack"
 }
 
 // answeredCard reports whether the store holds an answer for this card, in
@@ -685,6 +706,12 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		// to come back to — that is the terminal park-gone this record exists
 		// for.
 		if session.State != StateExited {
+			return nil
+		}
+		// ⚠️ A decision card's answer is not lost with its exited worker: the
+		// attention-controller resumes the session to deliver it. A terminal
+		// `expired` here would report that pending answer as lost.
+		if decisionCard(item) && !settledByWrapper(item) {
 			return nil
 		}
 		// This process owns the session and it holds no park, so the park the

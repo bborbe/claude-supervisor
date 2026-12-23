@@ -58,6 +58,43 @@ var _ = ginkgo.Describe("permission-tier subcommand", func() {
 			`{"tier": "operator", "form": "unverifiable", "reason": "payload names no tool"}` + "\n"))
 	})
 
+	ginkgo.It("classifies a full payload from stdin with an operator-only form after the store cap", func() {
+		payload := "Bash: " + strings.Repeat("echo filler\n", 200) + "git push --force origin x"
+		gomega.Expect(len(payload)).To(gomega.BeNumerically(">", 2000))
+		code, stdout := run([]string{"--payload-full", "--payload", "-"}, payload)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout).To(gomega.Equal(
+			`{"tier": "operator", "form": "force-push/ref-delete", "reason": "operator-only form: force-push/ref-delete"}` + "\n"))
+	})
+
+	ginkgo.It("classifies a full manager payload from stdin beyond the store cap", func() {
+		payload := "Bash: " + strings.Repeat("echo filler\n", 200) + "git status"
+		gomega.Expect(len(payload)).To(gomega.BeNumerically(">", 2000))
+		code, stdout := run([]string{"--payload-full", "--payload", "-"}, payload)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout).To(gomega.Equal(
+			`{"tier": "manager", "form": null, "reason": "no operator-only form in any segment"}` + "\n"))
+	})
+
+	ginkgo.It("keeps the capped --payload refusal beyond the store cap", func() {
+		code, stdout := run([]string{"--payload", "Bash: " + strings.Repeat("x", 2100)}, "")
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout).To(gomega.Equal(
+			`{"tier": "operator", "form": "unverifiable", "reason": "payload truncated at the store cap"}` + "\n"))
+	})
+
+	ginkgo.It("refuses --payload-full without --payload -", func() {
+		code, stdout := run([]string{"--payload-full", "--payload", "Bash: git status"}, "")
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses --payload-full without a payload selector", func() {
+		code, stdout := run([]string{"--payload-full"}, "")
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(stdout).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("exits 2 with no selector, and prints no verdict", func() {
 		code, stdout := run(nil, "")
 		gomega.Expect(code).To(gomega.Equal(2))

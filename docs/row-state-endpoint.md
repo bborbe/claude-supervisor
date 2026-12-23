@@ -40,7 +40,7 @@ The derivation is `DeriveRowSessionState` in `pkg/row_state.go`. The liveness ve
 
 `dtach` is `true` when dtach holds an interactive live session, so its tab can be closed and opened again without ending it (see `session-tab-endpoints.md`); a failed process-table read leaves it `false`.
 
-`session_type` is the session's real type: a wrapper child's own `mode` (`headless` or `interactive`), otherwise the registry entrypoint (`sdk-cli` is `headless`, anything else is `interactive`). `pane` is the WezTerm pane id for an interactive live session, resolved from the registry pid; it is empty for a headless session and when no pane is joined. `detail` is present only when the state is `unknown` (or a non-live session's measurement failed) and says why.
+`session_type` is the session's real type: a wrapper child's own `mode` (`headless` or `interactive`), otherwise the registry entrypoint (`sdk-cli` is `headless`, anything else is `interactive`), otherwise the page's wanted `mode` — a launch in flight has neither a child row nor a registry entry yet, so the page's mode is the only source that names the mode being launched. `pane` is the WezTerm pane id for an interactive live session, resolved from the registry pid; it is empty for a headless session and when no pane is joined. `detail` is present only when the state is `unknown` (or a non-live session's measurement failed) and says why.
 
 A measurement failure — an unreadable page, registry, or vault — is a `200` carrying `state: unknown` with a `detail`, never a state the wrapper could not prove. A malformed request is the only `400`.
 
