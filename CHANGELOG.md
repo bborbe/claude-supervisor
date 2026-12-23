@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the park gate honours a one-shot release of the park a session's last closer declares.** Clearing a page's `defer_date` did not free a row whose closer named a future deadline: the gate read the closer again, held the row and wrote the date back. `pkg.ReleasePark` stamps the row's baseline for that session and closer; the next tick opens the row and the open consumes the stamp, which expires after one hour. An open card, an operator hold, `status: hold`, `blocked_by`, caps and flag provenance still hold the row.
+
 ## v0.587.1
 
 - fix: **`task-claim claim` no longer writes the manager's name into the task's `assignee`.** The claim ran `vault-cli task set <task> assignee <manager>`, so 170 pages of one vault carried session names such as "… Goal Manager" and the vault-ui assignee filter listed 33 of them next to the real assignees. The claim now lives in its ledger alone, and `approved-not-started --cohort` already reads that ledger first, so a claimed row still counts as claimed.

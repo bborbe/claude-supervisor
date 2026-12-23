@@ -43,6 +43,9 @@ type ParkedBaseline struct {
 	// movement signal: a sibling or the operator can move a page without the
 	// session's event stream growing at all.
 	ProgressHash string `json:"progress_hash,omitempty"`
+	// Released is when ReleasePark declared this closer's wait over. It frees the
+	// row once, for parkReleaseWindow, and only while session and closer match.
+	Released time.Time `json:"released,omitzero"`
 }
 
 // ParkedStore reads and writes one baseline per row.
