@@ -48,7 +48,7 @@ var _ = ginkgo.Describe("NewKeepalivePageSource", func() {
 		// reading only the name made the whole enumeration empty.
 		lister := &fakeTaskLister{}
 		source := NewKeepalivePageSource(
-			[]Vault{{Path: "/Users/b/Documents/Obsidian/private-personal"}}, "task", lister, nil,
+			[]Vault{{Path: "/Users/b/vaults/private-personal"}}, "task", lister, nil,
 		)
 
 		_, err := source(ctx)

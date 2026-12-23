@@ -63,6 +63,17 @@ var _ = ginkgo.Describe("flagged tick: idle held child", func() {
 		gomega.Expect(result.Line()).To(gomega.ContainSubstring("nudged=1"))
 	})
 
+	ginkgo.It("tells the park gate that a nudged row got its turn", func() {
+		hold(Session{State: StateIdle})
+		parked := &openedCountingHold{}
+		tick.Parked = parked
+
+		result := tick.tickFromRows(context.Background(), []FlaggedRow{row})
+
+		gomega.Expect(result.Nudged).To(gomega.Equal([]string{row.Key()}))
+		gomega.Expect(parked.opened).To(gomega.Equal([]string{row.Key()}))
+	})
+
 	ginkgo.It("still nudges when the ledger says the session is terminal", func() {
 		// The regression caught in review 2026-11-19. A finished turn writes a
 		// TERMINAL ledger status, so the dead set is true for exactly the sessions
@@ -142,3 +153,13 @@ var _ = ginkgo.Describe("flagged tick: idle held child", func() {
 		gomega.Expect(result.Refused[0]).To(gomega.ContainSubstring("nudge failed"))
 	})
 })
+
+// openedCountingHold never holds and records which rows it was told had opened.
+type openedCountingHold struct{ opened []string }
+
+func (*openedCountingHold) Hold(context.Context, FlaggedRow) (string, bool)     { return "", false }
+func (*openedCountingHold) Evaluate(context.Context, FlaggedRow) (string, bool) { return "", false }
+
+func (h *openedCountingHold) Opened(_ context.Context, row FlaggedRow) {
+	h.opened = append(h.opened, row.Key())
+}
