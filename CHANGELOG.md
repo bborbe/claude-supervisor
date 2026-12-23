@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **`park-event register --wake-on` records the machine-checkable event a park waits for.** It takes `pr:owner/repo#N:<reviewed|merged|closed|conflicting>`, `release:owner/repo@<sha>[:<tag prefix>]` or `task:[<vault>/]<title>`, stores it on the watch and prints a `hint:` when the free text names a pull request without it. Nothing probes the event yet: until the daemon part lands, the re-check time still wakes the task. Existing watches load unchanged.
+- fix: **an approval card stays answerable after its worker exits.** `closeExitedWorkerCards` (`pkg/board.go`) closed every unanswered card of an exited worker, so an `approve` or `pick` card disappeared before the operator could answer it and the resumed worker posted a new one. Those cards now stay open until they are answered or expire, and an answer given after the exit is no longer recorded as `expired — park gone`. Permission cards and `ack` notices still close with their worker.
 
 ## v0.587.1
 
