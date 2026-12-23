@@ -106,4 +106,27 @@ var _ = ginkgo.Describe("checked task-index listing", func() {
 		_, failure := cache.IndexChecked(context.Background(), cfg)
 		gomega.Expect(failure).To(gomega.ContainSubstring("could not be read"))
 	})
+
+	ginkgo.It("reports a readable vault as a complete listing and scopes stamped titles to their directory", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		vault := filepath.Join(root, "vault")
+		pages := filepath.Join(vault, "25 Tasks")
+		gomega.Expect(os.MkdirAll(pages, 0o750)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(
+			filepath.Join(pages, "Task One.md"),
+			[]byte("---\nclaude_session_id: 11111111-2222-3333-4444-555555555555\n---\n"),
+			0o600,
+		)).To(gomega.Succeed())
+
+		cfg := Config{
+			ObsidianDir: root,
+			VaultDirs:   map[string][]string{realPath(vault): {"25 Tasks"}},
+		}
+		index, failure := BuildTaskIndexChecked(context.Background(), cfg)
+		gomega.Expect(failure).To(gomega.BeEmpty())
+		gomega.Expect(index.Meta["11111111-2222-3333-4444-555555555555"].Title).To(gomega.Equal("Task One"))
+		gomega.Expect(index.TitleStampedIn("Task One", pages)).To(gomega.BeTrue())
+		gomega.Expect(index.TitleStampedIn("Task One", filepath.Join("/other/vault", "25 Tasks"))).
+			To(gomega.BeFalse())
+	})
 })

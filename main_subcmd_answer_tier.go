@@ -41,11 +41,11 @@ func answerTierDeps(
 			return fleetboard.RegistryRecords(registry)
 		},
 		Inputs: answertier.Inputs{
-			TaskIndex: func(ctx context.Context) fleetsessions.Index {
+			TaskIndexChecked: func(ctx context.Context) (fleetsessions.Index, string) {
 				if cache == nil {
-					return fleetsessions.BuildTaskIndex(ctx, fleetsessions.Config{})
+					return fleetsessions.BuildTaskIndexChecked(ctx, fleetsessions.Config{})
 				}
-				return cache.Index(ctx, fleetsessions.Config{})
+				return cache.IndexChecked(ctx, fleetsessions.Config{})
 			},
 			// A single-session lookup answers from the flagged tick's shared index
 			// snapshot when it can prove the page is current and falls back to the

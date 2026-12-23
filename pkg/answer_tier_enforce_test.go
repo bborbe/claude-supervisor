@@ -507,6 +507,19 @@ var _ = ginkgo.Describe("answer_permission unreadable owner", func() {
 		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(1))
 	})
 
+	ginkgo.It("records a live registered manager answer for a question-kind park on cannot-tell", func() {
+		supervisor.question = &Question{
+			RequestID: "r1",
+			Kind:      AnswerKindQuestion,
+			ToolName:  "AskUserQuestion",
+		}
+		_, err := server.answerPermission(ctx, json.RawMessage(
+			`{"agent_id":"w1","request_id":"r1","behavior":"allow","answers":{"Pick one":"alpha"}}`,
+		), "fleet-mgr")
+		gomega.Expect(err).ToNot(gomega.HaveOccurred())
+		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(1))
+	})
+
 	ginkgo.It("logs an accepted cannot-tell answer with caller, worker and reason", func() {
 		_, err := server.answerPermission(ctx, permissionAnswerBody(), "fleet-mgr")
 		gomega.Expect(err).ToNot(gomega.HaveOccurred())

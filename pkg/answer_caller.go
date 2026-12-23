@@ -47,7 +47,7 @@ type localAnswerCaller struct {
 // registry walk, and the walk it does start is cut short with it.
 func (c localAnswerCaller) resolve(ctx context.Context, callerID string) (AnswerCaller, string) {
 	if ctx == nil {
-		ctx = context.Background()
+		return AnswerCaller{}, "the local manager read has no context"
 	}
 	if ctx.Err() != nil {
 		return AnswerCaller{}, "the local manager read was cancelled"

@@ -877,7 +877,10 @@ var _ = ginkgo.Describe("Resolve: unreadable owner", func() {
 		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
 			return fleetsessions.Index{
 				Titles: map[string][]string{"predecessor-session": {"Task One"}},
-				Meta:   map[string]fleetsessions.TaskMeta{},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {filepath.Join(f.vault, "25 Tasks"): true},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
 			}
 		}
 		registry := fleetRegistry()
@@ -888,6 +891,50 @@ var _ = ginkgo.Describe("Resolve: unreadable owner", func() {
 		gomega.Expect(code).To(gomega.Equal(0))
 		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
 		gomega.Expect(verdict.Expected).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("does not let a same-title stamped page in another vault hide an unstamped page", func() {
+		// The page in THIS vault's task directory has no claude_session_id; a stamped
+		// page with the same title in another vault is a different page and must not
+		// turn this one into "stamped by a predecessor".
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {filepath.Join("/other/vault", "25 Tasks"): true},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
+	})
+
+	ginkgo.It("reports cannot-tell when the checked task index cannot be read", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = nil
+		inputs.TaskIndex = nil
+		inputs.TaskIndexChecked = func(context.Context) (fleetsessions.Index, string) {
+			return fleetsessions.Index{}, "the task page listing could not be read completely"
+		}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-task", "goal-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("could not be read completely"))
 	})
 
 	ginkgo.It("never resolves the name-matched page's live manager as the owner", func() {

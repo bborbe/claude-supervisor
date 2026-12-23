@@ -16,6 +16,7 @@ type VaultIndex struct {
 	topics        map[string]string
 	goals         map[string]string
 	taskTitles    map[string]string
+	taskPaths     map[string]string
 	taskGoals     map[string][]string
 	goalTopics    map[string][]string
 	taskManagedBy map[string]string
@@ -32,7 +33,12 @@ type VaultIndexInput struct {
 	Topics     []string
 	Goals      []string
 	TaskTitles []string
-	TaskGoals  map[string][]string
+	// TaskPaths maps a lowered task title to its path relative to the vault root
+	// (the vault-api row's `path`), so a caller can tell which task directory the
+	// page sits in.
+	TaskPaths map[string]string
+	TaskGoals map[string][]string
+	// GoalTopics is keyed by lowered goal title.
 	GoalTopics map[string][]string
 	// TaskManagedBy and TaskTopics are keyed by lowered task title.
 	TaskManagedBy map[string]string
@@ -48,6 +54,7 @@ func NewVaultIndex(in VaultIndexInput) *VaultIndex {
 		topics:        lowerMap(in.Topics),
 		goals:         lowerMap(in.Goals),
 		taskTitles:    lowerMap(in.TaskTitles),
+		taskPaths:     in.TaskPaths,
 		taskGoals:     in.TaskGoals,
 		goalTopics:    in.GoalTopics,
 		taskManagedBy: in.TaskManagedBy,
@@ -174,16 +181,21 @@ func (v *VaultIndex) HasTaskFile(name string) bool {
 }
 
 // TaskTitleFor returns the task page title this session's registry name matches,
-// with the same exact-then-unique-prefix rule HasTaskFile applies. It returns the
-// page's own title so a caller can look the page up in the task index.
-func (v *VaultIndex) TaskTitleFor(name string) (string, bool) {
+// its path relative to the vault root ("" when the index was built without task
+// paths), and whether a page matched — the same exact-then-unique-prefix rule
+// HasTaskFile applies.
+func (v *VaultIndex) TaskTitleFor(name string) (title, relPath string, ok bool) {
 	key := NormSessionName(name)
 	if key == "" {
-		return "", false
+		return "", "", false
 	}
 	titles := v.normalizedTitles()
-	if title, ok := titles[key]; ok {
-		return title, true
+	if matched, found := titles[key]; found {
+		return matched, v.taskPaths[strings.ToLower(matched)], true
 	}
-	return PrefixTitle(key, titles)
+	matched, found := PrefixTitle(key, titles)
+	if !found {
+		return "", "", false
+	}
+	return matched, v.taskPaths[strings.ToLower(matched)], true
 }

@@ -219,7 +219,11 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	}
 	entries, readsOK := c.readEntries(pages)
 	next := make(map[string]cachedPage, len(pages))
-	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
+	index := Index{
+		Titles:    map[string][]string{},
+		TitleDirs: map[string]map[string]bool{},
+		Meta:      map[string]TaskMeta{},
+	}
 	for i, file := range pages {
 		entry := entries[i]
 		if entry.readFailed {
@@ -233,6 +237,7 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 		}
 		title := strings.TrimSuffix(file.name, ".md")
 		index.Titles[entry.sessionID] = append(index.Titles[entry.sessionID], title)
+		addTitleDir(index.TitleDirs, title, file.path)
 		if _, seen := index.Meta[entry.sessionID]; seen {
 			continue
 		}

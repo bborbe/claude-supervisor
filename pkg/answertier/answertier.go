@@ -84,8 +84,15 @@ type Verdict struct {
 // (`func` returning nil) falls to fleet, a read-empty ledger (returning `{}`) has no
 // row, and a nil function reads the ledger live.
 type Inputs struct {
-	// TaskIndex returns the session → task index. nil reads fleetsessions.BuildTaskIndex.
+	// TaskIndex returns the session → task index. nil reads
+	// fleetsessions.BuildTaskIndexChecked. It carries no read-failure signal; a
+	// daemon that can report one sets TaskIndexChecked instead.
 	TaskIndex func(context.Context) fleetsessions.Index
+	// TaskIndexChecked returns the session → task index and a non-empty
+	// read-failure reason when the listing was incomplete or a page could not be
+	// read. When set it is preferred over TaskIndex, so the checked path the
+	// daemon wires for TaskOf is used for the whole-index lookups too.
+	TaskIndexChecked func(context.Context) (fleetsessions.Index, string)
 	// TaskOf returns one session's task page reference (title and absolute
 	// path), whether the session has a task page, and a non-empty read-failure
 	// reason when the task index could not be read completely. A read failure
@@ -414,7 +421,7 @@ func unstampedTaskPage(
 		if index == nil {
 			return "the vault index could not be read", true
 		}
-		title, found := index.TaskTitleFor(name)
+		title, relPath, found := index.TaskTitleFor(name)
 		if !found {
 			continue
 		}
@@ -422,9 +429,15 @@ func unstampedTaskPage(
 		if failure != "" {
 			return failure, true
 		}
-		if taskIndex.TitleStamped(title) {
-			// The page carries a session id (a predecessor's): the worker is a fresh
-			// spawn with no stamp of its own yet, not a page whose owner was lost.
+		pageDir := ""
+		if relPath != "" {
+			pageDir = filepath.Dir(filepath.Join(vault, filepath.FromSlash(relPath)))
+		}
+		if taskIndex.TitleStampedIn(title, pageDir) {
+			// The page in THIS task directory carries a session id (a predecessor's):
+			// the worker is a fresh spawn with no stamp of its own yet, not a page
+			// whose owner was lost. A stamped same-title page in another vault or
+			// directory is a different page and does not count.
 			return "", false
 		}
 		return fmt.Sprintf(
@@ -641,6 +654,9 @@ func taskOf(
 // taskIndexOf returns the injected task index, or the live one with its
 // read-failure report.
 func taskIndexOf(ctx context.Context, inputs Inputs) (fleetsessions.Index, string) {
+	if inputs.TaskIndexChecked != nil {
+		return inputs.TaskIndexChecked(ctx)
+	}
 	if inputs.TaskIndex != nil {
 		return inputs.TaskIndex(ctx), ""
 	}

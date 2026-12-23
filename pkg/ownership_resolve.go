@@ -647,12 +647,12 @@ func PageRecordsNoSession(
 	directory string,
 ) bool {
 	probes = probes.withDefaults()
-	path, why := ownership.Locate(vault, subject, branch, directory)
-	if why != "" || path == "" {
+	path, locateWhy := ownership.Locate(vault, subject, branch, directory)
+	if locateWhy != "" || path == "" {
 		return false
 	}
-	sid, why := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
-	return why == "" && sid == ""
+	sid, rowWhy := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	return rowWhy == "" && sid == ""
 }
 
 // NoSessionKeeper reports the first rung of the keeper walk whose page exists in

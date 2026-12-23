@@ -87,26 +87,32 @@ type TaskMeta struct {
 type Index struct {
 	// Titles is session id → every stamped page's title, in walk order.
 	Titles map[string][]string
+	// TitleDirs is lowered page title → the set of directories holding a stamped
+	// page of that title. A title alone is not enough to prove a page is stamped:
+	// a same-title page in another vault or task directory is a different page.
+	TitleDirs map[string]map[string]bool
 	// Meta is session id → the FIRST stamped page's state. First wins because the
 	// directory order puts the task folders before the goals folders, so a session
 	// that stamped both a task and a goal anchors on the task.
 	Meta map[string]TaskMeta
 }
 
-// TitleStamped reports whether ANY session's stamped page carries this title
-// (case-insensitive). A page stamped by another session — a freshly spawned
-// worker whose page still names its predecessor — is a stamped page, not an
-// unstamped one, and must not be read as a page whose owner was lost.
-func (i Index) TitleStamped(title string) bool {
+// TitleStampedIn reports whether a page of this title is stamped in dir — the
+// page's own directory. A stamped page with the same title in another directory
+// or vault is a different page and must not hide an unstamped page here.
+func (i Index) TitleStampedIn(title, dir string) bool {
 	key := strings.ToLower(strings.TrimSpace(title))
-	if key == "" {
+	if key == "" || dir == "" {
 		return false
 	}
-	for _, titles := range i.Titles {
-		for _, stamped := range titles {
-			if strings.ToLower(strings.TrimSpace(stamped)) == key {
-				return true
-			}
+	dirs := i.TitleDirs[key]
+	if len(dirs) == 0 {
+		return false
+	}
+	clean := filepath.Clean(dir)
+	for stampedDir := range dirs {
+		if filepath.Clean(stampedDir) == clean {
+			return true
 		}
 	}
 	return false
@@ -239,7 +245,11 @@ func buildTaskIndexFrom(pages []pageFile) Index {
 // buildTaskIndexChecked is buildTaskIndexFrom with a read-failure report: a page
 // whose head could not be read is not "no stamp".
 func buildTaskIndexChecked(pages []pageFile) (Index, bool) {
-	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
+	index := Index{
+		Titles:    map[string][]string{},
+		TitleDirs: map[string]map[string]bool{},
+		Meta:      map[string]TaskMeta{},
+	}
 	readsOK := true
 	for _, file := range pages {
 		sessionID, state, ok, readErr := readStamped(file.path)
@@ -252,6 +262,7 @@ func buildTaskIndexChecked(pages []pageFile) (Index, bool) {
 		}
 		title := strings.TrimSuffix(file.name, ".md")
 		index.Titles[sessionID] = append(index.Titles[sessionID], title)
+		addTitleDir(index.TitleDirs, title, file.path)
 		if _, seen := index.Meta[sessionID]; seen {
 			continue
 		}
@@ -265,6 +276,18 @@ func buildTaskIndexChecked(pages []pageFile) (Index, bool) {
 		}
 	}
 	return index, readsOK
+}
+
+// addTitleDir records the directory of one stamped page under its lowered title.
+func addTitleDir(titleDirs map[string]map[string]bool, title, path string) {
+	key := strings.ToLower(strings.TrimSpace(title))
+	if key == "" {
+		return
+	}
+	if titleDirs[key] == nil {
+		titleDirs[key] = map[string]bool{}
+	}
+	titleDirs[key][filepath.Clean(filepath.Dir(path))] = true
 }
 
 // HumanAge formats a session's transcript age the way the roster does.
