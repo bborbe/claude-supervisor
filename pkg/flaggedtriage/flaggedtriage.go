@@ -142,6 +142,8 @@ type SessionState struct {
 	PendingCall string
 	// Ends is the live `⏰ Ends:` declaration, "" when there is none.
 	Ends string
+	// EndsFailed says the closer log is there but could not be read.
+	EndsFailed bool
 }
 
 // Deps are the seams. A nil field uses the production reader, so a test sets

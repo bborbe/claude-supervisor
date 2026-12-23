@@ -29,7 +29,7 @@ import (
 )
 
 // pullRequestFields is everything pullRequestFinding reads, in one call.
-const pullRequestFields = "state,headRefOid,mergeable,reviews,statusCheckRollup"
+const pullRequestFields = "state,isDraft,labels,headRefOid,mergeable,reviews,statusCheckRollup"
 
 // releaseQuery compares the commit with the newest tags in one call. GitHub
 // compares tag → commit, so a commit the tag contains is BEHIND or IDENTICAL.
@@ -137,6 +137,8 @@ func readReleaseTag(ctx context.Context, repo, commit string) (string, error) {
 		"-f", "owner="+owner, "-f", "name="+name, "-f", "commit="+commit)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
+	// See observablereprobe.ProbePRFields.
+	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "gh api graphql: %s", strings.TrimSpace(stderr.String()))
@@ -261,7 +263,8 @@ func sessionState(
 			state.PendingCall = read.CurrentToolCall.Name + ": " + read.CurrentToolCall.InputSummary
 		}
 	}
-	record, ok := declaredwait.WaitRecord(declaredwait.Config{Now: now}, entry.SessionID)
+	record, ok, err := declaredwait.ReadWait(declaredwait.Config{Now: now}, entry.SessionID)
+	state.EndsFailed = err != nil
 	if ok && record.Verdict == declaredwait.VerdictDeclared {
 		state.Ends = record.Ends
 	}

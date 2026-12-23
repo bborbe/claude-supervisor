@@ -106,7 +106,7 @@ func row(kind, name, flagSetBy, reason string) map[string]any {
 
 // one is a world with a single flagged task "T" on the given page.
 func one(page pkg.VaultWaitPage) *world {
-	page.Flagged = true
+	page.Flagged, page.SessionID = true, sid
 	if page.Status == "" {
 		page.Status = "in_progress"
 	}
@@ -148,12 +148,30 @@ func openPR(mergeable, check string, reviews ...any) map[string]any {
 		status = "IN_PROGRESS"
 	}
 	return map[string]any{
-		"state": "OPEN", "headRefOid": head, "mergeable": mergeable,
+		"state": "OPEN", "isDraft": false, "labels": []any{}, "headRefOid": head, "mergeable": mergeable,
 		"reviews": append([]any{}, reviews...),
 		"statusCheckRollup": []any{
 			map[string]any{"name": "test", "status": status, "conclusion": conclusion},
 		},
 	}
+}
+
+func withField(pr map[string]any, key string, value any) map[string]any {
+	pr[key] = value
+	return pr
+}
+
+// withChecks is an open pull request whose one check ran twice, listed newest first,
+// beside a same-named check of another workflow.
+func withChecks(first, second string) map[string]any {
+	run := func(workflow, started, conclusion string) map[string]any {
+		return map[string]any{"workflowName": workflow, "name": "test", "status": "COMPLETED",
+			"startedAt": started, "conclusion": conclusion}
+	}
+	return withField(openPR("MERGEABLE", "SUCCESS"), "statusCheckRollup", []any{
+		run("CI", "2026-12-23T11:00:00Z", second), run("CI", "2026-12-23T10:00:00Z", first),
+		run("Other", "2026-12-23T09:00:00Z", "SUCCESS"),
+	})
 }
 
 func openCard() map[string]any {
@@ -172,13 +190,13 @@ func live(status string, age time.Duration) map[string]flaggedtriage.SessionStat
 var _ = ginkgo.Describe("Triage sessions", func() {
 	ginkgo.DescribeTable("a live session",
 		func(status string, age time.Duration, want flaggedtriage.Verdict) {
-			w := one(pkg.VaultWaitPage{})
+			w := one(pkg.VaultWaitPage{Body: "# Success Criteria\n- [x] finished\n"})
 			w.sessions = live(status, age)
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
 		},
 		ginkgo.Entry("busy and writing runs", "busy", time.Minute, flaggedtriage.Running),
 		ginkgo.Entry("in a shell call runs", "shell", time.Minute, flaggedtriage.Running),
-		ginkgo.Entry("busy but silent does not", "busy", 2*time.Hour, flaggedtriage.ShouldRun),
+		ginkgo.Entry("busy but silent is not decided", "busy", 30*time.Minute, flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("idle does not", "idle", time.Second, flaggedtriage.ShouldRun),
 	)
 	ginkgo.It("puts an idle session's open card to the operator with its question", func() {
@@ -265,14 +283,15 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 			}
 			got := only(w)
 			gomega.Expect(got.Verdict).To(gomega.Equal(want))
-			if event == "" {
+			if event == "" && deferDate == "" {
 				gomega.Expect(got.Reason).To(gomega.ContainSubstring(`"B"`))
 			}
 		},
 		ginkgo.Entry("open", "task", "in_progress", "", "", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("completed", "task", "completed", "", "", flaggedtriage.ShouldRun),
-		ginkgo.Entry("completed goal", "goal", "completed", future, "", flaggedtriage.ShouldRun),
+		ginkgo.Entry("completed goal, unread defer", "goal", "completed", future, "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("missing", "", "", "", "", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("aborted", "task", "aborted", "", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("completed, later date window holds", "task", "completed",
 			future, "24 h window closes 2026-12-28T08:00:00Z", flaggedtriage.ReasonVerified),
 	)
@@ -289,6 +308,8 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 		ginkgo.Entry("future, window that has not begun", future, "the fix is deployed; next 7-day window starts there", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, window date already past", future, "window closes 2026-12-22", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, free text", future, "Jana hands over the file after Christmas", "", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("future, a person beside a date", future, "Jana signs 2026-12-28", "", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("future, own reading at a date", future, "next nightly reading 2026-12-28", "", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("future, event with a hoped-for date", future, "operator answers by 2026-12-28", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, date only restates the defer", future, "vendor call, parked until 2026-12-28", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, no wait text", future, "", "", flaggedtriage.CouldNotVerify),
@@ -330,7 +351,7 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 var _ = ginkgo.Describe("Triage observables", func() {
 	ginkgo.DescribeTable("a named pull request",
 		func(pr map[string]any, want flaggedtriage.Verdict) {
-			w := parked("bot review on o/r#1 by 2026-12-28")
+			w := parked("bot review on o/r#1")
 			w.prs = map[string]map[string]any{"o/r#1": pr}
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
 		},
@@ -342,6 +363,11 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("changes requested on an old head", openPR("MERGEABLE", "SUCCESS", review("CHANGES_REQUESTED", "old")), flaggedtriage.ReasonVerified),
 		ginkgo.Entry("conflicting", openPR("CONFLICTING", "SUCCESS"), flaggedtriage.ShouldRun),
 		ginkgo.Entry("failed check", openPR("MERGEABLE", "FAILURE"), flaggedtriage.ShouldRun),
+		ginkgo.Entry("draft", withField(openPR("MERGEABLE", "SUCCESS"), "isDraft", true), flaggedtriage.ShouldRun),
+		ginkgo.Entry("labelled do-not-merge, its check failed", withField(openPR("MERGEABLE", "FAILURE"),
+			"labels", []any{map[string]any{"name": "do-not-merge"}}), flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("failed check that was re-run", withChecks("FAILURE", "SUCCESS"), flaggedtriage.ReasonVerified),
+		ginkgo.Entry("passed check that failed on its re-run", withChecks("SUCCESS", "FAILURE"), flaggedtriage.ShouldRun),
 		ginkgo.Entry("no review yet", openPR("MERGEABLE", "SUCCESS"), flaggedtriage.ReasonVerified),
 		ginkgo.Entry("approved, checks running", openPR("MERGEABLE", "", review("APPROVED", head)), flaggedtriage.ReasonVerified),
 		ginkgo.Entry("mergeability not computed", openPR("UNKNOWN", "SUCCESS"), flaggedtriage.CouldNotVerify),
@@ -405,6 +431,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("missing", future, nil, nil, flaggedtriage.ShouldRun),
 		ginkgo.Entry("no state", future, map[string]any{}, nil, flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("store down", future, nil, errDown, flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("store down past the defer", past, nil, errDown, flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.It("cannot look up a shortened card id", func() {
 		gomega.Expect(only(parked("card `1e0f6f61…` until 2026-12-28")).Verdict).
@@ -436,6 +463,10 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		},
 		ginkgo.Entry("page", func(w *world) { w.pageErr = errDown }),
 		ginkgo.Entry("page missing", func(w *world) { w.pages = nil }),
+		ginkgo.Entry("closer log", func(w *world) {
+			w.sessions = map[string]flaggedtriage.SessionState{sid: {Live: true, Status: "idle", EndsFailed: true}}
+		}),
+		ginkgo.Entry("session changed since the census", func(w *world) { w.rows[0]["session_id"] = "" }),
 		ginkgo.Entry("session registry", func(w *world) { w.sessionsErr = errDown }),
 		ginkgo.Entry("open cards", func(w *world) { w.openErr = errDown }),
 	)

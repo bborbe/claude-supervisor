@@ -5,8 +5,12 @@
 package observablereprobe_test
 
 import (
+	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -159,4 +163,17 @@ var _ = ginkgo.Describe("Run", func() {
 		_, _, err := observablereprobe.Run("PR #1", "not-a-repo")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
+})
+
+var _ = ginkgo.It("a child of gh that keeps the pipe open does not outlive the deadline", func() {
+	dir := ginkgo.GinkgoT().TempDir()
+	script := "#!/bin/sh\nsleep 6 &\nsleep 6\n"
+	gomega.Expect(os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700)).To(gomega.Succeed())
+	ginkgo.GinkgoT().Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := observablereprobe.ProbePRFields(ctx, "o/r", 1, "state")
+	gomega.Expect(err).To(gomega.HaveOccurred())
+	gomega.Expect(time.Since(start)).To(gomega.BeNumerically("<", 4*time.Second))
 })

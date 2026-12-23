@@ -27,13 +27,13 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient.WaitPage", func() {
 		return page, found, path, err
 	}
 	ginkgo.It("reads a task's wait fields by title and vault", func() {
-		page, found, path, err := read("task", 200, `{"frontmatter":{"status":"in_progress",`+
+		page, found, path, err := read("task", 200, `{"frontmatter":{"status":"in_progress","claude_session_id":"s",`+
 			`"defer_date":"2026-12-28","park_event":"x","flag":true,"blocked_by":["[[B]]"]},"body":"b"}`)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(found).To(gomega.BeTrue())
 		gomega.Expect(path).To(gomega.Equal("/tasks/A%20B?vault=my-vault"))
 		gomega.Expect(page).To(gomega.Equal(VaultWaitPage{
-			Status: "in_progress", DeferDate: "2026-12-28", ParkEvent: "x", Flag: "true", Flagged: true,
+			Status: "in_progress", SessionID: "s", DeferDate: "2026-12-28", ParkEvent: "x", Flag: "true", Flagged: true,
 			BlockedBy: []string{"[[B]]"}, Body: "b",
 		}))
 	})

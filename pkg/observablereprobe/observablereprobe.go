@@ -272,6 +272,8 @@ func ProbePRFields(
 ) (map[string]any, error) {
 	cmd := exec.CommandContext(ctx, "gh", "pr", "view", strconv.Itoa(number),
 		"-R", repo, "--json", fields)
+	// A child of gh that keeps the pipe open must not outlive the deadline.
+	cmd.WaitDelay = time.Second
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

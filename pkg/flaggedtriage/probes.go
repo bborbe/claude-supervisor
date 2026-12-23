@@ -7,6 +7,7 @@ package flaggedtriage
 import (
 	"context"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -160,11 +161,18 @@ var (
 	// shortCardRe is a card id somebody shortened; the store cannot look it up.
 	shortCardRe = regexp.MustCompile("(?i)\\bcards?\\s+[`*\"']*([0-9a-f]{6,31})(?:…|\\.\\.\\.|\\b)")
 	wikilinkRe  = regexp.MustCompile(`\[\[[^\[\]]+\]\]`)
-	prWordRe    = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
-	releaseRe   = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
-	commitRe    = regexp.MustCompile("(?i)(\\b(?:head|session|worker|card)\\s+[`]?)?\\b([0-9a-f]{7,40})\\b")
-	repoURLRe   = regexp.MustCompile(`(?:https?://)?github\.com/([\w.-]+/[\w.-]+)[^\s)]*`)
-	repoRe      = regexp.MustCompile(`(?:^|[\s(\x60"'\[])([A-Za-z0-9][\w-]*/[A-Za-z0-9][\w.-]*)`)
+	// referenceRe and referenceWordRe are all a wait on references alone consists of.
+	referenceRe = regexp.MustCompile(`(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+[^\s)]*|` +
+		`(?:[\w.-]+/[\w.-]+)?#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
+	referenceWordRe = regexp.MustCompile(`(?i)\b(?:PRs?|pull|requests?|merged?|closed?|(?:re-)?review(?:s|ed)?|` +
+		`bot|verdict|approv(?:al|ed)|later|parked|next|ends|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
+	wordRe        = regexp.MustCompile(`[\p{L}\p{N}]`)
+	prWordRe      = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
+	releaseWordRe = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?|contain(?:s|ing)?|with|commit|in|a)\b`)
+	releaseRe     = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
+	commitRe      = regexp.MustCompile("(?i)(\\b(?:head|session|worker|card)\\s+[`]?)?\\b([0-9a-f]{7,40})\\b")
+	repoURLRe     = regexp.MustCompile(`(?:https?://)?github\.com/([\w.-]+/[\w.-]+)[^\s)]*`)
+	repoRe        = regexp.MustCompile(`(?:^|[\s(\x60"'\[])([A-Za-z0-9][\w-]*/[A-Za-z0-9][\w.-]*)`)
 )
 
 // observables probes everything the wait text names.
@@ -208,6 +216,16 @@ func namesProbe(text string) bool {
 	}
 	return slices.ContainsFunc(pullRequestRefs(text),
 		func(ref observablereprobe.Observable) bool { return ref.Repo != "" })
+}
+
+// onlyReferences reports whether text names nothing to wait on but its references.
+func onlyReferences(text string) bool {
+	if repo, commit, ok := namedRelease(text); ok {
+		text = strings.NewReplacer(repo, " ", commit, " ").Replace(text)
+		text = releaseWordRe.ReplaceAllString(text, " ")
+	}
+	rest := referenceWordRe.ReplaceAllString(referenceRe.ReplaceAllString(text, " "), " ")
+	return !wordRe.MatchString(rest)
 }
 
 // pullRequestRefs is observablereprobe's parse with its bare `#N` entries settled.
@@ -293,6 +311,8 @@ func pullRequestFinding(name string, data map[string]any) finding {
 		return finding{reason: name + ": unreadable state", evidence: fmt.Sprintf("%s: state %q", name, state)}
 	}
 	head := stringField(data, "headRefOid")
+	draft, draftOK := data["isDraft"].(bool)
+	held, labelsOK := hasLabel(data["labels"], "do-not-merge")
 	mergeable := strings.ToUpper(stringField(data, "mergeable"))
 	review, reviewsOK := headReview(data["reviews"], head)
 	checks, checksOK := checkState(data["statusCheckRollup"])
@@ -302,12 +322,18 @@ func pullRequestFinding(name string, data map[string]any) finding {
 		return finding{outcome: o, reason: name + " " + reason, evidence: evidence}
 	}
 	switch {
-	case head == "" || !reviewsOK || !checksOK:
+	case head == "" || !draftOK || !labelsOK || !reviewsOK || !checksOK:
 		return result(unreadable, "answered an unreadable payload")
+	case held:
+		// Its own check fails by design, and only a person lifts it.
+		return result(unreadable, "carries the label do-not-merge")
 	case mergeable == "CONFLICTING":
 		return result(actionable, "is CONFLICTING")
 	case review == "CHANGES_REQUESTED":
 		return result(actionable, "has changes requested on its head")
+	case draft:
+		// No bot reviews a draft, so there is no review to wait for.
+		return result(actionable, "is a draft, waits for its author")
 	case checks == "failed":
 		return result(actionable, "has failed checks")
 	case mergeable != "MERGEABLE":
@@ -355,13 +381,62 @@ func headReview(value any, head string) (string, bool) {
 	return verdict, true
 }
 
+// hasLabel reports whether a pull request carries a label. ok is false for a payload
+// that is not a list of labels.
+func hasLabel(value any, name string) (found, ok bool) {
+	labels, ok := value.([]any)
+	if !ok {
+		return false, false
+	}
+	for _, entry := range labels {
+		label, ok := entry.(map[string]any)
+		if !ok {
+			return false, false
+		}
+		found = found || stringField(label, "name") == name
+	}
+	return found, true
+}
+
+// newestChecks keeps the newest run per workflow and name: GitHub lists a re-run
+// beside the run it replaced. A run that has not started yet is the newest.
+func newestChecks(checks []any) ([]map[string]any, bool) {
+	newest := map[string]map[string]any{}
+	for _, entry := range checks {
+		check, ok := entry.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		key := stringField(check, "workflowName") + "\x00" + stringField(check, "name") +
+			"\x00" + stringField(check, "context")
+		if held, ok := newest[key]; !ok || startOf(check) >= startOf(held) {
+			newest[key] = check
+		}
+	}
+	return slices.Collect(maps.Values(newest)), true
+}
+
+// startOf orders runs of one check. GitHub sends the zero time, or none, before a
+// run starts; RFC 3339 in UTC sorts as text.
+func startOf(check map[string]any) string {
+	started := stringField(check, "startedAt")
+	if started == "" || strings.HasPrefix(started, "0001-") {
+		return "9999"
+	}
+	return started
+}
+
 // checkState folds the check rollup, which mixes check runs (status and
 // conclusion) with commit statuses (state).
 func checkState(value any) (string, bool) {
 	if value == nil {
 		return "none", true
 	}
-	checks, ok := value.([]any)
+	listed, ok := value.([]any)
+	if !ok {
+		return "unreadable", false
+	}
+	checks, ok := newestChecks(listed)
 	if !ok {
 		return "unreadable", false
 	}
@@ -369,11 +444,7 @@ func checkState(value any) (string, bool) {
 	if len(checks) == 0 {
 		state = "none"
 	}
-	for _, entry := range checks {
-		check, ok := entry.(map[string]any)
-		if !ok {
-			return "unreadable", false
-		}
+	for _, check := range checks {
 		result := strings.ToUpper(stringField(check, "state"))
 		if status := strings.ToUpper(stringField(check, "status")); status != "" {
 			result = "PENDING"
@@ -520,9 +591,13 @@ func (p *probes) blocker(ctx context.Context, vault, link string) finding {
 		}
 		evidence := fmt.Sprintf("blocker %s %q: status %s", kind, name, answer.page.Status)
 		switch answer.page.Status {
-		case "completed", "aborted":
+		case "completed":
 			return finding{outcome: cleared, evidence: evidence,
-				reason: fmt.Sprintf("blocker %q is %s", name, answer.page.Status)}
+				reason: fmt.Sprintf("blocker %q is completed", name)}
+		case "aborted":
+			// The daemon keeps the row blocked, and nobody said the work is not needed.
+			return finding{evidence: evidence,
+				reason: fmt.Sprintf("blocker %q aborted, drop the edge", name)}
 		}
 		return finding{outcome: waiting, evidence: evidence, reason: fmt.Sprintf("blocker %q is open", name)}
 	}
