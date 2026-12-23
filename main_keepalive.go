@@ -1201,7 +1201,7 @@ func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver, now 
 	opts := parknudge.Options{
 		LimitSeconds:  parkevent.ThresholdSeconds,
 		ParkEventPath: "park-event",
-		ExitScript:    parkNudgeSelfExitPath(),
+		ExitCommand:   "claude-wrapper self-exit",
 	}
 	store, storeErr := parkevent.NewStore(ctx)
 	if storeErr != nil {
@@ -1277,19 +1277,6 @@ func parkNudgeTier(ctx context.Context) *parknudge.Tier {
 		return view.State, view.Detail, true
 	}
 	return tier
-}
-
-// parkNudgeSelfExitPath is the `session-self-exit.py` path handed to the
-// recipient: $VAULT_CLI_SCRIPTS when it holds the file, else the vault-cli
-// marketplace clone — never a cache-version directory.
-func parkNudgeSelfExitPath() string {
-	if dir := os.Getenv("VAULT_CLI_SCRIPTS"); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, "session-self-exit.py")); err == nil {
-			return filepath.Join(dir, "session-self-exit.py")
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "plugins", "marketplaces", "vault-cli", "scripts", "session-self-exit.py")
 }
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its

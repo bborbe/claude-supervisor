@@ -130,8 +130,8 @@ type Options struct {
 	// owns it — never `pkg/sweepgate.ParkThreshold`, which is a DIFFERENT quantity
 	// (`2 × interval`, default 1800 s) and would change the decision.
 	LimitSeconds int
-	// ExitScript is the `session-self-exit.py` path handed to the recipient.
-	ExitScript string
+	// ExitCommand is the self-exit command handed to the recipient.
+	ExitCommand string
 	// ParkEventPath is the `park-event.py` marketplace path handed to the recipient.
 	ParkEventPath string
 	// Tier enables the manager-tier gate. A nil Tier disables it, which is only
@@ -414,7 +414,7 @@ func Evaluate(ctx context.Context, rows []Row, ledger Ledger, opts Options) ([]N
 			SID:      row.SID,
 			Name:     nameOrDash(row.Name),
 			QuietMin: quiet,
-			Message:  NudgeText(row, quiet, limitMin, opts.ExitScript, opts.ParkEventPath, taskName),
+			Message:  NudgeText(row, quiet, limitMin, opts.ExitCommand, opts.ParkEventPath, taskName),
 		})
 		next[row.SID] = LedgerEntry{Nudged: true, LastQuiet: quiet, Episode: row.WatchingSince}
 	}

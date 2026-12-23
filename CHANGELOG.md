@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`claude-wrapper self-exit` ends a finished session's own process, including a session whose terminal tab is gone.** The Go port of vault-cli's `session-self-exit.py` (same arguments, `SELF-EXIT:` line and exit codes) in the new `pkg/selfexit`. The Python closed only the WezTerm pane; under dtach that kills the viewer and leaves claude running with no terminal, and a session already in that state was refused and asked the operator for an `/exit` nobody could type. A dtach-held session is now ended through its own socket, resolved with the strict `DtachSnapshot.OwnSocketForPID` so a claude started from another session's shell never resolves to that session; a headless worker still always refuses. Two rules are stricter than the Python: every held task must be finished, not only the first found, and an unwatched park always refuses because `park-event` ships with this binary. The park nudge now hands out this command.
+
 ## v0.589.1
 
 - fix: **the exited-worker close names the reason `worker_exited` for a permission card, so the store stops refusing it 409 as a tier-manager held gate.** `closeExitedWorkerCards` calls `CloseWithReason(ctx, itemID, "worker_exited")` for a `permission` card (POST `/close` with `{"reason":"worker_exited"}` and no arm); every other card class keeps the empty close, and `BoardDelivery.CardCloser` is now `AttentionReasonCloser` so only this path can send a reason. An old store ignores the unknown field and runs its arm-less Close, so the wrapper still fails safely with 409 and the card stays open. Tests: `pkg/board_close_exited_test.go`. Task: c3e09fcb-fb00-4fa2-b9b1-d9ff013ec9f2
