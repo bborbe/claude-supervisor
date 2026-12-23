@@ -1430,43 +1430,43 @@ func startFleetFaces(
 		pkg.VaultAPIRowStateSource{Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)},
 	)
 
+	// The row-state surfaces answer the board's per-row polls back to back, so
+	// their launch-state check shares one sessionholds snapshot for a short TTL
+	// instead of re-reading the hold store, role map, pane list and registry
+	// names on every poll. The resume guard and reconcile decisions keep the
+	// uncached NewResumeHold.
+	rowStateLaunch := pkg.NewCachedLaunchState(
+		supervisor, sessionholds.DefaultDeps(), pkg.DefaultRowStateLaunchStateTTL,
+		func() time.Time { return now.Now().Time() },
+	)
+
 	// The per-row session-state read: one row's recorded session against the
 	// wrapper's own liveness sources, launch state and pane, reported as the five
 	// RowSessionState values. vault-ui renders the answer as-is and derives no
 	// state of its own. Contract: docs/row-state-endpoint.md.
 	mux.Handle("/api/1.0/row-state", handler.RowState(&pkg.RowStateSurface{
-		Vaults:     vaults,
-		OwnVault:   ownVault,
-		Rows:       rowStateRows,
-		Registry:   registry,
-		Children:   supervisor.List,
-		Heartbeats: heartbeatRows.Rows,
-		LaunchState: func(ctx context.Context, id string) pkg.LaunchState {
-			if inspector, ok := supervisor.(pkg.LaunchStateInspector); ok {
-				return inspector.LaunchState(ctx, id)
-			}
-			return pkg.LaunchStateIdle
-		},
-		Joiner: pkg.NewWeztermPaneJoiner(""),
+		Vaults:      vaults,
+		OwnVault:    ownVault,
+		Rows:        rowStateRows,
+		Registry:    registry,
+		Children:    supervisor.List,
+		Heartbeats:  heartbeatRows.Rows,
+		LaunchState: rowStateLaunch.LaunchState,
+		Joiner:      pkg.NewWeztermPaneJoiner(""),
 	}))
 
 	// The batch session-state read: many rows' actual session state in one call,
 	// reading each vault's rows once through the vault index and the liveness
 	// sources once for the whole batch. Contract: docs/row-state-endpoint.md.
 	mux.Handle("/api/1.0/row-states", handler.RowStates(&pkg.RowStateBatchSurface{
-		Vaults:     vaults,
-		OwnVault:   ownVault,
-		Rows:       rowStateRows,
-		Registry:   registry,
-		Children:   supervisor.List,
-		Heartbeats: heartbeatRows.Rows,
-		LaunchState: func(ctx context.Context, id string) pkg.LaunchState {
-			if inspector, ok := supervisor.(pkg.LaunchStateInspector); ok {
-				return inspector.LaunchState(ctx, id)
-			}
-			return pkg.LaunchStateIdle
-		},
-		Joiner: pkg.NewWeztermPaneJoiner(""),
+		Vaults:      vaults,
+		OwnVault:    ownVault,
+		Rows:        rowStateRows,
+		Registry:    registry,
+		Children:    supervisor.List,
+		Heartbeats:  heartbeatRows.Rows,
+		LaunchState: rowStateLaunch.LaunchState,
+		Joiner:      pkg.NewWeztermPaneJoiner(""),
 	}))
 
 	// One flagged tick per vault family. Each carries its own vault, its own row

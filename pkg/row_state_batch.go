@@ -111,12 +111,26 @@ func (s *RowStateBatchSurface) ServeBatch(
 	groupErr := map[rowStateGroup]error{}
 	children, childrenErr := s.listChildren(ctx)
 	heartbeats, heartbeatErr := s.listHeartbeats(ctx)
+	// One pid-checked registry read per batch serves both the verdicts and the
+	// per-row entry: LivenessVerdicts reads the registry itself, and calling it
+	// plus registryEntries ran the read twice on every batch.
+	var live []RegistryEntry
+	var liveErr error
+	if s.Registry != nil {
+		live, liveErr = s.Registry.Live(ctx)
+	}
 	var verdicts []LivenessVerdict
 	var verdictErr error
 	if childrenErr == nil && heartbeatErr == nil {
-		verdicts, verdictErr = LivenessVerdicts(ctx, s.Registry, children, heartbeats)
+		if s.Registry == nil {
+			verdictErr = errors.Errorf(ctx, "session registry is required")
+		} else if liveErr != nil {
+			verdictErr = errors.Wrapf(ctx, liveErr, "read live registry entries failed")
+		} else {
+			verdicts = LivenessVerdictsFromEntries(live, children, heartbeats)
+		}
 	}
-	entriesByID := s.registryEntries(ctx)
+	entriesByID := registryEntryPointersByID(live)
 
 	pendingPanes := make([]rowStatePaneCandidate, 0)
 	for i := range request.Rows {
@@ -327,16 +341,10 @@ func (s *RowStateBatchSurface) launchState(ctx context.Context, id string) Launc
 	return s.LaunchState(ctx, id)
 }
 
-// registryEntries reads the live registry once for the batch.
-func (s *RowStateBatchSurface) registryEntries(ctx context.Context) map[string]*RegistryEntry {
+// registryEntryPointersByID maps live registry entries by session id, from a
+// read the batch already made.
+func registryEntryPointersByID(live []RegistryEntry) map[string]*RegistryEntry {
 	entries := map[string]*RegistryEntry{}
-	if s.Registry == nil {
-		return entries
-	}
-	live, err := s.Registry.Live(ctx)
-	if err != nil {
-		return entries
-	}
 	for i := range live {
 		entry := live[i]
 		entries[entry.SessionID] = &entry
