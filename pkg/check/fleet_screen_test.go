@@ -15,7 +15,7 @@ import (
 	"github.com/onsi/gomega"
 )
 
-const fleetScreenTestRender = `FLEET ROUND 1798021643.205026 — render (row 20)
+const fleetScreenTestRender = `FLEET ROUND 1700000000.000000 — render (row 20)
 
 1. Roster
 FLEET · 12 sessions
@@ -27,8 +27,8 @@ Next focus: held — workers unknown
 CLASSIFICATION  12 classified · progressing=8 · parked=1
 
 4. 📋 Open with the operator
-  f2e49e9c · asked-of-me · Operator: convert the tabs while idle
-  a1b2c3d4 · asked-of-you · Decide the rollout order
+  aaaa1111 · asked-of-me · Operator: example ask for the fleet round
+  bbbb2222 · asked-of-you · Decide the rollout order
 
 7. Drive leg
 Sent: 2
@@ -38,12 +38,12 @@ nudges: drafted 4 · sent 2 · missing 0
 debt: none
 `
 
-const fleetScreenTestScreen = `Fleet round 1798021643.205026 · render: /tmp/x/r.render
+const fleetScreenTestScreen = `Fleet round 1700000000.000000 · render: /tmp/x/r.render
 changed: 12 classified · progressing=8 · parked=1 · 0 non-progressing row(s)
 done: sent 2 · nudges: drafted 4 · sent 2 · missing 0
 operator: 2 item(s)
-card: card0001 a1b2c3d4 — Decide the rollout order
-uncarded: f2e49e9c — Operator: convert the tabs while idle
+card: card0001 bbbb2222 — Decide the rollout order
+uncarded: aaaa1111 — Operator: example ask for the fleet round
 debt: none
 `
 
@@ -115,11 +115,11 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 	ginkgo.It("fails when a render section-4 item is not represented in the screen", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		screen := fleetScreenWrite(dir, "r.screen",
-			strings.ReplaceAll(fleetScreenTestScreen, "uncarded: f2e49e9c — Operator: convert the tabs while idle\n", ""))
+			strings.ReplaceAll(fleetScreenTestScreen, "uncarded: aaaa1111 — Operator: example ask for the fleet round\n", ""))
 		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
 		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
 		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("section-4 row f2e49e9c is not represented"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("section-4 row aaaa1111 is not represented"))
 	})
 
 	ginkgo.It("fails when the screen exceeds the line cap", func() {

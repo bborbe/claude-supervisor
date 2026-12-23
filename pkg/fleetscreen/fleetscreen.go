@@ -92,7 +92,7 @@ func Section4Rows(render string) []string {
 	return section4Rows(strings.Split(render, "\n"))
 }
 
-// RowID returns the ledger id prefix of a section-4 row (`f2e49e9c · …`).
+// RowID returns the ledger id prefix of a section-4 row (`aaaa1111 · …`).
 func RowID(row string) string {
 	return rowID(row)
 }
@@ -262,7 +262,7 @@ func section4Rows(renderLines []string) []string {
 	return out
 }
 
-// rowID returns the ledger id prefix of a section-4 row (`f2e49e9c · …`).
+// rowID returns the ledger id prefix of a section-4 row (`aaaa1111 · …`).
 func rowID(row string) string {
 	t := strings.TrimSpace(row)
 	if t == "" {

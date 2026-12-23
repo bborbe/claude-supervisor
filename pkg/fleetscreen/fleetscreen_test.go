@@ -27,7 +27,7 @@ func fixtureRender(skipped bool) string {
 		debt = "debt: digest"
 	}
 	return strings.Join([]string{
-		"FLEET ROUND 1798021643.205026 — render (row 20)",
+		"FLEET ROUND 1700000000.000000 — render (row 20)",
 		"",
 		"1. Roster",
 		"FLEET · 12 sessions",
@@ -39,11 +39,11 @@ func fixtureRender(skipped bool) string {
 		"",
 		"3. Classification",
 		"CLASSIFICATION  12 classified · progressing=8 · parked=1 · finished=2 · held=1",
-		"  A Parked Row [29b9ea6d] · idle · 14m ago · parked",
+		"  A Parked Row [cccc3333] · idle · 14m ago · parked",
 		"",
 		"4. 📋 Open with the operator",
-		"  f2e49e9c · asked-of-me · Operator: convert the tabs while idle",
-		"  a1b2c3d4 · asked-of-you · Decide the rollout order",
+		"  aaaa1111 · asked-of-me · Operator: example ask for the fleet round",
+		"  bbbb2222 · asked-of-you · Decide the rollout order",
 		"",
 		"5. Needs-input",
 		"(none blocked)",
@@ -76,8 +76,8 @@ func fixtureRender(skipped bool) string {
 
 func ledger() []fleetscreen.LedgerItem {
 	return []fleetscreen.LedgerItem{
-		{ID: "f2e49e9c", Kind: "asked-of-me", Text: "Operator: convert the tabs while idle", State: "open", CardItemID: ""},
-		{ID: "a1b2c3d4", Kind: "asked-of-you", Text: "Decide the rollout order", State: "open", CardItemID: "card0000000000000000000000000001"},
+		{ID: "aaaa1111", Kind: "asked-of-me", Text: "Operator: example ask for the fleet round", State: "open", CardItemID: ""},
+		{ID: "bbbb2222", Kind: "asked-of-you", Text: "Decide the rollout order", State: "open", CardItemID: "card0000000000000000000000000001"},
 	}
 }
 
@@ -85,8 +85,8 @@ var _ = ginkgo.Describe("Render", func() {
 	ginkgo.It("renders one screen with changed, done, operator and token lines", func() {
 		board := map[string]bool{"card0000000000000000000000000001": true}
 		out := fleetscreen.Render(fleetscreen.Input{
-			Round:      "1798021643.205026",
-			RenderPath: "/tmp/fleet-handback/1798021643.205026.render",
+			Round:      "1700000000.000000",
+			RenderPath: "/tmp/fleet-handback/1700000000.000000.render",
 			Render:     fixtureRender(false),
 			Ledger:     ledger(),
 			LedgerOK:   true,
@@ -95,13 +95,13 @@ var _ = ginkgo.Describe("Render", func() {
 		lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 		gomega.Expect(len(lines)).To(gomega.BeNumerically("<=", fleetscreen.MaxLines))
 		gomega.Expect(len([]byte(out))).To(gomega.BeNumerically("<=", fleetscreen.MaxBytes))
-		gomega.Expect(lines[0]).To(gomega.ContainSubstring("1798021643.205026.render"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("1700000000.000000.render"))
 		gomega.Expect(out).To(gomega.MatchRegexp(`(?m)^changed: .*progressing=8.*1 non-progressing row\(s\)$`))
 		gomega.Expect(out).To(gomega.MatchRegexp(`(?m)^done: sent 2.*freeable-tabs acted 1$`))
 		gomega.Expect(strings.Count(out, "\noperator: ")).To(gomega.Equal(1))
 		gomega.Expect(out).To(gomega.ContainSubstring("operator: 2 item(s)"))
-		gomega.Expect(out).To(gomega.ContainSubstring("card: card0000000000000000000000000001 a1b2c3d4 — Decide the rollout order"))
-		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: f2e49e9c — Operator: convert the tabs while idle"))
+		gomega.Expect(out).To(gomega.ContainSubstring("card: card0000000000000000000000000001 bbbb2222 — Decide the rollout order"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: aaaa1111 — Operator: example ask for the fleet round"))
 		gomega.Expect(out).To(gomega.ContainSubstring("debt: none"))
 		gomega.Expect(out).To(gomega.ContainSubstring("next-focus consume: refused — store unreadable: HTTP Error 503"))
 	})
@@ -116,8 +116,8 @@ var _ = ginkgo.Describe("Render", func() {
 			BoardIDs:   nil,
 		})
 		gomega.Expect(out).NotTo(gomega.ContainSubstring("card: "))
-		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: a1b2c3d4"))
-		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: f2e49e9c"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: bbbb2222"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: aaaa1111"))
 	})
 
 	ginkgo.It("reports section-4 rows uncarded when the ledger is missing", func() {
@@ -129,8 +129,8 @@ var _ = ginkgo.Describe("Render", func() {
 			LedgerOK:   false,
 			BoardIDs:   map[string]bool{},
 		})
-		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: f2e49e9c"))
-		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: a1b2c3d4"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: aaaa1111"))
+		gomega.Expect(out).To(gomega.ContainSubstring("uncarded: bbbb2222"))
 	})
 
 	ginkgo.It("makes a skipped round and a clean round differ on their skip and debt lines", func() {
