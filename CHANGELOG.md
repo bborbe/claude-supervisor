@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`claude-wrapper gate-admit` skips an open acknowledgement card instead of admitting it for a gate-answerer dispatch that can only report "not a permission or pick card".** A card carrying `answer_mechanism: ack`, or `answer_mechanism: message` with `interrupt_class: ack`, now yields `skip | acknowledgement card` (exit 1) — decided from the store item's fields alone, fail-open (permission, pick, approve, question, absent or unknown mechanism still admit; a session token admits when at least one of its open items is not an ack card). `commands/steps/attention-watcher.md`'s verdict table gains the row. Measured 2026-12-23 11:20–11:37 CET in Fleet Manager session `ef9d2859`: 5 gate-answerer dispatches, 0 answers, 228,742 subagent tokens (45–46k each), three of them acknowledgement cards. Change set: `pkg/gateadmit/gateadmit.go`, `pkg/gateadmit/gateadmit_test.go`, `commands/steps/attention-watcher.md`, `CHANGELOG.md`. Task: 995a7303-bc5f-400a-8846-31b90dac50bf
+
 ## v0.587.1
 
 - fix: **`task-claim claim` no longer writes the manager's name into the task's `assignee`.** The claim ran `vault-cli task set <task> assignee <manager>`, so 170 pages of one vault carried session names such as "… Goal Manager" and the vault-ui assignee filter listed 33 of them next to the real assignees. The claim now lives in its ledger alone, and `approved-not-started --cohort` already reads that ledger first, so a claimed row still counts as claimed.

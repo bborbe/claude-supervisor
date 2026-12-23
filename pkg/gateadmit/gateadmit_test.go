@@ -285,6 +285,121 @@ var _ = ginkgo.Describe("gate-admit verdicts", func() {
 	})
 })
 
+var _ = ginkgo.Describe("Acknowledgement cards — no answerer kind accepts them", func() {
+	ackItem := func(id string) map[string]any {
+		it := item(id, session, "open")
+		it["answer_mechanism"] = "ack"
+		it["interrupt_class"] = "routine"
+		return it
+	}
+	ackMessageItem := func(id string) map[string]any {
+		it := item(id, session, "open")
+		it["answer_mechanism"] = "message"
+		it["interrupt_class"] = "ack"
+		return it
+	}
+
+	ginkgo.DescribeTable("skips an open acknowledgement card",
+		func(it map[string]any) {
+			gomega.Expect(gateadmit.Admit(itemID, []map[string]any{it}, map[string]bool{})).
+				To(gomega.Equal(gateadmit.SkipAcknowledgementCard))
+		},
+		ginkgo.Entry("answer_mechanism ack", ackItem(itemID)),
+		ginkgo.Entry("answer_mechanism message + interrupt_class ack", ackMessageItem(itemID)),
+	)
+
+	ginkgo.It("skips the recorded 2026-12-23 acknowledgement card shapes", func() {
+		// 20063e2ffbe03e18fe9af55a939ccd1b — lapsed manager, answer_mechanism ack
+		lapsed := ackItem("20063e2ffbe03e18fe9af55a939ccd1b")
+		// 3bf6d2a2c53d78d75b98aa560019d533 — broken flagged row, answer_mechanism ack
+		broken := ackItem("3bf6d2a2c53d78d75b98aa560019d533")
+		// a1222173895c1abc405de007c6dbc8fd — message + interrupt_class ack
+		messageAck := ackMessageItem("a1222173895c1abc405de007c6dbc8fd")
+		for _, it := range []map[string]any{lapsed, broken, messageAck} {
+			id, _ := it["item_id"].(string)
+			gomega.Expect(gateadmit.Admit(id, []map[string]any{it}, map[string]bool{})).
+				To(gomega.Equal(gateadmit.SkipAcknowledgementCard), id)
+		}
+	})
+
+	ginkgo.It("costs no dispatch for an acknowledgement card", func() {
+		dispatches, answers := wakeLoop([]string{itemID}, []map[string]any{ackItem(itemID)},
+			map[string]bool{}, nil)
+		gomega.Expect(dispatches).To(gomega.BeEmpty())
+		gomega.Expect(answers).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("prints the skip verdict and exits 1 through the CLI", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "items.json")
+		body, err := json.Marshal([]map[string]any{ackItem(itemID)})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(path, body, 0o600)).To(gomega.Succeed())
+		var stdout, stderr bytes.Buffer
+		code := gateadmit.Main(context.Background(),
+			[]string{itemID, "--items", path}, &stdout, &stderr)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(strings.TrimSpace(stdout.String())).To(gomega.Equal(gateadmit.SkipAcknowledgementCard))
+	})
+
+	ginkgo.It("skips a session token holding only an acknowledgement card", func() {
+		gomega.Expect(gateadmit.Admit(session, []map[string]any{ackItem(itemID)},
+			map[string]bool{session: true})).To(gomega.Equal(gateadmit.SkipAcknowledgementCard))
+		gomega.Expect(gateadmit.Admit(session[:8], []map[string]any{ackItem(itemID)},
+			map[string]bool{session: true})).To(gomega.Equal(gateadmit.SkipAcknowledgementCard))
+	})
+
+	ginkgo.It("admits a session token holding an ack card and an answerable card", func() {
+		pick := item(otherItem, session, "open")
+		pick["answer_mechanism"] = "message"
+		pick["interrupt_class"] = "routine"
+		gomega.Expect(gateadmit.Admit(session, []map[string]any{ackItem(itemID), pick},
+			map[string]bool{session: true})).To(gomega.Equal(gateadmit.VerdictAdmit))
+		gomega.Expect(gateadmit.Admit(session[:8], []map[string]any{ackItem(itemID), pick},
+			map[string]bool{session: true})).To(gomega.Equal(gateadmit.VerdictAdmit))
+	})
+
+	ginkgo.DescribeTable("still admits every card class the answerer accepts",
+		func(it map[string]any) {
+			gomega.Expect(gateadmit.Admit(itemID, []map[string]any{it}, map[string]bool{})).
+				To(gomega.Equal(gateadmit.VerdictAdmit))
+		},
+		ginkgo.Entry("permission card", func() map[string]any {
+			it := item(itemID, session, "open")
+			it["answer_mechanism"] = "permission"
+			return it
+		}()),
+		ginkgo.Entry("message + pick card", func() map[string]any {
+			it := item(itemID, session, "open")
+			it["answer_mechanism"] = "message"
+			it["interrupt_class"] = "routine"
+			return it
+		}()),
+		ginkgo.Entry("message + approve card", func() map[string]any {
+			it := item(itemID, session, "open")
+			it["answer_mechanism"] = "message"
+			it["interrupt_class"] = "approve"
+			return it
+		}()),
+		ginkgo.Entry("question card", func() map[string]any {
+			it := item(itemID, session, "open")
+			it["answer_mechanism"] = "question"
+			return it
+		}()),
+		ginkgo.Entry("absent answer_mechanism", openItem()),
+		ginkgo.Entry("unknown answer_mechanism", func() map[string]any {
+			it := item(itemID, session, "open")
+			it["answer_mechanism"] = "carrier-pigeon"
+			return it
+		}()),
+		ginkgo.Entry("message with absent interrupt_class", func() map[string]any {
+			it := item(itemID, session, "open")
+			it["answer_mechanism"] = "message"
+			return it
+		}()),
+	)
+})
+
 // TestGateadmit is the ginkgo entry point.
 func TestGateadmit(t *testing.T) {
 	gomega.RegisterFailHandler(ginkgo.Fail)
