@@ -81,6 +81,7 @@ type cardAnswer struct {
 
 // probes reads observables, each at most once per run and under its own timeout.
 type probes struct {
+	now         time.Time
 	deps        Deps
 	pages       memo[pageAnswer]
 	prs         memo[map[string]any]
@@ -284,7 +285,7 @@ func (p *probes) pullRequests(ctx context.Context, text string) []finding {
 			findings = append(findings, failed(name, err))
 			continue
 		}
-		findings = append(findings, pullRequestFinding(name, data))
+		findings = append(findings, pullRequestFinding(name, data, p.now))
 	}
 	return findings
 }
@@ -301,7 +302,7 @@ func failed(what string, err error) finding {
 // ⚠️ A review counts on the current head only. GitHub keeps `reviewDecision` at
 // APPROVED or CHANGES_REQUESTED after a push, and in both cases the row is waiting
 // for a fresh review of the new head.
-func pullRequestFinding(name string, data map[string]any) finding {
+func pullRequestFinding(name string, data map[string]any, now time.Time) finding {
 	state := strings.ToUpper(stringField(data, "state"))
 	switch state {
 	case "MERGED", "CLOSED":
@@ -343,7 +344,43 @@ func pullRequestFinding(name string, data map[string]any) finding {
 	case review == "APPROVED":
 		return result(actionable, "is approved on its head")
 	}
-	return result(waiting, "still waits for a review of its head")
+	submitted, superseded := supersededReview(data["reviews"], head)
+	if !superseded {
+		return result(waiting, "still waits for a review of its head")
+	}
+	at, err := time.Parse(time.RFC3339, submitted)
+	if err != nil {
+		return result(unreadable, "has a superseded review with an unreadable date")
+	}
+	if age := now.Sub(at); age >= requeueWindow {
+		return result(actionable, fmt.Sprintf(
+			"review superseded %d min ago and not repeated; request it again", int(age.Minutes())))
+	}
+	return result(waiting, "review superseded, re-queue expected")
+}
+
+// supersededPrefix opens the comment the review bot leaves when the head moved
+// during its review. It reviews the new head only if somebody queues it again.
+const supersededPrefix = "Automated review superseded — no review was posted"
+
+// requeueWindow is how long a re-queue is still expected after that comment.
+const requeueWindow = time.Hour
+
+// supersededReview reports whether the newest review of head is that comment, and
+// when it was posted. GitHub lists reviews oldest first.
+func supersededReview(value any, head string) (submitted string, ok bool) {
+	reviews, _ := value.([]any)
+	for i := len(reviews) - 1; i >= 0; i-- {
+		review, _ := reviews[i].(map[string]any)
+		commit, _ := review["commit"].(map[string]any)
+		if stringField(commit, "oid") != head {
+			continue
+		}
+		return stringField(review, "submittedAt"),
+			strings.EqualFold(stringField(review, "state"), "COMMENTED") &&
+				strings.HasPrefix(stringField(review, "body"), supersededPrefix)
+	}
+	return "", false
 }
 
 // headReview folds each author's latest decisive review of head: one request for

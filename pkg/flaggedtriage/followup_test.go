@@ -316,3 +316,34 @@ var _ = ginkgo.Describe("Triage unread waits", func() {
 		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
 	})
 })
+
+var _ = ginkgo.Describe("Triage a superseded bot review", func() {
+	const body = "Automated review superseded — no review was posted.\n\nThe current head needs a fresh review."
+	comment := func(commit, submitted, body string) map[string]any {
+		out := review("COMMENTED", commit)
+		out["submittedAt"], out["body"] = submitted, body
+		return out
+	}
+	ginkgo.DescribeTable("is no pending review",
+		func(want flaggedtriage.Verdict, reason string, reviews ...any) {
+			w := parked("bot review on o/r#1")
+			w.prs = map[string]map[string]any{"o/r#1": openPR("MERGEABLE", "SUCCESS", reviews...)}
+			got := only(w)
+			gomega.Expect(got.Verdict).To(gomega.Equal(want))
+			gomega.Expect(got.Reason).To(gomega.ContainSubstring(reason))
+		},
+		ginkgo.Entry("59 minutes old", flaggedtriage.ReasonVerified, "review superseded, re-queue expected",
+			comment(head, "2026-12-23T11:01:00Z", body)),
+		ginkgo.Entry("60 minutes old", flaggedtriage.ShouldRun,
+			"review superseded 60 min ago and not repeated; request it again", comment(head, "2026-12-23T11:00:00Z", body)),
+		ginkgo.Entry("the newest of two counts", flaggedtriage.ReasonVerified, "re-queue expected",
+			comment(head, "2026-12-23T09:00:00Z", body), comment(head, "2026-12-23T11:30:00Z", body)),
+		ginkgo.Entry("approved later on the head", flaggedtriage.ShouldRun, "is approved on its head",
+			comment(head, "2026-12-23T09:00:00Z", body), review("APPROVED", head)),
+		ginkgo.Entry("on an old head", flaggedtriage.ReasonVerified, "still waits for a review of its head",
+			comment("old", "2026-12-23T09:00:00Z", body)),
+		ginkgo.Entry("another comment", flaggedtriage.ReasonVerified, "still waits for a review of its head",
+			comment(head, "2026-12-23T09:00:00Z", "Looks fine. Automated review superseded — no review was posted")),
+		ginkgo.Entry("unreadable date", flaggedtriage.CouldNotVerify, "unreadable date", comment(head, "yesterday", body)),
+	)
+})
