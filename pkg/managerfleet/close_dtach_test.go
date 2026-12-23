@@ -86,6 +86,27 @@ var _ = ginkgo.Describe("closing a detached dtach-held session", func() {
 		}, 10*time.Second).Should(gomega.Equal(syscall.ESRCH), "the dtach child must be gone after the close")
 	})
 
+	ginkgo.DescribeTable("a finished detached session that last asked the operator for something",
+		func(closer, pane, wantToken string) {
+			projects := filepath.Join(root, "projects", "p")
+			gomega.Expect(os.MkdirAll(projects, 0o755)).To(gomega.Succeed())
+			writeTranscript(projects, sessionID+".jsonl", closer)
+			deps := detachedCloseDeps(root, registryDir, sessionID, &detachedPane{}, false)
+			deps.Pane = &detachedPane{id: pane}
+
+			verdict := managerfleet.RunClose(context.Background(), deps, sessionID, true, false)
+
+			gomega.Expect(verdict.Token).To(gomega.Equal(wantToken), verdict.Detail)
+		},
+		ginkgo.Entry("/exit", "👤 You: you run: `/exit`", "", ""),
+		ginkgo.Entry("/exit with a reason", "👤 You: you run: `/exit` — the pane cannot close itself", "", ""),
+		ginkgo.Entry("/exit, but it has a pane", "👤 You: you run: `/exit`", "137", managerfleet.TokenGateHeld),
+		ginkgo.Entry("another command", "👤 You: you run: `gh auth login`", "", managerfleet.TokenGateHeld),
+		ginkgo.Entry("/exit and more", "👤 You: you run: `/exit` and restart the host", "", managerfleet.TokenGateHeld),
+		ginkgo.Entry("/exit then another command", "👤 You: you run: `/exit` — then `/clear`", "", managerfleet.TokenGateHeld),
+		ginkgo.Entry("a question", "👤 You: pick — 1. ship · 2. wait", "", managerfleet.TokenGateHeld),
+	)
+
 	ginkgo.It("refuses a detached dtach session whose task is still in progress, leaving it alive", func() {
 		pane := &detachedPane{}
 		verdict := managerfleet.RunClose(
@@ -147,14 +168,15 @@ func (detachedLister) LiveWorkers(context.Context, string) ([]string, bool) {
 	return nil, true
 }
 
-// detachedPane resolves every pid to no pane — a detached session has none.
+// detachedPane resolves every pid to one pane id — none for a detached session.
 type detachedPane struct {
+	id    string // "" when it has none
 	asked []int
 }
 
 func (p *detachedPane) PaneFor(_ context.Context, pid int) (string, error) {
 	p.asked = append(p.asked, pid)
-	return "", nil
+	return p.id, nil
 }
 
 // startDetachedDtach starts `dtach -n <socket> sleep 300` — a detached session

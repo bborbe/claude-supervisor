@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -266,6 +267,9 @@ func RunClose(
 	branch, closer := Classify(transcriptPath, entry.Entrypoint, sessionID, deps.Store)
 	switch branch {
 	case CloseGateHeld:
+		if exitHandoverIsMoot(ctx, deps, entry.PID, closer) {
+			break
+		}
 		return CloseVerdict{Token: TokenGateHeld,
 			Detail: fmt.Sprintf("session %s holds an unanswered operator gate (%s)", sessionID, closer), ExitCode: 1}
 	case CloseGateUnanswerable:
@@ -506,6 +510,21 @@ func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, 
 		return "", "", nil
 	}
 	return verdict.Token, verdict.Detail, nil
+}
+
+// exitHandover matches a closer that only asks the operator to type `/exit`. One
+// that names a second command is a different request.
+var exitHandover = regexp.MustCompile("(?i)^you run\\s*[:—–-]*\\s*`?/exit`?\\s*(?:$|[.(—–-][^`/]*$)")
+
+// exitHandoverIsMoot reports a gate nobody can release: the closer asks for `/exit`
+// and the session has no pane to type it into. Holding the close on it would keep
+// the session alive for a request this close fulfils.
+func exitHandoverIsMoot(ctx context.Context, deps CloseDeps, pid int, closer string) bool {
+	if deps.Pane == nil || !exitHandover.MatchString(strings.TrimSpace(closer)) {
+		return false
+	}
+	paneID, err := deps.Pane.PaneFor(ctx, pid)
+	return err == nil && paneID == ""
 }
 
 // closeDtachSession closes a dtach-wrapped session that has no pane (a detached
