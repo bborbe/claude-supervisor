@@ -142,6 +142,7 @@ func (s *RowStateSurface) Serve(
 		Verdict:       verdictForID(verdicts, page.SessionID),
 		Child:         childForID(children, page.SessionID),
 		RegistryEntry: registryEntryFromEntries(live, page.SessionID),
+		Mode:          page.Mode,
 	}
 	state, sessionType := DeriveRowSessionState(facts)
 	result.State = state
@@ -178,6 +179,7 @@ func (s *RowStateSurface) readPage(
 		RunningSet: row.RunningSet,
 		Flag:       rowFlag(row),
 		FlagSetBy:  row.FlagSetBy,
+		Mode:       row.Mode,
 	}, nil
 }
 
