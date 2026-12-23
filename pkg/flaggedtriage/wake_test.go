@@ -203,6 +203,11 @@ var _ = ginkgo.Describe("wake refusals", func() {
 			w.pages["task:T"] = parked("Jana hands it over").pages["task:T"]
 			w.rows[0]["session_id"] = ""
 		}, "session changed", "--accept-reading"),
+		ginkgo.Entry("open row without a session", func(w *wakeWorld) {
+			w.rows[0]["session_id"], w.rows[0]["reason"] = "", ""
+			w.setPage(func(p *pkg.VaultWaitPage) { p.SessionID = "" })
+			w.write(strings.Replace(w.text(), "claude_session_id: "+sid+"\n", "", 1))
+		}, "the daemon may have just opened it", "--accept-reading"),
 		ginkgo.Entry("index behind the page's session", func(w *wakeWorld) {
 			w.write(strings.Replace(w.text(), sid, "other", 1))
 		}, "page changed"),

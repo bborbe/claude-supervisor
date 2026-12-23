@@ -295,6 +295,26 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 		ginkgo.Entry("completed, later date window holds", "task", "completed",
 			future, "24 h window closes 2026-12-28T08:00:00Z", flaggedtriage.ReasonVerified),
 	)
+	ginkgo.DescribeTable("a title that several blocker pages share",
+		func(task, goal string, want flaggedtriage.Verdict) {
+			w := one(pkg.VaultWaitPage{BlockedBy: []string{"[[B]]"}})
+			w.pages["task:B"] = pkg.VaultWaitPage{Status: task}
+			w.pages["goal:B"] = pkg.VaultWaitPage{Status: goal}
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("open goal behind a completed task", "completed", "in_progress", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("aborted goal behind a completed task", "completed", "aborted", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("both completed", "completed", "completed", flaggedtriage.ShouldRun),
+	)
+	ginkgo.DescribeTable("a row that names itself as its blocker",
+		func(page pkg.VaultWaitPage) {
+			got := only(one(page))
+			gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+			gomega.Expect(got.Reason).To(gomega.ContainSubstring("drop the edge"))
+		},
+		ginkgo.Entry("in blocked_by", pkg.VaultWaitPage{BlockedBy: []string{"[[T]]"}}),
+		ginkgo.Entry("in its wait text", pkg.VaultWaitPage{DeferDate: future, ParkEvent: "waiting on [[T|me]]"}),
+	)
 	ginkgo.DescribeTable("defer_date",
 		func(deferDate, event, recurring string, want flaggedtriage.Verdict) {
 			got := only(one(pkg.VaultWaitPage{
@@ -364,6 +384,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("conflicting", openPR("CONFLICTING", "SUCCESS"), flaggedtriage.ShouldRun),
 		ginkgo.Entry("failed check", openPR("MERGEABLE", "FAILURE"), flaggedtriage.ShouldRun),
 		ginkgo.Entry("draft", withField(openPR("MERGEABLE", "SUCCESS"), "isDraft", true), flaggedtriage.ShouldRun),
+		ginkgo.Entry("no isDraft field", withField(openPR("MERGEABLE", "SUCCESS"), "isDraft", nil), flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("labelled do-not-merge, its check failed", withField(openPR("MERGEABLE", "FAILURE"),
 			"labels", []any{map[string]any{"name": "do-not-merge"}}), flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("failed check that was re-run", withChecks("FAILURE", "SUCCESS"), flaggedtriage.ReasonVerified),
@@ -397,6 +418,9 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("one with work to do runs", "o/r#1 and o/r#3", flaggedtriage.ShouldRun),
 		ginkgo.Entry("one unreadable is not verified", "o/r#1 and o/r#9", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a bare number names no repo", "review of PR #1", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("work to do beside a later date", "soak until 2026-12-28, then o/r#3", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("work to do beside a person", "Jana signs off after o/r#3 is rebased", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a bare number nobody read", "o/r#2 merged and review of #7", flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.DescribeTable("a named release",
 		func(tag string, err error, want flaggedtriage.Verdict) {
@@ -467,6 +491,10 @@ var _ = ginkgo.Describe("Triage observables", func() {
 			w.sessions = map[string]flaggedtriage.SessionState{sid: {Live: true, Status: "idle", EndsFailed: true}}
 		}),
 		ginkgo.Entry("session changed since the census", func(w *world) { w.rows[0]["session_id"] = "" }),
+		ginkgo.Entry("open row without a session, maybe just opened", func(w *world) {
+			w.rows[0]["session_id"], w.rows[0]["reason"], w.pages["task:T"] = "", "", pkg.VaultWaitPage{
+				Status: "in_progress", Flag: "true", Flagged: true, DeferDate: past}
+		}),
 		ginkgo.Entry("session registry", func(w *world) { w.sessionsErr = errDown }),
 		ginkgo.Entry("open cards", func(w *world) { w.openErr = errDown }),
 	)
