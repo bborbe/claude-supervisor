@@ -60,8 +60,8 @@ type Input struct {
 	BoardIDs map[string]bool
 }
 
-// ParseLedger decodes the open-items ledger JSON.
-func ParseLedger(data []byte) (Ledger, error) {
+// DecodeLedger decodes the open-items ledger JSON.
+func DecodeLedger(data []byte) (Ledger, error) {
 	var l Ledger
 	if err := json.Unmarshal(data, &l); err != nil {
 		return Ledger{}, fmt.Errorf("parse ledger: %w", err)
@@ -69,9 +69,9 @@ func ParseLedger(data []byte) (Ledger, error) {
 	return l, nil
 }
 
-// ParseBoardIDs decodes the attention board's open-card list (the JSON array the
+// DecodeBoardIDs decodes the attention board's open-card list (the JSON array the
 // `/api/1.0/attention/board` endpoint returns) into a set of item ids.
-func ParseBoardIDs(data []byte) (map[string]bool, error) {
+func DecodeBoardIDs(data []byte) (map[string]bool, error) {
 	var rows []struct {
 		ItemID string `json:"item_id"`
 	}

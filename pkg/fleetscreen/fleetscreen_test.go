@@ -67,7 +67,7 @@ func fixtureRender(skipped bool) string {
 		"(none)",
 		"",
 		"10. Snapshot written",
-		"~/.claude/state/fleet-snapshot.json · swept_at 2026-12-23T10:49:25Z",
+		"/var/state/fleet-snapshot.json · swept_at 2026-12-23T10:49:25Z",
 		"",
 		"11. The round's debt",
 		debt,

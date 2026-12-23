@@ -255,5 +255,5 @@ func fleetScreenBoardIDs(base string) (map[string]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	return fleetscreen.ParseBoardIDs(body)
+	return fleetscreen.DecodeBoardIDs(body)
 }

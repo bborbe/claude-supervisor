@@ -107,11 +107,11 @@ func Run(argv []string, out, errOut io.Writer) int {
 			return ExitFailed
 		}
 		newScreen, newRender := AppendTail(string(screen), string(render), string(tail))
-		if err := os.WriteFile(screenPath, []byte(newScreen), 0o644); err != nil {
+		if err := writeFileKeepingMode(screenPath, []byte(newScreen)); err != nil {
 			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
 			return ExitFailed
 		}
-		if err := os.WriteFile(renderPath, []byte(newRender), 0o644); err != nil {
+		if err := writeFileKeepingMode(renderPath, []byte(newRender)); err != nil {
 			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", renderPath, err)
 			return ExitFailed
 		}
@@ -131,7 +131,7 @@ func Run(argv []string, out, errOut io.Writer) int {
 	ledgerOK := false
 	if ledgerPath != "" {
 		if data, readErr := os.ReadFile(ledgerPath); readErr == nil {
-			if parsed, parseErr := ParseLedger(data); parseErr == nil {
+			if parsed, parseErr := DecodeLedger(data); parseErr == nil {
 				items = parsed.Items
 				ledgerOK = true
 			}
@@ -146,12 +146,23 @@ func Run(argv []string, out, errOut io.Writer) int {
 		LedgerOK:   ledgerOK,
 		BoardIDs:   boardIDs,
 	})
-	if err := os.WriteFile(screenPath, []byte(screen), 0o644); err != nil {
+	if err := writeFileKeepingMode(screenPath, []byte(screen)); err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
 		return ExitFailed
 	}
 	fmt.Fprintln(out, screenPath)
 	return 0
+}
+
+// writeFileKeepingMode writes data with the file's existing mode, or 0o600 when the file
+// does not exist yet — the render is created by the delegate's Write tool and its mode is
+// preserved on the append.
+func writeFileKeepingMode(path string, data []byte) error {
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return os.WriteFile(path, data, mode)
 }
 
 // fetchBoardIDs reads the attention store's open-card list. A nil map means the board
@@ -176,7 +187,7 @@ func fetchBoardIDs(base string) map[string]bool {
 	if err != nil {
 		return nil
 	}
-	ids, err := ParseBoardIDs(body)
+	ids, err := DecodeBoardIDs(body)
 	if err != nil {
 		return nil
 	}
