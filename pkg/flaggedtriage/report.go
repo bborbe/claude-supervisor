@@ -79,7 +79,7 @@ func tally(
 	if err != nil {
 		return "", false, err
 	}
-	outcomes, err := readOutcomes(ctx, outcomesFile)
+	outcomes, err := readOutcomes(ctx, outcomesFile, check)
 	if err != nil {
 		return "", false, err
 	}
@@ -166,7 +166,7 @@ func classify(
 }
 
 // carded reports whether an open card carries the row's question: one its session
-// owns, or for a row without a session one that names the page.
+// owns, or for a row without a session the one posted under the row's own key.
 func carded(cards []map[string]any, row Row) bool {
 	for _, card := range cards {
 		if !cardIsOpen(card) {
@@ -175,7 +175,7 @@ func carded(cards []map[string]any, row Row) bool {
 		if row.SessionID != "" && cardSession(card) == row.SessionID {
 			return true
 		}
-		if row.SessionID == "" && strings.Contains(stringField(card, "payload"), row.Name) {
+		if row.SessionID == "" && stringField(card, "dedup_key") == row.cardKey() {
 			return true
 		}
 	}

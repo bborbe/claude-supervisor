@@ -149,6 +149,13 @@ var _ = ginkgo.Describe("Triage session holds", func() {
 		gomega.Expect(got.Question).To(gomega.BeEmpty())
 		gomega.Expect(report.Green).To(gomega.BeTrue())
 	})
+	ginkgo.It("takes the hold for a wait nobody has read, too", func() {
+		w := parked("Jana signs")
+		w.holds = map[string]string{sid: "mine"}
+		got := only(w)
+		gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.ReasonVerified))
+		gomega.Expect(got.Brief).To(gomega.BeNil())
+	})
 	ginkgo.It("leaves another session's hold and a verified wait alone", func() {
 		w := one(pkg.VaultWaitPage{DeferDate: past})
 		w.holds = map[string]string{"other": "x"}

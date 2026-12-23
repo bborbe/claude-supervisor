@@ -97,6 +97,8 @@ type Row struct {
 	CardID string `json:"card_id,omitempty"`
 	// CardOpen says CardID is open, so the operator can already answer it.
 	CardOpen bool `json:"card_open"`
+	// CardKey is the dedup key for the card of a row that has no session.
+	CardKey string `json:"card_key,omitempty"`
 	// Brief is set on every row whose reason is "needs reading".
 	Brief *Brief `json:"brief,omitempty"`
 	// PageHash is the page the verdict was reached on, "" when none was read.
@@ -355,6 +357,9 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 	})
 	for i := range report.Rows {
 		report.Rows[i].Number = i + 1
+		if report.Rows[i].SessionID == "" {
+			report.Rows[i].CardKey = report.Rows[i].cardKey()
+		}
 	}
 	return report, nil
 }

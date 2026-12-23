@@ -292,6 +292,19 @@ var _ = ginkgo.Describe("wake refusals", func() {
 			w.write(strings.Replace(w.text(), past, future, 1))
 		}, "page changed"),
 	)
+	ginkgo.DescribeTable("a churn hold ends only on an entry the daemon reads",
+		func(heading, reason string, want int) {
+			w := newWake("", "", heading+"\n\n- 2026-12-21 a\n")
+			w.readings = "1 | should-run | go |"
+			w.rows[0]["reason"] = reason
+			code, out, errOut := w.wake()
+			gomega.Expect(code).To(gomega.Equal(want), out+errOut)
+		},
+		ginkgo.Entry("its own heading", "# Progress", "resume-churn", 4),
+		ginkgo.Entry("a deeper one", "## Progress", "resume-churn", 3),
+		ginkgo.Entry("a deeper one, stalled", "## Progress", "progress-stalled", 3),
+		ginkgo.Entry("a deeper one, no churn", "## Progress", "held-no-park", 4),
+	)
 	ginkgo.It("refuses when the page changes during the check", func() {
 		w := newWake(past, "", wakeBody)
 		edited := w.text() + "- [[Y]]\n"
@@ -401,6 +414,7 @@ var _ = ginkgo.Describe("wake writes", func() {
 		before := w.text()
 		w.park("T", sid)
 		argv := w.argv()
+		gomega.Expect(os.WriteFile(w.file("outcomes"), nil, 0o600)).To(gomega.Succeed())
 		gomega.Expect(os.Chmod(w.dir, 0o500)).To(gomega.Succeed())
 		ginkgo.DeferCleanup(os.Chmod, w.dir, os.FileMode(0o700))
 		var out, errOut bytes.Buffer
@@ -628,11 +642,46 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		raw, err := os.ReadFile(w.file("outcomes"))
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		first, _, _ := strings.Cut(string(raw), "\n")
-		gomega.Expect(first).To(gomega.ContainSubstring(`"result":"written"`))
+		gomega.Expect(first).To(gomega.ContainSubstring(`"result":"started"`))
 		gomega.Expect(os.WriteFile(w.file("outcomes"), []byte(first+"\n"), 0o600)).To(gomega.Succeed())
 		code, _, _ := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4))
 		gomega.Expect(strings.Count(w.text(), entryHead)).To(gomega.Equal(1))
+	})
+	ginkgo.It("starts over when it was killed before the page was written", func() {
+		w := newWake(past, "", wakeBody)
+		w.check()
+		gomega.Expect(os.WriteFile(w.file("outcomes"), []byte(`{"row":1,"checked_at":"2026-12-23T12:00:00Z",`+
+			`"page":"v/task/T","result":"started","entry":"- x"}`+"\n"), 0o600)).To(gomega.Succeed())
+		code, _, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(4), errOut)
+		gomega.Expect(strings.Count(w.text(), entryHead)).To(gomega.Equal(1))
+	})
+	ginkgo.It("still continues after a read that failed in between", func() {
+		w := failed()
+		w.censusErr = errDown
+		code, _, _ := w.wake()
+		gomega.Expect(code).To(gomega.Equal(1))
+		w.censusErr = nil
+		code, out, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
+	})
+	ginkgo.It("continues a row whose blockers are done", func() {
+		w := newWake("", "", wakeBody)
+		w.setPage(func(p *pkg.VaultWaitPage) {
+			p.DeferDate, p.BlockedBy, p.ParkEvent = past, []string{"[[B]]", "[[C]]"}, "[[B]]"
+		})
+		for _, name := range []string{"task:B", "task:C"} {
+			w.pages[name] = pkg.VaultWaitPage{Status: "completed"}
+		}
+		w.write(strings.Replace(w.text(), "flag: true",
+			"blocked_by: [[[B]] [[C]]]\ndefer_date: "+past+"\npark_event: [[B]]\nflag: true", 1))
+		w.failClear = true
+		code, out, _ := w.wake()
+		gomega.Expect(code).To(gomega.Equal(1), out)
+		w.failClear, w.calls = false, nil
+		code, out, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
 	})
 	ginkgo.It("reports a session that started meanwhile", func() {
 		w := failed()
@@ -667,6 +716,9 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		ginkgo.Entry("a new blocker", func(w *wakeWorld) {
 			w.write(strings.Replace(w.text(), "status:", "blocked_by: [[[B]]]\nstatus:", 1))
 		}, "page changed"),
+		ginkgo.Entry("a note was added", func(w *wakeWorld) {
+			w.write(strings.Replace(w.text(), "\n# Related", "- do not run, waiting for Bob\n\n# Related", 1))
+		}, "page changed"),
 		ginkgo.Entry("the entry was removed", func(w *wakeWorld) {
 			w.write(strings.Replace(w.text(), entryHead, "- x ", 1))
 		}, "page changed"),
@@ -694,6 +746,19 @@ var _ = ginkgo.Describe("wake and a defer_date that comes back", func() {
 		w := setBack(past, 2)
 		_, out, _ := w.wake("--timeout", "20s")
 		gomega.Expect(out).To(gomega.ContainSubstring("defer_date was set again to " + past))
+	})
+	ginkgo.It("leaves a date alone that is set before the clear", func() {
+		w := newWake(past, "", wakeBody)
+		deps := w.wakeDeps()
+		deps.ReleasePark = func(context.Context, string, time.Time) error {
+			w.write(strings.Replace(w.text(), past, future, 1))
+			return nil
+		}
+		var out, errOut bytes.Buffer
+		gomega.Expect(flaggedtriage.Run(context.Background(), w.argv(), &out, &errOut, deps)).To(gomega.Equal(1))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("was left alone"))
+		gomega.Expect(w.calls).To(gomega.BeEmpty())
+		gomega.Expect(w.text()).To(gomega.ContainSubstring("defer_date: " + future))
 	})
 	ginkgo.It("keeps a date somebody else chose", func() {
 		w := setBack(future, 1)

@@ -6,6 +6,8 @@ package flaggedtriage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	stderrors "errors"
 	"flag"
 	"fmt"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // The wake verb's own exit codes.
@@ -57,7 +60,10 @@ type wakeRequest struct {
 	row    Row
 	resume *wakeOutcome
 	// read says a reader decided the row.
-	read bool
+	read      bool
+	checkedAt time.Time
+	// censusReason is why the daemon does not open the row.
+	censusReason string
 }
 
 func runWake(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps) int {
@@ -92,12 +98,17 @@ func runWake(ctx context.Context, argv []string, stdout, stderr io.Writer, deps 
 	if code != exitFailed {
 		_, _ = fmt.Fprintf(stdout, "%s: %s\n", done.Result, done.Detail)
 	}
-	done.Row = req.number
-	if err := appendOutcome(ctx, req.outcomesFile, done); err != nil {
+	if err := req.record(ctx, done); err != nil {
 		_, _ = fmt.Fprintf(stderr, "flagged-triage wake: %s, but not recorded: %v\n", done.Result, err)
 		return exitFailed
 	}
 	return code
+}
+
+// record appends an outcome under this row and check.
+func (r *wakeRequest) record(ctx context.Context, done wakeOutcome) error {
+	done.Row, done.CheckedAt, done.Page = r.number, r.checkedAt, r.key.page()
+	return appendOutcome(ctx, r.outcomesFile, done)
 }
 
 // load takes the row, its reason and an earlier failed attempt from the run files.
@@ -112,7 +123,7 @@ func (r *wakeRequest) load(ctx context.Context, now time.Time) error {
 	if r.number > len(check.Rows) {
 		return errors.Errorf(ctx, "the check has no row %d", r.number)
 	}
-	r.row = check.Rows[r.number-1]
+	r.row, r.checkedAt = check.Rows[r.number-1], check.CheckedAt
 	r.key, r.reason = r.row.Key, r.row.Reason
 	readings, err := readReadings(ctx, r.readingsFile, check)
 	if err != nil {
@@ -121,12 +132,12 @@ func (r *wakeRequest) load(ctx context.Context, now time.Time) error {
 	if read, ok := readings[r.number]; ok {
 		r.row.Verdict, r.reason, r.read = read.verdict, read.reason, true
 	}
-	outcomes, err := readOutcomes(ctx, r.outcomesFile)
+	outcomes, err := readOutcomes(ctx, r.outcomesFile, check)
 	if err != nil {
 		return err
 	}
 	if last, ok := outcomes[r.number]; ok && last.Entry != "" &&
-		(last.Result == resultWritten || last.Result == resultFailed) {
+		(last.Result == resultStarted || last.Result == resultFailed) {
 		r.resume = &last
 	}
 	return nil
@@ -152,6 +163,10 @@ func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error)
 	if err != nil {
 		return none, errors.Wrap(ctx, err, "read page")
 	}
+	if req.resume != nil && req.resume.Result == resultStarted && !strings.Contains(string(before), req.resume.Entry) {
+		// It was stopped before the page was written, so there is nothing to continue.
+		req.resume = nil
+	}
 	var written wakeOutcome
 	var sessionID string
 	if req.resume != nil {
@@ -164,6 +179,10 @@ func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error)
 		written, sessionID, err = begin(ctx, req, deps, park, path, before)
 	}
 	if err != nil {
+		if req.resume != nil {
+			// Still to be continued: a failed read must not lose what was written.
+			return *req.resume, err
+		}
 		return none, err
 	}
 	written.Detail = ""
@@ -196,20 +215,27 @@ func begin(
 	}
 	now := deps.Now.Now().Time()
 	written := wakeOutcome{
-		Row: req.number, Result: resultWritten, WrittenAt: now,
+		Result: resultStarted, WrittenAt: now,
 		Entry:     wakeEntry(now, req.reason, page.DeferDate, page.ParkEvent),
-		DeferDate: page.DeferDate, ParkEvent: page.ParkEvent,
+		DeferDate: page.DeferDate, ParkEvent: oneLine(page.ParkEvent), BlockedBy: listText(page.BlockedBy),
 	}
-	err = parkevent.ReplacePage(ctx, path, before, []byte(insertProgress(string(before), written.Entry)))
+	updated := insertProgress(string(before), written.Entry)
+	written.BodyHash = bodyHash(updated)
+	if (strings.HasPrefix(req.censusReason, "resume-churn") || strings.HasPrefix(req.censusReason, "progress-stalled")) &&
+		sweepgate.ProgressHash(string(before)) == sweepgate.ProgressHash(updated) {
+		return none, "", refusal{CouldNotVerify, "the daemon reads progress under a `# Progress` heading only, " +
+			"so its " + req.censusReason + " hold would stay"}
+	}
+	// Recorded first: a wake that is killed from here on can be continued.
+	if err := req.record(ctx, written); err != nil {
+		return none, "", err
+	}
+	err = parkevent.ReplacePage(ctx, path, before, []byte(updated))
 	if stderrors.Is(err, parkevent.ErrPageChanged) {
 		return none, "", errPageChanged
 	}
 	if err != nil {
 		return none, "", errors.Wrap(ctx, err, "write progress entry")
-	}
-	// Recorded at once: a wake that is killed from here on can still be continued.
-	if err := appendOutcome(ctx, req.outcomesFile, written); err != nil {
-		return written, "", errors.Wrap(ctx, err, "progress entry written")
 	}
 	return written, sessionID, nil
 }
@@ -218,8 +244,8 @@ func begin(
 var errPageChanged = refusal{CouldNotVerify, "the page changed since it was checked"}
 
 // admitResume lets a failed wake continue. The verdict was reached before the entry was
-// written, so only what forbids any wake is asked again, and the page on disk must
-// hold that entry and no other park than the one the wake was clearing.
+// written, so only what forbids any wake is asked again, and the page on disk must be
+// the one the wake wrote, with no other park than the one it was clearing.
 func admitResume(
 	ctx context.Context,
 	req *wakeRequest,
@@ -255,8 +281,8 @@ func admitResume(
 	if err != nil {
 		return "", err
 	}
-	if !strings.Contains(text, req.resume.Entry) || disk["claude_session_id"] != entry.SessionID ||
-		disk["status"] != "in_progress" || disk["flag"] != "true" || disk["blocked_by"] != "" ||
+	if bodyHash(text) != req.resume.BodyHash || disk["claude_session_id"] != entry.SessionID ||
+		disk["status"] != "in_progress" || disk["flag"] != "true" || disk["blocked_by"] != req.resume.BlockedBy ||
 		!slices.Contains(pkg.OpeningActors, disk["flag_set_by"]) ||
 		(disk["defer_date"] != "" && !sameInstant(ctx, disk["defer_date"], req.resume.DeferDate)) ||
 		(disk["park_event"] != "" && disk["park_event"] != req.resume.ParkEvent) {
@@ -324,6 +350,7 @@ func admit(ctx context.Context, req *wakeRequest, deps Deps) (pkg.VaultWaitPage,
 	if (page.Recurring != "" || page.CreatedBy == recurringCreator) && state == pkg.DeferDeferred {
 		return none, "", refusal{row.Verdict, "its defer_date is a schedule date"}
 	}
+	req.censusReason = entry.Reason
 	return page, entry.SessionID, nil
 }
 
@@ -394,6 +421,11 @@ func diskFields(ctx context.Context, cli parkevent.VaultCLI, key Key) (map[strin
 // listText is a list as `vault-cli get` prints it, less the outer brackets.
 func listText(values []string) string { return oneLine(strings.Join(values, " ")) }
 
+func bodyHash(text string) string {
+	sum := sha256.Sum256([]byte(strings.TrimSpace(bodyOf(text))))
+	return hex.EncodeToString(sum[:8])
+}
+
 // bodyOf is a page without its frontmatter.
 func bodyOf(text string) string {
 	rest, ok := strings.CutPrefix(strings.ReplaceAll(text, "\r\n", "\n"), "---\n")
@@ -449,7 +481,18 @@ func unpark(
 		if field.value == "" {
 			continue
 		}
-		err := parkevent.ClearField(ctx, park.VaultCLI, req.key.Kind, req.key.Name, field.name, req.key.Vault)
+		now, err := parkevent.GetField(ctx, park.VaultCLI, req.key.Kind, req.key.Name, field.name, req.key.Vault)
+		if err != nil {
+			return errors.Wrapf(ctx, err, "progress entry written, both parks released, %s not read", field.name)
+		}
+		if now = oneLine(now); now == "" {
+			continue
+		}
+		if now != field.value && (field.name != "defer_date" || !sameInstant(ctx, now, field.value)) {
+			return errors.Errorf(ctx, "progress entry written, both parks released, but %s is now %q and was left alone",
+				field.name, clip(now, 100))
+		}
+		err = parkevent.ClearField(ctx, park.VaultCLI, req.key.Kind, req.key.Name, field.name, req.key.Vault)
 		if err != nil {
 			return errors.Wrapf(ctx, err, "progress entry written, both parks released, %s not cleared", field.name)
 		}

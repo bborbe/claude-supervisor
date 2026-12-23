@@ -122,8 +122,12 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 			evidence: []string{"page: claude_session_id " + answer.page.SessionID}}
 	default:
 		d = e.decide(ctx, entry, session, answer.page)
-		if d.verdict == ShouldRun {
+		switch {
+		case d.verdict == ShouldRun:
 			d = e.respectHold(ctx, entry, session, d)
+		case d.reason == needsReading:
+			// A hold answers the row already, so no reader has to.
+			d = e.askHold(ctx, entry, d)
 		}
 	}
 	row := Row{
@@ -155,7 +159,7 @@ func pageHash(page pkg.VaultWaitPage) string {
 }
 
 // respectHold keeps a row from being restarted that the daemon or the operator
-// holds. The hold reader is not safe for concurrent use, hence the lock.
+// holds.
 func (e *evaluator) respectHold(
 	ctx context.Context,
 	entry pkg.OpenableEntry,
@@ -167,6 +171,12 @@ func (e *evaluator) respectHold(
 			reason:   fmt.Sprintf("the daemon holds it as %q", entry.Reason),
 			evidence: append(d.evidence, "without that: "+d.reason)}
 	}
+	return e.askHold(ctx, entry, d)
+}
+
+// askHold replaces d with the operator's hold on the row's session, if there is one.
+// The hold reader is not safe for concurrent use, hence the lock.
+func (e *evaluator) askHold(ctx context.Context, entry pkg.OpenableEntry, d decision) decision {
 	if entry.SessionID == "" {
 		return d
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -47,7 +48,7 @@ func reportRows() []reportRow {
 		{checkRow(flaggedtriage.ShouldRun, "x", false), "", "pending", "not restarted", "NOT-RESTARTED"},
 		{checkRow(flaggedtriage.ShouldRun, "x", false), "", "refused", "not restarted", "NOT-RESTARTED"},
 		{checkRow(flaggedtriage.ShouldRun, "x", false), "", "failed", "not restarted", "NOT-RESTARTED"},
-		{checkRow(flaggedtriage.ShouldRun, "x", false), "", "written", "not restarted", "NOT-RESTARTED"},
+		{checkRow(flaggedtriage.ShouldRun, "x", false), "", "started", "not restarted", "NOT-RESTARTED"},
 		{checkRow(flaggedtriage.ShouldRun, "x", false), "", "", "not restarted", "NOT-RESTARTED"},
 		{checkRow(flaggedtriage.ShouldRun, "finished but not closed", true), "", "", "not restarted", "NOT-RESTARTED"},
 		{carded, "", "", "needs you", ""},
@@ -65,13 +66,14 @@ func tally(w *world, rows []reportRow, args ...string) (int, string, string) {
 	check := flaggedtriage.Report{CheckedAt: now}
 	var readings, outcomes strings.Builder
 	for i, r := range rows {
-		r.row.Number, r.row.Name = i+1, fmt.Sprintf("Row %d", i+1)
+		r.row.Number, r.row.Vault, r.row.Kind, r.row.Name = i+1, "v", "task", fmt.Sprintf("Row %d", i+1)
 		check.Rows = append(check.Rows, r.row)
 		if r.reading != "" {
 			_, _ = fmt.Fprintf(&readings, "%d | %s\n", i+1, r.reading)
 		}
 		if r.outcome != "" {
-			_, _ = fmt.Fprintf(&outcomes, "{\"row\":%d,\"result\":%q,\"detail\":\"d\"}\n", i+1, r.outcome)
+			_, _ = fmt.Fprintf(&outcomes, "{\"row\":%d,\"checked_at\":\"2026-12-23T12:00:00Z\",\"page\":\"v/task/Row %d\",\"result\":%q,\"detail\":\"d\"}\n",
+				i+1, i+1, r.outcome)
 		}
 	}
 	check.Census = flaggedtriage.Census{Flagged: len(rows) + 1, Unflagged: 9, FlagOff: make([]flaggedtriage.FlagOff, 1)}
@@ -133,8 +135,47 @@ var _ = ginkgo.Describe("report", func() {
 		card := openCard()
 		card["payload"] = "Row 1: go on?"
 		code, _, _ = tally(&world{openCards: []map[string]any{card}}, asks)
+		gomega.Expect(code).To(gomega.Equal(5), "a card that only mentions the title")
+		w := one(pkg.VaultWaitPage{})
+		w.rows[0]["name"], w.rows[0]["session_id"], w.rows[0]["flag_set_by"] = "Row 1", "", "agent"
+		page := w.pages["task:T"]
+		page.SessionID = ""
+		w.pages["task:Row 1"] = page
+		card["dedup_key"] = only(w).CardKey
+		gomega.Expect(card["dedup_key"]).To(gomega.HavePrefix("flagged-triage:"))
+		code, _, _ = tally(&world{openCards: []map[string]any{card}}, asks)
 		gomega.Expect(code).To(gomega.Equal(0))
 	})
+	ginkgo.DescribeTable("refuses the files of another check",
+		func(outcomes string, readingsAge time.Duration, want string) {
+			dir := ginkgo.GinkgoT().TempDir()
+			write := func(name, text string) string {
+				path := filepath.Join(dir, name)
+				gomega.Expect(os.WriteFile(path, []byte(text), 0o600)).To(gomega.Succeed())
+				return path
+			}
+			unread := checkRow(flaggedtriage.CouldNotVerify, "needs reading", false)
+			unread.Number, unread.Vault, unread.Kind, unread.Name = 1, "v", "task", "A"
+			raw, err := json.Marshal(flaggedtriage.Report{CheckedAt: now, Rows: []flaggedtriage.Row{unread},
+				Census: flaggedtriage.Census{Flagged: 1}})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			readings := write("readings", "1 | should-run | x |")
+			gomega.Expect(os.Chtimes(readings, now.Add(-readingsAge), now.Add(-readingsAge))).To(gomega.Succeed())
+			var out, errOut bytes.Buffer
+			code := flaggedtriage.Run(context.Background(), []string{"report", "--check", write("check", string(raw)),
+				"--readings", readings, "--outcomes", write("outcomes", outcomes)}, &out, &errOut, (&world{}).deps())
+			if want == "" {
+				gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+				return
+			}
+			gomega.Expect(code).To(gomega.Equal(1))
+			gomega.Expect(errOut.String()).To(gomega.ContainSubstring(want))
+		},
+		ginkgo.Entry("its own", `{"row":1,"checked_at":"2026-12-23T12:00:00Z","page":"v/task/A","result":"opened"}`, -time.Minute, ""),
+		ginkgo.Entry("another time", `{"row":1,"checked_at":"2026-12-23T11:00:00Z","page":"v/task/A","result":"opened"}`, -time.Minute, "another check"),
+		ginkgo.Entry("another page", `{"row":1,"checked_at":"2026-12-23T12:00:00Z","page":"v/task/B","result":"opened"}`, -time.Minute, "another check"),
+		ginkgo.Entry("older readings", "", time.Minute, "older than the check"),
+	)
 	ginkgo.It("refuses a check that lost a row", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		raw, err := json.Marshal(flaggedtriage.Report{CheckedAt: now, Census: flaggedtriage.Census{Flagged: 2}})

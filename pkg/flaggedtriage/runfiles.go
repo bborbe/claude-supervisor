@@ -7,6 +7,8 @@ package flaggedtriage
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	stderrors "errors"
 	"io/fs"
@@ -47,6 +49,15 @@ func readCheck(ctx context.Context, path string) (*Report, error) {
 	return &report, nil
 }
 
+// page names the row's page, unlike its title, in one unambiguous string.
+func (k Key) page() string { return k.Vault + "/" + k.Kind + "/" + k.Name }
+
+// cardKey is the dedup key of the card that asks for a row without a session.
+func (k Key) cardKey() string {
+	sum := sha256.Sum256([]byte(k.page()))
+	return "flagged-triage:" + hex.EncodeToString(sum[:8])
+}
+
 // needsReader reports whether a row was left to a reader.
 func (r Row) needsReader() bool { return r.Verdict == CouldNotVerify && r.Reason == needsReading }
 
@@ -67,6 +78,14 @@ func readReadings(ctx context.Context, path string, check *Report) (map[int]read
 	raw, err := os.ReadFile(path) // #nosec G304 -- the operator's own argument
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read readings file")
+	}
+	// Row numbers mean nothing beside another check, and an older file is another's.
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "stat readings file")
+	}
+	if info.ModTime().Before(check.CheckedAt) {
+		return nil, errors.New(ctx, "the readings file is older than the check")
 	}
 	for i, line := range strings.Split(string(raw), "\n") {
 		if strings.TrimSpace(line) == "" {
@@ -105,7 +124,8 @@ func readReadings(ctx context.Context, path string, check *Report) (map[int]read
 
 // The results a wake records.
 const (
-	resultWritten = "written"
+	// resultStarted is recorded before the page is touched.
+	resultStarted = "started"
 	resultOpened  = "opened"
 	resultPending = "pending"
 	resultRefused = "refused"
@@ -114,19 +134,25 @@ const (
 
 // wakeOutcome is one line of the outcomes file. The last line of a row counts.
 type wakeOutcome struct {
-	Row    int    `json:"row"`
-	Result string `json:"result"`
-	Detail string `json:"detail,omitempty"`
+	Row int `json:"row"`
+	// CheckedAt and Page tie the line to its check: row numbers repeat in every one.
+	CheckedAt time.Time `json:"checked_at"`
+	Page      string    `json:"page"`
+	Result    string    `json:"result"`
+	Detail    string    `json:"detail,omitempty"`
 	// Entry is the Progress entry a wake wrote, with the park it was about to clear.
 	// A failed wake continues from it.
 	Entry     string    `json:"entry,omitempty"`
 	WrittenAt time.Time `json:"written_at,omitzero"`
 	DeferDate string    `json:"defer_date,omitempty"`
 	ParkEvent string    `json:"park_event,omitempty"`
+	BlockedBy string    `json:"blocked_by,omitempty"`
+	// BodyHash is the page's body with the entry in it.
+	BodyHash string `json:"body_hash,omitempty"`
 }
 
 // readOutcomes returns the last outcome of each row; an absent file holds none.
-func readOutcomes(ctx context.Context, path string) (map[int]wakeOutcome, error) {
+func readOutcomes(ctx context.Context, path string, check *Report) (map[int]wakeOutcome, error) {
 	outcomes := map[int]wakeOutcome{}
 	if path == "" {
 		return outcomes, nil
@@ -145,6 +171,10 @@ func readOutcomes(ctx context.Context, path string) (map[int]wakeOutcome, error)
 		var got wakeOutcome
 		if err := json.Unmarshal(line, &got); err != nil {
 			return nil, errors.Wrapf(ctx, err, "decode outcomes line %d", i+1)
+		}
+		if got.Row < 1 || got.Row > len(check.Rows) || !got.CheckedAt.Equal(check.CheckedAt) ||
+			got.Page != check.Rows[got.Row-1].page() {
+			return nil, errors.Errorf(ctx, "outcomes line %d belongs to another check", i+1)
 		}
 		outcomes[got.Row] = got
 	}

@@ -2,6 +2,7 @@
 description: One pass over every live Claude Code session and every flagged task, goal and topic — classify each into CLOSED / OPERATOR / EXTERNAL / LIVE-IDLE HEADLESS / STUCK / WORKING, close the finished (headless workers included, via `close-worker`), drive everything that is not genuinely blocked on something outside the fleet, post a card for every question that has none, and hand the operator only what only they can release. Folds every manager into four lifecycle buckets from the wrapper's census, driving a waiting one before it is ever parked. Checks why each flagged row without a working session is not running, and restarts the ones whose wait is over. Ends by re-sweeping and asserting the green set — zero stuck, zero uncarded, zero finished-but-open, zero no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed.
 allowed-tools:
   - Read
+  - Write
   - Skill
   - Task
   - ListAgents
