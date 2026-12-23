@@ -68,6 +68,16 @@ var goalStanddownExec = func(
 	return "", "", 0, false
 }
 
+// asExitError narrows a wait error to its exit code without importing errors here.
+func asExitError(err error, target **exec.ExitError) bool {
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		return false
+	}
+	*target = exitErr
+	return true
+}
+
 // goalStanddownConfig is the parsed CLI.
 type goalStanddownConfig struct {
 	subject string

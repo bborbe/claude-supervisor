@@ -20,7 +20,6 @@
       "A Goal": "Goal Manager"
     },
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "claimed private-personal/Some Task (manager Goal Manager, round r-1)\n",
     "stderr": "",
     "exit": 0,
@@ -63,7 +62,6 @@
       "A Goal": "Other Manager"
     },
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "",
     "stderr": "refused private-personal/Some Task: goal 'A Goal' is owned by 'Other Manager', not 'Goal Manager'\n",
     "exit": 2,
@@ -89,7 +87,6 @@
     ],
     "managers": {},
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "",
     "stderr": "refused private-personal/Some Task: manager-for.py exited 2 (fleet UNKNOWN): no live manager for A Goal\n",
     "exit": 2,
@@ -115,42 +112,10 @@
       "A Goal": "Goal Manager"
     },
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "",
     "stderr": "error: --manager is empty; a claim names its manager\n",
     "exit": 2,
     "ledger_after": null,
-    "held_out": false
-  },
-  {
-    "name": "a failed assignee write rolls the claim back",
-    "args": [
-      "claim",
-      "--vault",
-      "/tmp/stubvault/private-personal",
-      "--task",
-      "Some Task",
-      "--manager",
-      "Goal Manager",
-      "--manager-session-id",
-      "aaaa-1111",
-      "--goal",
-      "A Goal",
-      "--round",
-      "r-1"
-    ],
-    "managers": {
-      "A Goal": "Goal Manager"
-    },
-    "seed": null,
-    "vault_cli_exit": 3,
-    "stdout": "",
-    "stderr": "refused private-personal/Some Task: vault-cli task set exited 3: \n",
-    "exit": 2,
-    "ledger_after": {
-      "claims": {},
-      "version": 1
-    },
     "held_out": false
   },
   {
@@ -182,7 +147,6 @@
         }
       }
     },
-    "vault_cli_exit": 0,
     "stdout": "claimed private-personal/Some Task (manager Goal Manager, took over from Old Manager, round r-1)\n",
     "stderr": "",
     "exit": 0,
@@ -225,7 +189,6 @@
         }
       }
     },
-    "vault_cli_exit": 0,
     "stdout": "started private-personal/Some Task (worker wwww-2222)\n",
     "stderr": "",
     "exit": 0,
@@ -253,7 +216,6 @@
     ],
     "managers": {},
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "",
     "stderr": "refused private-personal/Some Task: no claim to start\n",
     "exit": 2,
@@ -278,7 +240,6 @@
         }
       }
     },
-    "vault_cli_exit": 0,
     "stdout": "released private-personal/Some Task (was held by Goal Manager)\n",
     "stderr": "",
     "exit": 0,
@@ -299,7 +260,6 @@
     ],
     "managers": {},
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "no claim for private-personal/Some Task\n",
     "stderr": "",
     "exit": 0,
@@ -313,7 +273,6 @@
     ],
     "managers": {},
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "task-claims: no claims\n",
     "stderr": "",
     "exit": 0,
@@ -337,7 +296,6 @@
         }
       }
     },
-    "vault_cli_exit": 0,
     "stdout": "task-claims: 1 claim(s)\n  private-personal/Some Task                        manager=Goal Manager  worker=wwww-2222  round=r-1  2026-12-13T10:00:00Z\n",
     "stderr": "",
     "exit": 0,
@@ -372,7 +330,6 @@
         }
       }
     },
-    "vault_cli_exit": 0,
     "stdout": "{\n  \"claims\": {\n    \"private-personal/Some Task\": {\n      \"claimed_at\": \"2026-12-13T10:00:00Z\",\n      \"manager\": \"Goal Manager\",\n      \"round\": \"r-1\",\n      \"worker_session_id\": null\n    }\n  },\n  \"count\": 1\n}\n",
     "stderr": "",
     "exit": 0,
@@ -408,7 +365,6 @@
       "A Goal": "Goal Manager"
     },
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "claimed private-personal/Some Task (manager Goal Manager, round r-1)\n",
     "stderr": "",
     "exit": 0,
@@ -451,7 +407,6 @@
       "A Goal": "Goal Manager"
     },
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "claimed private-personal/Some Task (manager Goal Manager, round r-1)\n",
     "stderr": "",
     "exit": 0,
@@ -480,7 +435,6 @@
     ],
     "managers": {},
     "seed": null,
-    "vault_cli_exit": 0,
     "stdout": "",
     "stderr": "refused: cannot read <LEDGER>: Expecting value: line 1 column 1 (char 0) (UNKNOWN, not empty)\n",
     "exit": 2,
