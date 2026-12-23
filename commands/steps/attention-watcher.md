@@ -19,6 +19,7 @@ When: every tick — no `Monitor` to arm: the wake arrives as an `attention gate
     | `admit` | hand that token to the gate answerer below |
     | `skip \| not a store item` | drop the token — the store never held it |
     | `skip \| session has no open items` | drop the token — the session is real but holds nothing open |
+    | `skip \| acknowledgement card` | skip the gate-answerer dispatch — no answerer kind accepts an ack card (`answer_mechanism: ack`, or `message` + `interrupt_class: ack`); read the card yourself (restart a lapsed manager, run a compaction) |
     | `skip \| registry unreadable`, `skip \| store unreadable` | drop the token this turn and say so in the turn's report — the check could not read its input |
 
     ⚠️ **A session token that resolves to open items is `admit`, and must be dispatched.** `attention gate: <sid8>` lines name a session prefix, not an item id (`ManagerGateRecord` carries no ItemID), and the admission expands it to that session's open items. Dropping a session-shaped token as "not a store item" is the regression that left 231 of 239 woken manager-tier gates unevaluated (measured 2026-11-29) — the program exists so that call is made against the store, never from the token's shape. A line whose every token skips costs nothing: no agent, no turn.
