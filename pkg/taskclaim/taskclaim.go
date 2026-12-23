@@ -11,10 +11,11 @@
 //     task is the thing claimed; a manager-keyed store could not answer "is this task
 //     already claimed" without scanning every manager, and a round-keyed one would
 //     forget a claim the moment the round ended.
-//   - **`claim` moves the assignee in the same invocation and rolls the ledger entry
-//     back when that write fails.** A claim whose assignee never moved is a record of
-//     work that did not happen. The order is ledger-then-assignee because the reverse
-//     is worse: an assignee that moved with no record cannot be told from a hand-edit.
+//   - **`claim` writes the ledger and nothing else — never the task page.** `assignee`
+//     names who holds the task: the operator, another person or a Kubernetes agent. A
+//     claim used to put the manager's session name there, which filled every reader of
+//     the field with names that are not assignees. Which manager claimed a task is
+//     answered here, not by the page.
 //   - **An unreadable ledger is UNKNOWN, never "no claims".** An absent file is the
 //     empty ledger; a file that exists and does not parse is a broken instrument, and
 //     every verb refuses rather than reporting a clean sweep it could not perform.
@@ -43,18 +44,12 @@ const Refused = 2
 // LedgerEnv names the ledger path, matching the Python's override.
 const LedgerEnv = "SUPERVISOR_TASK_CLAIMS"
 
-// VaultCLIEnv names the vault-cli binary, matching the Python's override.
-const VaultCLIEnv = "SUPERVISOR_VAULT_CLI"
-
-// Deps are the two instruments the ownership rule and the assignee write rest on.
+// Deps are the instruments a claim rests on: the ownership rule and the clock.
 type Deps struct {
 	// ManagerFor answers "which live manager owns this goal" — the one ownership
 	// rule. ok=false means UNKNOWN (an unreadable fleet), which refuses the claim
 	// rather than treating it as "no manager".
 	ManagerFor func(goal, vault string) (manager string, ok bool, detail string)
-	// SetAssignee runs `vault-cli task set <task> assignee <manager>` and returns
-	// its exit code.
-	SetAssignee func(vault, task, manager string) (code int, detail string)
 	// Now returns the claim timestamp; injected so a capture is deterministic.
 	Now func() string
 }
@@ -244,7 +239,7 @@ func Run(argv []string, out, errOut io.Writer, ledgerPath string, deps Deps) int
 	return code
 }
 
-// claim implements the verb whose rollback branch is the reason this package exists.
+// claim records the manager as the claimant once it is proven to own the goal.
 func claim(flags map[string]string, out, errOut io.Writer, ledgerPath string, deps Deps) int {
 	key := Key(flags["vault"], flags["task"])
 	manager := strings.Join(strings.Fields(flags["manager"]), " ")
@@ -300,27 +295,6 @@ func claim(flags map[string]string, out, errOut io.Writer, ledgerPath string, de
 	})
 	if writeErr != nil {
 		fmt.Fprintf(errOut, "refused: %v (UNKNOWN, not empty)\n", writeErr)
-		return Refused
-	}
-
-	code, detail := deps.SetAssignee(flags["vault"], flags["task"], manager)
-	if code != 0 {
-		// The vault never moved, so the ledger entry would record work that did not
-		// happen. Roll it back — but only while it is still OUR entry: another round
-		// may have claimed the same task in between, and popping blindly would delete
-		// their live claim.
-		_ = locked(ledgerPath, func() error {
-			ledger, err := Read(ledgerPath)
-			if err != nil {
-				return err
-			}
-			if sameEntry(ledger.Claims[key], written) {
-				delete(ledger.Claims, key)
-				return Write(ledgerPath, ledger)
-			}
-			return nil
-		})
-		fmt.Fprintf(errOut, "refused %s: vault-cli task set exited %d: %s\n", key, code, detail)
 		return Refused
 	}
 
@@ -438,21 +412,6 @@ type errNoClaim struct{}
 
 // Error renders the internal marker; it never reaches a caller.
 func (errNoClaim) Error() string { return "no claim" }
-
-// sameEntry reports whether two ledger entries carry the same fields, which is how
-// the rollback decides the entry is still ours.
-func sameEntry(left, right map[string]any) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for key, value := range left {
-		other, present := right[key]
-		if !present || fmt.Sprint(other) != fmt.Sprint(value) {
-			return false
-		}
-	}
-	return true
-}
 
 // valueOr renders a JSON value, or the fallback when it is absent.
 func valueOr(value any, fallback string) any {

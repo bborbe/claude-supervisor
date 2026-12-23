@@ -24,22 +24,24 @@ import (
 // ⚠️ The fixture is the oracle and is never regenerated from this code — that would
 // make the comparison self-referential.
 //
-// The fixture records the INPUTS as well as the run: the ledger it was seeded with, the
-// goal→manager map the `manager-for.py` stub answered from, and the exit code the
-// `vault-cli` stub returned. The test feeds those into the dependency seams, so it never
-// execs a script and the rollback branch is exercised the same way it was captured.
+// The fixture records the INPUTS as well as the run: the ledger it was seeded with and the
+// goal→manager map the `manager-for.py` stub answered from. The test feeds those into
+// the dependency seams, so it never execs a script.
+//
+// One captured case was dropped on purpose: the Python moved the task's assignee and
+// rolled the claim back when that write failed. A claim no longer writes the task page,
+// so there is nothing left to roll back.
 
 // taskClaimCase is one fixture case.
 type taskClaimCase struct {
-	Name         string          `json:"name"`
-	Args         []string        `json:"args"`
-	Managers     map[string]string `json:"managers"`
-	Seed         json.RawMessage `json:"seed"`
-	VaultCLIExit int             `json:"vault_cli_exit"`
-	Stdout       string          `json:"stdout"`
-	Stderr       string          `json:"stderr"`
-	Exit         int             `json:"exit"`
-	LedgerAfter  json.RawMessage `json:"ledger_after"`
+	Name        string            `json:"name"`
+	Args        []string          `json:"args"`
+	Managers    map[string]string `json:"managers"`
+	Seed        json.RawMessage   `json:"seed"`
+	Stdout      string            `json:"stdout"`
+	Stderr      string            `json:"stderr"`
+	Exit        int               `json:"exit"`
+	LedgerAfter json.RawMessage   `json:"ledger_after"`
 	// HeldOut marks the one case the replay SKIPS, so DoD3's live invocation is the
 	// first time the port meets it. Without it every case in the suite was written
 	// against the same fixture the code was written from.
@@ -56,9 +58,8 @@ func loadTaskClaimCases() []taskClaimCase {
 	return cases
 }
 
-// capturedNow is the fallback instant for a case whose ledger records no claim — the
-// rollback case writes one and then removes it, so its timestamp never reaches the
-// file. Every other case takes its `claimed_at` from the fixture's own ledger, which is
+// capturedNow is the fallback instant for a case whose ledger records no claim. Every
+// other case takes its `claimed_at` from the fixture's own ledger, which is
 // the Python's real clock and therefore the only value that compares byte for byte.
 const capturedNow = "2026-12-13T10:00:00Z"
 
@@ -117,9 +118,6 @@ var _ = ginkgo.Describe("task-claim parity", func() {
 					}
 					return "", false, "manager-for.py exited 2 (fleet UNKNOWN): no live manager for " + goal
 				},
-				SetAssignee: func(_, _, _ string) (int, string) {
-					return test.VaultCLIExit, ""
-				},
 				Now: func() string { return claimedAtFromLedger(test.LedgerAfter) },
 			}
 
@@ -140,8 +138,8 @@ var _ = ginkgo.Describe("task-claim parity", func() {
 			gomega.Expect(scrubDetail(stderr.String())).
 				To(gomega.Equal(scrubDetail(test.Stderr)), test.Name+": stderr")
 
-			// The ledger after the run is the rollback's only witness: a claim that
-			// must be gone again looks identical on stdout to one that never ran.
+			// The ledger is compared after every run: a refused claim must leave it as
+			// it was, which the exit code and the output alone do not show.
 			body, readErr := os.ReadFile(ledgerPath)
 			if string(test.LedgerAfter) == "null" {
 				gomega.Expect(os.IsNotExist(readErr)).To(gomega.BeTrue(), test.Name+": no ledger")
