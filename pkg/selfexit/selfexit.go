@@ -40,8 +40,8 @@ type Deps struct {
 	Processes func(ctx context.Context) (pkg.DtachSnapshot, error)
 	// Panes lists the WezTerm panes. An error reads as "no pane proven".
 	Panes func(ctx context.Context) ([]Pane, error)
-	// VaultConfigs lists the configured vaults.
-	VaultConfigs func(ctx context.Context) []VaultConfig
+	// Pages reads the task, goal and topic pages.
+	Pages PageReader
 	// KillPane closes one WezTerm pane.
 	KillPane func(ctx context.Context, paneID string) error
 	// Terminate signals one process and reports whether it is gone.
@@ -57,17 +57,17 @@ type Deps struct {
 func NewDeps() Deps {
 	home, _ := os.UserHomeDir()
 	return Deps{
-		Getenv:       os.Getenv,
-		Home:         home,
-		Now:          time.Now(),
-		Processes:    pkg.ReadDtachSnapshot,
-		Panes:        listPanes,
-		VaultConfigs: listVaultConfigs,
-		KillPane:     killPane,
-		Terminate:    terminate,
-		SelfPID:      os.Getpid(),
-		Stdout:       os.Stdout,
-		Stderr:       os.Stderr,
+		Getenv:    os.Getenv,
+		Home:      home,
+		Now:       time.Now(),
+		Processes: pkg.ReadDtachSnapshot,
+		Panes:     listPanes,
+		Pages:     pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()),
+		KillPane:  killPane,
+		Terminate: terminate,
+		SelfPID:   os.Getpid(),
+		Stdout:    os.Stdout,
+		Stderr:    os.Stderr,
 	}
 }
 

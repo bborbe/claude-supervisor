@@ -9,11 +9,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -76,11 +78,38 @@ type fixture struct {
 	errOut bytes.Buffer
 	killed []string
 	ended  []int
+	pages  *pages
 	deps   selfexit.Deps
 }
 
+// pages is vault-api with the given pages, keyed by kind and title.
+type pages struct {
+	rows   map[string]map[string]pkg.VaultAPIRow
+	bodies map[string]string
+	down   string // the kind whose list fails, or "body"
+}
+
+func (p *pages) ListFields(_ context.Context, kind string, _ []string) ([]pkg.VaultAPIRow, error) {
+	if p.down == kind {
+		return nil, errors.New("vault-api is down")
+	}
+	var rows []pkg.VaultAPIRow
+	for _, title := range slices.Sorted(maps.Keys(p.rows[kind])) {
+		rows = append(rows, p.rows[kind][title])
+	}
+	return rows, nil
+}
+
+func (p *pages) Page(_ context.Context, _, id, vault string) (pkg.VaultAPIPage, error) {
+	if p.down == "body" || vault != "v" {
+		return pkg.VaultAPIPage{}, errors.New("vault-api is down")
+	}
+	return pkg.VaultAPIPage{Body: p.bodies[id]}, nil
+}
+
 func newFixture() *fixture {
-	f := &fixture{root: GinkgoT().TempDir(), ps: plainTab, caller: inside, cards: "[]"}
+	f := &fixture{root: GinkgoT().TempDir(), ps: plainTab, caller: inside, cards: "[]",
+		pages: &pages{rows: map[string]map[string]pkg.VaultAPIRow{"task": {}, "goal": {}, "topic": {}}, bodies: map[string]string{}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(f.cards))
 	}))
@@ -89,8 +118,7 @@ func newFixture() *fixture {
 		"CLAUDE_CODE_SESSION_ID": sid, "WEZTERM_PANE": "777", "ATTENTION_STORE_URL": server.URL,
 	}
 	for name, dir := range map[string]string{
-		"SESSIONS_DIR": "sessions", "TASKS_ROOTS": "tasks", "GOALS_ROOTS": "goals",
-		"TOPICS_ROOTS": "topics", "ATTENTION_STATE_DIR": "attention", "PARK_EVENT_STATE_DIR": "parks",
+		"SESSIONS_DIR": "sessions", "ATTENTION_STATE_DIR": "attention", "PARK_EVENT_STATE_DIR": "parks",
 	} {
 		f.env[name] = filepath.Join(f.root, dir)
 		Expect(os.MkdirAll(f.env[name], 0o750)).To(Succeed())
@@ -106,7 +134,7 @@ func newFixture() *fixture {
 		Panes: func(context.Context) ([]selfexit.Pane, error) {
 			return []selfexit.Pane{{ID: 777, TTY: "/dev/ttys777"}, {ID: 300, TTY: "/dev/ttys300"}}, nil
 		},
-		VaultConfigs: func(context.Context) []selfexit.VaultConfig { return nil },
+		Pages: f.pages,
 		KillPane: func(_ context.Context, pane string) error {
 			f.killed = append(f.killed, pane)
 			return nil
@@ -131,13 +159,17 @@ func (f *fixture) registry(entrypoint string) {
 		fmt.Sprintf(`{"pid": 4242, "sessionId": %q, "entrypoint": %q}`, sid, entrypoint))
 }
 
-// page writes a vault page; extra is raw frontmatter.
-func (f *fixture) page(dirVar, name, status, owner, extra, body string) {
-	f.write(dirVar, name, fmt.Sprintf("---\nstatus: %s\nclaude_session_id: %s\n%s---\n%s", status, owner, extra, body))
+type row = pkg.VaultAPIRow
+
+// page puts one page into the vault.
+func (f *fixture) page(kind, title, status, owner string, r row, body string) {
+	r.ID, r.Vault, r.Title, r.Status, r.SessionID = kind+title, "v", title, status, owner
+	f.pages.rows[kind][title] = r
+	f.pages.bodies[r.ID] = body
 }
 
-func (f *fixture) task(status, extra, body string) {
-	f.page("TASKS_ROOTS", "Anchor.md", status, sid, extra, body)
+func (f *fixture) task(status string, r row, body string) {
+	f.page("task", "Anchor", status, sid, r, body)
 }
 
 func (f *fixture) log(lines ...string) {
@@ -170,13 +202,16 @@ func (f *fixture) expectExit(reason string) {
 }
 
 const (
-	done      = "phase: done\n"
-	handover  = "metrics_sessions:\n    - session_id: " + sid + "\n      started_at: \"2026-10-20T11:51:47+02:00\"\n"
 	openCard  = `[{"item_id":"store1","dedup_key":"k1","producer_id":"` + sid + `","state":"open"}]`
 	answered  = `[{"item_id":"store1","dedup_key":"k1","producer_id":"` + sid + `","state":"open","answered_at":"2026-12-20T21:18:52Z"}]`
 	closerRec = `{"type":"open","item_id":"k1","kind":"question","event":"Stop"}`
 	askRec    = `{"type":"open","item_id":"k1","kind":"question","tool_name":"AskUserQuestion","event":"PreToolUse","agent_id":""}`
 	turnEnd   = `{"type":"open","item_id":"idle","kind":"idle","event":"Stop","agent_id":""}`
+)
+
+var (
+	done     = row{Phase: "done"}
+	handover = row{MetricsSessions: []string{sid, other}}
 )
 
 var _ = Describe("Run", func() {
@@ -187,7 +222,7 @@ var _ = Describe("Run", func() {
 		f.task("completed", done, "- [x] done\n")
 	})
 
-	parked := func(at time.Time) string { return `defer_date: "` + at.Format(time.RFC3339) + "\"\n" }
+	parked := func(at time.Time) row { return row{DeferDate: at.Format(time.RFC3339)} }
 	future := func() time.Time { return f.deps.Now.Add(time.Hour) }
 	watch := func(session string) { f.write("PARK_EVENT_STATE_DIR", "w.json", `{"sessions": ["`+session+`"]}`) }
 
@@ -241,7 +276,7 @@ var _ = Describe("Run", func() {
 				f.registry("sdk-cli")
 				f.write("SESSIONS_DIR", "4000.json", fmt.Sprintf(`{"pid": 4000, "sessionId": %q, "entrypoint": "cli"}`, other))
 				f.task("completed", done, "")
-				f.page("TASKS_ROOTS", "Parent.md", "completed", other, done, "")
+				f.page("task", "Parent", "completed", other, done, "")
 				Expect(selfexit.Run(context.Background(), f.deps, other, false)).To(Equal(selfexit.ExitRefused))
 				Expect(f.out.String()).To(ContainSubstring("pid 4000 does not run this command"))
 				Expect(f.ended).To(BeEmpty())
@@ -317,15 +352,18 @@ var _ = Describe("Run", func() {
 			DeferCleanup(os.RemoveAll, dir)
 			socket := filepath.Join(dir, "s.sock")
 			script := fmt.Sprintf(`echo $$ > %[1]s/parent
-exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/child; wait'`, dir)
+exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/child; sleep 60 & echo $! > %[1]s/command; wait'`, dir)
 			Expect(exec.Command("dtach", "-n", socket, "bash", "-c", script).Run()).To(Succeed())
 			pidOf := func(name string) int {
 				raw, _ := os.ReadFile(filepath.Join(dir, name))
 				pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
 				return pid
 			}
-			Eventually(func() int { return pidOf("child") }, 5*time.Second).Should(BeNumerically(">", 0))
-			DeferCleanup(func() { _ = syscall.Kill(pidOf("child"), syscall.SIGKILL) })
+			Eventually(func() int { return min(pidOf("child"), pidOf("command")) }, 5*time.Second).Should(BeNumerically(">", 0))
+			DeferCleanup(func() {
+				_ = syscall.Kill(pidOf("child"), syscall.SIGKILL)
+				_ = syscall.Kill(pidOf("command"), syscall.SIGKILL)
+			})
 			var snap pkg.DtachSnapshot
 			Eventually(func() string {
 				snap, err = pkg.ReadDtachSnapshot(context.Background())
@@ -339,6 +377,10 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 				fmt.Sprintf(`{"pid": %d, "sessionId": %q, "entrypoint": "cli"}`, pidOf("parent"), sid))
 			f.deps.Processes, f.deps.Terminate = pkg.ReadDtachSnapshot, managerfleet.TerminateSession
 			f.deps.SelfPID = pidOf("child")
+			Eventually(func() string { f.run(false); return f.out.String() }, 5*time.Second).
+				Should(ContainSubstring("a session may only end itself"))
+			Expect(syscall.Kill(pidOf("parent"), 0)).To(Succeed())
+			f.deps.SelfPID = pidOf("command")
 			Expect(f.run(false)).To(Equal(selfexit.ExitTaken), f.out.String())
 			Expect(syscall.Kill(pidOf("parent"), 0)).To(Equal(syscall.ESRCH))
 			Eventually(socket, 5*time.Second).ShouldNot(BeAnExistingFile())
@@ -348,25 +390,26 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 	Describe("the task", func() {
 		It("frees a completed or aborted task", func() {
 			f.expectExit("Anchor.md is completed, no open card, pane 777")
-			f.task("aborted", "", "- [ ] open\n")
+			f.task("aborted", row{}, "- [ ] open\n")
 			f.expectExit("Anchor.md is aborted")
 		})
 
-		DescribeTable("refuses unfinished work", func(status, extra, body, reason string) {
-			f.task(status, extra, body)
+		DescribeTable("refuses unfinished work", func(status string, r row, body, reason string) {
+			f.task(status, r, body)
 			f.expectStay(reason)
 		},
-			Entry("phase not done", "completed", "phase: execution\n", "", "phase is execution, not done"),
+			Entry("phase not done", "completed", row{Phase: "execution"}, "", "phase is execution, not done"),
+			Entry("a phase vault-api could not read", "completed", row{Phase: "done", PhaseRaw: "in_progress"}, "", "phase is in_progress"),
 			Entry("open boxes", "completed", done, "- [ ] a\n  - [/] b\n", "carries 2 open box(es)"),
-			Entry("hold", "hold", "", "", "task status is hold"),
-			Entry("in progress", "in_progress", "", "", "task status is in_progress"),
-			Entry("date-only defer", "in_progress", "defer_date: \"2999-01-01\"\n", "", "is not a future instant"),
-			Entry("offset-less defer", "in_progress", "defer_date: \"2999-01-01T10:00:00\"\n", "", "is not a future instant"),
-			Entry("elapsed defer", "in_progress", "defer_date: \"2020-01-01T10:00:00Z\"\n", "", "has already elapsed"),
+			Entry("hold", "hold", row{}, "", "task status is hold"),
+			Entry("in progress", "in_progress", row{}, "", "task status is in_progress"),
+			Entry("date-only defer", "in_progress", row{DeferDate: "2999-01-01T00:00:00Z", DeferDateRaw: "2999-01-01"}, "", "is not a future instant"),
+			Entry("offset-less defer", "in_progress", row{DeferDate: "2999-01-01T10:00:00"}, "", "is not a future instant"),
+			Entry("elapsed defer", "in_progress", row{DeferDate: "2020-01-01T10:00:00Z"}, "", "has already elapsed"),
 		)
 
 		It("refuses while any held task is unfinished", func() {
-			f.page("TASKS_ROOTS", "Later.md", "in_progress", sid, "", "")
+			f.page("task", "Later", "in_progress", sid, row{}, "")
 			f.expectStay("Later.md: task status is in_progress")
 		})
 
@@ -387,41 +430,42 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 		})
 
 		It("frees a session that handed its task over", func() {
-			f.page("TASKS_ROOTS", "Anchor.md", "in_progress", other, handover, "")
+			f.page("task", "Anchor", "in_progress", other, handover, "")
 			f.expectExit("handed off to " + other)
-			f.page("TASKS_ROOTS", "Anchor.md", "in_progress", "", handover, "")
+			f.page("task", "Anchor", "in_progress", "", handover, "")
 			f.expectStay("nothing proves the work is finished")
 		})
 
-		It("refuses when another task file cannot be read", func() {
-			f.write("TASKS_ROOTS", "Broken.md", "---\nstatus: in_progress\nclaude_session_id: "+sid+"\n")
-			f.expectStay("unreadable task file")
-			f.write("TASKS_ROOTS", "Broken.md", "---\nstatus: in_progress\nclaude_session_id: "+sid+"\n---")
-			f.expectStay("Broken.md: task status is in_progress")
+		It("refuses when no page records the session", func() {
+			f.page("task", "Anchor", "completed", other, done, "mentions "+sid)
+			f.expectStay("nothing proves the work is finished")
 		})
 
-		It("refuses when no page records the session, or one is unreadable", func() {
-			f.page("TASKS_ROOTS", "Anchor.md", "completed", other, done, "mentions "+sid)
-			f.expectStay("nothing proves the work is finished")
-			Expect(os.Mkdir(filepath.Join(f.env["TASKS_ROOTS"], "Broken.md"), 0o750)).To(Succeed())
-			f.expectStay("unreadable task file")
-		})
+		DescribeTable("refuses while vault-api cannot answer", func(down, reason string) {
+			f.pages.down = down
+			f.expectStay(reason)
+		},
+			Entry("tasks", "task", "task pages unreadable"),
+			Entry("goals", "goal", "goal pages unreadable"),
+			Entry("topics", "topic", "topic pages unreadable"),
+			Entry("the task's body", "body", "open boxes cannot be ruled out"),
+		)
 	})
 
-	for _, kind := range []struct{ name, dirVar string }{{"goal", "GOALS_ROOTS"}, {"topic", "TOPICS_ROOTS"}} {
-		Describe("the "+kind.name, func() {
+	for _, kind := range []string{"goal", "topic"} {
+		Describe("the "+kind, func() {
 			BeforeEach(func() {
-				Expect(os.Remove(filepath.Join(f.env["TASKS_ROOTS"], "Anchor.md"))).To(Succeed())
+				delete(f.pages.rows["task"], "Anchor")
 			})
-			put := func(status, owner, extra string) { f.page(kind.dirVar, "P.md", status, owner, extra, "- [ ] open\n") }
+			put := func(status, owner string, r row) { f.page(kind, "P", status, owner, r, "- [ ] open\n") }
 
 			It("frees an ended, handed-over or parked page and refuses a held one", func() {
-				put("completed", sid, "")
-				f.expectExit("P.md is completed (session " + sid + ")")
+				put("completed", sid, row{})
+				f.expectExit("P is completed (session " + sid + ")")
 				put("in_progress", other, handover)
-				f.expectExit("P.md handed off to " + other)
-				put("in_progress", sid, "")
-				f.expectStay("this session still holds the " + kind.name)
+				f.expectExit("P handed off to " + other)
+				put("in_progress", sid, row{})
+				f.expectStay("this session still holds the " + kind)
 				put("in_progress", sid, parked(future()))
 				f.expectStay("no registered park watch")
 				watch(sid)
@@ -430,43 +474,28 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 
 			It("refuses a headless session on any of them", func() {
 				f.registry("sdk-cli")
-				put("completed", sid, "")
+				put("completed", sid, row{})
 				f.expectStay("headless SDK query")
 				put("in_progress", other, handover)
 				f.expectStay("headless SDK query")
 			})
 
 			It("does not outrank a held task, and outranks a handed-over one", func() {
-				put("completed", sid, "")
-				f.task("in_progress", "", "")
+				put("completed", sid, row{})
+				f.task("in_progress", row{}, "")
 				f.expectStay("task status is in_progress")
-				put("in_progress", sid, "")
-				f.page("TASKS_ROOTS", "Anchor.md", "in_progress", other, handover, "")
-				f.expectStay("this session still holds the " + kind.name)
+				put("in_progress", sid, row{})
+				f.page("task", "Anchor", "in_progress", other, handover, "")
+				f.expectStay("this session still holds the " + kind)
 			})
 		})
 	}
 
 	It("requires every held goal and topic to have ended", func() {
-		Expect(os.Remove(filepath.Join(f.env["TASKS_ROOTS"], "Anchor.md"))).To(Succeed())
-		f.page("GOALS_ROOTS", "G.md", "completed", sid, "", "")
-		f.page("TOPICS_ROOTS", "T.md", "in_progress", sid, "", "")
+		delete(f.pages.rows["task"], "Anchor")
+		f.page("goal", "G", "completed", sid, row{}, "")
+		f.page("topic", "T", "in_progress", sid, row{}, "")
 		f.expectStay("this session still holds the topic")
-	})
-
-	It("applies vault-cli's default goal and topic folders", func() {
-		vault := filepath.Join(f.root, "vault")
-		f.deps.VaultConfigs = func(context.Context) []selfexit.VaultConfig {
-			return []selfexit.VaultConfig{{Path: vault, TasksDir: "25 Tasks"}}
-		}
-		for name, dir := range map[string]string{"GOALS_ROOTS": "Goals", "TOPICS_ROOTS": "23 Topics"} {
-			delete(f.env, name)
-			Expect(os.MkdirAll(filepath.Join(vault, dir), 0o750)).To(Succeed())
-			f.env["PAGE_DIR"] = filepath.Join(vault, dir)
-			f.page("PAGE_DIR", "P.md", "completed", sid, "", "")
-		}
-		delete(f.env, "TASKS_ROOTS")
-		f.expectExit("goal " + vault + "/Goals/P.md is completed; topic " + vault + "/23 Topics/P.md is completed")
 	})
 
 	Describe("the attention store", func() {
