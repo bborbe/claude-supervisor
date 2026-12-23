@@ -80,7 +80,7 @@ func crashedCadenceState(
 	if err != nil {
 		return CrashedProbeFailed, ""
 	}
-	env := append(os.Environ(), crashedStateDirEnv+"="+stateDir)
+	env := append(StripWorkerCredentialEnv(os.Environ(), nil), crashedStateDirEnv+"="+stateDir)
 	out, _, code, err := crashedRunEnv(
 		probeCtx, env, wrapper, append([]string{"manager-liveness"}, args...)...,
 	)
@@ -112,7 +112,7 @@ func crashedSessionState(ctx context.Context, sessionID string) string {
 		return "UNKNOWN"
 	}
 	_, _, code, err := crashedRunEnv(
-		probeCtx, os.Environ(), wrapper, "liveness-oracle", "--check", sessionID,
+		probeCtx, StripWorkerCredentialEnv(os.Environ(), nil), wrapper, "liveness-oracle", "--check", sessionID,
 	)
 	if err != nil {
 		return "UNKNOWN"

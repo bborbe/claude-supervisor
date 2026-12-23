@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
@@ -239,7 +240,7 @@ func (r *Runner) runWrapper(
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if len(envOverride) > 0 {
-		cmd.Env = overrideEnv(os.Environ(), envOverride)
+		cmd.Env = overrideEnv(pkg.StripWorkerCredentialEnv(os.Environ(), envOverride), envOverride)
 	}
 	err := cmd.Run()
 	if err == nil {

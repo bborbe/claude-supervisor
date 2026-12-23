@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **workers started by the service no longer inherit `GATEWAY_SECRET` or `ATTENTION_SPAWNER_TOKEN`.** `spawnEnv` (`pkg/spawnenv.go`) now strips both names from the inherited environment before merging overrides; the headless start path (`pkg/supervisor.go`) and the PTY tab start path (`pkg/pty_spawn.go` via `ptyEnv`) both go through it, and an explicit caller override stays possible. The other `os.Environ()` child spawns (`pkg/crashed_managers_probe.go`, `pkg/managerreceipt/config.go`, `pkg/proposemanagers/instruments.go`) strip the same names. Tests: `pkg/supervisor_test.go`, `pkg/pty_spawn_test.go`. Task: 651949fc-bd9a-4ed4-854c-50c5346206ba
 - fix: **the exited-worker close names the reason `worker_exited` for a permission card, so the store stops refusing it 409 as a tier-manager held gate.** `closeExitedWorkerCards` calls `CloseWithReason(ctx, itemID, "worker_exited")` for a `permission` card (POST `/close` with `{"reason":"worker_exited"}` and no arm); every other card class keeps the empty close, and `BoardDelivery.CardCloser` is now `AttentionReasonCloser` so only this path can send a reason. An old store ignores the unknown field and runs its arm-less Close, so the wrapper still fails safely with 409 and the card stays open. Tests: `pkg/board_close_exited_test.go`. Task: c3e09fcb-fb00-4fa2-b9b1-d9ff013ec9f2
 
 ## v0.589.0
