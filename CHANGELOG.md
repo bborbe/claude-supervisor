@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **`ReadTabLastClose` scans the tab event tail from the end instead of JSON-decoding every line of the 256 KB tail on every refresh.** Measured 2026-12-23 on the v0.587.0 v16b 300 s profile (`cw-cpu-post-300s-v16b.pb.gz`, 16.85 s total): `TabRecordWriter.Run` 0.73 s (4.3 %) — `signature` 0.40 s (`os.Stat` 0.34 s), `readTabHookState` 0.35 s with `ReadTabLastClose` 0.24 s decoding the whole tail via `strings.Split(string(data), "\n")` and one `json.Unmarshal` per line. `ReadTabLastClose` now scans lines backward as byte slices (`lastTabEventLine`): the newest closed line first, then the last open line carrying its item id, skipping malformed lines exactly as the forward scan did. `BenchmarkTabLastClose` on a 256 KB synthetic tail (1500 opens, 500 closes, 200x): old 0.96 ms, 1.67 MB, 8,587 allocs → new 0.056 ms, 436 KB, 49 allocs. Tests: `pkg/tab_record_tail_scan_test.go` parity table against the forward whole-tail scan (newest close wins, close with no open, open carrying closed_by, malformed lines, last open for the item id, open after the close, trailing blanks). Change set: `pkg/tab_record.go`, `pkg/tab_record_tail_scan_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+
 ## v0.587.0
 
 - test: test fixtures name the new vault and code folders instead of ~/Documents
