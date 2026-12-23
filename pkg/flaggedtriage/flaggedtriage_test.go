@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -45,6 +46,8 @@ type world struct {
 	pageErr     error
 	prs         map[string]map[string]any
 	prCalls     atomic.Int64
+	tag         string
+	releaseErr  error
 	cards       map[string]map[string]any
 	cardErr     error
 	openCards   []map[string]any
@@ -81,6 +84,7 @@ func (w *world) deps() flaggedtriage.Deps {
 			}
 			return data, nil
 		},
+		ReleaseTag: func(context.Context, string, string) (string, error) { return w.tag, w.releaseErr },
 		Card: func(_ context.Context, id string) (map[string]any, bool, error) {
 			card, ok := w.cards[id]
 			return card, ok, w.cardErr
@@ -199,14 +203,20 @@ var _ = ginkgo.Describe("Triage sessions", func() {
 		gomega.Expect(report.Rows[0].Question).To(gomega.Equal("Bash: git push"))
 		gomega.Expect(report.Green).To(gomega.BeFalse())
 	})
-	ginkgo.It("does not decide an idle session's own ⏰ Ends: yet", func() {
-		w := one(pkg.VaultWaitPage{})
-		w.sessions = live("idle", time.Minute)
-		state := w.sessions[sid]
-		state.Ends = "o/r#1 reviewed"
-		w.sessions[sid] = state
-		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
-	})
+	ginkgo.DescribeTable("an idle session's own ⏰ Ends: is probed",
+		func(ends string, want flaggedtriage.Verdict) {
+			w := one(pkg.VaultWaitPage{})
+			w.sessions = live("idle", time.Minute)
+			state := w.sessions[sid]
+			state.Ends = ends
+			w.sessions[sid] = state
+			w.prs = map[string]map[string]any{"o/r#1": openPR("MERGEABLE", "SUCCESS")}
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("pending PR", "o/r#1 reviewed", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("clock still ahead", "the 12:30 round (now 11:58)", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("clock already past", "the 11:30 round", flaggedtriage.CouldNotVerify),
+	)
 })
 
 var _ = ginkgo.Describe("Triage page rules", func() {
@@ -261,7 +271,10 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 		},
 		ginkgo.Entry("open", "task", "in_progress", "", "", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("completed", "task", "completed", "", "", flaggedtriage.ShouldRun),
+		ginkgo.Entry("completed goal", "goal", "completed", future, "", flaggedtriage.ShouldRun),
 		ginkgo.Entry("missing", "", "", "", "", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("completed, later date window holds", "task", "completed",
+			future, "24 h window closes 2026-12-28T08:00:00Z", flaggedtriage.ReasonVerified),
 	)
 	ginkgo.DescribeTable("defer_date",
 		func(deferDate, event, recurring string, want flaggedtriage.Verdict) {
@@ -271,6 +284,8 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 			gomega.Expect(got.Verdict).To(gomega.Equal(want))
 		},
 		ginkgo.Entry("past", past, "24 h window closes 2026-12-28T08:00:00Z", "", flaggedtriage.ShouldRun),
+		ginkgo.Entry("future, dated window", future, "24 h window closes 2026-12-28T08:00:00Z (deployed 2026-12-27T08:00:00Z)", "", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("future, undated window", future, "24 h observation window 4 closes", "", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("future, window that has not begun", future, "the fix is deployed; next 7-day window starts there", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, window date already past", future, "window closes 2026-12-22", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, free text", future, "Jana hands over the file after Christmas", "", flaggedtriage.CouldNotVerify),
@@ -279,6 +294,25 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 		ginkgo.Entry("future, no wait text", future, "", "", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("future, recurring", future, "", "weekly", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("unreadable", "soon", "", "", flaggedtriage.CouldNotVerify),
+	)
+	ginkgo.DescribeTable("the newest park entry stands in for park_event",
+		func(progress string, want flaggedtriage.Verdict) {
+			w := one(pkg.VaultWaitPage{
+				DeferDate: future, Body: "# Success Criteria\n- [ ] a\n# Progress\n" + progress,
+			})
+			w.prs = map[string]map[string]any{
+				"o/r#1": openPR("MERGEABLE", "SUCCESS"), "o/r#2": {"state": "MERGED"},
+			}
+			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("oldest first",
+			"- 2026-12-22 — waiting for o/r#2\n- 2026-12-23 — waiting for o/r#1\n", flaggedtriage.ReasonVerified),
+		ginkgo.Entry("newest first",
+			"- 2026-12-23 — waiting for o/r#2\n- 2026-12-22 — waiting for o/r#1\n", flaggedtriage.ShouldRun),
+		ginkgo.Entry("a dated wait beside a reference it does not probe",
+			"- 2026-12-22 — waiting for the 2026-12-28 reading. Then merge o/r#2.\n", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("park as part of a name is no wait",
+			"- 2026-12-22 — seeded park-gone row, card "+cardID+" answered\n", flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.DescribeTable("churn is never verified by itself",
 		func(reason, event string, want flaggedtriage.Verdict) {
@@ -338,6 +372,18 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("one unreadable is not verified", "o/r#1 and o/r#9", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a bare number names no repo", "review of PR #1", flaggedtriage.CouldNotVerify),
 	)
+	ginkgo.DescribeTable("a named release",
+		func(tag string, err error, want flaggedtriage.Verdict) {
+			w := parked("a release of bborbe/foo containing abc1234")
+			w.tag, w.releaseErr = tag, err
+			report := triage(w)
+			gomega.Expect(report.Rows[0].Verdict).To(gomega.Equal(want))
+			gomega.Expect(report.GitHubCalls).To(gomega.Equal(int64(1)))
+		},
+		ginkgo.Entry("out", "v1.2.3", nil, flaggedtriage.ShouldRun),
+		ginkgo.Entry("not yet", "", nil, flaggedtriage.ReasonVerified),
+		ginkgo.Entry("probe error", "", errDown, flaggedtriage.CouldNotVerify),
+	)
 	ginkgo.DescribeTable("a named card",
 		func(deferDate string, card map[string]any, err error, want flaggedtriage.Verdict) {
 			w := one(pkg.VaultWaitPage{DeferDate: deferDate, ParkEvent: "operator answer to card " + cardID})
@@ -381,8 +427,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 	})
 	ginkgo.DescribeTable("a failed local read is never verified",
 		func(fail func(w *world)) {
-			w := parked("review of o/r#1")
-			w.prs = map[string]map[string]any{"o/r#1": openPR("MERGEABLE", "SUCCESS")}
+			w := parked("24 h window closes 2026-12-28T08:00:00Z")
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.ReasonVerified))
 			fail(w)
 			report := triage(w)
@@ -476,8 +521,30 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(report.Green).To(gomega.BeTrue())
 		gomega.Expect(report.Counts).To(gomega.HaveLen(len(flaggedtriage.Verdicts)))
 	})
+	ginkgo.It("prints a table and is not green with a row that should run", func() {
+		code, out := run(one(pkg.VaultWaitPage{DeferDate: past}))
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(strings.Split(out, "\n")[0]).To(gomega.HavePrefix("VERDICT"))
+		gomega.Expect(out).To(gomega.ContainSubstring("defer_date is past"))
+		gomega.Expect(out).To(gomega.ContainSubstring("green: false · GitHub calls: 0"))
+	})
 	ginkgo.It("refuses an unknown argument", func() {
 		code, _ := run(&world{}, "--apply")
 		gomega.Expect(code).To(gomega.Equal(2))
 	})
 })
+
+var _ = ginkgo.DescribeTable("ParseReleaseTag",
+	func(nodes, want string, fails bool) {
+		raw := `{"data":{"repository":{"refs":{"nodes":[` + nodes + `]}}}}`
+		tag, err := flaggedtriage.ParseReleaseTag(context.Background(), []byte(raw))
+		gomega.Expect(err != nil).To(gomega.Equal(fails))
+		gomega.Expect(tag).To(gomega.Equal(want))
+	},
+	ginkgo.Entry("behind the tag", `{"name":"v2","compare":{"status":"BEHIND"}}`, "v2", false),
+	ginkgo.Entry("the tag itself", `{"name":"v2","compare":{"status":"IDENTICAL"}}`, "v2", false),
+	ginkgo.Entry("ahead of every tag", `{"name":"v2","compare":{"status":"AHEAD"}}`, "", false),
+	ginkgo.Entry("no tags", ``, "", false),
+	ginkgo.Entry("commit not comparable", `{"name":"v2","compare":null}`, "", true),
+	ginkgo.Entry("unknown status", `{"name":"v2","compare":{"status":"?"}}`, "", true),
+)

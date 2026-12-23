@@ -5,12 +5,14 @@
 package flaggedtriage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -28,6 +30,12 @@ import (
 
 // pullRequestFields is everything pullRequestFinding reads, in one call.
 const pullRequestFields = "state,headRefOid,mergeable,reviews,statusCheckRollup"
+
+// releaseQuery compares the commit with the newest tags in one call. GitHub
+// compares tag → commit, so a commit the tag contains is BEHIND or IDENTICAL.
+const releaseQuery = `query($owner:String!,$name:String!,$commit:String!){` +
+	`repository(owner:$owner,name:$name){refs(refPrefix:"refs/tags/",first:5,` +
+	`orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name compare(headRef:$commit){status}}}}}`
 
 // readCensus fetches the openable census from the daemon.
 func readCensus(ctx context.Context) ([]byte, error) {
@@ -120,6 +128,58 @@ func pageReader() func(ctx context.Context, key Key) (pkg.VaultWaitPage, bool, e
 
 func readPullRequest(ctx context.Context, repo string, number int) (map[string]any, error) {
 	return observablereprobe.ProbePRFields(ctx, repo, number, pullRequestFields)
+}
+
+func readReleaseTag(ctx context.Context, repo, commit string) (string, error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	//nolint:gosec // fixed argv; the values are GraphQL variables, never shell text.
+	cmd := exec.CommandContext(ctx, "gh", "api", "graphql", "-f", "query="+releaseQuery,
+		"-f", "owner="+owner, "-f", "name="+name, "-f", "commit="+commit)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "gh api graphql: %s", strings.TrimSpace(stderr.String()))
+	}
+	return parseReleaseTag(ctx, out)
+}
+
+// parseReleaseTag picks the first tag that contains the commit. A missing repo,
+// or a comparison GitHub could not make, is an error and not "no release yet".
+func parseReleaseTag(ctx context.Context, raw []byte) (string, error) {
+	var body struct {
+		Data struct {
+			Repository *struct {
+				Refs *struct {
+					Nodes []struct {
+						Name    string `json:"name"`
+						Compare *struct {
+							Status string `json:"status"`
+						} `json:"compare"`
+					} `json:"nodes"`
+				} `json:"refs"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return "", errors.Wrap(ctx, err, "decode tag comparison")
+	}
+	if body.Data.Repository == nil || body.Data.Repository.Refs == nil {
+		return "", errors.New(ctx, "tag comparison names no repository")
+	}
+	for _, node := range body.Data.Repository.Refs.Nodes {
+		if node.Compare == nil {
+			return "", errors.Errorf(ctx, "tag %s could not be compared with the commit", node.Name)
+		}
+		switch node.Compare.Status {
+		case "BEHIND", "IDENTICAL":
+			return node.Name, nil
+		case "AHEAD", "DIVERGED":
+		default:
+			return "", errors.Errorf(ctx, "tag %s compares as %q", node.Name, node.Compare.Status)
+		}
+	}
+	return "", nil
 }
 
 // holdReader answers from one snapshot of the hold store and the Hold window.

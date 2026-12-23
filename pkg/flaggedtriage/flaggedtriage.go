@@ -9,7 +9,7 @@
 // A triage pass that sweeps live sessions cannot see a flagged row whose session
 // exited, and it trusts a `defer_date` whose reason is long gone. This reads the
 // census instead and probes the wait itself: the blocker page, the pull request,
-// the attention card. A wait it cannot read yet is `could-not-verify`.
+// the release, the attention card, the date.
 //
 // ⚠️ It is READ-ONLY. It writes no page, posts no card and opens no session; a
 // `should-run` verdict is a finding the caller acts on through the open path,
@@ -26,6 +26,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"text/tabwriter"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -92,6 +93,8 @@ type Row struct {
 	CardID string `json:"card_id,omitempty"`
 	// CardOpen says CardID is open, so the operator can already answer it.
 	CardOpen bool `json:"card_open"`
+	// Brief is set on every row whose reason is "needs reading".
+	Brief *Brief `json:"brief,omitempty"`
 }
 
 // FlagOff is a census row whose page no longer carries a true `flag`.
@@ -120,7 +123,9 @@ type Report struct {
 	Green       bool            `json:"green"`
 	GitHubCalls int64           `json:"github_calls"`
 	Seconds     float64         `json:"seconds"`
-	Rows        []Row           `json:"rows"`
+	// BriefChars is the total size of every brief, in characters.
+	BriefChars int   `json:"brief_chars"`
+	Rows       []Row `json:"rows"`
 }
 
 // SessionState is what the registry and the transcript say about one session.
@@ -151,6 +156,8 @@ type Deps struct {
 	Page func(ctx context.Context, key Key) (page pkg.VaultWaitPage, found bool, err error)
 	// PullRequest reads one pull request's `gh pr view` fields.
 	PullRequest func(ctx context.Context, repo string, number int) (map[string]any, error)
+	// ReleaseTag returns the newest tag containing commit, "" when none does.
+	ReleaseTag func(ctx context.Context, repo, commit string) (string, error)
 	// Card reads one attention card; found is false for an unknown id.
 	Card func(ctx context.Context, id string) (card map[string]any, found bool, err error)
 	// OpenCards lists the open attention cards.
@@ -181,6 +188,9 @@ func (d Deps) withDefaults() Deps {
 	if d.PullRequest == nil {
 		d.PullRequest = readPullRequest
 	}
+	if d.ReleaseTag == nil {
+		d.ReleaseTag = readReleaseTag
+	}
 	if d.Card == nil {
 		d.Card = readCard
 	}
@@ -206,6 +216,7 @@ const usage = "usage: claude-wrapper flagged-triage [-h] [--json]\n"
 
 // Run is the CLI entry point.
 func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps) int {
+	asJSON := false
 	for _, arg := range argv {
 		switch arg {
 		case "-h", "--help":
@@ -213,7 +224,8 @@ func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps
 				"One verdict per flagged row of the daemon's openable census. Read-only.\n"+
 				"Exit: 0 report printed (read `green`) · 1 no report · 2 usage.\n")
 			return exitOK
-		case "--json": // the only format so far
+		case "--json":
+			asJSON = true
 		default:
 			_, _ = fmt.Fprintf(stderr, "%sflagged-triage: unrecognized argument: %s\n", usage, arg)
 			return exitUsage
@@ -224,7 +236,7 @@ func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps
 		_, _ = fmt.Fprintf(stderr, "flagged-triage: %v\n", err)
 		return exitFailed
 	}
-	if err := render(stdout, report); err != nil {
+	if err := render(stdout, report, asJSON); err != nil {
 		_, _ = fmt.Fprintf(stderr, "flagged-triage: write report: %v\n", err)
 		return exitFailed
 	}
@@ -263,11 +275,15 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 	wg.Wait()
 
 	rows := make([]Row, 0, len(results))
+	briefChars := 0
 	census.FlagOff = []FlagOff{}
 	for _, res := range results {
 		if res.flagOff != nil {
 			census.FlagOff = append(census.FlagOff, *res.flagOff)
 			continue
+		}
+		if res.row.Brief != nil {
+			briefChars += res.row.Brief.size()
 		}
 		rows = append(rows, res.row)
 	}
@@ -277,6 +293,7 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 		Green:       true,
 		GitHubCalls: eval.probes.gitHubCalls.Load(),
 		Seconds:     deps.Now.Now().Time().Sub(start).Seconds(),
+		BriefChars:  briefChars,
 		Rows:        rows,
 	}
 	for _, verdict := range Verdicts {
@@ -373,11 +390,38 @@ func keyOf(entry pkg.OpenableEntry) Key {
 	return Key{Vault: entry.Vault, Kind: entry.Kind, Name: entry.Name}
 }
 
-func render(out io.Writer, report *Report) error {
-	encoder := json.NewEncoder(out)
-	encoder.SetEscapeHTML(false)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(report)
+func render(out io.Writer, report *Report, asJSON bool) error {
+	if asJSON {
+		encoder := json.NewEncoder(out)
+		encoder.SetEscapeHTML(false)
+		encoder.SetIndent("", "  ")
+		return encoder.Encode(report)
+	}
+	table := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "VERDICT\tKIND\tSESSION\tNAME\tREASON")
+	for _, row := range report.Rows {
+		reason := row.Reason
+		if row.Question != "" {
+			reason += " — " + row.Question
+		}
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%s\n", row.Verdict, row.Kind,
+			clip(row.SessionID, 8), clip(oneLine(row.Name), 60), clip(oneLine(reason), 110))
+	}
+	if err := table.Flush(); err != nil {
+		return err
+	}
+	counts := make([]string, 0, len(Verdicts))
+	for _, verdict := range Verdicts {
+		counts = append(counts, fmt.Sprintf("%s %d", verdict, report.Counts[verdict]))
+	}
+	_, err := fmt.Fprintf(out,
+		"\n%d flagged of %d census rows (%d unflagged, not checked · %d duplicate · "+
+			"%d with the flag off)\n%s\n"+
+			"green: %t · GitHub calls: %d · briefs: %d chars · %.1fs\n",
+		len(report.Rows), report.Census.Rows, report.Census.Unflagged,
+		report.Census.Duplicates, len(report.Census.FlagOff), strings.Join(counts, " · "),
+		report.Green, report.GitHubCalls, report.BriefChars, report.Seconds)
+	return err
 }
 
 func oneLine(text string) string { return strings.Join(strings.Fields(text), " ") }

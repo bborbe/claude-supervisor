@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - feat: **`claude-wrapper flagged-triage [--json]` gives every flagged row of the daemon's openable census one verdict: `running`, `reason-verified`, `should-run`, `needs-operator` or `could-not-verify`.** A row whose session exited was missing from the live-session sweep, and a row with a future `defer_date` was trusted although its pull request had merged. The subcommand is read-only; it probes blockers, pull requests and attention cards. A failed probe, or a wait it does not read yet (a release, a date, a Progress entry, the census `waiting_on`), is `could-not-verify`. A row whose page flag is off is listed as `flag_off`, and a row whose session the operator holds asks instead of restarting.
+- feat: **`claude-wrapper flagged-triage` reads the waits it left undecided.** It asks GitHub whether a named release contains its commit, reads the wait from the session's `⏰ Ends:`, the census `waiting_on` or the newest `# Progress` entry, and verifies a wait that is itself bound to a date or a time window. A row that still needs a reader carries a `brief` of at most 2,500 characters, and without `--json` the report is a table.
 
 ## v0.587.1
 

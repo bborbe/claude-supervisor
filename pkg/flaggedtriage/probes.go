@@ -8,6 +8,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -82,6 +83,7 @@ type probes struct {
 	deps        Deps
 	pages       memo[pageAnswer]
 	prs         memo[map[string]any]
+	releases    memo[string]
 	cards       memo[cardAnswer]
 	openCards   memo[[]map[string]any]
 	gitHubCalls atomic.Int64
@@ -160,15 +162,16 @@ var (
 	wikilinkRe  = regexp.MustCompile(`\[\[[^\[\]]+\]\]`)
 	prWordRe    = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
 	releaseRe   = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
+	commitRe    = regexp.MustCompile("(?i)(\\b(?:head|session|worker|card)\\s+[`]?)?\\b([0-9a-f]{7,40})\\b")
+	repoURLRe   = regexp.MustCompile(`(?:https?://)?github\.com/([\w.-]+/[\w.-]+)[^\s)]*`)
+	repoRe      = regexp.MustCompile(`(?:^|[\s(\x60"'\[])([A-Za-z0-9][\w-]*/[A-Za-z0-9][\w.-]*)`)
 )
 
 // observables probes everything the wait text names.
 func (p *probes) observables(ctx context.Context, vault, text string) []finding {
 	findings := p.pullRequests(ctx, text)
-	if releaseRe.MatchString(text) {
-		// Not probed yet, so the wait must not be decided without it.
-		findings = append(findings, finding{
-			reason: "the wait names a release", evidence: "releases are not probed"})
+	if repo, commit, ok := namedRelease(text); ok {
+		findings = append(findings, p.release(ctx, repo, commit))
 	}
 	findings = append(findings, p.namedCards(ctx, text)...)
 	for _, link := range distinct(wikilinkRe.FindAllString(text, -1)) {
@@ -189,10 +192,22 @@ func distinct(values []string) []string {
 	return out
 }
 
-// namesObservable reports whether text names anything a row could wait on.
+// namesObservable reports whether text names anything a probe could decide.
 func namesObservable(text string) bool {
-	return releaseRe.MatchString(text) || len(pullRequestRefs(text)) > 0 || cardIDRe.MatchString(text) ||
+	_, _, release := namedRelease(text)
+	return release || len(pullRequestRefs(text)) > 0 || cardIDRe.MatchString(text) ||
 		shortCardRe.MatchString(text) || wikilinkRe.MatchString(text)
+}
+
+// namesProbe reports whether text names a pull request, release or card that can be
+// looked up as written.
+func namesProbe(text string) bool {
+	_, _, release := namedRelease(text)
+	if release || cardIDRe.MatchString(text) {
+		return true
+	}
+	return slices.ContainsFunc(pullRequestRefs(text),
+		func(ref observablereprobe.Observable) bool { return ref.Repo != "" })
 }
 
 // pullRequestRefs is observablereprobe's parse with its bare `#N` entries settled.
@@ -379,6 +394,61 @@ func checkState(value any) (string, bool) {
 		}
 	}
 	return state, true
+}
+
+// namedRelease finds a wait on a release: the word, exactly one repo and exactly
+// one commit. Anything less is not probeable as a release.
+func namedRelease(text string) (repo, commit string, ok bool) {
+	if !releaseRe.MatchString(text) {
+		return "", "", false
+	}
+	commits := map[string]bool{}
+	for _, match := range commitRe.FindAllStringSubmatch(text, -1) {
+		if match[1] == "" && strings.ContainsAny(match[2], "abcdef") &&
+			strings.ContainsAny(match[2], "0123456789") && len(match[2]) != 32 {
+			commits[match[2]] = true
+		}
+	}
+	repos := map[string]bool{}
+	for _, match := range repoURLRe.FindAllStringSubmatch(text, -1) {
+		repos[strings.TrimSuffix(match[1], ".git")] = true
+	}
+	for _, match := range repoRe.FindAllStringSubmatch(repoURLRe.ReplaceAllString(text, " "), -1) {
+		repos[strings.TrimRight(match[1], ".")] = true
+	}
+	if len(commits) != 1 || len(repos) != 1 {
+		return "", "", false
+	}
+	for value := range commits {
+		commit = value
+	}
+	for value := range repos {
+		repo = value
+	}
+	return repo, commit, true
+}
+
+func (p *probes) release(ctx context.Context, repo, commit string) finding {
+	name := repo + "@" + clip(commit, 9)
+	tag, err := p.releases.get(strings.ToLower(repo+"@"+commit), func() (string, error) {
+		p.gitHubCalls.Add(1)
+		return bounded(ctx, p.deps.ProbeTimeout, func(ctx context.Context) (string, error) {
+			return p.deps.ReleaseTag(ctx, repo, commit)
+		})
+	})
+	if err != nil {
+		return failed("release of "+name, err)
+	}
+	if tag == "" {
+		return finding{
+			outcome: waiting, reason: name + " is in no release yet",
+			evidence: "no recent tag contains " + name,
+		}
+	}
+	return finding{
+		outcome: cleared, reason: name + " is released in " + tag,
+		evidence: "tag " + tag + " contains " + name,
+	}
 }
 
 func (p *probes) namedCards(ctx context.Context, text string) []finding {
