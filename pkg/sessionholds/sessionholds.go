@@ -591,6 +591,14 @@ type Snapshot struct {
 	names       map[string]string
 	namesErr    error
 	namesLoaded bool
+
+	// paneBySession maps a session id to its pane id, built once from panes and
+	// names on the first sessionPane call. Building it runs the glyph strip once
+	// per pane; without it every sessionPane call re-scanned every pane and ran
+	// the glyph regexp per pane, which cost 12.86 s (17.3 % of one core) on the
+	// v0.587.3 300 s profile for the batch row-state surface.
+	paneBySession       map[string]string
+	paneBySessionLoaded bool
 }
 
 // NewSnapshot starts a hold-state snapshot over deps.
@@ -759,16 +767,29 @@ func (s *Snapshot) sessionPane(ctx context.Context, sessionID string) (string, b
 	if s.namesErr != nil {
 		return "", false
 	}
-	for _, pane := range s.panes {
-		name := pane.Title
-		if _, present := s.names[name]; !present {
-			name = glyph.ReplaceAllString(name, "")
+	if !s.paneBySessionLoaded {
+		s.paneBySession = make(map[string]string, len(s.panes))
+		for _, pane := range s.panes {
+			name := pane.Title
+			if _, present := s.names[name]; !present {
+				name = glyph.ReplaceAllString(name, "")
+			}
+			sid := s.names[name]
+			if sid == "" {
+				continue
+			}
+			// The first pane naming the session wins, as the scan did.
+			if _, exists := s.paneBySession[sid]; !exists {
+				s.paneBySession[sid] = pane.PaneID
+			}
 		}
-		if s.names[name] == sessionID && sessionID != "" {
-			return pane.PaneID, true
-		}
+		s.paneBySessionLoaded = true
 	}
-	return "", false
+	if sessionID == "" {
+		return "", false
+	}
+	paneID, ok := s.paneBySession[sessionID]
+	return paneID, ok
 }
 
 // paneWindow is the WezTerm window id owning this pane.
