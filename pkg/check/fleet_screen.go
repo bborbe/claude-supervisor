@@ -44,10 +44,11 @@ var fleetScreenManagerDocs = []string{
 	"docs/handback-contract.md",
 }
 
-// fleetScreenVerbatimRe is the SC5 zero-hit pattern, case- and whitespace-tolerant so a
-// rewrapped or recapitalised sentence cannot slip past it.
+// fleetScreenVerbatimRe is the SC5 zero-hit pattern: case- and whitespace-tolerant, and
+// covering the inflected forms (print / prints / printed / printing) the pre-PR docs
+// carried — e.g. "the manager prints the render file" at agents/fleet-round.md:161.
 var fleetScreenVerbatimRe = regexp.MustCompile(
-	`(?i)prints?\s+that\s+file\s+verbatim|printed\s+verbatim\s+by\s+the\s+manager|print\s+the\s+render\b`)
+	`(?i)print(?:s|ed|ing)?\s+that\s+file\s+verbatim|print(?:s|ed|ing)?\s+verbatim\s+by\s+the\s+manager|print(?:s|ed|ing)?\s+the\s+render\b`)
 
 var fleetScreenChangedRe = regexp.MustCompile(`(?m)^changed: `)
 var fleetScreenDoneRe = regexp.MustCompile(`(?m)^done: `)

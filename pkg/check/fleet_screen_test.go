@@ -80,6 +80,31 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		gomega.Expect(stderr).To(gomega.ContainSubstring("verbatim-print phrase"))
 	})
 
+	ginkgo.It("catches the inflected render-print phrases the pre-PR docs carried", func() {
+		for _, sentence := range []string{
+			"it must run before the manager prints the render file",
+			"you do not print the render to chat",
+			"still printing the render, then end the turn",
+			"the manager printed the render after its tail",
+			"the manager prints that file verbatim",
+			"printed verbatim by the manager after its tail",
+		} {
+			gomega.Expect(fleetScreenVerbatimRe.MatchString(sentence)).To(gomega.BeTrue(), sentence)
+		}
+		gomega.Expect(fleetScreenVerbatimRe.MatchString("Read the attention endpoint and print the rendered feed:")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("fails the static contract on the old 'prints the render file' sentence", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		b11Mutate(root, "agents/fleet-round.md",
+			"before the manager prints `<round>.screen`",
+			"before the manager prints the render file")
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("verbatim-print phrase"))
+	})
+
 	ginkgo.It("fails the static contract when a doc drops the screen name", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		fleetScreenCopyDocs(root)
