@@ -101,8 +101,8 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 			evidence: []string{"page: not in vault " + entry.Vault}}
 	case !answer.page.Flagged:
 		return result{flagOff: &FlagOff{Key: keyOf(entry), Flag: answer.page.Flag}}
-	case answer.page.SessionID != entry.SessionID:
-		// The census can be two ticks old, and what it says is about another session.
+	case answer.page.SessionID != entry.SessionID || entry.SessionID == "" && entry.Reason == "":
+		// The census can be two ticks old: another session, or one the daemon just opened.
 		d = decision{verdict: CouldNotVerify, reason: "session changed since the census",
 			evidence: []string{"page: claude_session_id " + answer.page.SessionID}}
 	default:
@@ -344,13 +344,12 @@ func (e *evaluator) decideEvent(ctx context.Context, vault, event string) decisi
 	return d
 }
 
-// combineText is combine for findings read out of prose. References that are over end
-// the wait only when the prose names nothing else: a date or a person beside them
+// combineText is combine for findings read out of prose. References end the wait
+// only when the prose names nothing else: a date or a person beside them
 // is a wait nobody read.
 func combineText(findings []finding, text string) decision {
 	d := combine(findings)
-	working := slices.ContainsFunc(findings, func(f finding) bool { return f.outcome == actionable })
-	if d.verdict == ShouldRun && !working && !onlyReferences(text) {
+	if d.verdict == ShouldRun && !onlyReferences(text) {
 		d.verdict, d.reason = CouldNotVerify, needsReading
 	}
 	return d

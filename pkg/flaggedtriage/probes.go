@@ -161,9 +161,9 @@ var (
 	prWordRe    = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
 	// referenceRe and referenceWordRe are all a wait on references alone consists of.
 	referenceRe = regexp.MustCompile(`(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+[^\s)]*|` +
-		`(?:[\w.-]+/[\w.-]+)?#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
+		`[\w.-]+/[\w.-]+#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
 	referenceWordRe = regexp.MustCompile(`(?i)\b(?:PRs?|pull|requests?|merged?|closed?|(?:re-)?review(?:s|ed)?|` +
-		`bot|verdict|approv(?:al|ed)|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
+		`bot|verdict|operator\s+answers?|cards?|answer(?:s|ed)|approv(?:al|ed)|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
 	wordRe    = regexp.MustCompile(`[\p{L}\p{N}]`)
 	releaseRe = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?)\b`)
 )

@@ -337,6 +337,9 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("one with work to do runs", "o/r#1 and o/r#3", flaggedtriage.ShouldRun),
 		ginkgo.Entry("one unreadable is not verified", "o/r#1 and o/r#9", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a bare number names no repo", "review of PR #1", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("work to do beside a later date", "soak until 2026-12-28, then o/r#3", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("work to do beside a person", "Jana signs off after o/r#3 is rebased", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a bare number nobody read", "o/r#2 merged and review of #7", flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.DescribeTable("a named card",
 		func(deferDate string, card map[string]any, err error, want flaggedtriage.Verdict) {
@@ -393,6 +396,10 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		ginkgo.Entry("page", func(w *world) { w.pageErr = errDown }),
 		ginkgo.Entry("page missing", func(w *world) { w.pages = nil }),
 		ginkgo.Entry("session changed since the census", func(w *world) { w.rows[0]["session_id"] = "" }),
+		ginkgo.Entry("open row without a session, maybe just opened", func(w *world) {
+			w.rows[0]["session_id"], w.rows[0]["reason"], w.pages["task:T"] = "", "", pkg.VaultWaitPage{
+				Status: "in_progress", Flag: "true", Flagged: true, DeferDate: past}
+		}),
 		ginkgo.Entry("session registry", func(w *world) { w.sessionsErr = errDown }),
 		ginkgo.Entry("open cards", func(w *world) { w.openErr = errDown }),
 	)
