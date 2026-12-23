@@ -84,7 +84,7 @@ func briefProgress(entries []entry) (texts []string, order string) {
 		switch {
 		case last.after(first):
 			slices.Reverse(entries)
-		case !first.after(last):
+		case !prepends(entries):
 			order = "unknown"
 			if count > 2*briefEnds {
 				entries = slices.Concat(entries[:briefEnds], entries[count-briefEnds:])
