@@ -93,6 +93,7 @@ Fleet triage — <YYYY-MM-DD HH:MM>
   managers 7 · working 4 · wait-operator 1 · wait-external 1 · ready-close 1 · unresolved 0
   driven 1 · parked 1 · short-wait 0 · harmed 0 · restore-failed 0
   wakes measured 18 · unmeasured 0 · stale misses 0
+  flagged 60 · running 23 · verified 32 · restarted 2 · needs you 3 (uncarded 0) · not restarted 0 · unverified 0
 
   RESULT: ✅ ALL GOOD — every session is working, closed, or waiting with a named reason.
 ```
@@ -123,7 +124,16 @@ here instead of repeating a count:
   session is a hole in the sweep, not a clean bill);
 - **the managers census verified** — both Step 4m reads parsed; `managers unverified` is not green;
 - `unresolved == 0`, `harmed == 0` and `restore-failed == 0` on the managers lines —
-  `harmed unverified` is not `harmed 0`.
+  `harmed unverified` is not `harmed 0`;
+- **every flagged row settled** — Step 4f's check parsed, and `uncarded`, `not restarted` and
+  `unverified` on the flagged line are all 0.
+
+**The flagged line is Step 4f's**, read from its file and never recalled. `running + verified +
+restarted + needs you + not restarted + unverified = flagged`; a line that does not add up is a hole
+in the check, not a clean bill. Each red number is a failure-list row: `NOT-RESTARTED — <name>:
+<reason> · <pending or refused reason>`, `UNVERIFIED — <name>: <reason>`, `UNCARDED — <name>:
+<question>`. On `--dry-run` nothing is restarted, so every `should-run` row counts as `not
+restarted` and the run is not green by design.
 
 **The two census lines are Step 4m's.** The first is the wrapper's `manager_census` fold,
 `working + wait-operator + wait-external + ready-close + unresolved = managers`; the second

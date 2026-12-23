@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`claude-wrapper flagged-triage [--json]` gives every flagged row of the daemon's openable census one verdict: `running`, `reason-verified`, `should-run`, `needs-operator` or `could-not-verify`.** A row whose session exited was missing from the live-session sweep, and a row with a future `defer_date` was trusted although its pull request had merged. The subcommand is read-only; it probes blockers, pull requests, releases, attention cards and dates, and a failed probe is never `reason-verified`. A row whose page flag is off is listed as `flag_off`, a row whose session the operator holds asks instead of restarting, and a row that needs reading carries a `brief` of at most 2,500 characters.
+- feat: **`claude-wrapper flagged-triage wake` un-parks one row the check says should run.** It re-checks the row, adds one `# Progress` entry with the reason, releases the row's park watch and, once, the park its session's last closer declares (without that the park gate held the row again and wrote `defer_date` back), clears `defer_date` and `park_event`, and waits for the daemon's flagged tick to open the row. It refuses a live, held, blocked, recurring or agent-flagged row, and a page that changed since the check.
+
 ## v0.587.1
 
 - fix: **`task-claim claim` no longer writes the manager's name into the task's `assignee`.** The claim ran `vault-cli task set <task> assignee <manager>`, so 170 pages of one vault carried session names such as "… Goal Manager" and the vault-ui assignee filter listed 33 of them next to the real assignees. The claim now lives in its ledger alone, and `approved-not-started --cohort` already reads that ledger first, so a claimed row still counts as claimed.

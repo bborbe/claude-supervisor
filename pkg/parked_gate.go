@@ -205,6 +205,12 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 		return "", false
 	}
 	declaration, parked := ClassifyParked(closer)
+	if g.released(ctx, row, closer, declaration) {
+		// Consumed only by the open itself, so a row the caps refuse keeps it. The
+		// return comes before the defer write: the page's date was just cleared.
+		g.rememberPending(row.Key(), pendingBaseline{sessionID: row.SessionID, forget: true})
+		return "", false
+	}
 	if !parked {
 		// No wait at all is not "nothing to do": the row would otherwise reopen on
 		// the resume-delay clock whether or not anything changed. It is held on
@@ -261,6 +267,9 @@ func (g *parkedGate) Evaluate(ctx context.Context, row FlaggedRow) (string, bool
 		return "", false
 	}
 	declaration, parked := ClassifyParked(closer)
+	if g.released(ctx, row, closer, declaration) {
+		return "", false
+	}
 	if !parked {
 		return g.evaluateNoDeclaration(ctx, row)
 	}

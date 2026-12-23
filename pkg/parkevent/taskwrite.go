@@ -6,7 +6,6 @@ package parkevent
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -65,36 +64,7 @@ func setField(ctx context.Context, cli VaultCLI, task string, field string, valu
 // hand — is how a record ends up in one vault while the defer it describes lands
 // in another, which reads as a task with no record at all.
 func taskFilePath(ctx context.Context, cli VaultCLI, task string, vault string) (string, error) {
-	args := []string{"task", "show", task, "--output", "json"}
-	if vault != "" {
-		args = append(args, "--vault", vault)
-	}
-	stdout, stderr, code, err := cli(ctx, args...)
-	if err != nil {
-		return "", errors.Wrap(ctx, err, "run vault-cli task show")
-	}
-	if code != 0 {
-		detail := strings.TrimSpace(stderr)
-		if detail == "" {
-			detail = strings.TrimSpace(stdout)
-		}
-		if detail == "" {
-			detail = "vault-cli failed"
-		}
-		return "", errors.New(ctx, "could not resolve the file for task '"+task+"': "+detail)
-	}
-	var payload struct {
-		FilePath string `json:"file_path"`
-	}
-	if unmarshalErr := json.Unmarshal([]byte(stdout), &payload); unmarshalErr != nil {
-		return "", errors.Wrap(ctx, unmarshalErr, "vault-cli returned no readable task for '"+task+"'")
-	}
-	path := strings.TrimSpace(payload.FilePath)
-	if path == "" {
-		return "", errors.New(ctx, "vault-cli resolved no file for task '"+task+"' — the park record has "+
-			"nowhere to go, and a park with no record reads unverifiable for ever")
-	}
-	return path, nil
+	return PagePath(ctx, cli, "task", task, vault)
 }
 
 // replaceOrInsert puts the record line where the round's reader finds it, without
