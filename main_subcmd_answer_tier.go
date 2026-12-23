@@ -22,14 +22,17 @@ func init() {
 	registerSubcommand("answer-tier", func(argv []string) int {
 		// One-shot process resolving one tier: it walks the index once, so a
 		// cache would be built and discarded without a second read to serve.
-		return answertier.Main(argv, answerTierDeps(nil))
+		return answertier.Main(argv, answerTierDeps(nil, nil))
 	})
 }
 
 // answerTierDeps wires the entry point to the real machine. cache memoises the
 // task index across calls while the vault pages it walks are unchanged; nil
 // builds the index on every call.
-func answerTierDeps(cache *fleetsessions.TaskIndexCache) answertier.MainDeps {
+func answerTierDeps(
+	cache *fleetsessions.TaskIndexCache,
+	vaultIndexes *fleetboard.VaultIndexCache,
+) answertier.MainDeps {
 	registry := sessionidentity.NewRegistry("")
 	return answertier.MainDeps{
 		Stdout: os.Stdout,
@@ -56,7 +59,14 @@ func answerTierDeps(cache *fleetsessions.TaskIndexCache) answertier.MainDeps {
 				return cache.TaskOf(ctx, sessionID)
 			},
 			Roots: answertier.DefaultVaultRoots(),
+			// The vault index answers "which goal/topic owns this task" and moves
+			// only when a page changes; vaultIndexes reuses one build per vault for
+			// a short TTL so a burst of question registrations and answer-tier probes
+			// does not rebuild it every time (0.85 s of the v0.584.8 300 s profile).
 			IndexFor: func(ctx context.Context, vault string) *fleetboard.VaultIndex {
+				if vaultIndexes != nil {
+					return vaultIndexes.For(ctx, vault)
+				}
 				return fleetboard.VaultIndexFromLiveVaultAPI(ctx, []string{vault})
 			},
 			Ledger: func(ctx context.Context) pkg.SpawnLedger {

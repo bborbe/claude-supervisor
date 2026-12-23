@@ -57,8 +57,17 @@ type ParkedDeclaration struct {
 	Class ParkedClass
 	// Text is the declaration with the marker and surrounding space removed.
 	Text string
-	// PR is set for parked-on-pr.
+	// PR is the first pull request a parked-on-pr declaration names.
 	PR PullRequestRef
+	// OtherPRs are the further pull requests the same line names. A change on any
+	// of them releases the row, but only PR's terminal state satisfies the wait.
+	OtherPRs []PullRequestRef
+	// Bounded is set when the pull request wait was not declared with a bare
+	// owner/repo#number on `⏰ Ends:`: it came from a `⏰ Next:` line, or only a
+	// reference wrapped in punctuation names it. A bounded park expires after
+	// MAX_AGE_S and is released by movement, never by a state that was already
+	// terminal at first sighting.
+	Bounded bool
 	// Host and Port are set for parked-on-host; Port is 22 when the
 	// declaration names none.
 	Host string
@@ -72,7 +81,8 @@ var (
 	// parkedCardPattern matches any declaration mentioning a card, case
 	// insensitively, wherever the word sits in the text.
 	parkedCardPattern = regexp.MustCompile(`(?i)\bcard\b`)
-	// parkedPRPattern matches one whitespace-delimited owner/repo#number token.
+	// parkedPRPattern matches one owner/repo#number token, after parkedPRRefs has
+	// trimmed the punctuation around it.
 	// It is anchored and starts alphanumeric, so a leading `-` cannot match and
 	// no flag can be smuggled into the argv. The number is at least 1.
 	parkedPRPattern = regexp.MustCompile(
@@ -240,23 +250,25 @@ func messageBodyText(body messageBody) string {
 // ClassifyParked turns a closer's last `⏰ Ends:` declaration into exactly one
 // wait class.
 //
-// The returned bool is false when the closer carries no `⏰ Ends:` line at all —
-// a `⏰ Next:` pointer alone is not a park. A declaration that names something
+// A closer with no `⏰ Ends:` line is a park only when inferredPRWait accepts its
+// `⏰ Next:` line; otherwise the returned bool is false. A declaration that names something
 // this build cannot address safely falls through to ParkedUntil with a nil
 // Deadline, so nothing out of range ever reaches a command or a dial.
 func ClassifyParked(closer string) (ParkedDeclaration, bool) {
 	text, ok := parkedDeclarationText(closer)
 	if !ok {
-		return ParkedDeclaration{}, false
+		return inferredPRWait(closer)
 	}
 	declaration := ParkedDeclaration{Class: ParkedUntil, Text: text}
 	if parkedCardPattern.MatchString(text) {
 		declaration.Class = ParkedOnCard
 		return declaration, true
 	}
-	if ref, ok := parkedPRRef(text); ok {
+	refs, bare := parkedPRRefs(text)
+	if bare {
 		declaration.Class = ParkedOnPR
-		declaration.PR = ref
+		declaration.PR = refs[0]
+		declaration.OtherPRs = refs[1:]
 		return declaration, true
 	}
 	// ⚠️ The clock is checked BEFORE the host, and the order is load-bearing: a
@@ -273,6 +285,16 @@ func ClassifyParked(closer string) (ParkedDeclaration, bool) {
 		declaration.Host = host
 		declaration.Port = port
 		return declaration, true
+	}
+	// ⚠️ A reference recognised only by trimming its punctuation is checked LAST and
+	// is bounded. Such a line used to fall through to an unprobeable parked-until,
+	// released after MAX_AGE_S; an unbounded pull request park would turn that hour
+	// into a permanent hold, and checking it earlier would override a named clock.
+	if len(refs) > 0 {
+		declaration.Class = ParkedOnPR
+		declaration.PR = refs[0]
+		declaration.OtherPRs = refs[1:]
+		declaration.Bounded = true
 	}
 	return declaration, true
 }
@@ -293,10 +315,73 @@ func parkedDeclarationText(closer string) (string, bool) {
 	return text, found
 }
 
-// parkedPRRef returns the first owner/repo#number token, if any.
-func parkedPRRef(text string) (PullRequestRef, bool) {
+// closerStateIcons open a closer's state line.
+var closerStateIcons = []string{"🟢", "🟡", "🔴", "🔵", "⚪"}
+
+// inferredPRWait reads a pull request wait from a closer that declares no
+// `⏰ Ends:`.
+//
+// Workers write the same wait on `⏰ Next:`. Left unparked, such a row is resumed
+// with nothing to do until the resume cap holds it, and the review it waited for
+// then does not release it. Three conditions keep a forward pointer from being
+// mistaken for a wait: the closer's last state line reads 🟡 WAITING, its
+// `👤 You:` line asks the operator for nothing, and the `⏰ Next:` line names a
+// qualified pull request and no card.
+func inferredPRWait(closer string) (ParkedDeclaration, bool) {
+	if !strings.HasPrefix(closerStateLine(closer), machineWaitGlyph) {
+		return ParkedDeclaration{}, false
+	}
+	you, next := closerLines(closer)
+	if you != "" && !strings.HasPrefix(strings.ToLower(you), "nothing") {
+		return ParkedDeclaration{}, false
+	}
+	if nextCardPattern.MatchString(next) {
+		return ParkedDeclaration{}, false
+	}
+	refs, _ := parkedPRRefs(next)
+	if len(refs) == 0 {
+		return ParkedDeclaration{}, false
+	}
+	return ParkedDeclaration{
+		Class:    ParkedOnPR,
+		Text:     next,
+		PR:       refs[0],
+		OtherPRs: refs[1:],
+		Bounded:  true,
+	}, true
+}
+
+// closerStateLine returns the last line that opens with a state icon, or "".
+func closerStateLine(closer string) string {
+	state := ""
+	for _, line := range strings.Split(closer, "\n") {
+		line = strings.TrimSpace(line)
+		for _, icon := range closerStateIcons {
+			if strings.HasPrefix(line, icon) {
+				state = line
+				break
+			}
+		}
+	}
+	return state
+}
+
+// parkedPRTokenTrim is the Markdown and punctuation a reference may be wrapped
+// in. It must never contain `-`: trimming one would turn a rejected flag-shaped
+// token into an accepted owner.
+const parkedPRTokenTrim = "`*()[].,;:"
+
+// nextCardPattern matches a card, or several, on a `⏰ Next:` line.
+var nextCardPattern = regexp.MustCompile(`(?i)\bcards?\b`)
+
+// parkedPRRefs returns each distinct owner/repo#number token. bare reports that
+// at least one stands alone, without punctuation around it; the first bare one
+// then leads, so a decorated reference never displaces it.
+func parkedPRRefs(text string) (refs []PullRequestRef, bare bool) {
+	seen := map[PullRequestRef]struct{}{}
 	for _, token := range strings.Fields(text) {
-		match := parkedPRPattern.FindStringSubmatch(token)
+		trimmed := strings.Trim(token, parkedPRTokenTrim)
+		match := parkedPRPattern.FindStringSubmatch(trimmed)
 		if match == nil {
 			continue
 		}
@@ -304,9 +389,29 @@ func parkedPRRef(text string) (PullRequestRef, bool) {
 		if err != nil {
 			continue
 		}
-		return PullRequestRef{Owner: match[1], Repo: match[2], Number: number}, true
+		ref := PullRequestRef{Owner: match[1], Repo: match[2], Number: number}
+		if _, found := seen[ref]; !found {
+			seen[ref] = struct{}{}
+			refs = append(refs, ref)
+		}
+		if trimmed == token && !bare {
+			bare = true
+			refs = leadWith(refs, ref)
+		}
 	}
-	return PullRequestRef{}, false
+	return refs, bare
+}
+
+// leadWith moves ref to the front, keeping the order of the others.
+func leadWith(refs []PullRequestRef, ref PullRequestRef) []PullRequestRef {
+	out := make([]PullRequestRef, 0, len(refs))
+	out = append(out, ref)
+	for _, other := range refs {
+		if other != ref {
+			out = append(out, other)
+		}
+	}
+	return out
 }
 
 // parkedHost returns the first host token, defaulting the port to 22 when the

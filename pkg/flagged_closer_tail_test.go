@@ -268,6 +268,22 @@ var _ = ginkgo.Describe("the incremental closer tail cache", func() {
 		appendCloserLines(goodPath, closerLine, `{"Type":"system","Timestamp":"x"}`+"\n")
 		gomega.Expect(expectCloserMatchesFullRead(goodTick, goodPath)).To(gomega.Equal("first"))
 
+		// A wrong-typed `message` is accepted by both reads (transcriptRecord
+		// carries it as a json.RawMessage) and carries no text, so the earlier
+		// closer stays the answer.
+		for _, oddMessage := range []string{
+			`{"type":"assistant","message":"oops"}`,
+			`{"type":"assistant","message":123}`,
+			`{"type":"assistant","message":[1,2]}`,
+			`{"type":"assistant","message":null}`,
+		} {
+			oddPath := filepath.Join(ginkgo.GinkgoT().TempDir(), "events.jsonl")
+			gomega.Expect(os.WriteFile(oddPath, nil, 0o644)).To(gomega.Succeed())
+			oddTick := &FlaggedTick{}
+			appendCloserLines(oddPath, closerLine, oddMessage+"\n")
+			gomega.Expect(expectCloserMatchesFullRead(oddTick, oddPath)).To(gomega.Equal("first"))
+		}
+
 		// Push the bad lines out of the 256 KB window; a closer inside the
 		// window is read again and matches the full-window read.
 		appendCloserLines(path, badLines...)
