@@ -49,6 +49,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
+	"github.com/bborbe/claude-supervisor/pkg/ownership"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
@@ -357,17 +358,22 @@ func Resolve(
 			return TierCannotTell, "", fmt.Sprintf(
 				"the managed_by %s rung is undecidable: %s", kind, managedOwn.Reason)
 		}
-		if managedSubjectKind, managedSubjectTitle, ok := vaultIndex.Subject(managedBy); ok &&
-			pkg.PageRecordsNoSession(
+		if managedSubjectKind, managedSubjectTitle, ok := vaultIndex.Subject(managedBy); ok {
+			noSession, failure := pkg.PageRecordsNoSession(
 				ctx, inputs.Probes, vault, managedSubjectTitle, managedSubjectKind, "",
-			) {
-			return TierCannotTell, "", fmt.Sprintf(
-				"the managed_by %s %q records no session in the vault-api index, so its owner could not be read",
-				managedSubjectKind, managedSubjectTitle)
+			)
+			if failure != "" {
+				return TierCannotTell, "", failure
+			}
+			if noSession {
+				return TierCannotTell, "", fmt.Sprintf(
+					"the managed_by %s %q records no session in the vault-api index, so its owner could not be read",
+					managedSubjectKind, managedSubjectTitle)
+			}
 		}
 	}
 	// Tiers 2-4 — the goal chain, then the task's own topic, then the fleet.
-	tier, own, _ := pkg.KeeperDetail(ctx, inputs.Probes, vault, goals, taskTopics, "", "")
+	tier, own, fell := pkg.KeeperDetail(ctx, inputs.Probes, vault, goals, taskTopics, "", "")
 	if own != nil && own.IsOwner() {
 		return tier, own.SessionID, fmt.Sprintf("the %s manager owns '%s'", tier, title)
 	}
@@ -377,9 +383,17 @@ func Resolve(
 	}
 	// A rung whose page exists but whose vault-api row records no session id is a
 	// partial owner read: it must resolve to cannot-tell, never fall through to
-	// the fleet.
-	subject, branch, noSession, noSessionFailure := pkg.NoSessionKeeper(
-		ctx, inputs.Probes, vault, goals, taskTopics, "", "",
+	// the fleet. Goal rungs come from the walk just done (KeeperDetail's fell
+	// list), so only the topic rungs are read again.
+	for _, f := range fell {
+		if f.Own.Reason == "no-session" && !strings.HasPrefix(f.Own.Detail, "no page for ") {
+			return TierCannotTell, "", fmt.Sprintf(
+				"the goal page %q records no session in the vault-api index, so its owner could not be read",
+				f.Goal)
+		}
+	}
+	subject, branch, noSession, noSessionFailure := pkg.NoSessionTopicKeeper(
+		ctx, inputs.Probes, vault, goals, taskTopics, "",
 	)
 	if noSessionFailure != "" {
 		return TierCannotTell, "", noSessionFailure
@@ -432,6 +446,10 @@ func unstampedTaskPage(
 		pageDir := ""
 		if relPath != "" {
 			pageDir = filepath.Dir(filepath.Join(vault, filepath.FromSlash(relPath)))
+		} else if path, why := ownership.Locate(vault, title, "task", ""); why == "" && path != "" {
+			// A vault-api index built without task paths still names the page: locate
+			// it on disk so a predecessor-stamped page is not misread as unstamped.
+			pageDir = filepath.Dir(path)
 		}
 		if taskIndex.TitleStampedIn(title, pageDir) {
 			// The page in THIS task directory carries a session id (a predecessor's):

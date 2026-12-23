@@ -628,7 +628,8 @@ func vaultRelativePath(vault string, path string) string {
 }
 
 // PageRecordsNoSession reports whether subject's page exists on disk and has a
-// vault-api row that records no session id.
+// vault-api row that records no session id, and a non-empty failure reason when
+// that read could not be made (an unreadable folder or vault-api list).
 //
 // It is the PARTIAL owner read the answer-tier resolver must not fold into
 // "no owner": a page whose row carries an empty session id cannot say whether
@@ -645,47 +646,54 @@ func PageRecordsNoSession(
 	subject string,
 	branch string,
 	directory string,
-) bool {
+) (noSession bool, failure string) {
 	probes = probes.withDefaults()
 	path, locateWhy := ownership.Locate(vault, subject, branch, directory)
-	if locateWhy != "" || path == "" {
-		return false
+	if locateWhy != "" {
+		return false, fmt.Sprintf("the %s page %q could not be located: %s", branch, subject, locateWhy)
+	}
+	if path == "" {
+		return false, ""
 	}
 	sid, rowWhy := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
-	return rowWhy == "" && sid == ""
+	if rowWhy != "" {
+		return false, rowWhy
+	}
+	return sid == "", ""
 }
 
-// NoSessionKeeper reports the first rung of the keeper walk whose page exists in
-// the vault-api index with an empty session id — a partial owner read that must
-// resolve to cannot-tell, never to the fleet. The walk covers the goals, each
-// goal's declaring topic and the task's own topics, in KeeperDetail's order. A
-// walk cut short by the probe deadline returns a non-empty failure reason.
-func NoSessionKeeper(
+// NoSessionTopicKeeper reports the first TOPIC rung whose page exists in the
+// vault-api index with an empty session id — a partial owner read that must
+// resolve to cannot-tell, never to the fleet. It covers each goal's declaring
+// topic and the task's own topics, in KeeperDetail's order; the goal rungs come
+// from KeeperDetail's fell list, so this walk does not repeat those reads. A
+// read that fails or is cut short by the probe deadline returns a non-empty
+// failure reason, never a silent skip.
+func NoSessionTopicKeeper(
 	ctx context.Context,
 	probes OwnershipProbes,
 	vault string,
 	goals []string,
 	taskTopics []string,
-	directory string,
 	topicsDir string,
 ) (subject, branch string, ok bool, failure string) {
 	for _, goal := range goals {
 		if ctx.Err() != nil {
 			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
 		}
-		if PageRecordsNoSession(ctx, probes, vault, goal, "goal", directory) {
-			return goal, "goal", true, ""
-		}
-	}
-	for _, goal := range goals {
-		if ctx.Err() != nil {
-			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
-		}
 		topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
-		if why != "" || topic == "" {
+		if why != "" {
+			return "", "", false, fmt.Sprintf(
+				"the declaring topic of %q could not be read: %s", goal, why)
+		}
+		if topic == "" {
 			continue
 		}
-		if PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir) {
+		noSession, failure := PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir)
+		if failure != "" {
+			return "", "", false, failure
+		}
+		if noSession {
 			return topic, "topic", true, ""
 		}
 	}
@@ -693,7 +701,11 @@ func NoSessionKeeper(
 		if ctx.Err() != nil {
 			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
 		}
-		if PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir) {
+		noSession, failure := PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir)
+		if failure != "" {
+			return "", "", false, failure
+		}
+		if noSession {
 			return topic, "topic", true, ""
 		}
 	}

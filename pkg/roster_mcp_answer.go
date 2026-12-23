@@ -75,9 +75,20 @@ func (s *RosterToolServer) answerPermission(
 	}
 	// The card's current target is authoritative for who may answer NOW. A card
 	// whose current target is the operator is never answerable by a manager tier.
-	cardTarget, cardTargetFound := "", false
+	cardTarget, cardTargetFound, cardFailure := "", false, ""
 	if kind == AnswerKindPermission {
-		cardTarget, cardTargetFound = s.parkCardTarget(ctx, session)
+		cardTarget, cardTargetFound, cardFailure = s.parkCardTarget(ctx, session)
+	}
+	if cardFailure != "" {
+		// The target could not be read or is ambiguous: refusing is the fail-closed
+		// direction, because an unreadable target cannot prove the card is not the
+		// operator's.
+		reason := fmt.Sprintf(
+			"the card's current target could not be read (%s), so a manager tier cannot be confirmed as answerable",
+			cardFailure,
+		)
+		s.logAnswerRefusal(session.ID, sessionID, "", reason)
+		return "", errors.Errorf(ctx, "answer_permission refused: %s", reason)
 	}
 	if cardTargetFound && isOperatorTarget(cardTarget) {
 		reason := fmt.Sprintf(
@@ -256,19 +267,26 @@ func logTierProbeFailure(sessionID string, failure string) {
 // parkCardTarget returns the attention card's current target for the park this
 // answer settles. A missing board, an unreadable store, no card or more than one
 // card yields ("", false): the caller then falls back to the resolver's verdict.
-func (s *RosterToolServer) parkCardTarget(ctx context.Context, session *Session) (string, bool) {
+func (s *RosterToolServer) parkCardTarget(
+	ctx context.Context,
+	session *Session,
+) (string, bool, string) {
 	if s.Board == nil || session == nil || session.Question == nil {
-		return "", false
+		return "", false, ""
 	}
 	items, err := s.Board.Open(ctx)
 	if err != nil {
-		return "", false
+		return "", false, fmt.Sprintf("the attention board could not be read: %v", err)
 	}
 	cards := settledCards(items, session.ID, session.Question)
-	if len(cards) != 1 {
-		return "", false
+	switch {
+	case len(cards) == 0:
+		return "", false, ""
+	case len(cards) > 1:
+		return "", false, fmt.Sprintf(
+			"the park matches %d open permission cards, so the current target is ambiguous", len(cards))
 	}
-	return strings.TrimSpace(cards[0].Target), true
+	return strings.TrimSpace(cards[0].Target), true, ""
 }
 
 // isOperatorTarget reports whether the target is the operator's own board. An

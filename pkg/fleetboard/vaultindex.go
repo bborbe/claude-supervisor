@@ -7,6 +7,7 @@ package fleetboard
 import (
 	"sort"
 	"strings"
+	"sync"
 )
 
 // VaultIndex is topic and goal titles, and the links between them — read once per
@@ -21,6 +22,7 @@ type VaultIndex struct {
 	goalTopics    map[string][]string
 	taskManagedBy map[string]string
 	taskTopics    map[string][]string
+	normOnce      sync.Once
 	normTitles    map[string]string
 	loaded        map[string]bool
 	// loadTask reads one task's `goals` / `managed_by` on first ask. nil means the
@@ -158,13 +160,19 @@ func sortedCopy(in []string) []string {
 
 // normalizedTitles is `{normalized title: title}`, built once — the index is
 // read-only after construction.
+//
+// ⚠️ It runs on an index the VaultIndexCache shares across concurrent answer-tier
+// probes, so the lazy build is guarded by sync.Once: an unsynchronized
+// `if v.normTitles == nil` is a data race (and a concurrent map write) the first
+// time two probes ask for a title at the same moment.
 func (v *VaultIndex) normalizedTitles() map[string]string {
-	if v.normTitles == nil {
-		v.normTitles = make(map[string]string, len(v.taskTitles))
+	v.normOnce.Do(func() {
+		titles := make(map[string]string, len(v.taskTitles))
 		for _, t := range v.taskTitles {
-			v.normTitles[NormSessionName(t)] = t
+			titles[NormSessionName(t)] = t
 		}
-	}
+		v.normTitles = titles
+	})
 	return v.normTitles
 }
 

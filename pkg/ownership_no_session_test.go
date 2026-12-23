@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -49,29 +50,52 @@ var _ = ginkgo.Describe("PageRecordsNoSession", func() {
 	}
 
 	ginkgo.It("is true for a page whose vault-api row records no session", func() {
-		gomega.Expect(PageRecordsNoSession(
+		noSession, failure := PageRecordsNoSession(
 			ctx, probesWithGoalRow(""), vault, "Goal One", "goal", "",
-		)).To(gomega.BeTrue())
+		)
+		gomega.Expect(failure).To(gomega.BeEmpty())
+		gomega.Expect(noSession).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("is false for a page whose row records a session", func() {
-		gomega.Expect(PageRecordsNoSession(
+		noSession, failure := PageRecordsNoSession(
 			ctx, probesWithGoalRow("goal-mgr"), vault, "Goal One", "goal", "",
-		)).To(gomega.BeFalse())
+		)
+		gomega.Expect(failure).To(gomega.BeEmpty())
+		gomega.Expect(noSession).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("is false for a page with no vault-api row", func() {
 		probes := OwnershipProbes{
 			PageLister: noSessionPageLister{rows: map[string][]VaultAPIRow{}},
 		}
-		gomega.Expect(PageRecordsNoSession(
+		noSession, failure := PageRecordsNoSession(
 			ctx, probes, vault, "Goal One", "goal", "",
-		)).To(gomega.BeFalse())
+		)
+		gomega.Expect(failure).NotTo(gomega.BeEmpty())
+		gomega.Expect(noSession).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("is false for a page missing from disk", func() {
-		gomega.Expect(PageRecordsNoSession(
+		noSession, failure := PageRecordsNoSession(
 			ctx, probesWithGoalRow(""), vault, "Goal Missing", "goal", "",
-		)).To(gomega.BeFalse())
+		)
+		gomega.Expect(failure).To(gomega.BeEmpty())
+		gomega.Expect(noSession).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("reports a failure when the vault-api list fails", func() {
+		probes := OwnershipProbes{PageLister: noSessionErrorLister{}}
+		noSession, failure := PageRecordsNoSession(
+			ctx, probes, vault, "Goal One", "goal", "",
+		)
+		gomega.Expect(failure).To(gomega.ContainSubstring("vault-api could not list"))
+		gomega.Expect(noSession).To(gomega.BeFalse())
 	})
 })
+
+type noSessionErrorLister struct{}
+
+func (noSessionErrorLister) ListAll(context.Context, string) ([]VaultAPIRow, error) {
+	return nil, errors.New("vault-api unavailable")
+}

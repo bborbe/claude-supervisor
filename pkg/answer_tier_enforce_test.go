@@ -131,6 +131,7 @@ func (s scriptedAnswerTier) Resolve(_ context.Context, _, _ string) (AnswerTier,
 type cardBoardStore struct {
 	mutex     sync.Mutex
 	items     []BoardItem
+	openErr   error
 	openCalls int
 	answers   []string
 }
@@ -139,6 +140,9 @@ func (s *cardBoardStore) Open(context.Context) ([]BoardItem, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.openCalls++
+	if s.openErr != nil {
+		return nil, s.openErr
+	}
 	return s.items, nil
 }
 
@@ -327,6 +331,24 @@ var _ = ginkgo.Describe("answer_permission escalated tier", func() {
 		_, err := server.answerPermission(ctx, permissionAnswerBody(), "goal-mgr")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("targeted at the operator"))
+		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("refuses when the attention board cannot be read", func() {
+		board.openErr = fmt.Errorf("store unavailable")
+		_, err := server.answerPermission(ctx, permissionAnswerBody(), "goal-mgr")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("current target could not be read"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("store unavailable"))
+		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("refuses when the park matches more than one open permission card", func() {
+		board.items = []BoardItem{permissionCard("fleet"), permissionCard("operator")}
+		_, err := server.answerPermission(ctx, permissionAnswerBody(), "goal-mgr")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("current target could not be read"))
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("ambiguous"))
 		gomega.Expect(supervisor.answerCalls).To(gomega.Equal(0))
 	})
 
