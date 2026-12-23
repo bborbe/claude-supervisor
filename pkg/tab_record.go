@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -196,37 +195,50 @@ func ReadTabLastClose(dir, sessionID string) (*TabCloseLine, bool) {
 	if err != nil {
 		return nil, false
 	}
-	// item_id -> the open line that created it, so a close can name the id the
-	// record uses rather than the content hash the hook happens to store.
-	opens := map[string]tabEventLine{}
-	var last *tabEventLine
-	for _, raw := range strings.Split(string(data), "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		var event tabEventLine
-		if err := json.Unmarshal([]byte(line), &event); err != nil {
-			continue
-		}
-		if event.Type == "open" {
-			opens[event.ItemID] = event
-			continue
-		}
-		if event.ClosedBy != "" {
-			copied := event
-			last = &copied
-		}
-	}
-	if last == nil {
+	// Scan from the end for the newest closed line and then for the last open
+	// line carrying its item id: decoding the whole 256 KB tail on every refresh
+	// (ReadTabLastClose 0.24 s on the v0.587.0 v16b profile) read every line to
+	// find one close and its open. Both scans stop at the first match, so the
+	// usual tail costs one or two decodes; a line that does not decode is skipped
+	// exactly as the forward scan skipped it.
+	last, ok := lastTabEventLine(data, func(event tabEventLine) bool {
+		return event.Type != "open" && event.ClosedBy != ""
+	})
+	if !ok {
 		return nil, false
 	}
+	open, _ := lastTabEventLine(data, func(event tabEventLine) bool {
+		return event.Type == "open" && event.ItemID == last.ItemID
+	})
 	closeLine := &TabCloseLine{ItemID: last.ItemID, ClosedBy: last.ClosedBy}
-	closeLine.QuestionID = tabQuestionIDForOpen(sessionID, opens[last.ItemID])
+	closeLine.QuestionID = tabQuestionIDForOpen(sessionID, open)
 	if closeLine.QuestionID == "" {
 		closeLine.QuestionID = last.ItemID
 	}
 	return closeLine, true
+}
+
+// lastTabEventLine scans data's lines from the end and returns the newest line
+// that decodes and matches. Lines are taken as byte slices, not copied into a
+// string.
+func lastTabEventLine(data []byte, match func(tabEventLine) bool) (tabEventLine, bool) {
+	pos := len(data)
+	for pos > 0 {
+		start := bytes.LastIndexByte(data[:pos], '\n')
+		line := bytes.TrimSpace(data[start+1 : pos])
+		pos = start
+		if len(line) == 0 {
+			continue
+		}
+		var event tabEventLine
+		if err := json.Unmarshal(line, &event); err != nil {
+			continue
+		}
+		if match(event) {
+			return event, true
+		}
+	}
+	return tabEventLine{}, false
 }
 
 // tabQuestionIDForOpen derives the record's stable id from an open line.
