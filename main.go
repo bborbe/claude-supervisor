@@ -1419,6 +1419,11 @@ func startFleetFaces(
 		Pages:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	}))
 
+	rowStateRows := pkg.NewRowStateRowsCache(
+		pkg.DefaultRowStateRowsCacheTTL, nil,
+		pkg.VaultAPIRowStateSource{Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)},
+	)
+
 	// The per-row session-state read: one row's recorded session against the
 	// wrapper's own liveness sources, launch state and pane, reported as the five
 	// RowSessionState values. vault-ui renders the answer as-is and derives no
@@ -1426,7 +1431,7 @@ func startFleetFaces(
 	mux.Handle("/api/1.0/row-state", handler.RowState(&pkg.RowStateSurface{
 		Vaults:     vaults,
 		OwnVault:   ownVault,
-		VaultCLI:   pkg.ExecCommandRunner{},
+		Rows:       rowStateRows,
 		Registry:   registry,
 		Children:   supervisor.List,
 		Heartbeats: heartbeats.Rows,
@@ -1443,11 +1448,9 @@ func startFleetFaces(
 	// reading each vault's rows once through the vault index and the liveness
 	// sources once for the whole batch. Contract: docs/row-state-endpoint.md.
 	mux.Handle("/api/1.0/row-states", handler.RowStates(&pkg.RowStateBatchSurface{
-		Vaults:   vaults,
-		OwnVault: ownVault,
-		Rows: pkg.VaultAPIRowStateSource{
-			Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
-		},
+		Vaults:     vaults,
+		OwnVault:   ownVault,
+		Rows:       rowStateRows,
 		Registry:   registry,
 		Children:   supervisor.List,
 		Heartbeats: heartbeats.Rows,
