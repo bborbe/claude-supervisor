@@ -63,9 +63,8 @@ var _ = ginkgo.Describe("task-claim session id", func() {
 				"--goal", "g", "--round", "r"},
 			&stdout, &stderr, ledger,
 			taskclaim.Deps{
-				ManagerFor:  func(_, _ string) (string, bool, string) { return "m", true, "" },
-				SetAssignee: func(_, _, _ string) (int, string) { return 0, "" },
-				Now:         func() string { return "2026-12-13T10:00:00Z" },
+				ManagerFor: func(_, _ string) (string, bool, string) { return "m", true, "" },
+				Now:        func() string { return "2026-12-13T10:00:00Z" },
 			},
 		)
 		gomega.Expect(exit).To(gomega.Equal(0))
