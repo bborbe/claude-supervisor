@@ -67,7 +67,7 @@ func newEvaluator(
 			return deps.Sessions(ctx, distinct(ids))
 		})
 	return &evaluator{
-		now: now, sessions: sessions, sessionsErr: err, probes: &probes{deps: deps},
+		now: now, sessions: sessions, sessionsErr: err, probes: &probes{deps: deps, now: now},
 		held: deps.Held, probeTimeout: deps.ProbeTimeout,
 	}
 }
