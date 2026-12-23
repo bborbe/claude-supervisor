@@ -10,6 +10,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/answertier"
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 )
 
@@ -20,6 +21,9 @@ type answerTierResolver struct {
 	// cache memoises the task index while the vault pages are unchanged; nil
 	// builds the index on every call.
 	cache *fleetsessions.TaskIndexCache
+	// vaultIndexes memoises each vault's board index for the answer-tier lookup
+	// for a short TTL; nil builds it on every call.
+	vaultIndexes *fleetboard.VaultIndexCache
 	// deps overrides answerTierDeps in tests; nil uses the live wiring.
 	deps func() answertier.MainDeps
 }
@@ -34,7 +38,7 @@ func (r answerTierResolver) Resolve(
 	if r.deps != nil {
 		deps = r.deps()
 	} else {
-		deps = answerTierDeps(r.cache)
+		deps = answerTierDeps(r.cache, r.vaultIndexes)
 	}
 	registry, ok := deps.Registry()
 	if !ok {
