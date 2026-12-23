@@ -23,15 +23,8 @@ type censusWaiting struct {
 	parked bool
 }
 
-// prose is what the wait says beyond its structured fields. A deadline still ahead
-// is part of it: the end of a reference does not end the deadline.
-func (w censusWaiting) prose() string {
-	text := w.until
-	if w.parked {
-		text += " " + w.text.wording()
-	}
-	return text
-}
+// deadlineOnlyRe is a summary that says no more than that there is a deadline.
+var deadlineOnlyRe = regexp.MustCompile(`(?i)^(?:parked|until|\s)*$`)
 
 // eventBoilerplateRe is the daemon's frame around a quoted closer. Its own
 // "released 1h0m0s after …" would otherwise read as an outside event.
@@ -58,19 +51,10 @@ func censusWait(entry pkg.OpenableEntry) (censusWaiting, bool) {
 	}
 	text := eventBoilerplateRe.ReplaceAllString(on.Summary, "")
 	text = boundedBoilerplateRe.ReplaceAllString(text, "")
-	wait := waitText{Source: "census waiting_on"}
-	if cut, ok := strings.CutSuffix(text, "…"); ok {
-		// The last word is a fragment: `o/r#22` may have been `o/r#2257`.
-		wait.Cut = true
-		wait.Full = oneLine(text)
-		text = cut[:strings.LastIndex(cut, " ")+1]
-	}
-	if text = oneLine(text); text == "" {
-		text = noWaitText
-	}
-	wait.Clause = text
-	if !wait.Cut {
-		wait.Full = text
+	// The last word of a cut text is a fragment: `o/r#22` may have been `o/r#2257`.
+	wait := waitText{Text: oneLine(text), Source: "census waiting_on", Cut: strings.HasSuffix(text, "…")}
+	if wait.Text == "" {
+		wait.Text = noWaitText
 	}
 	return censusWaiting{
 		text: wait, prURL: on.PRURL, cardID: on.CardID, blockers: on.Blockers, until: on.Until,

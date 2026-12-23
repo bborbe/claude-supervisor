@@ -73,6 +73,9 @@ var _ = ginkgo.Describe("Triage census waiting_on", func() {
 		ginkgo.Entry("a deadline that passed", "parked-until",
 			map[string]any{"summary": "parked until " + past, "until": past},
 			flaggedtriage.ShouldRun, false),
+		ginkgo.Entry("a passed deadline beside a person", "parked-until",
+			map[string]any{"summary": "Jana signs until " + past, "until": past},
+			flaggedtriage.CouldNotVerify, true),
 		ginkgo.Entry("pending pull request", "parked-on-pr", map[string]any{
 			"summary": "parked on PR o/r#1 (released 1h0m0s after first sighting at the latest)",
 			"pr_url":  "https://github.com/o/r/pull/1"}, flaggedtriage.ReasonVerified, false),
@@ -106,7 +109,7 @@ var _ = ginkgo.Describe("Triage census waiting_on", func() {
 		w := waitingOn(one(pkg.VaultWaitPage{}), "not-absent",
 			map[string]any{"summary": "session 11111111 still live"})
 		w.sessions = live("idle", time.Hour)
-		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.ShouldRun))
+		gomega.Expect(only(w).Brief.WaitText).To(gomega.Equal("no current wait text"))
 	})
 	ginkgo.It("prefers the daemon's park over an older page wait", func() {
 		w := waitingOn(parked("o/r#1"), "parked-on-pr",
@@ -182,7 +185,8 @@ var _ = ginkgo.Describe("Triage briefs", func() {
 		gomega.Expect(brief).To(gomega.Equal(&flaggedtriage.Brief{
 			WaitText: "Jana hands it over", WaitSource: "park_event", DeferDate: future,
 			ParkEvent: "Jana hands it over", OpenGatingBoxes: []string{"SC1 open"}, OpenTasks: []string{"T1"},
-			Progress: []string{"- 2026-12-22 d", "- 2026-12-21 c more", "- 2026-12-20 b"},
+			Progress:      []string{"- 2026-12-22 d", "- 2026-12-21 c more", "- 2026-12-20 b"},
+			ProgressOrder: "newest first",
 		}))
 		gomega.Expect(report.BriefChars).To(gomega.BeNumerically(">", 0))
 	})
@@ -190,7 +194,7 @@ var _ = ginkgo.Describe("Triage briefs", func() {
 		long := strings.Repeat("ü", 5000)
 		text := "# Success Criteria\n" + strings.Repeat("- [ ] "+long+"\n", 12) +
 			"# Tasks\n" + strings.Repeat("- [ ] "+long+"\n", 12) +
-			"# Progress\n" + strings.Repeat("- 2026-12-23 "+long+"\n", 5)
+			"# Progress\n" + "- 2026-12-20 a\n" + strings.Repeat("- 2026-12-23 "+long+"\n", 5)
 		report := triage(one(pkg.VaultWaitPage{DeferDate: future, ParkEvent: "Jana " + long, Body: text}))
 		brief := report.Rows[0].Brief
 		gomega.Expect(report.BriefChars).To(gomega.BeNumerically("<=", 2500))
@@ -200,17 +204,16 @@ var _ = ginkgo.Describe("Triage briefs", func() {
 		gomega.Expect(len(brief.OpenGatingBoxes)).To(gomega.BeNumerically("<=", 8))
 		gomega.Expect(brief.Omitted).To(gomega.BeNumerically(">=", 8))
 	})
-	ginkgo.DescribeTable("puts the entry that holds the wait first and keeps the three newest",
-		func(entries string, want ...string) {
+	ginkgo.DescribeTable("says which end of Progress is newer, or shows both",
+		func(entries, order string, want ...string) {
 			brief := only(one(pkg.VaultWaitPage{DeferDate: future, Body: body(entries)})).Brief
+			gomega.Expect(brief.ProgressOrder).To(gomega.Equal(order))
 			gomega.Expect(brief.Progress).To(gomega.Equal(want))
 		},
-		ginkgo.Entry("among the newest",
-			"- 2026-12-23 waiting on Jana\n- 2026-12-23 b\n- 2026-12-23 c\n",
-			"- 2026-12-23 waiting on Jana", "- 2026-12-23 c", "- 2026-12-23 b"),
-		ginkgo.Entry("older than the newest",
-			"- 2026-12-23 waiting on Jana\n- 2026-12-23 b\n- 2026-12-23 c\n- 2026-12-23 d\n",
-			"- 2026-12-23 waiting on Jana", "- 2026-12-23 d", "- 2026-12-23 c", "- 2026-12-23 b"),
+		ginkgo.Entry("prepended", "- 2026-12-23 d\n- 2026-12-22 c\n- 2026-12-21 b\n- 2026-12-20 a\n", "newest first",
+			"- 2026-12-23 d", "- 2026-12-22 c", "- 2026-12-21 b"),
+		ginkgo.Entry("one day without times", "- 2026-12-23 a\n- 2026-12-23 b\n- 2026-12-23 c\n- 2026-12-23 d\n- 2026-12-23 e\n",
+			"unknown", "- 2026-12-23 a", "- 2026-12-23 b", "- 2026-12-23 d", "- 2026-12-23 e"),
 	)
 	ginkgo.It("is absent on a row a probe decided", func() {
 		report := triage(one(pkg.VaultWaitPage{DeferDate: past}))
@@ -223,15 +226,11 @@ var _ = ginkgo.Describe("Triage briefs", func() {
 			gomega.Expect(got.Reason).To(gomega.Equal("needs reading"))
 			gomega.Expect(got.Brief.WaitText).To(gomega.Equal(want))
 		},
-		ginkgo.Entry("stamped before today", "- 2026-12-20 — waiting on the verdict\n", "no current wait text"),
+		ginkgo.Entry("names nothing to look up", "- 2026-12-20 — waiting on the verdict\n", "no current wait text"),
 		ginkgo.Entry("re-check moment passed today",
 			"- 2026-12-23 — waiting on the verdict; re-check 2026-12-23T08:00:00Z\n", "no current wait text"),
-		ginkgo.Entry("written today", "- 2026-12-23 — waiting on the verdict\n", "waiting on the verdict"),
-		ginkgo.Entry("older stamp, date still ahead",
-			"- 2026-12-20 — waiting on the verdict due 2026-12-27\n", "waiting on the verdict due 2026-12-27"),
 		ginkgo.Entry("undated under a past day",
 			"- 2026-12-20 — read\n- 06:28 local: waiting on the verdict\n", "no current wait text"),
-		ginkgo.Entry("undated", "- waiting on the verdict\n", "waiting on the verdict"),
 	)
 })
 
@@ -283,7 +282,7 @@ var _ = ginkgo.Describe("Triage unread waits", func() {
 	})
 	ginkgo.DescribeTable("only an allowed census reason restarts an absent session",
 		func(reason string, want flaggedtriage.Verdict) {
-			w := one(pkg.VaultWaitPage{})
+			w := one(pkg.VaultWaitPage{DeferDate: past})
 			w.rows[0]["reason"] = reason
 			gomega.Expect(only(w).Verdict).To(gomega.Equal(want))
 		},
@@ -396,10 +395,142 @@ var _ = ginkgo.Describe("Triage a superseded bot review", func() {
 			comment(head, "2026-12-23T09:00:00Z", body), comment(head, "2026-12-23T11:30:00Z", body)),
 		ginkgo.Entry("approved later on the head", flaggedtriage.ShouldRun, "is approved on its head",
 			comment(head, "2026-12-23T09:00:00Z", body), review("APPROVED", head)),
-		ginkgo.Entry("on an old head", flaggedtriage.ReasonVerified, "still waits for a review of its head",
+		ginkgo.Entry("old, on an old head", flaggedtriage.CouldNotVerify, "none since",
 			comment("old", "2026-12-23T09:00:00Z", body)),
+		ginkgo.Entry("fresh, on an old head", flaggedtriage.ReasonVerified, "re-queue expected",
+			comment("old", "2026-12-23T11:30:00Z", body)),
+		ginkgo.Entry("another comment after it", flaggedtriage.ShouldRun, "request it again",
+			comment(head, "2026-12-23T09:00:00Z", body), comment(head, "2026-12-23T11:30:00Z", "nice")),
+		ginkgo.Entry("decided after it, on an old head", flaggedtriage.ReasonVerified, "still waits for a review of its head",
+			comment("old", "2026-12-23T09:00:00Z", body), review("APPROVED", "old")),
 		ginkgo.Entry("another comment", flaggedtriage.ReasonVerified, "still waits for a review of its head",
 			comment(head, "2026-12-23T09:00:00Z", "Looks fine. Automated review superseded — no review was posted")),
 		ginkgo.Entry("unreadable date", flaggedtriage.CouldNotVerify, "unreadable date", comment(head, "yesterday", body)),
+	)
+})
+
+// understood holds the texts a script decides.
+var understood = map[string]flaggedtriage.Verdict{
+	"review of o/r#1":          flaggedtriage.ReasonVerified,
+	"waiting for o/r#2 merged": flaggedtriage.ShouldRun,
+	"waiting on [[Open]]":      flaggedtriage.ReasonVerified,
+	"[[B]]":                    flaggedtriage.ShouldRun,
+	"soak window closes 2026-12-28T08:00:00Z":         flaggedtriage.ReasonVerified,
+	"the 24 h observation window -> 2026-12-28 08:00": flaggedtriage.ReasonVerified,
+	"parked on card " + cardID:                        flaggedtriage.ShouldRun,
+	"waiting for the release of o/r with abc1234":     flaggedtriage.ShouldRun,
+}
+
+// waitSources puts one text into each place a wait is read from.
+var waitSources = map[string]func(text string) *world{
+	"park_event":     parked,
+	"Progress entry": func(text string) *world { return progress("- 2026-12-22 — waiting for " + text + "\n") },
+	"live closer": func(text string) *world {
+		w := one(pkg.VaultWaitPage{})
+		w.sessions = live("idle", time.Minute)
+		state := w.sessions[sid]
+		state.Ends = text
+		w.sessions[sid] = state
+		return w
+	},
+	"census": func(text string) *world {
+		return waitingOn(one(pkg.VaultWaitPage{}), "parked-until", map[string]any{"summary": noDeadline + text})
+	},
+}
+
+func progress(entries string) *world {
+	return one(pkg.VaultWaitPage{DeferDate: future, Body: "# Success Criteria\n- [ ] a\n# Progress\n" + entries})
+}
+
+func decide(w *world) flaggedtriage.Row {
+	w.prs = map[string]map[string]any{"o/r#1": openPR("MERGEABLE", "SUCCESS"), "o/r#2": {"state": "MERGED"}}
+	w.pages["task:Open"] = pkg.VaultWaitPage{Status: "in_progress"}
+	w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+	w.tag = "v1.0.0"
+	return only(w)
+}
+
+var _ = ginkgo.Describe("A wait text is decided only when all of it is understood", func() {
+	ginkgo.It("decides the texts it understands, in every source", func() {
+		for source, world := range waitSources {
+			for text, want := range understood {
+				gomega.Expect(decide(world(text)).Verdict).To(gomega.Equal(want), "%s: %s", source, text)
+			}
+		}
+	})
+	ginkgo.It("decides none of them once an unknown word is added anywhere", func() {
+		for source, world := range waitSources {
+			for text := range understood {
+				words := strings.Fields(strings.ReplaceAll(text, "[[B]]", "[[B]] "))
+				for at := 0; at <= len(words); at++ {
+					for _, extra := range []string{"Jana", "not", "or", "14:00", "2026-12-29"} {
+						if source == "Progress entry" && at == 0 && text[0] == 's' {
+							continue // "waiting for Jana soak …" is covered by the later positions
+						}
+						mutant := strings.Join(words[:at], " ") + " " + extra + " " + strings.Join(words[at:], " ")
+						got := decide(world(strings.TrimSpace(mutant)))
+						gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify), "%s: %s", source, mutant)
+					}
+				}
+			}
+		}
+	})
+	ginkgo.DescribeTable("needs a reader in every source",
+		func(text string) {
+			for source, world := range waitSources {
+				got := decide(world(text))
+				gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify), source)
+				gomega.Expect(got.Brief).NotTo(gomega.BeNil(), source)
+			}
+		},
+		ginkgo.Entry(nil, "clock-bound on Jana's answer"),
+		ginkgo.Entry(nil, "24 h window closes once the operator answers"),
+		ginkgo.Entry(nil, "no longer clock-bound, next step is mine"),
+		ginkgo.Entry(nil, "2026-12-10 parked until the 24 h window closes"),
+		ginkgo.Entry(nil, "next step: Jana signs off 2026-12-28"),
+		ginkgo.Entry(nil, "next call with the vendor 2026-12-28"),
+		ginkgo.Entry(nil, "24 h window closes 2026-12-22, Jana looks at it 2026-12-28"),
+		ginkgo.Entry(nil, "Jana delivers the file for [[Open]]"),
+		ginkgo.Entry(nil, "Jana signs the contract, see o/r#1"),
+		ginkgo.Entry(nil, "vendor fixes the API; next poll round 14:00"),
+		ginkgo.Entry(nil, "Jana's next message; re-check 14:00"),
+		ginkgo.Entry(nil, "no longer waiting on o/r#1"),
+		ginkgo.Entry(nil, "blocked on review of o/r#1"),
+		ginkgo.Entry(nil, "opened o/r#1, awaiting bot review"),
+	)
+	ginkgo.DescribeTable("a Progress entry counts only when it is certainly the newest",
+		func(entries string, deferDate string, want flaggedtriage.Verdict) {
+			w := progress(entries)
+			page := w.pages["task:T"]
+			page.DeferDate = deferDate
+			w.pages["task:T"] = page
+			gomega.Expect(decide(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("same day, prepended", "- 2026-12-23 10:00 waiting for o/r#1\n- 2026-12-23 09:00 waiting for o/r#2\n", future, flaggedtriage.ReasonVerified),
+		ginkgo.Entry("same day, appended", "- 2026-12-23 09:00 waiting for o/r#1\n- 2026-12-23 10:00 waiting for o/r#2\n", future, flaggedtriage.ShouldRun),
+		ginkgo.Entry("same day, no times", "- 2026-12-23 waiting for o/r#1\n- 2026-12-23 waiting for o/r#2\n", future, flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("times without a day", "- 10:00 waiting for o/r#1\n- 09:00 waiting for o/r#2\n", future, flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("one entry without a stamp", "- 2026-12-23 waiting for o/r#2\n- Jana signs\n", future, flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("day headings, newest first", "### 2026-12-23\n- waiting for o/r#1\n### 2026-12-22\n- waiting for o/r#2\n", future, flaggedtriage.ReasonVerified),
+		ginkgo.Entry("dated ## headings under # Progress", "## 2026-12-22\n- waiting for o/r#1\n## 2026-12-23\n- waiting for o/r#2\n", future, flaggedtriage.ShouldRun),
+		ginkgo.Entry("two time zones", "- 2026-12-23T10:30:00Z waiting for o/r#1\n- 2026-12-23T11:00:00+01:00 waiting for o/r#2\n", future, flaggedtriage.ReasonVerified),
+		ginkgo.Entry("followed by a report", "- 2026-12-22 waiting for o/r#1\n- 2026-12-23 fixed a typo\n", future, flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("followed by a report, no defer", "- 2026-12-22 waiting for o/r#1\n- 2026-12-23 fixed a typo\n", "", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a report about a reference", "- 2026-12-23 o/r#2 merged\n", future, flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("the entry goes on", "- 2026-12-23 waiting for o/r#2\n  Jana signs off\n", future, flaggedtriage.CouldNotVerify),
+	)
+	ginkgo.DescribeTable("a finished blocker does not end a wait Progress may still hold",
+		func(entries string, want flaggedtriage.Verdict) {
+			w := progress(entries)
+			page := w.pages["task:T"]
+			page.DeferDate, page.BlockedBy = "", []string{"[[B]]"}
+			w.pages["task:T"] = page
+			gomega.Expect(decide(w).Verdict).To(gomega.Equal(want))
+		},
+		ginkgo.Entry("no wait", "- 2026-12-23 fixed a typo\n", flaggedtriage.ShouldRun),
+		ginkgo.Entry("superseded wait", "- 2026-12-22 waiting for Jana\n- 2026-12-23 fixed a typo\n", flaggedtriage.ShouldRun),
+		ginkgo.Entry("current wait", "- 2026-12-23 waiting for Jana\n", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("maybe current", "- 2026-12-23 waiting for Jana\n- 2026-12-23 fixed a typo\n", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("pending reference", "- 2026-12-23 waiting for o/r#1\n", flaggedtriage.ReasonVerified),
 	)
 })

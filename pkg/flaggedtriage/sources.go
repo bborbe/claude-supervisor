@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -34,8 +35,11 @@ const pullRequestFields = "state,isDraft,labels,headRefOid,mergeable,reviews,sta
 // releaseQuery compares the commit with the newest tags in one call. GitHub
 // compares tag → commit, so a commit the tag contains is BEHIND or IDENTICAL.
 const releaseQuery = `query($owner:String!,$name:String!,$commit:String!){` +
-	`repository(owner:$owner,name:$name){refs(refPrefix:"refs/tags/",first:5,` +
+	`repository(owner:$owner,name:$name){refs(refPrefix:"refs/tags/",first:20,` +
 	`orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name compare(headRef:$commit){status}}}}}`
+
+// releaseTagRe is a released version; a pre-release or a moving tag is none.
+var releaseTagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
 
 // readCensus fetches the openable census from the daemon.
 func readCensus(ctx context.Context) ([]byte, error) {
@@ -146,8 +150,9 @@ func readReleaseTag(ctx context.Context, repo, commit string) (string, error) {
 	return parseReleaseTag(ctx, out)
 }
 
-// parseReleaseTag picks the first tag that contains the commit. A missing repo,
-// or a comparison GitHub could not make, is an error and not "no release yet".
+// parseReleaseTag picks the first release tag that contains the commit. "" means that
+// the commit is ahead of a release. Anything that does not show that is an error: a
+// missing repo, no release tag, a failed comparison, or only tags of other branches.
 func parseReleaseTag(ctx context.Context, raw []byte) (string, error) {
 	var body struct {
 		Data struct {
@@ -169,17 +174,26 @@ func parseReleaseTag(ctx context.Context, raw []byte) (string, error) {
 	if body.Data.Repository == nil || body.Data.Repository.Refs == nil {
 		return "", errors.New(ctx, "tag comparison names no repository")
 	}
+	ahead := false
 	for _, node := range body.Data.Repository.Refs.Nodes {
+		if !releaseTagRe.MatchString(node.Name) {
+			continue
+		}
 		if node.Compare == nil {
 			return "", errors.Errorf(ctx, "tag %s could not be compared with the commit", node.Name)
 		}
 		switch node.Compare.Status {
 		case "BEHIND", "IDENTICAL":
 			return node.Name, nil
-		case "AHEAD", "DIVERGED":
+		case "AHEAD":
+			ahead = true
+		case "DIVERGED":
 		default:
 			return "", errors.Errorf(ctx, "tag %s compares as %q", node.Name, node.Compare.Status)
 		}
+	}
+	if !ahead {
+		return "", errors.New(ctx, "no recent release tag is on the commit's branch")
 	}
 	return "", nil
 }
