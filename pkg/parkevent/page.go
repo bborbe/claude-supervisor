@@ -81,8 +81,12 @@ func runPageVerb(
 }
 
 // ReplacePage writes updated over the page only while it still holds expected,
-// else ErrPageChanged. The page keeps its file mode.
+// else ErrPageChanged. The page keeps its file mode, and a symlinked page its link.
 func ReplacePage(ctx context.Context, path string, expected, updated []byte) error {
+	path, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return errors.Wrap(ctx, err, "resolve page "+path)
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		return errors.Wrap(ctx, err, "stat page "+path)
@@ -115,13 +119,14 @@ type WatchMember struct {
 	Session string
 }
 
-// MembersOf returns every watch membership a row holds, due or not: the members
-// parked under its name, and all unnamed members of a watch registered for it.
+// MembersOf returns the watch memberships of one row, due or not: the row's own
+// session, and the unnamed members of a watch registered for it.
 //
-// An unreadable store is an error; an absent one holds no watch. A watch names its
-// task by title only, so two vaults' namesakes are indistinguishable here, as they
-// are to the due-watch tick.
-func (s *Store) MembersOf(ctx context.Context, kind, name string) ([]WatchMember, error) {
+// ⚠️ A watch names its task by title only, so a member of the same title under
+// another session may belong to another vault's page. It is left alone.
+//
+// An unreadable store is an error; an absent one holds no watch.
+func (s *Store) MembersOf(ctx context.Context, kind, name, own string) ([]WatchMember, error) {
 	if state, why := s.State(); state == StoreUnreadable {
 		return nil, errors.New(ctx, "park watch store: "+why)
 	}
@@ -131,7 +136,8 @@ func (s *Store) MembersOf(ctx context.Context, kind, name string) ([]WatchMember
 		ours := record.Subject == kind+":"+name
 		for _, session := range record.Sessions {
 			parked := record.Tasks[session]
-			if (parked == name && (ours || kind == "task")) || (ours && parked == "") {
+			mine := own != "" && session == own && parked == name && (ours || kind == "task")
+			if mine || (ours && parked == "") {
 				members = append(members, WatchMember{Slug: record.Slug, Session: session})
 			}
 		}

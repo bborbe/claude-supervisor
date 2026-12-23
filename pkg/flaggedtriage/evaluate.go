@@ -6,6 +6,8 @@ package flaggedtriage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -135,11 +137,21 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 		Question:      d.question,
 		CardID:        d.cardID,
 		CardOpen:      d.cardOpen,
+		PageHash:      pageHash(answer.page),
 	}
 	if d.reason == needsReading {
 		row.Brief = newBrief(d.wait, answer.page)
 	}
 	return result{row: row}
+}
+
+// pageHash identifies the page a verdict was reached on, "" for no page.
+func pageHash(page pkg.VaultWaitPage) string {
+	if page.Status == "" {
+		return ""
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%#v", page))
+	return hex.EncodeToString(sum[:8])
 }
 
 // respectHold keeps a row from being restarted that the daemon or the operator
@@ -175,10 +187,10 @@ func (e *evaluator) respectHold(
 	if !state.held {
 		return d
 	}
-	return decision{verdict: NeedsOperator, reason: "session is held by the operator",
-		evidence: append(d.evidence, "session hold: "+state.reason, "without the hold: "+d.reason),
-		question: fmt.Sprintf("Release the hold on session %s (%s) so %q can run, or leave it held?",
-			clip(entry.SessionID, 8), state.reason, entry.Name)}
+	// The operator set it, so it is an answer already and not a question.
+	return decision{verdict: ReasonVerified,
+		reason:   fmt.Sprintf("session is held by the operator (%s)", clip(oneLine(state.reason), 100)),
+		evidence: append(d.evidence, "without the hold: "+d.reason)}
 }
 
 // decide applies the rules in order, cheapest first. The order is the policy: an
@@ -293,14 +305,15 @@ func (e *evaluator) decideWait(
 	if d.verdict != ShouldRun {
 		return d
 	}
-	// The blockers are done, but a later wait on the page can still hold the row.
+	if page.ParkEvent == "" && page.DeferDate == "" && session.Ends == "" && !session.EndsFailed &&
+		!strings.HasPrefix(entry.Reason, "parked-") && !mayStillWait(progressEntries(page.Body)) {
+		return d
+	}
+	// The blockers are done, but a later wait can still hold the row.
 	// Anything but a clear "should run" keeps it from being restarted.
 	park := e.decidePark(ctx, entry, session, page)
-	if park.verdict != ShouldRun {
-		park.evidence = append(d.evidence, park.evidence...)
-		return park
-	}
-	return d
+	park.evidence = append(d.evidence, park.evidence...)
+	return park
 }
 
 func (e *evaluator) decidePark(
@@ -313,8 +326,8 @@ func (e *evaluator) decidePark(
 		return decision{verdict: CouldNotVerify, reason: "the session's closer could not be read"}
 	}
 	if session.Live && session.Ends != "" {
-		return e.decideText(ctx, keyOf(entry), true,
-			waitText{Clause: session.Ends, Full: session.Ends, Source: "the session's ⏰ Ends:"})
+		return e.decideText(ctx, keyOf(entry),
+			waitText{Text: session.Ends, Source: "the session's ⏰ Ends:"})
 	}
 	census, censusFound := censusWait(entry)
 	if censusFound && strings.HasPrefix(entry.Reason, "parked-") {
@@ -322,117 +335,115 @@ func (e *evaluator) decidePark(
 		// than anything the page says.
 		return e.decideCensus(ctx, keyOf(entry), census)
 	}
-	text, found := parkText(page)
 	state, _, err := pkg.DeferState(ctx, page.DeferDate, e.now)
-	switch state {
-	case pkg.DeferDeferred:
-		return e.decideDeferred(ctx, entry, page)
-	case pkg.DeferDue:
-		// An open card still needs its answer; any other wait lapsed with the date.
-		// A card that could not be read may be that open one.
-		if d := combine(e.probes.namedCards(ctx, text.Clause+" "+census.cardID)); d.verdict == NeedsOperator ||
-			d.verdict == CouldNotVerify {
-			return d
+	switch {
+	case state == pkg.DeferDue:
+		return e.decideDue(ctx, keyOf(entry), page, census)
+	case state != pkg.DeferDeferred && state != pkg.DeferNone:
+		detail := "defer_date: " + page.DeferDate
+		if err != nil {
+			detail = clip(oneLine(err.Error()), 200)
 		}
-		return decision{verdict: ShouldRun, reason: "defer_date is past"}
-	case pkg.DeferNone:
-		if found && (text.Newest || page.ParkEvent != "") {
-			return e.decideText(ctx, keyOf(entry), false, text)
-		}
-		if censusFound {
-			return e.decideCensus(ctx, keyOf(entry), census)
-		}
-		reason := "nothing readable holds it"
-		if entry.Reason != "" {
-			reason += " (census: " + entry.Reason + ")"
-		}
-		return decision{verdict: ShouldRun, reason: reason}
+		return decision{verdict: CouldNotVerify, reason: "defer_date is unreadable", evidence: []string{detail}}
 	}
-	detail := "defer_date: " + page.DeferDate
-	if err != nil {
-		detail = clip(oneLine(err.Error()), 200)
-	}
-	return decision{verdict: CouldNotVerify, reason: "defer_date is unreadable", evidence: []string{detail}}
-}
-
-// decideDeferred decides a row whose defer_date is ahead. The date alone verifies
-// nothing: only the wait behind it does.
-func (e *evaluator) decideDeferred(
-	ctx context.Context,
-	entry pkg.OpenableEntry,
-	page pkg.VaultWaitPage,
-) decision {
 	text, found := parkText(page)
-	if page.Recurring != "" && !namesObservable(text.Clause) {
+	if state == pkg.DeferDeferred && page.Recurring != "" && !namesObservable(text.Text) {
 		return decision{verdict: ReasonVerified, reason: "recurring task is due at its next date",
 			evidence: []string{"recurring: " + page.Recurring}}
 	}
-	switch {
-	case !found:
-	case text.Source != parkEntrySource, text.Newest && namesProbe(text.Clause):
-		// The last thing the page says is what the row waits on, whatever its date.
-		return e.decideText(ctx, keyOf(entry), false, text)
-	case !staleEntry(ctx, text, e.now):
-		d := e.decideText(ctx, keyOf(entry), false, text)
-		if d.verdict == ShouldRun && !text.Newest {
-			// A later entry may have replaced this wait, so its end proves nothing.
-			return withSource(decision{verdict: CouldNotVerify, reason: needsReading}, text)
-		}
-		return d
+	if found {
+		return e.decideText(ctx, keyOf(entry), text)
 	}
-	if census, ok := censusWait(entry); ok {
+	if censusFound {
 		return e.decideCensus(ctx, keyOf(entry), census)
 	}
-	return withSource(decision{verdict: CouldNotVerify, reason: needsReading},
-		waitText{Clause: noWaitText, Source: "page"})
-}
-
-// parkText is the page's wait: `park_event`, else the newest park entry.
-func parkText(page pkg.VaultWaitPage) (waitText, bool) {
-	if page.ParkEvent != "" {
-		return waitText{Clause: page.ParkEvent, Full: page.ParkEvent, Source: "park_event"}, true
-	}
-	return newestParkEntry(page.Body)
-}
-
-// decideText decides a wait from its own words: what it names is probed, a date
-// it is bound to is compared, and any other prose needs a reader.
-func (e *evaluator) decideText(
-	ctx context.Context,
-	self Key,
-	live bool,
-	text waitText,
-) decision {
-	if findings := e.probes.observables(ctx, self, text.Clause); len(findings) > 0 {
-		d := combineText(findings, text.wording())
-		if d.verdict == ShouldRun && namesObservable(strings.TrimPrefix(text.Tail, text.Clause)) {
-			// The entry goes on to another reference, which was not probed.
-			d.verdict, d.reason = CouldNotVerify, needsReading
-		}
-		return withSource(d, text)
-	}
-	if bound, ok := dateBound(ctx, text.Clause, e.now, live); ok {
-		// A probeable reference next to the clause may be the real wait.
-		if text.Full == text.Clause || !namesObservable(text.Full) {
-			return withSource(decision{verdict: ReasonVerified, reason: bound}, text)
-		}
-	}
+	// Neither a date ahead nor its absence says why the row does not run.
 	return withSource(decision{verdict: CouldNotVerify, reason: needsReading}, text)
 }
 
-// decideCensus decides the wait the daemon reports. What it names is probed first;
-// a deadline alone does not say what the row waits on, so it verifies the wait only
-// when the summary is itself date-bound.
+// decideDue decides a row whose defer_date is past. The date ends the park only when
+// nothing else is declared, or when what is declared is over too.
+func (e *evaluator) decideDue(
+	ctx context.Context,
+	self Key,
+	page pkg.VaultWaitPage,
+	census censusWaiting,
+) decision {
+	if d := combine(e.probes.namedCards(ctx, census.cardID)); d.verdict == NeedsOperator ||
+		d.verdict == CouldNotVerify {
+		return d
+	}
+	due := decision{verdict: ShouldRun, reason: "defer_date is past"}
+	if page.ParkEvent == "" {
+		return due
+	}
+	text := waitText{Text: page.ParkEvent, Source: "park_event"}
+	d := e.decideText(ctx, self, text)
+	switch d.verdict {
+	case ShouldRun:
+		return withSource(due, text)
+	case ReasonVerified:
+		// The page says two things: look again now, and the wait still holds.
+		return withSource(decision{verdict: CouldNotVerify, reason: needsReading}, text)
+	}
+	return d
+}
+
+// parkText is the page's wait: `park_event`, else its newest Progress entry when that
+// is a wait the script understands. found is false when the page names none.
+func parkText(page pkg.VaultWaitPage) (waitText, bool) {
+	if page.ParkEvent != "" {
+		return waitText{Text: page.ParkEvent, Source: "park_event"}, true
+	}
+	if newest, ok := newestEntry(progressEntries(page.Body)); ok {
+		text := bare(stampRe.ReplaceAllString(newest.text, ""))
+		if boundRe.MatchString(text) || (waitWordRe.MatchString(text) && namesObservable(text) && onlyReferences(text)) {
+			return waitText{Text: text, Source: "newest Progress entry"}, true
+		}
+	}
+	return waitText{Text: noWaitText, Source: "page"}, false
+}
+
+// decideText decides a wait from its own words, and only when it understands all of
+// them; see boundTo.
+func (e *evaluator) decideText(ctx context.Context, self Key, text waitText) decision {
+	if until, ok := boundTo(ctx, text.Text, e.now); ok && !text.Cut {
+		return withSource(decision{verdict: ReasonVerified,
+			reason: "the wait is bound to " + until.Format(time.RFC3339)}, text)
+	}
+	words := bare(text.Text)
+	return withSource(decideFindings(e.probes.observables(ctx, self, words),
+		!text.Cut && onlyReferences(words)), text)
+}
+
+// decideFindings is combine for findings read out of prose. understood says that the
+// prose names nothing else; otherwise what the references say decides nothing.
+func decideFindings(findings []finding, understood bool) decision {
+	d := combine(findings)
+	if len(findings) == 0 || (!understood && (d.verdict == ShouldRun || d.verdict == ReasonVerified)) {
+		d.verdict, d.reason = CouldNotVerify, needsReading
+	}
+	return d
+}
+
+// decideCensus decides the wait the daemon reports: its structured fields, and its
+// summary when that quotes what the session waits on.
 func (e *evaluator) decideCensus(ctx context.Context, self Key, wait censusWaiting) decision {
+	words := bare(wait.text.Text)
 	findings := e.probes.observables(ctx, self, strings.TrimSpace(
-		wait.prURL+" "+wait.text.Clause+" "+wait.cardID))
+		wait.prURL+" "+words+" "+wait.cardID))
 	for _, name := range wait.blockers {
 		findings = append(findings, e.probes.blocker(ctx, self, name))
 	}
 	if len(findings) > 0 {
-		return withSource(combineText(findings, wait.prose()), wait.text)
+		d := decideFindings(findings, !wait.parked || (!wait.text.Cut && onlyReferences(words)))
+		if d.verdict == ShouldRun && wait.until != "" {
+			// The end of a reference does not end the deadline beside it.
+			d.verdict, d.reason = CouldNotVerify, needsReading
+		}
+		return withSource(d, wait.text)
 	}
-	if wait.until != "" {
+	if wait.until != "" && deadlineOnlyRe.MatchString(strings.ReplaceAll(words, wait.until, "")) {
 		state, _, err := pkg.DeferState(ctx, wait.until, e.now)
 		switch {
 		case err != nil:
@@ -443,26 +454,12 @@ func (e *evaluator) decideCensus(ctx context.Context, self Key, wait censusWaiti
 				reason: "the census deadline " + wait.until + " is past"}, wait.text)
 		}
 	}
-	if bound, ok := dateBound(ctx, wait.text.Clause, e.now, false); ok && !wait.text.Cut {
-		return withSource(decision{verdict: ReasonVerified, reason: bound}, wait.text)
-	}
-	return withSource(decision{verdict: CouldNotVerify, reason: needsReading}, wait.text)
+	return e.decideText(ctx, self, wait.text)
 }
 
 func withSource(d decision, text waitText) decision {
 	d.wait = text
-	d.evidence = append([]string{text.Source + ": " + clip(oneLine(text.shown()), 300)}, d.evidence...)
-	return d
-}
-
-// combineText is combine for findings read out of prose. References end the wait
-// only when the prose names nothing else: a date or a person beside them
-// is a wait nobody read.
-func combineText(findings []finding, text string) decision {
-	d := combine(findings)
-	if d.verdict == ShouldRun && !onlyReferences(text) {
-		d.verdict, d.reason = CouldNotVerify, needsReading
-	}
+	d.evidence = append([]string{text.Source + ": " + clip(oneLine(text.Text), 300)}, d.evidence...)
 	return d
 }
 

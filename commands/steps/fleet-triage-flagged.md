@@ -40,6 +40,8 @@ is typed into a command here.
 
 A script decides a wait only when it understands the whole text. The other rows have reason
 `needs reading` and carry a `brief`: the wait text, the open boxes and the newest Progress entries.
+Where `progress_order` is `unknown`, the entries come from both ends of the page in page order, and
+the reader works out from their text which one is current.
 This part also runs under `--dry-run`, because it changes nothing.
 
 Dispatch **at most 2** subagents (`model: sonnet`) for all of them together, and stay under 150,000
@@ -56,6 +58,9 @@ The reader returns one line per row: `<row> | <verdict> | <reason> | <question>`
 - `needs-operator` — only the operator can say whether the wait still holds, or only the operator
   can do the next step; the question is one sentence they can answer without opening the page.
 - `could-not-verify` — the brief does not settle it.
+
+The reason is never empty, a `|` never appears in it, and `needs-operator` always has a question; the
+commands refuse the whole file otherwise.
 
 ⚠️ **A wait on something that may already have happened is not verified by quoting it.** "Until the
 fixes are released", "until the PRs are merged", "until the watcher writes the file": the brief says

@@ -80,6 +80,8 @@ type Key struct {
 
 // Row is one flagged row's verdict.
 type Row struct {
+	// Number addresses the row in `wake` and in the readers' answers, from 1.
+	Number int `json:"row"`
 	Key
 	SessionID string `json:"session_id"`
 	// SessionLive and SessionStatus are the registry's reading, "" when not live.
@@ -97,6 +99,8 @@ type Row struct {
 	CardOpen bool `json:"card_open"`
 	// Brief is set on every row whose reason is "needs reading".
 	Brief *Brief `json:"brief,omitempty"`
+	// PageHash is the page the verdict was reached on, "" when none was read.
+	PageHash string `json:"page_hash,omitempty"`
 }
 
 // FlagOff is a census row whose page no longer carries a true `flag`.
@@ -120,6 +124,8 @@ type Census struct {
 
 // Report is the whole answer.
 type Report struct {
+	// CheckedAt is when the check started.
+	CheckedAt   time.Time       `json:"checked_at"`
 	Census      Census          `json:"census"`
 	Counts      map[Verdict]int `json:"counts"`
 	Green       bool            `json:"green"`
@@ -236,13 +242,18 @@ func (d Deps) withDefaults() Deps {
 }
 
 const usage = "usage: claude-wrapper flagged-triage [-h] [--json]\n" +
-	"       claude-wrapper flagged-triage wake --vault V --kind K --name N --reason R" +
-	" [--accept-reading] [--timeout 180s]\n"
+	"       claude-wrapper flagged-triage wake --check FILE --row N [--readings FILE]" +
+	" [--outcomes FILE] [--timeout 180s]\n" +
+	"       claude-wrapper flagged-triage report --check FILE [--readings FILE]" +
+	" [--outcomes FILE] [--dry-run]\n"
 
 // Run is the CLI entry point.
 func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps) int {
 	if len(argv) > 0 && argv[0] == "wake" {
 		return runWake(ctx, argv[1:], stdout, stderr, deps)
+	}
+	if len(argv) > 0 && argv[0] == "report" {
+		return runReport(ctx, argv[1:], stdout, stderr, deps)
 	}
 	asJSON := false
 	for _, arg := range argv {
@@ -251,9 +262,11 @@ func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps
 			_, _ = io.WriteString(stdout, usage+"\n"+
 				"One verdict per flagged row of the daemon's openable census. Read-only.\n"+
 				"Exit: 0 report printed (read `green`) · 1 no report · 2 usage.\n\n"+
-				"wake re-checks one row, records the reason on its page, clears its park and\n"+
-				"waits for the daemon to open it.\n"+
-				"Exit: 0 opened · 1 failed · 2 usage · 3 refused · 4 pending.\n")
+				"wake re-checks one row of a check, records the reason on its page, clears its\n"+
+				"park and waits for the daemon to open it. After a failure it continues.\n"+
+				"Exit: 0 opened · 1 failed · 2 usage · 3 refused · 4 pending.\n\n"+
+				"report counts every row of a check once. Read-only.\n"+
+				"Exit: 0 green · 1 no report · 2 usage · 5 not green.\n")
 			return exitOK
 		case "--json":
 			asJSON = true
@@ -319,6 +332,7 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 		rows = append(rows, res.row)
 	}
 	report := &Report{
+		CheckedAt:   start,
 		Census:      census,
 		Counts:      make(map[Verdict]int, len(Verdicts)),
 		Green:       true,
@@ -339,6 +353,9 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 	sort.SliceStable(report.Rows, func(i, j int) bool {
 		return verdictRank(report.Rows[i].Verdict) < verdictRank(report.Rows[j].Verdict)
 	})
+	for i := range report.Rows {
+		report.Rows[i].Number = i + 1
+	}
 	return report, nil
 }
 

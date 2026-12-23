@@ -166,7 +166,7 @@ var (
 	referenceRe = regexp.MustCompile(`(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+[^\s)]*|` +
 		`[\w.-]+/[\w.-]+#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
 	referenceWordRe = regexp.MustCompile(`(?i)\b(?:PRs?|pull|requests?|merged?|closed?|(?:re-)?review(?:s|ed)?|` +
-		`bot|verdict|operator\s+answers?|cards?|answer(?:s|ed)|approv(?:al|ed)|later|parked|next|ends|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
+		`bot|verdict|operator\s+answers?|cards?|answer(?:s|ed)|approv(?:al|ed)|later|parked|ends|wait(?:s|ing)?|at|for|on|of|the|and|until|to|be|is|are|both|its|head)\b`)
 	wordRe        = regexp.MustCompile(`[\p{L}\p{N}]`)
 	prWordRe      = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
 	releaseWordRe = regexp.MustCompile(`(?i)\b(?:releases?d?|tag(?:ged)?|contain(?:s|ing)?|with|commit|in|a)\b`)
@@ -208,18 +208,8 @@ func namesObservable(text string) bool {
 		shortCardRe.MatchString(text) || wikilinkRe.MatchString(text)
 }
 
-// namesProbe reports whether text names a pull request, release or card that can be
-// looked up as written.
-func namesProbe(text string) bool {
-	_, _, release := namedRelease(text)
-	if release || cardIDRe.MatchString(text) {
-		return true
-	}
-	return slices.ContainsFunc(pullRequestRefs(text),
-		func(ref observablereprobe.Observable) bool { return ref.Repo != "" })
-}
-
 // onlyReferences reports whether text names nothing to wait on but its references.
+// "or" is no word of it: two references joined by it do not both have to end.
 func onlyReferences(text string) bool {
 	if repo, commit, ok := namedRelease(text); ok {
 		text = strings.NewReplacer(repo, " ", commit, " ").Replace(text)
@@ -344,7 +334,7 @@ func pullRequestFinding(name string, data map[string]any, now time.Time) finding
 	case review == "APPROVED":
 		return result(actionable, "is approved on its head")
 	}
-	submitted, superseded := supersededReview(data["reviews"], head)
+	submitted, onHead, superseded := supersededReview(data["reviews"], head)
 	if !superseded {
 		return result(waiting, "still waits for a review of its head")
 	}
@@ -352,11 +342,16 @@ func pullRequestFinding(name string, data map[string]any, now time.Time) finding
 	if err != nil {
 		return result(unreadable, "has a superseded review with an unreadable date")
 	}
-	if age := now.Sub(at); age >= requeueWindow {
-		return result(actionable, fmt.Sprintf(
-			"review superseded %d min ago and not repeated; request it again", int(age.Minutes())))
+	age := now.Sub(at)
+	switch {
+	case age < requeueWindow:
+		return result(waiting, "review superseded, re-queue expected")
+	case !onHead:
+		// When the head was pushed is not read, so its review may just be running.
+		return result(unreadable, "has an old superseded review and none since")
 	}
-	return result(waiting, "review superseded, re-queue expected")
+	return result(actionable, fmt.Sprintf(
+		"review superseded %d min ago and not repeated; request it again", int(age.Minutes())))
 }
 
 // supersededPrefix opens the comment the review bot leaves when the head moved
@@ -366,21 +361,22 @@ const supersededPrefix = "Automated review superseded — no review was posted"
 // requeueWindow is how long a re-queue is still expected after that comment.
 const requeueWindow = time.Hour
 
-// supersededReview reports whether the newest review of head is that comment, and
-// when it was posted. GitHub lists reviews oldest first.
-func supersededReview(value any, head string) (submitted string, ok bool) {
+// supersededReview returns the newest such comment that no decisive review follows,
+// and whether it is on head. Other comments say nothing about the review. GitHub
+// lists reviews oldest first.
+func supersededReview(value any, head string) (submitted string, onHead, ok bool) {
 	reviews, _ := value.([]any)
 	for i := len(reviews) - 1; i >= 0; i-- {
 		review, _ := reviews[i].(map[string]any)
-		commit, _ := review["commit"].(map[string]any)
-		if stringField(commit, "oid") != head {
-			continue
+		if !strings.EqualFold(stringField(review, "state"), "COMMENTED") {
+			break
 		}
-		return stringField(review, "submittedAt"),
-			strings.EqualFold(stringField(review, "state"), "COMMENTED") &&
-				strings.HasPrefix(stringField(review, "body"), supersededPrefix)
+		if strings.HasPrefix(stringField(review, "body"), supersededPrefix) {
+			commit, _ := review["commit"].(map[string]any)
+			return stringField(review, "submittedAt"), stringField(commit, "oid") == head, true
+		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // headReview folds each author's latest decisive review of head: one request for
@@ -436,31 +432,41 @@ func hasLabel(value any, name string) (found, ok bool) {
 }
 
 // newestChecks keeps the newest run per workflow and name: GitHub lists a re-run
-// beside the run it replaced. A run that has not started yet is the newest.
+// beside the run it replaced. A run that has not started yet is the newest; a finished
+// one without a start time cannot be ordered, so it neither hides a run nor is hidden.
 func newestChecks(checks []any) ([]map[string]any, bool) {
 	newest := map[string]map[string]any{}
+	var unordered []map[string]any
 	for _, entry := range checks {
 		check, ok := entry.(map[string]any)
 		if !ok {
 			return nil, false
 		}
+		started := startOf(check)
+		if started == "" {
+			unordered = append(unordered, check)
+			continue
+		}
 		key := stringField(check, "workflowName") + "\x00" + stringField(check, "name") +
 			"\x00" + stringField(check, "context")
-		if held, ok := newest[key]; !ok || startOf(check) >= startOf(held) {
+		if held, ok := newest[key]; !ok || started >= startOf(held) {
 			newest[key] = check
 		}
 	}
-	return slices.Collect(maps.Values(newest)), true
+	return slices.AppendSeq(unordered, maps.Values(newest)), true
 }
 
-// startOf orders runs of one check. GitHub sends the zero time, or none, before a
-// run starts; RFC 3339 in UTC sorts as text.
+// startOf orders runs of one check, "" when it cannot. GitHub sends the zero time, or
+// none, before a run starts; RFC 3339 in UTC sorts as text.
 func startOf(check map[string]any) string {
 	started := stringField(check, "startedAt")
-	if started == "" || strings.HasPrefix(started, "0001-") {
-		return "9999"
+	if started != "" && !strings.HasPrefix(started, "0001-") {
+		return started
 	}
-	return started
+	if strings.EqualFold(stringField(check, "status"), "COMPLETED") {
+		return ""
+	}
+	return "9999"
 }
 
 // checkState folds the check rollup, which mixes check runs (status and

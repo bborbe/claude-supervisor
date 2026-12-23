@@ -19,6 +19,8 @@ const (
 	briefBoxLimit   = 200
 	briefBoxes      = 8
 	briefEntries    = 3
+	// briefEnds is how many entries of each end stand in for the newest ones.
+	briefEnds = 2
 )
 
 // Brief is what a reader needs to judge a wait no probe decides, so the reader
@@ -31,9 +33,10 @@ type Brief struct {
 	// OpenGatingBoxes and OpenTasks are the page's first open boxes.
 	OpenGatingBoxes []string `json:"open_gating_boxes"`
 	OpenTasks       []string `json:"open_tasks"`
-	// Progress holds the entry the wait was read from first, then the newest
-	// entries, newest first.
-	Progress []string `json:"progress"`
+	// Progress holds the newest entries, newest first. When the stamps do not say
+	// which end of the page is newer, it holds entries from both, in page order.
+	Progress      []string `json:"progress"`
+	ProgressOrder string   `json:"progress_order"`
 	// Omitted counts the boxes and entries left out to stay within the limits.
 	Omitted int `json:"omitted"`
 }
@@ -41,18 +44,14 @@ type Brief struct {
 // newBrief cuts the page to its limits. What still exceeds the total goes in the
 // order a reader misses it least: tasks, then gating boxes, then older entries.
 func newBrief(wait waitText, page pkg.VaultWaitPage) *Brief {
-	entries := progressEntries(page.Body)
-	slices.Reverse(entries)
-	entries = entries[:min(briefEntries, len(entries))]
-	if wait.Source == parkEntrySource {
-		entries = slices.DeleteFunc(entries, func(entry string) bool { return entry == wait.Full })
-		entries = slices.Insert(entries, 0, wait.Full)
-	}
+	entries, order := briefProgress(progressEntries(page.Body))
 	brief := &Brief{
-		WaitText:   clip(oneLine(wait.shown()), briefWaitLimit),
+		WaitText:   clip(oneLine(wait.Text), briefWaitLimit),
 		WaitSource: wait.Source,
 		DeferDate:  page.DeferDate,
 		ParkEvent:  clip(oneLine(page.ParkEvent), briefWaitLimit),
+
+		ProgressOrder: order,
 	}
 	take := func(texts []string, count, limit int) []string {
 		out := make([]string, 0, count)
@@ -75,6 +74,30 @@ func newBrief(wait waitText, page pkg.VaultWaitPage) *Brief {
 		}
 	}
 	return brief
+}
+
+// briefProgress picks the entries a reader sees, and says how they are ordered.
+func briefProgress(entries []entry) (texts []string, order string) {
+	order = "newest first"
+	if count := len(entries); count > 1 {
+		first, last := entries[0], entries[count-1]
+		switch {
+		case last.after(first):
+			slices.Reverse(entries)
+		case !prepends(entries):
+			order = "unknown"
+			if count > 2*briefEnds {
+				entries = slices.Concat(entries[:briefEnds], entries[count-briefEnds:])
+			}
+		}
+	}
+	if order != "unknown" {
+		entries = entries[:min(briefEntries, len(entries))]
+	}
+	for _, e := range entries {
+		texts = append(texts, e.text)
+	}
+	return texts, order
 }
 
 // size is the brief's text length in characters, without the JSON around it.

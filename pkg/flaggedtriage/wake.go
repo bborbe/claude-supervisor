@@ -42,75 +42,227 @@ type refusal struct {
 }
 
 // Error renders the refusal as the verb prints it.
-func (r refusal) Error() string { return "refused: " + string(r.verdict) + ": " + r.reason }
+func (r refusal) Error() string { return "refused: " + r.detail() }
+
+func (r refusal) detail() string { return string(r.verdict) + ": " + r.reason }
 
 type wakeRequest struct {
-	key           Key
-	reason        string
-	acceptReading bool
-	timeout       time.Duration
+	checkFile, readingsFile, outcomesFile string
+	number                                int
+	timeout                               time.Duration
+
+	key    Key
+	reason string
+	// row is what the check said, and resume the wake that failed on it after writing.
+	row    Row
+	resume *wakeOutcome
+	// read says a reader decided the row.
+	read bool
 }
 
 func runWake(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps) int {
 	var req wakeRequest
 	flags := flag.NewFlagSet("wake", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	flags.StringVar(&req.key.Vault, "vault", "", "vault name")
-	flags.StringVar(&req.key.Kind, "kind", "", "task, goal or topic")
-	flags.StringVar(&req.key.Name, "name", "", "page title")
-	flags.StringVar(&req.reason, "reason", "", "why the wait is over")
-	flags.BoolVar(&req.acceptReading, "accept-reading", false, "a reader decided a `needs reading` row")
+	flags.StringVar(&req.checkFile, "check", "", "the check's JSON report")
+	flags.IntVar(&req.number, "row", 0, "the row's number in the check")
+	flags.StringVar(&req.readingsFile, "readings", "", "the readers' verdicts")
+	flags.StringVar(&req.outcomesFile, "outcomes", "", "where the result is appended")
 	flags.DurationVar(&req.timeout, "timeout", defaultWakeTimeout, "how long to wait for the session")
 	err := flags.Parse(argv)
-	if err != nil || flags.NArg() > 0 || req.key.Vault == "" || req.key.Name == "" || req.timeout <= 0 ||
-		!slices.Contains([]string{"task", "goal", "topic"}, req.key.Kind) {
+	if err != nil || flags.NArg() > 0 || req.checkFile == "" || req.number < 1 || req.timeout <= 0 {
 		_, _ = io.WriteString(stderr, usage)
 		return exitUsage
 	}
-	line, code, err := wake(ctx, req, deps.withDefaults())
-	var refused refusal
-	switch {
-	case stderrors.As(err, &refused):
-		line, code = refused.Error(), exitRefused
-	case err != nil:
+	deps = deps.withDefaults()
+	if err := req.load(ctx, deps.Now.Now().Time()); err != nil {
 		_, _ = fmt.Fprintf(stderr, "flagged-triage wake: %v\n", err)
 		return exitFailed
 	}
-	_, _ = fmt.Fprintln(stdout, line)
+	done, err := wake(ctx, &req, deps)
+	code := map[string]int{resultOpened: exitOK, resultPending: exitPending}[done.Result]
+	var refused refusal
+	switch {
+	case stderrors.As(err, &refused):
+		done, code = wakeOutcome{Result: resultRefused, Detail: refused.detail()}, exitRefused
+	case err != nil:
+		done.Result, done.Detail, code = resultFailed, err.Error(), exitFailed
+		_, _ = fmt.Fprintf(stderr, "flagged-triage wake: %v\n", err)
+	}
+	if code != exitFailed {
+		_, _ = fmt.Fprintf(stdout, "%s: %s\n", done.Result, done.Detail)
+	}
+	done.Row = req.number
+	if err := appendOutcome(ctx, req.outcomesFile, done); err != nil {
+		_, _ = fmt.Fprintf(stderr, "flagged-triage wake: %s, but not recorded: %v\n", done.Result, err)
+		return exitFailed
+	}
 	return code
 }
 
+// load takes the row, its reason and an earlier failed attempt from the run files.
+func (r *wakeRequest) load(ctx context.Context, now time.Time) error {
+	check, err := readCheck(ctx, r.checkFile)
+	if err != nil {
+		return err
+	}
+	if age := now.Sub(check.CheckedAt); age > checkMaxAge || age < -time.Minute {
+		return errors.Errorf(ctx, "the check is %s old, run it again", age.Round(time.Minute))
+	}
+	if r.number > len(check.Rows) {
+		return errors.Errorf(ctx, "the check has no row %d", r.number)
+	}
+	r.row = check.Rows[r.number-1]
+	r.key, r.reason = r.row.Key, r.row.Reason
+	readings, err := readReadings(ctx, r.readingsFile, check)
+	if err != nil {
+		return err
+	}
+	if read, ok := readings[r.number]; ok {
+		r.row.Verdict, r.reason, r.read = read.verdict, read.reason, true
+	}
+	outcomes, err := readOutcomes(ctx, r.outcomesFile)
+	if err != nil {
+		return err
+	}
+	if last, ok := outcomes[r.number]; ok && last.Entry != "" &&
+		(last.Result == resultWritten || last.Result == resultFailed) {
+		r.resume = &last
+	}
+	return nil
+}
+
 // wake re-checks one row, un-parks its page and waits for the daemon to open it.
-func wake(ctx context.Context, req wakeRequest, deps Deps) (string, int, error) {
-	if neutral(req.reason) == "" {
-		return "", 0, refusal{CouldNotVerify, "--reason is empty"}
+func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error) {
+	none := wakeOutcome{}
+	if req.row.Verdict != ShouldRun {
+		return none, refusal{req.row.Verdict, "the check or its reader did not say should-run: " + req.reason}
 	}
 	park, err := deps.Park(ctx)
 	if err != nil {
-		return "", 0, errors.Wrap(ctx, err, "open park watch store")
+		return none, errors.Wrap(ctx, err, "open park watch store")
 	}
 	park.VaultCLI = boundedCLI(park.VaultCLI, deps.ProbeTimeout)
 	path, err := parkevent.PagePath(ctx, park.VaultCLI, req.key.Kind, req.key.Name, req.key.Vault)
 	if err != nil {
-		return "", 0, errors.Wrap(ctx, err, "resolve page")
+		return none, errors.Wrap(ctx, err, "resolve page")
 	}
 	// Read before the evaluation, so any edit from here on fails the write.
 	before, err := os.ReadFile(path) // #nosec G304 -- vault-cli resolved it
 	if err != nil {
-		return "", 0, errors.Wrap(ctx, err, "read page")
+		return none, errors.Wrap(ctx, err, "read page")
 	}
+	var written wakeOutcome
+	var sessionID string
+	if req.resume != nil {
+		written = *req.resume
+		if session, _ := openedSession(ctx, deps, req.key, written.WrittenAt); session != "" {
+			return wakeOutcome{Result: resultOpened, Detail: session}, nil
+		}
+		sessionID, err = admitResume(ctx, req, deps, park.VaultCLI, string(before))
+	} else {
+		written, sessionID, err = begin(ctx, req, deps, park, path, before)
+	}
+	if err != nil {
+		return none, err
+	}
+	written.Detail = ""
+	if err := unpark(ctx, req, deps, park, sessionID, written); err != nil {
+		return written, err
+	}
+	return awaitOpen(ctx, req, deps, park.VaultCLI, written)
+}
+
+// begin admits the row and writes the Progress entry, which is the first change.
+func begin(
+	ctx context.Context,
+	req *wakeRequest,
+	deps Deps,
+	park *parkevent.Deps,
+	path string,
+	before []byte,
+) (wakeOutcome, string, error) {
+	none := wakeOutcome{}
 	page, sessionID, err := admit(ctx, req, deps)
 	if err != nil {
-		return "", 0, err
+		return none, "", err
 	}
 	if err := confirmOnDisk(ctx, req.key, park.VaultCLI, page, string(before)); err != nil {
-		return "", 0, err
+		return none, "", err
 	}
-	written, err := unpark(ctx, req, deps, park, page, sessionID, path, before)
+	// Read before the first write: an unreadable store must leave the page alone.
+	if _, err := park.Store.MembersOf(ctx, req.key.Kind, req.key.Name, sessionID); err != nil {
+		return none, "", errors.Wrap(ctx, err, "read park watches")
+	}
+	now := deps.Now.Now().Time()
+	written := wakeOutcome{
+		Row: req.number, Result: resultWritten, WrittenAt: now,
+		Entry:     wakeEntry(now, req.reason, page.DeferDate, page.ParkEvent),
+		DeferDate: page.DeferDate, ParkEvent: page.ParkEvent,
+	}
+	err = parkevent.ReplacePage(ctx, path, before, []byte(insertProgress(string(before), written.Entry)))
+	if stderrors.Is(err, parkevent.ErrPageChanged) {
+		return none, "", errPageChanged
+	}
 	if err != nil {
-		return "", 0, err
+		return none, "", errors.Wrap(ctx, err, "write progress entry")
 	}
-	return awaitOpen(ctx, req, deps, written)
+	// Recorded at once: a wake that is killed from here on can still be continued.
+	if err := appendOutcome(ctx, req.outcomesFile, written); err != nil {
+		return written, "", errors.Wrap(ctx, err, "progress entry written")
+	}
+	return written, sessionID, nil
+}
+
+// errPageChanged refuses a page that is not the one the verdict was reached on.
+var errPageChanged = refusal{CouldNotVerify, "the page changed since it was checked"}
+
+// admitResume lets a failed wake continue. The verdict was reached before the entry was
+// written, so only what forbids any wake is asked again, and the page on disk must
+// hold that entry and no other park than the one the wake was clearing.
+func admitResume(
+	ctx context.Context,
+	req *wakeRequest,
+	deps Deps,
+	cli parkevent.VaultCLI,
+	text string,
+) (string, error) {
+	entry, found, err := censusRow(ctx, deps, req.key)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", refusal{CouldNotVerify, "the row is not flagged in the census"}
+	}
+	eval := newEvaluator(ctx, deps, deps.Now.Now().Time(), []pkg.OpenableEntry{entry})
+	if eval.sessionsErr != nil {
+		return "", errors.Wrap(ctx, eval.sessionsErr, "read session registry")
+	}
+	if session := eval.sessions[entry.SessionID]; session.Live {
+		return "", refusal{CouldNotVerify, "its session is live (" + session.Status + ")"}
+	}
+	card, err := eval.probes.openCardFor(ctx, entry.SessionID)
+	if err != nil {
+		return "", errors.Wrap(ctx, err, "read open cards")
+	}
+	if card != nil {
+		return "", refusal{NeedsOperator, "the session has an open question"}
+	}
+	if d := eval.respectHold(ctx, entry, SessionState{}, decision{verdict: ShouldRun}); d.verdict != ShouldRun {
+		return "", refusal{d.verdict, d.reason}
+	}
+	disk, err := diskFields(ctx, cli, req.key)
+	if err != nil {
+		return "", err
+	}
+	if !strings.Contains(text, req.resume.Entry) || disk["claude_session_id"] != entry.SessionID ||
+		disk["status"] != "in_progress" || disk["flag"] != "true" || disk["blocked_by"] != "" ||
+		!slices.Contains(pkg.OpeningActors, disk["flag_set_by"]) ||
+		(disk["defer_date"] != "" && !sameInstant(ctx, disk["defer_date"], req.resume.DeferDate)) ||
+		(disk["park_event"] != "" && disk["park_event"] != req.resume.ParkEvent) {
+		return "", errPageChanged
+	}
+	return entry.SessionID, nil
 }
 
 // boundedCLI gives every vault-cli call a deadline. A hanging one would otherwise
@@ -129,7 +281,7 @@ func boundedCLI(cli parkevent.VaultCLI, timeout time.Duration) parkevent.VaultCL
 
 // admit evaluates the row afresh and returns its page and session when it may be
 // woken.
-func admit(ctx context.Context, req wakeRequest, deps Deps) (pkg.VaultWaitPage, string, error) {
+func admit(ctx context.Context, req *wakeRequest, deps Deps) (pkg.VaultWaitPage, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, deps.TotalTimeout)
 	defer cancel()
 	none := pkg.VaultWaitPage{}
@@ -151,7 +303,7 @@ func admit(ctx context.Context, req wakeRequest, deps Deps) (pkg.VaultWaitPage, 
 	}
 	switch {
 	case row.Verdict == ShouldRun:
-	case row.Verdict == CouldNotVerify && row.Reason == needsReading && req.acceptReading:
+	case row.needsReader() && req.read:
 		// The check asks the hold store about should-run rows only.
 		if d := eval.respectHold(ctx, entry, SessionState{}, decision{verdict: ShouldRun}); d.verdict != ShouldRun {
 			return none, "", refusal{d.verdict, d.reason}
@@ -164,11 +316,12 @@ func admit(ctx context.Context, req wakeRequest, deps Deps) (pkg.VaultWaitPage, 
 		return none, "", errors.Wrap(ctx, err, "read page")
 	}
 	page := answer.page
-	if page.Recurring != "" {
-		return none, "", refusal{row.Verdict, "a recurring row runs on its own date"}
+	if pageHash(page) != req.row.PageHash {
+		// A verdict, a reader's above all, holds for the page it was reached on.
+		return none, "", errPageChanged
 	}
 	state, _, _ := pkg.DeferState(ctx, page.DeferDate, eval.now)
-	if page.CreatedBy == recurringCreator && state == pkg.DeferDeferred {
+	if (page.Recurring != "" || page.CreatedBy == recurringCreator) && state == pkg.DeferDeferred {
 		return none, "", refusal{row.Verdict, "its defer_date is a schedule date"}
 	}
 	return page, entry.SessionID, nil
@@ -201,24 +354,57 @@ func confirmOnDisk(
 	page pkg.VaultWaitPage,
 	text string,
 ) error {
-	changed := refusal{CouldNotVerify, "the page changed since it was checked"}
-	if !strings.HasSuffix(strings.TrimSpace(text), strings.TrimSpace(page.Body)) {
-		return changed
+	if strings.TrimSpace(bodyOf(text)) != strings.TrimSpace(page.Body) {
+		return errPageChanged
 	}
-	disk := map[string]string{}
-	for _, field := range []string{"status", "flag", "flag_set_by", "defer_date", "claude_session_id"} {
-		value, err := parkevent.GetField(ctx, cli, key.Kind, key.Name, field, key.Vault)
-		if err != nil {
-			return errors.Wrap(ctx, err, "confirm page on disk")
-		}
-		disk[field] = value
+	disk, err := diskFields(ctx, cli, key)
+	if err != nil {
+		return err
 	}
 	if disk["claude_session_id"] != page.SessionID || disk["status"] != page.Status || disk["flag"] != page.Flag ||
+		disk["park_event"] != oneLine(page.ParkEvent) || disk["recurring"] != page.Recurring ||
+		disk["created_by"] != page.CreatedBy || disk["blocked_by"] != listText(page.BlockedBy) ||
 		!slices.Contains(pkg.OpeningActors, disk["flag_set_by"]) ||
 		!sameInstant(ctx, disk["defer_date"], page.DeferDate) {
-		return changed
+		return errPageChanged
 	}
 	return nil
+}
+
+// diskFields reads the fields that can forbid a wake from the page itself.
+func diskFields(ctx context.Context, cli parkevent.VaultCLI, key Key) (map[string]string, error) {
+	disk := map[string]string{}
+	for _, field := range []string{
+		"status", "flag", "flag_set_by", "defer_date", "park_event", "blocked_by", "recurring",
+		"created_by", "claude_session_id",
+	} {
+		value, err := parkevent.GetField(ctx, cli, key.Kind, key.Name, field, key.Vault)
+		if err != nil {
+			return nil, errors.Wrap(ctx, err, "confirm page on disk")
+		}
+		disk[field] = oneLine(value)
+	}
+	// A list prints as `[[[A]] [[B]]]`, a single value as `[[A]]`.
+	if list := disk["blocked_by"]; strings.HasPrefix(list, "[[[") || !strings.HasPrefix(list, "[[") {
+		disk["blocked_by"] = strings.TrimSuffix(strings.TrimPrefix(list, "["), "]")
+	}
+	return disk, nil
+}
+
+// listText is a list as `vault-cli get` prints it, less the outer brackets.
+func listText(values []string) string { return oneLine(strings.Join(values, " ")) }
+
+// bodyOf is a page without its frontmatter.
+func bodyOf(text string) string {
+	rest, ok := strings.CutPrefix(strings.ReplaceAll(text, "\r\n", "\n"), "---\n")
+	if !ok {
+		return text
+	}
+	_, body, ok := strings.Cut("\n"+rest, "\n---\n")
+	if !ok {
+		return text
+	}
+	return body
 }
 
 func sameInstant(ctx context.Context, a, b string) bool {
@@ -230,72 +416,76 @@ func sameInstant(ctx context.Context, a, b string) bool {
 	return leftSet == rightSet && left.Equal(right)
 }
 
-// unpark records the wake and then clears the park, in that order: a page whose
-// park vanished without a record would hide why the row restarted. It returns when
-// the record was written.
+// unpark clears the park whose end the Progress entry records. The entry comes first:
+// a page whose park vanished without a record would hide why the row restarted.
 //
 // The park watch and the closer's park go before the two keys: the daemon writes
-// defer_date back from either one.
+// defer_date back from either one. Every step can be repeated.
 func unpark(
 	ctx context.Context,
-	req wakeRequest,
+	req *wakeRequest,
 	deps Deps,
 	park *parkevent.Deps,
-	page pkg.VaultWaitPage,
 	sessionID string,
-	path string,
-	before []byte,
-) (time.Time, error) {
-	members, err := park.Store.MembersOf(ctx, req.key.Kind, req.key.Name)
+	written wakeOutcome,
+) error {
+	members, err := park.Store.MembersOf(ctx, req.key.Kind, req.key.Name, sessionID)
 	if err != nil {
-		return time.Time{}, errors.Wrap(ctx, err, "read park watches")
+		return errors.Wrap(ctx, err, "progress entry written, park watches not read")
 	}
-	entry := wakeEntry(deps.Now.Now().Time(), req.reason, page.DeferDate, page.ParkEvent)
-	err = parkevent.ReplacePage(ctx, path, before, []byte(insertProgress(string(before), entry)))
-	if stderrors.Is(err, parkevent.ErrPageChanged) {
-		return time.Time{}, refusal{CouldNotVerify, "the page changed since it was checked"}
-	}
-	if err != nil {
-		return time.Time{}, errors.Wrap(ctx, err, "write progress entry")
-	}
-	written := deps.Now.Now().Time()
 	for _, member := range members {
 		if err := parkevent.Release(ctx, park, member); err != nil {
-			return written, errors.Wrap(ctx, err, "progress entry written, park watch not released")
+			return errors.Wrap(ctx, err, "progress entry written, park watch not released")
 		}
 	}
 	if sessionID != "" {
-		if err := deps.ReleasePark(ctx, sessionID, written); err != nil {
-			return written, errors.Wrap(ctx, err, "progress entry written, closer park not released")
+		if err := deps.ReleasePark(ctx, sessionID, deps.Now.Now().Time()); err != nil {
+			return errors.Wrap(ctx, err, "progress entry written, park watch released, closer park not released")
 		}
 	}
 	for _, field := range []struct{ name, value string }{
-		{"defer_date", page.DeferDate}, {"park_event", page.ParkEvent},
+		{"defer_date", written.DeferDate}, {"park_event", written.ParkEvent},
 	} {
 		if field.value == "" {
 			continue
 		}
 		err := parkevent.ClearField(ctx, park.VaultCLI, req.key.Kind, req.key.Name, field.name, req.key.Vault)
 		if err != nil {
-			return written, errors.Wrapf(ctx, err, "progress entry written, %s not cleared", field.name)
+			return errors.Wrapf(ctx, err, "progress entry written, both parks released, %s not cleared", field.name)
 		}
 	}
-	return written, nil
+	return nil
 }
 
 // awaitOpen polls the census until the row's session is live. A session that was
 // already running at the write is not the one this wake started.
 func awaitOpen(
 	ctx context.Context,
-	req wakeRequest,
+	req *wakeRequest,
 	deps Deps,
-	written time.Time,
-) (string, int, error) {
-	deadline := written.Add(req.timeout)
+	cli parkevent.VaultCLI,
+	written wakeOutcome,
+) (wakeOutcome, error) {
+	deadline := deps.Now.Now().Time().Add(req.timeout)
+	recleared := false
 	for {
-		session, reason := openedSession(ctx, deps, req.key, written)
+		session, reason := openedSession(ctx, deps, req.key, written.WrittenAt)
 		if session != "" {
-			return "opened: " + session, exitOK, nil
+			return wakeOutcome{Result: resultOpened, Detail: session}, nil
+		}
+		// A tick that was past its release check when the park was released writes the
+		// date back once. That one is cleared again; any other date is somebody's own.
+		date, err := parkevent.GetField(ctx, cli, req.key.Kind, req.key.Name, "defer_date", req.key.Vault)
+		if err != nil {
+			return written, errors.Wrap(ctx, err, "row un-parked, defer_date not read again")
+		}
+		if date != "" && !recleared && sameInstant(ctx, date, written.DeferDate) {
+			recleared = true
+			err := parkevent.ClearField(ctx, cli, req.key.Kind, req.key.Name, "defer_date", req.key.Vault)
+			if err != nil {
+				return written, errors.Wrap(ctx, err, "row un-parked, defer_date came back and was not cleared")
+			}
+			date = ""
 		}
 		left := deadline.Sub(deps.Now.Now().Time())
 		if left <= 0 {
@@ -303,10 +493,13 @@ func awaitOpen(
 				strings.HasPrefix(reason, string(pkg.ParkedNoDeclaration)) {
 				reason += " (the release of the closer's park did not take)"
 			}
-			return "pending: " + reason, exitPending, nil
+			if date != "" {
+				reason += " (defer_date was set again to " + date + ")"
+			}
+			return wakeOutcome{Result: resultPending, Detail: reason}, nil
 		}
 		if err := deps.Sleep(ctx, min(wakePollInterval, left)); err != nil {
-			return "", 0, errors.Wrap(ctx, err, "row un-parked, waiting for its session")
+			return written, errors.Wrap(ctx, err, "row un-parked, waiting for its session")
 		}
 	}
 }

@@ -281,7 +281,7 @@ func progressBodyEnd(body string) string {
 		offset    int
 	)
 	for _, line := range strings.SplitAfter(body, "\n") {
-		if ch, n, ok := fenceRun(line); ok {
+		if ch, n, ok := FenceRun(line); ok {
 			switch {
 			case fenceChar == 0:
 				fenceChar, fenceLen = ch, n
@@ -303,9 +303,9 @@ func progressBodyEnd(body string) string {
 	return body
 }
 
-// fenceRun reports the fence marker a line opens or closes: at least three
+// FenceRun reports the fence marker a line opens or closes: at least three
 // consecutive backticks or tildes as the line's first non-space characters.
-func fenceRun(line string) (byte, int, bool) {
+func FenceRun(line string) (byte, int, bool) {
 	trimmed := strings.TrimLeft(line, " \t")
 	if len(trimmed) < 3 {
 		return 0, 0, false
