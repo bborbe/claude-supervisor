@@ -47,8 +47,18 @@ type SharedReads struct {
 	holds        map[string]Hold
 	holdsRead    bool
 	transcripts  transcriptIndex
+	inFlight     *inFlightCache
 
 	taskScans int
+}
+
+// inFlightCache returns the pass's cache of the in-flight filesystem facts,
+// building it on first use.
+func (s *SharedReads) inFlightCache() *inFlightCache {
+	if s.inFlight == nil {
+		s.inFlight = newInFlightCache()
+	}
+	return s.inFlight
 }
 
 // transcriptIndex is one listing of the transcript directory's project folders:
