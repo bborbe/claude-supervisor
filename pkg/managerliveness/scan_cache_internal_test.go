@@ -286,6 +286,42 @@ var _ = ginkgo.Describe("the shared transcript index", func() {
 		gomega.Expect(index.stale(projects)).To(gomega.BeTrue())
 	})
 
+	// The listing is incremental per directory: an unchanged directory keeps its
+	// cached files when another directory changes, and a removed directory drops
+	// its files.
+	ginkgo.It("re-lists only the changed directory and drops a removed one", func() {
+		stamp := time.Unix(1_760_000_000, 0)
+		writeScanFile(filepath.Join(projects, "a", "sid1.jsonl"), "{}", stamp)
+		writeScanFile(filepath.Join(projects, "b", "sid2.jsonl"), "{}", stamp)
+		gomega.Expect(os.Chtimes(filepath.Join(projects, "a"), stamp, stamp)).To(gomega.Succeed())
+		gomega.Expect(os.Chtimes(filepath.Join(projects, "b"), stamp, stamp)).To(gomega.Succeed())
+		index := NewTranscriptIndex()
+
+		_, ok := sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		_, ok = sharedRunner(index).transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		// Directory a changes: a new transcript appears there. Directory b is
+		// unchanged and keeps its cached files.
+		writeScanFile(filepath.Join(projects, "a", "sid3.jsonl"), "{}", stamp)
+		later := stamp.Add(10 * time.Second)
+		gomega.Expect(os.Chtimes(filepath.Join(projects, "a"), later, later)).To(gomega.Succeed())
+
+		age, ok := sharedRunner(index).transcriptAge("sid3", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(age).To(gomega.Equal(1000))
+		_, ok = sharedRunner(index).transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+
+		// Directory b is removed: its transcript is gone from the next scan.
+		gomega.Expect(os.RemoveAll(filepath.Join(projects, "b"))).To(gomega.Succeed())
+		_, ok = sharedRunner(index).transcriptAge("sid2", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeFalse())
+		_, ok = sharedRunner(index).transcriptAge("sid1", 1_760_001_000)
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("reads an appended transcript's new mtime without re-listing", func() {
 		stamp := time.Unix(1_760_000_000, 0)
 		path := filepath.Join(projects, "a", "sid1.jsonl")

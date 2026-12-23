@@ -74,13 +74,16 @@ func lowerMap(titles []string) map[string]string {
 }
 
 func (v *VaultIndex) loadTaskOnce(key string) {
+	// An eagerly built index (no lazy loader) is read-only: returning before
+	// touching `loaded` lets callers share one index across goroutines without a
+	// data race on the map.
+	if v.loadTask == nil {
+		return
+	}
 	if v.loaded[key] {
 		return
 	}
 	v.loaded[key] = true
-	if v.loadTask == nil {
-		return
-	}
 	goals, managedBy := v.loadTask(key)
 	if len(goals) > 0 {
 		if v.taskGoals == nil {
