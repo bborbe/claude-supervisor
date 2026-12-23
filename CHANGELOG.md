@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.588.0
 
 - feat: **the fleet round prints a one-screen `<round>.screen` to chat and the manager never reads `<round>.render`.** The delegate's row 20 now writes the full render as the archive and runs `claude-wrapper fleet-screen --round <round> --session <manager session id>` (new `pkg/fleetscreen` + `fleet-screen` subcommand) to write `<round>.screen` from the render, the open-items ledger and the attention board's open-card list: `changed:`, `done:`, one `operator: ` line with `card:` / `uncarded:` lines, every seven-token debt/skip/refusal/not-run line, and the render path. After the row 19 tail's `manager-receipt --check`/`--debt`, `fleet-screen --append-tail <file>` appends the tail verdict lines to both `<round>.screen` and `<round>.render` (dedup) so the archive stays complete and token counts stay equal. New `check fleet-screen` (`pkg/check/fleet_screen.go`, `make check-fleet-screen`, added to `precommit`): static docs contract by default and `--screen/--render/--board` live validation (size cap, `changed:`/`done:`, one `operator:` line, section-4 ids represented, card ids open, token counts equal). Docs updated: `commands/steps/output-shape.md`, `commands/steps/round-dispatch.md`, `agents/fleet-round.md`, `commands/fleet-drive.md` row 20, `commands/steps/fleet-round-tail.md`, `docs/handback-contract.md`, `docs/fleet-surface.md` § Sweep output. Task: dd71f4bc-76f1-4a53-a3fc-c88e8104a8f1
 
