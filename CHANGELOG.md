@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.597.4
+
+- **fix** — f0517c8 move NormalizeCloser perf bullet into v0.597.3 section
+
 ## v0.597.3
 
 - **fix** — 544350f move the park gate bullet back under Unreleased after the v0.595.1 cut
