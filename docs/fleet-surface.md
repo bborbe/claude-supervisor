@@ -1291,20 +1291,20 @@ no approval record, and a resumed row was already approved and already running; 
 tasks, **0** were `human_review` or `hold` and **632** were `completed` — the flag never
 expressed the parked class; the two fields beside it do.
 
-**`approved_by: manager` — the one approval a manager writes, and its boundary.** A
-`phase: todo` row is the operator's inbox, and a manager never flips it — with exactly one
-exception, ruled 2026-11-13 (the vault's Decision Table row *"Start a session (worker) on a
-task"*): a row that goal-round row 4d **itself filed** for an undriven SC/DoD box
-(`planned_by: goal-plan-undriven`) **and** classified as a two-way door, on a goal at
-`execution`, below the worker target, is approved with `vault-cli task approve --by manager`.
-It then opens through the ordinary `To open` path — this table's rows are unchanged, because
-that path reads `phase`, never `approved_by`, and the row carries no flag. A one-way row stays
-at `todo` and rides the round's approve card; a wide-reach one gets a `### Decision:` block and
-a talk-through, never a card asking for the decision. A manager-measurable or
-closing-restatement row never reaches this boundary: the decision returns `manager-ticks` and
-files nothing, so there is no row to approve. The decision has one home,
-`claude-wrapper undriven-plan`, and `scripts/tests/test_undriven_plan.py` § ApprovalBoundary pins
-that an operator-filed or one-way row is never approved by a manager.
+**`approved_by: manager` — what a manager may approve, and its boundary.** A `phase: todo`
+row is the operator's inbox. A manager flips one only when `claude-wrapper manager-approval
+decide` returns it (operator, 2026-12-24; replaces the 2026-11-13 exception for rows the goal
+round filed itself): a **goal manager** a task of its own goal, a **topic manager** a goal or a
+task of its own topic, each closing a named, still-open closing item of that subject. Refused,
+and left on the operator's approve card: a one-way step, no named open item, another subject,
+a subject not in execution, an item a running task covers, no free capacity, and an item whose
+text changed since the operator approved the subject. For changed items the operator confirms
+once per subject (`criteria_confirmed_by` / `criteria_confirmed_at`), until the text changes
+again. The approved row carries `approved_for` and `approved_for_item`, so the operator can
+review and reverse it. It then opens through the ordinary `To open` path — this table's rows
+are unchanged, because that path reads `phase`, never `approved_by`. The round step is
+`commands/steps/manager-approve.md`; the decision and its refusal tests are
+`pkg/managerapproval`.
 
 ⚠️ **The `check-resume-flag-clause.py` linter that pinned this was retired on 2026-11-20 with the thin-caller rewrite; the predicate it parsed now has **no linter successor**, so this bullet is prose-only until one is written.**, which parses the gate's `not parked`
 bullet into a predicate and evaluates fixture rows through it and through Step 0.5's own

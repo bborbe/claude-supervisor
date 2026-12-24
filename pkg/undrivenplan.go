@@ -44,9 +44,8 @@ import (
 //   - `open` requires `live < soft` on the row's mode axis.
 //   - At most ONE file per goal per round, SC boxes before DoD boxes, page order
 //     within each. Ranked, never bulk.
-//   - `phase: todo` is the operator's inbox: only a row this step itself filed
-//     (`planned_by: goal-plan-undriven`) AND labelled two-way may be approved by a
-//     manager.
+//   - This decision files and routes; it never approves. Which `phase: todo` row a
+//     manager may approve is `manager-approval decide` (pkg/managerapproval) alone.
 const (
 	// UndrivenPlannedBy is the marker a row this step filed carries.
 	UndrivenPlannedBy = "goal-plan-undriven"
@@ -100,15 +99,6 @@ type UndrivenRow struct {
 	Proof string `json:"proof"`
 }
 
-// UndrivenPending is one todo row already on disk.
-type UndrivenPending struct {
-	Task            *string `json:"task"`
-	PlannedBy       string  `json:"planned_by"`
-	Door            string  `json:"door"`
-	Phase           string  `json:"phase"`
-	OperatorFlagged bool    `json:"operator_flagged"`
-}
-
 // UndrivenCap is the spawn mode's headroom.
 type UndrivenCap struct {
 	Mode *string  `json:"mode"`
@@ -126,7 +116,6 @@ type UndrivenPayload struct {
 	CoverageRan *bool              `json:"coverage_ran"`
 	GoalPhase   *string            `json:"goal_phase"`
 	Rows        *[]UndrivenRow     `json:"rows"`
-	Pending     *[]UndrivenPending `json:"pending"`
 	Cap         *UndrivenCap       `json:"cap"`
 	Card        *UndrivenCardState `json:"card"`
 }
@@ -146,12 +135,6 @@ type UndrivenFile struct {
 	Route         string `json:"route"`
 	PlannedBy     string `json:"planned_by"`
 	DecisionBlock bool   `json:"decision_block"`
-}
-
-// UndrivenOpen is one `open[]` entry.
-type UndrivenOpen struct {
-	Task string `json:"task"`
-	Mode string `json:"mode"`
 }
 
 // UndrivenCardItem is one approve-card item.
@@ -175,12 +158,9 @@ type UndrivenCard struct {
 
 // UndrivenOutput is the JSON stdout document, in the Python's key order.
 type UndrivenOutput struct {
-	Decisions        []UndrivenDecision `json:"decisions"`
-	File             []UndrivenFile     `json:"file"`
-	Open             []UndrivenOpen     `json:"open"`
-	ApproveByManager []string           `json:"approve_by_manager"`
-	HeldOnCap        []string           `json:"held_on_cap"`
-	Card             *UndrivenCard      `json:"card"`
+	Decisions []UndrivenDecision `json:"decisions"`
+	File      []UndrivenFile     `json:"file"`
+	Card      *UndrivenCard      `json:"card"`
 }
 
 // UndrivenError is a refused payload: the message the CLI prints and its exit code.
@@ -245,7 +225,6 @@ func UndrivenDecide(payload UndrivenPayload) (UndrivenOutput, error) {
 		{"coverage_ran", payload.CoverageRan != nil},
 		{"goal_phase", payload.GoalPhase != nil},
 		{"rows", payload.Rows != nil},
-		{"pending", payload.Pending != nil},
 		{"cap", payload.Cap != nil},
 		{"card", payload.Card != nil},
 	}
@@ -260,36 +239,10 @@ func UndrivenDecide(payload UndrivenPayload) (UndrivenOutput, error) {
 	}
 
 	out := UndrivenOutput{
-		Decisions:        []UndrivenDecision{},
-		File:             []UndrivenFile{},
-		Open:             []UndrivenOpen{},
-		ApproveByManager: []string{},
-		HeldOnCap:        []string{},
+		Decisions: []UndrivenDecision{},
+		File:      []UndrivenFile{},
 	}
 	cardOpen := payload.Card.Open
-
-	// Pending rows: only this step's own two-way rows may be approved by a manager.
-	for _, pending := range *payload.Pending {
-		if pending.Phase != "todo" || pending.PlannedBy != UndrivenPlannedBy {
-			continue
-		}
-		// An operator-flagged row is already approved: never write `approved_*` for it.
-		if pending.OperatorFlagged {
-			continue
-		}
-		if pending.Door != "two-way" || *payload.GoalPhase != "execution" {
-			continue
-		}
-		if pending.Task == nil {
-			return UndrivenOutput{}, UndrivenError{Message: "malformed payload entry: pending row names no task"}
-		}
-		if undrivenBelowSoftCap(*cap) {
-			out.ApproveByManager = append(out.ApproveByManager, *pending.Task)
-			out.Open = append(out.Open, UndrivenOpen{Task: *pending.Task, Mode: *cap.Mode})
-		} else {
-			out.HeldOnCap = append(out.HeldOnCap, *pending.Task)
-		}
-	}
 
 	if !*payload.CoverageRan {
 		return out, nil

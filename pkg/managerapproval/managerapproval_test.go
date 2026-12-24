@@ -1,0 +1,375 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerapproval_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/managerapproval"
+)
+
+const (
+	approvedAt = "2026-12-01T10:00:00+01:00"
+	commitAt   = "2026-12-01T10:01:00+01:00"
+	laterAt    = "2026-12-05T10:00:00+01:00"
+)
+
+// vault is a throwaway vault in its own git repository.
+type vault struct{ root string }
+
+func newVault() vault {
+	v := vault{root: ginkgo.GinkgoT().TempDir()}
+	v.git(commitAt, "init", "-q")
+	return v
+}
+
+func (v vault) git(at string, args ...string) {
+	full := append([]string{
+		"-C", v.root, "-c", "user.name=test", "-c", "user.email=test@example.com",
+		"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+	}, args...)
+	cmd := exec.Command("git", full...)
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_DATE="+at, "GIT_COMMITTER_DATE="+at)
+	out, err := cmd.CombinedOutput()
+	gomega.Expect(err).NotTo(gomega.HaveOccurred(), string(out))
+}
+
+func (v vault) commit(at string) {
+	v.git(at, "add", "-A")
+	v.git(at, "commit", "-q", "--allow-empty", "-m", "sync")
+}
+
+func (v vault) write(path, content string) {
+	full := filepath.Join(v.root, path)
+	gomega.Expect(os.MkdirAll(filepath.Dir(full), 0o750)).To(gomega.Succeed())
+	gomega.Expect(os.WriteFile(full, []byte(content), 0o600)).To(gomega.Succeed())
+}
+
+func frontmatter(lines ...string) string {
+	return "---\n" + strings.Join(lines, "\n") + "\n---\nTags: [[Goal]]\n\n---\n\n"
+}
+
+func approvedPage(extra ...string) string {
+	return frontmatter(append([]string{
+		"status: in_progress", "phase: execution",
+		"approved_by: operator", "approved_at: " + approvedAt,
+	}, extra...)...)
+}
+
+const goalBody = `# Success Criteria
+
+- [ ] SC1: The board loads fast, so that nobody waits.
+- [x] SC2: Already done.
+
+# Definition of Done
+
+- [ ] DoD1: Released.
+
+# Tasks
+
+- [ ] SC9: a tracking row is not a closing item
+`
+
+const topicBody = `# Success Criteria
+
+- [ ] SC1: The fleet is quick.
+
+# Completion Gate
+
+- [ ] G1 — Every goal is closed.
+`
+
+func todoTask(parents string) string {
+	return frontmatter("status: next", "phase: todo", parents) + "# Tasks\n"
+}
+
+const underGoal = "goals:\n    - '[[Fast Board]]'"
+const sc1 = "SC1: The board loads fast, so that nobody waits."
+
+// standard is a vault with an approved topic, an approved goal under it, and todo rows.
+func standard() vault {
+	v := newVault()
+	v.write("23 Topics/Speed.md", approvedPage()+topicBody)
+	v.write("24 Goals/Fast Board.md", approvedPage("topics:\n    - '[[Speed]]'")+goalBody)
+	v.write("24 Goals/Next Goal.md", frontmatter("status: next", "phase: todo",
+		"topics:\n    - '[[Speed]]'")+goalBody)
+	v.write("25 Tasks/Cache It.md", todoTask(underGoal))
+	v.write("25 Tasks/Second.md", todoTask(underGoal))
+	v.write("25 Tasks/Direct.md", todoTask("topics:\n    - '[[Speed]]'"))
+	v.commit(commitAt)
+	return v
+}
+
+func none() *string { empty := ""; return &empty }
+
+func candidate(change func(*managerapproval.Candidate)) managerapproval.Candidate {
+	c := managerapproval.Candidate{
+		Name: "Cache It", Kind: "task", Item: sc1,
+		Door: "two-way", DoorReason: "vault edit", CoveredBy: none(),
+	}
+	if change != nil {
+		change(&c)
+	}
+	return c
+}
+
+func decideAs(
+	v vault, tier managerapproval.Tier, subject string, live int, rows ...managerapproval.Candidate,
+) managerapproval.Decision {
+	soft := 10
+	return managerapproval.Decider{
+		Root:    v.root,
+		Dirs:    managerapproval.Dirs{Tasks: "25 Tasks", Goals: "24 Goals", Topics: "23 Topics"},
+		History: managerapproval.GitHistory{Root: v.root},
+	}.Decide(context.Background(), managerapproval.Request{
+		Tier: tier, Subject: subject, Candidates: rows,
+		Capacity: managerapproval.Capacity{Live: &live, Soft: &soft},
+	})
+}
+
+func asGoal(v vault, rows ...managerapproval.Candidate) managerapproval.Decision {
+	return decideAs(v, managerapproval.TierGoal, "Fast Board", 1, rows...)
+}
+
+func asTopic(v vault, rows ...managerapproval.Candidate) managerapproval.Decision {
+	return decideAs(v, managerapproval.TierTopic, "Speed", 1, rows...)
+}
+
+func expectRefused(decision managerapproval.Decision, reason string) {
+	ginkgo.GinkgoHelper()
+	gomega.Expect(decision.Approve).To(gomega.BeEmpty())
+	gomega.Expect(decision.Refused).To(gomega.HaveLen(1))
+	gomega.Expect(decision.Refused[0].Reason).To(gomega.Equal(reason))
+}
+
+var _ = ginkgo.Describe("manager approval", func() {
+	ginkgo.Context("approves", func() {
+		ginkgo.It("a goal manager's task that closes an open item of its goal", func() {
+			decision := asGoal(standard(), candidate(nil))
+			gomega.Expect(decision.Refused).To(gomega.BeEmpty())
+			gomega.Expect(decision.Approve).To(gomega.Equal([]managerapproval.Approval{{
+				Name: "Cache It", Kind: "task", ApprovedFor: "Fast Board", ApprovedForItem: "SC1",
+			}}))
+		})
+		ginkgo.It("a topic manager's goal that closes an open gate item", func() {
+			decision := asTopic(standard(), candidate(func(c *managerapproval.Candidate) {
+				c.Name, c.Kind, c.Item = "Next Goal", "goal", "G1 — Every goal is closed."
+			}))
+			gomega.Expect(decision.Approve).To(gomega.Equal([]managerapproval.Approval{{
+				Name: "Next Goal", Kind: "goal", ApprovedFor: "Speed", ApprovedForItem: "G1",
+			}}))
+		})
+		ginkgo.It("a topic manager's task under one of its goals, and a topic-direct task", func() {
+			decision := asTopic(standard(),
+				candidate(func(c *managerapproval.Candidate) { c.Owner = "Fast Board" }),
+				candidate(func(c *managerapproval.Candidate) {
+					c.Name, c.Item = "Direct", "SC1: The fleet is quick."
+				}))
+			gomega.Expect(decision.Refused).To(gomega.BeEmpty())
+			gomega.Expect(decision.Approve).To(gomega.HaveLen(2))
+			gomega.Expect(decision.Approve[0].ApprovedFor).To(gomega.Equal("Fast Board"))
+			gomega.Expect(decision.Approve[1].ApprovedFor).To(gomega.Equal("Speed"))
+		})
+	})
+
+	ginkgo.DescribeTable("refuses, and leaves the row in the inbox",
+		func(change func(*managerapproval.Candidate), reason string) {
+			expectRefused(asGoal(standard(), candidate(change)), reason)
+		},
+		ginkgo.Entry("a one-way step", func(c *managerapproval.Candidate) {
+			c.Door = "one-way-self-contained"
+		}, managerapproval.ReasonOneWay),
+		ginkgo.Entry("an unsure door", func(c *managerapproval.Candidate) { c.Door = "unsure" },
+			managerapproval.ReasonOneWay),
+		ginkgo.Entry("a door without a reason", func(c *managerapproval.Candidate) { c.DoorReason = " " },
+			managerapproval.ReasonDoorReason),
+		ginkgo.Entry("no item named", func(c *managerapproval.Candidate) { c.Item = "" },
+			managerapproval.ReasonNoItem),
+		ginkgo.Entry("an item already ticked", func(c *managerapproval.Candidate) {
+			c.Item = "SC2: Already done."
+		}, managerapproval.ReasonItemNotOpen),
+		ginkgo.Entry("a tracking row posing as an item", func(c *managerapproval.Candidate) {
+			c.Item = "SC9: a tracking row is not a closing item"
+		}, managerapproval.ReasonItemNotOpen),
+		ginkgo.Entry("a task of another subject", func(c *managerapproval.Candidate) { c.Name = "Direct" },
+			managerapproval.ReasonOtherSubject),
+		ginkgo.Entry("an item a running task covers", func(c *managerapproval.Candidate) {
+			running := "Other Task"
+			c.CoveredBy = &running
+		}, managerapproval.ReasonCovered),
+		ginkgo.Entry("coverage not stated", func(c *managerapproval.Candidate) { c.CoveredBy = nil },
+			managerapproval.ReasonCoverageUnknown),
+		ginkgo.Entry("a goal asked for by a goal manager", func(c *managerapproval.Candidate) {
+			c.Name, c.Kind = "Next Goal", "goal"
+		}, managerapproval.ReasonTier),
+		ginkgo.Entry("a name pointing outside the directory", func(c *managerapproval.Candidate) {
+			c.Name = "../24 Goals/Next Goal"
+		}, managerapproval.ReasonUnreadable),
+	)
+
+	ginkgo.It("refuses a second task for the item it just approved", func() {
+		decision := asGoal(standard(), candidate(nil),
+			candidate(func(c *managerapproval.Candidate) { c.Name = "Second" }))
+		gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
+		gomega.Expect(decision.Refused).To(gomega.Equal([]managerapproval.Refusal{
+			{Name: "Second", Reason: managerapproval.ReasonCovered}}))
+	})
+
+	ginkgo.It("refuses a topic, and any other kind, whoever asks", func() {
+		v := standard()
+		v.write("23 Topics/Other.md", todoTask("topics:\n    - '[[Speed]]'"))
+		expectRefused(asTopic(v, candidate(func(c *managerapproval.Candidate) {
+			c.Name, c.Kind, c.Item = "Other", "topic", "SC1: The fleet is quick."
+		})), managerapproval.ReasonKind)
+	})
+
+	ginkgo.It("refuses when no capacity is free", func() {
+		row := candidate(func(c *managerapproval.Candidate) {
+			c.Name, c.Kind, c.Item = "Next Goal", "goal", "G1 — Every goal is closed."
+		})
+		expectRefused(decideAs(standard(), managerapproval.TierTopic, "Speed", 10, row),
+			managerapproval.ReasonNoCapacity)
+	})
+
+	ginkgo.It("refuses when the subject is not in execution", func() {
+		v := standard()
+		v.write("24 Goals/Fast Board.md", strings.Replace(
+			approvedPage()+goalBody, "phase: execution", "phase: planning", 1))
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonSubjectNotActive)
+	})
+
+	ginkgo.It("refuses a goal that is not under the asking topic", func() {
+		v := standard()
+		v.write("24 Goals/Fast Board.md", approvedPage()+goalBody)
+		expectRefused(asTopic(v, candidate(func(c *managerapproval.Candidate) { c.Owner = "Fast Board" })),
+			managerapproval.ReasonOtherSubject)
+	})
+
+	ginkgo.It("leaves a row alone that left the inbox or carries the operator's flag", func() {
+		v := standard()
+		v.write("25 Tasks/Cache It.md", strings.Replace(todoTask(underGoal), "phase: todo", "phase: planning", 1))
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonNotTodo)
+		v.write("25 Tasks/Cache It.md", todoTask("flag: \"true\"\nflag_set_by: operator\n"+underGoal))
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonFlagged)
+	})
+
+	ginkgo.Context("changed criteria", func() {
+		const reworded = "SC1: The board loads fast on every machine, so that nobody waits."
+		change := func(v vault, extra ...string) {
+			v.write("24 Goals/Fast Board.md", approvedPage(extra...)+
+				strings.Replace(goalBody, sc1, reworded, 1))
+			v.commit(laterAt)
+		}
+		rewordedRow := func() managerapproval.Candidate {
+			return candidate(func(c *managerapproval.Candidate) { c.Item = reworded })
+		}
+
+		ginkgo.It("asks once per subject and lists only the changed items", func() {
+			v := standard()
+			change(v)
+			decision := asGoal(v, rewordedRow(), candidate(func(c *managerapproval.Candidate) {
+				c.Name, c.Item = "Second", reworded
+			}))
+			gomega.Expect(decision.Approve).To(gomega.BeEmpty())
+			gomega.Expect(decision.Refused).To(gomega.HaveLen(2))
+			gomega.Expect(decision.Refused[0].Reason).To(gomega.Equal(managerapproval.ReasonUnconfirmed))
+			gomega.Expect(decision.Confirm).To(gomega.Equal([]managerapproval.Confirmation{
+				{Subject: "Fast Board", Kind: "goal", Items: []string{reworded}}}))
+		})
+		ginkgo.It("still approves for the unchanged items of the same goal", func() {
+			v := standard()
+			change(v)
+			decision := asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = "DoD1: Released." }))
+			gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
+			gomega.Expect(decision.Confirm).To(gomega.BeEmpty())
+		})
+		ginkgo.It("approves after the operator confirmed, until the text changes again", func() {
+			v := standard()
+			confirmed := []string{"criteria_confirmed_by: operator", "criteria_confirmed_at: " + laterAt}
+			change(v, confirmed...)
+			gomega.Expect(asGoal(v, rewordedRow()).Approve).To(gomega.HaveLen(1))
+
+			again := strings.Replace(reworded, "every machine", "every phone", 1)
+			v.write("24 Goals/Fast Board.md", approvedPage(confirmed...)+strings.Replace(goalBody, sc1, again, 1))
+			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = again })),
+				managerapproval.ReasonUnconfirmed)
+		})
+		ginkgo.It("does not accept a confirmation the operator did not give", func() {
+			v := standard()
+			change(v, "criteria_confirmed_by: manager", "criteria_confirmed_at: "+laterAt)
+			expectRefused(asGoal(v, rewordedRow()), managerapproval.ReasonUnconfirmed)
+		})
+		ginkgo.It("counts a change in an item's indented lines", func() {
+			v := standard()
+			v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(goalBody, sc1, sc1+"\n  Also phones.", 1))
+			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = sc1 + " Also phones." })),
+				managerapproval.ReasonUnconfirmed)
+		})
+		ginkgo.It("needs a confirmation when the goal has no approval date", func() {
+			v := standard()
+			v.write("24 Goals/Fast Board.md", frontmatter("status: in_progress", "phase: execution")+goalBody)
+			decision := asGoal(v, candidate(nil))
+			expectRefused(decision, managerapproval.ReasonUnconfirmed)
+			gomega.Expect(decision.Confirm[0].Items).To(gomega.HaveLen(2))
+		})
+		ginkgo.It("follows a rename, so a move does not hide an earlier change", func() {
+			v := standard()
+			change(v)
+			v.git(laterAt, "mv", "24 Goals/Fast Board.md", "24 Goals/Quick Board.md")
+			v.commit("2026-12-06T10:00:00+01:00")
+			v.write("25 Tasks/Cache It.md", todoTask("goals:\n    - '[[Quick Board]]'"))
+			decision := decideAs(v, managerapproval.TierGoal, "Quick Board", 1,
+				rewordedRow(), candidate(func(c *managerapproval.Candidate) { c.Item = "DoD1: Released." }))
+			gomega.Expect(decision.Refused).To(gomega.Equal([]managerapproval.Refusal{
+				{Name: "Cache It", Reason: managerapproval.ReasonUnconfirmed}}))
+			gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
+		})
+	})
+
+	ginkgo.Context("command", func() {
+		run := func(v vault, input string, args ...string) (string, string, int) {
+			var out, errOut bytes.Buffer
+			code := managerapproval.Run(context.Background(), args, strings.NewReader(input), &out, &errOut)
+			return out.String(), errOut.String(), code
+		}
+		ginkgo.It("prints the decision as JSON", func() {
+			v := standard()
+			payload, err := json.Marshal(map[string]any{
+				"cap":        map[string]int{"live": 1, "soft": 3},
+				"candidates": []managerapproval.Candidate{candidate(nil)},
+			})
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			out, errOut, code := run(v, string(payload),
+				"decide", "--vault-root", v.root, "--tier", "goal", "--subject", "Fast Board")
+			gomega.Expect(code).To(gomega.Equal(0), errOut)
+			var decision managerapproval.Decision
+			gomega.Expect(json.Unmarshal([]byte(out), &decision)).To(gomega.Succeed())
+			gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
+		})
+		ginkgo.DescribeTable("exits 2 with nothing on stdout", func(input string, args ...string) {
+			out, errOut, code := run(vault{}, input, args...)
+			gomega.Expect(code).To(gomega.Equal(2))
+			gomega.Expect(out).To(gomega.BeEmpty())
+			gomega.Expect(errOut).NotTo(gomega.BeEmpty())
+		},
+			ginkgo.Entry("no verb", ""),
+			ginkgo.Entry("unknown tier", "{}", "decide", "--vault-root", "/x", "--subject", "A", "--tier", "fleet"),
+			ginkgo.Entry("not JSON", "nope", "decide", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
+			ginkgo.Entry("no capacity", `{"candidates":[]}`,
+				"decide", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
+			ginkgo.Entry("a misspelt field", `{"cap":{"live":1,"soft":2},"candidates":[{"coverd_by":""}]}`,
+				"decide", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
+		)
+	})
+})

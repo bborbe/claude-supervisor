@@ -26,7 +26,7 @@ PAYLOAD
 
 ## 1. Build the payload
 
-- **`coverage_ran`** — `true` when row 4b's gate exited **10** (one owner path per line) **or 2** (fail-open: the tracked set was unreadable and every owner was dispatched, so rows exist). Pass `false` only on **exit 0** (no change): the script then files nothing and only the `pending` half runs. ⚠️ Never pass `true` on a tick 4b did not run at all — a stale row set would re-file what last tick already filed.
+- **`coverage_ran`** — `true` when row 4b's gate exited **10** (one owner path per line) **or 2** (fail-open: the tracked set was unreadable and every owner was dispatched, so rows exist). Pass `false` only on **exit 0** (no change): the script then files nothing. ⚠️ Never pass `true` on a tick 4b did not run at all — a stale row set would re-file what last tick already filed.
 - **`goal_phase`** — the subject goal's `phase`, read this tick. A two-way row opens only on a goal at `execution`.
 - **`rows[]`** — one per 4b row whose driving cell is `none`, carrying the row's own `box` text (verbatim), `kind` (`sc` from `# Success Criteria`, `dod` from `# Definition of Done`), `order` (its position on the page), `driving`, and `proposal`. Then add the three fields only the manager can supply:
   - **`door`** — `two-way`, `one-way-self-contained`, `one-way-wide`, or `unsure`, classified with the vault's own checklist (`One-Way and Two-Way Door Decisions` § How to classify). ⚠️ **Classify; never ask the operator to classify** — that page rules it out as an added ask. **Unsure is a valid answer** and routes as one-way.
@@ -45,7 +45,6 @@ PAYLOAD
     ```
 
     A box the operator already turned down stays turned down — that is how a skip is never re-asked across rounds.
-- **`pending[]`** — every tracked task at `phase: todo` with its `task`, `planned_by`, `door` and `phase` frontmatter, plus `operator_flagged: true` when `flag: true` carries `flag_set_by` `operator`/`legacy` (such a row is already approved — ruling 2026-11-15 — and is never re-approved).
 - **`cap`** — `{"mode": "<the mode a manager-opened row spawns in>", "live": <claude-wrapper worker-sessions --count>, "soft": <claude-wrapper worker-target>}` — the same pair row 9 compares. ⚠️ **The per-mode axes (headless, interactive) are enforced by the wrapper at spawn**, not here: a row approved below this target can still be refused at the spawn, and row 6 reports that refusal as held. The limits hold either way.
 - **`card`** — `{"open": <the round's waiting-approval card is still unanswered>}`. `claude-wrapper waiting-approval-state read --topic "<subject>"` yields only the recorded `card_item_id`, not a state, so `open` is the **poll** verdict:
 
@@ -88,10 +87,9 @@ PAYLOAD
   **For every row routed to `card` or `talk-through`** — that is, every row except a two-way row on a goal at `execution` — put `Blast radius:` and `Rollback:` lines in its `# Impact`. The card renders them from there on the next tick (agents/goal-drive.md clause (7)), so a row carded without them is an ask the operator cannot judge.
   - `route: talk-through` → **also** write a `### Decision: <title> — one-way` block with `Status: proposed` on the subject goal page (plan, blast radius, rollback, alternatives, cost of waiting), and post ONE card whose options are the script's `card.options` — `--risk risk`, dedup key `talk-through:<subject>:<task>`. ⚠️ **The card says a talk-through is waiting; it never asks for the decision** — no approve option, ever. Only the operator moves `Status: proposed` → `accepted`.
   - `route: card` → **post nothing here.** The filed row sits at `phase: todo`, so next tick's sweep buckets it `⌛ waiting-approval` and it rides the round's ONE existing approve card — the dedup, open-card and skip discipline that card already has applies unchanged.
-  - `route: open` / `held-on-cap` → nothing more this tick; the `pending` half picks it up next tick.
+  - `route: open` / `held-on-cap` → nothing more here; row 4f decides the approval.
 - **`manager-ticks` rows** — never file a task and never open a card. Run the row's quoted `proof` command (one read-only command or vault read the manager runs itself), then tick the box on the goal page with the command and its quoted result on the box line: `- [x] <box> — <command> → <quoted result>`. A `closing restatement: <phrase>` reason carries no command: the read is the goal page itself (read its criteria / sync state), quote the result and tick the box. When the read does not establish the box, tick nothing and report the reading as a fail.
-- **`approve_by_manager[]`** — run `vault-cli task approve "$TASK" --by manager` per name, with `TASK` read through a quoted heredoc exactly as above. ⚠️ **This is the only row a manager may approve**: one this step itself filed (`planned_by: goal-plan-undriven`) **and** labelled two-way, on a goal at `execution`, below the target. Every other `phase: todo` row stays the operator's inbox — never flipped, never opened (`docs/fleet-surface.md` § Approval provenance). Do not spawn here: the approved row reaches the drive leg's readiness audit on the next sweep and opens through row 6 like any approved row.
-- **`held_on_cap[]`** — print `held-on-cap: <task>` per name; no card.
+- **This step approves nothing.** A two-way row it filed sits at `phase: todo` until row 4f (`commands/steps/manager-approve.md`) decides it, like every other row.
 - **`decisions[]`** — print one line per entry (`<box> — <action> — <reason>`) in the round's table, so a tick that filed nothing says why.
 
 ⚠️ **A malformed payload exits 2 and the step stops** — whether the input is not JSON, is missing a top-level key, or carries a malformed nested entry. Print the stderr line; never fall back to filing by hand.
