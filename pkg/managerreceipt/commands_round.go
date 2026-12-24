@@ -493,7 +493,7 @@ func (r *Runner) gate(ctx context.Context, topic, branch, step string) (int, err
 
 // debt prints the open debt and exits 12 while any step is unpaid.
 func (r *Runner) debt(
-	ctx context.Context, topic, branch string, only []string,
+	ctx context.Context, topic, branch string, only []string, session string,
 ) (int, error) {
 	s, err := slug(ctx, topic, branch)
 	if err != nil {
@@ -501,9 +501,10 @@ func (r *Runner) debt(
 	}
 	now := r.epoch()
 	started, limit, _ := r.window(ctx, s, now)
+	d := r.readReceipt(s)
 	var steps []string
 	if started != nil && (now-*started) <= limit {
-		skipped, _ := r.skips(ctx, s, branch, r.readReceipt(s), *started, limit, now, "goal")
+		skipped, _ := r.skips(ctx, s, branch, d, *started, limit, now, "goal")
 		steps = make([]string, 0, len(skipped))
 		for _, pair := range skipped {
 			steps = append(steps, pair.step)
@@ -530,6 +531,9 @@ func (r *Runner) debt(
 	}
 	for _, step := range steps {
 		fmt.Fprintf(r.Out, "debt: %s\n", step)
+	}
+	if len(only) == 0 {
+		r.printChatBlockDebt(branch, session, d)
 	}
 	if len(steps) > 0 {
 		return ExitDebtOpen, nil

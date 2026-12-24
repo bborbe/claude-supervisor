@@ -65,6 +65,9 @@ type SessionExtras struct {
 	Joiner pkg.PaneJoiner
 	// Tabs focuses a pane on a jump.
 	Tabs pkg.TabClient
+	// OtherTerminal focuses the tab of a session no WezTerm pane shows. Nil leaves
+	// such a jump at its no-pane answer.
+	OtherTerminal pkg.OtherTerminal
 	// SessionTabs opens and closes the tab of a running session on an attach or a
 	// detach. Nil makes both routes answer 503.
 	SessionTabs pkg.SessionTabs

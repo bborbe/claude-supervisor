@@ -109,6 +109,18 @@ func (f *fakeTabs) SendText(context.Context, string, string) error { return nil 
 
 func (f *fakeTabs) Text(context.Context, string) (string, error) { return "", nil }
 
+// fakeOtherTerminal answers a focus outside WezTerm and counts the asks.
+type fakeOtherTerminal struct {
+	focused *pkg.OtherTerminalFocus
+	err     error
+	pids    []int
+}
+
+func (f *fakeOtherTerminal) Focus(_ context.Context, pid int) (*pkg.OtherTerminalFocus, error) {
+	f.pids = append(f.pids, pid)
+	return f.focused, f.err
+}
+
 var _ = Describe("session extras routes", func() {
 	const sessionID = "sess-1"
 
@@ -246,6 +258,46 @@ var _ = Describe("session extras routes", func() {
 				Joiner: &fakeJoiner{panes: map[int]string{42: "99"}},
 				Tabs:   &fakeTabs{err: os.ErrPermission},
 			}, http.MethodPost, "jump")
+			Expect(rec.Code).To(Equal(http.StatusBadGateway))
+			Expect(rec.Body.String()).To(ContainSubstring("jump-failed"))
+		})
+
+		jumpOther := func(panes map[int]string, other *fakeOtherTerminal) *httptest.ResponseRecorder {
+			return serve(handler.SessionExtras{
+				Registry: &fakeSessionRegistry{
+					entries: []pkg.RegistryEntry{{PID: 42, SessionID: sessionID}},
+				},
+				Joiner:        &fakeJoiner{panes: panes},
+				Tabs:          &fakeTabs{},
+				OtherTerminal: other,
+			}, http.MethodPost, "jump")
+		}
+
+		It("focuses another terminal when no WezTerm pane shows the session", func() {
+			other := &fakeOtherTerminal{
+				focused: &pkg.OtherTerminalFocus{Terminal: "ghostty", TTY: "/dev/ttys007"},
+			}
+			rec := jumpOther(nil, other)
+			Expect(rec.Code).To(Equal(http.StatusOK))
+			Expect(rec.Body.String()).To(MatchJSON(`{"session_id":"sess-1","pane_id":"",` +
+				`"activated":true,"terminal":"ghostty","tty":"/dev/ttys007"}`))
+			Expect(other.pids).To(Equal([]int{42}))
+		})
+
+		It("never asks another terminal when a WezTerm pane shows the session", func() {
+			other := &fakeOtherTerminal{}
+			Expect(jumpOther(map[int]string{42: "99"}, other).Code).To(Equal(http.StatusOK))
+			Expect(other.pids).To(BeEmpty())
+		})
+
+		It("keeps the no-pane answer when no terminal shows the session", func() {
+			rec := jumpOther(nil, &fakeOtherTerminal{})
+			Expect(rec.Code).To(Equal(http.StatusNotFound))
+			Expect(rec.Body.String()).To(ContainSubstring("no-pane"))
+		})
+
+		It("returns 502 when the other terminal could not be asked", func() {
+			rec := jumpOther(nil, &fakeOtherTerminal{err: os.ErrPermission})
 			Expect(rec.Code).To(Equal(http.StatusBadGateway))
 			Expect(rec.Body.String()).To(ContainSubstring("jump-failed"))
 		})

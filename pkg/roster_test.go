@@ -95,6 +95,25 @@ func (l *rosterLedger) Rows(context.Context) ([]LedgerRow, error) {
 	return l.rows, l.err
 }
 
+// rosterAdoptLedger serves both ledger shapes and records which one the roster
+// took, so a spec can prove the narrow decode is preferred.
+type rosterAdoptLedger struct {
+	rosterLedger
+	adoptRows  []LedgerAdoptRow
+	adoptCalls int
+	fullCalls  int
+}
+
+func (l *rosterAdoptLedger) AdoptRows(context.Context) ([]LedgerAdoptRow, error) {
+	l.adoptCalls++
+	return l.adoptRows, l.err
+}
+
+func (l *rosterAdoptLedger) Rows(ctx context.Context) ([]LedgerRow, error) {
+	l.fullCalls++
+	return l.rosterLedger.Rows(ctx)
+}
+
 func (l *rosterLedger) Post(_ context.Context, _ string, row LedgerRow) error {
 	l.posted = append(l.posted, row)
 	return nil
@@ -228,6 +247,33 @@ var _ = ginkgo.Describe("Roster", func() {
 		gomega.Expect(rows[1].Rehydrated).To(gomega.BeTrue())
 		gomega.Expect(rows[1].ParentSession).NotTo(gomega.BeNil())
 		gomega.Expect(*rows[1].ParentSession).To(gomega.Equal("spawner-1"))
+	})
+
+	ginkgo.It("reads the ledger through the narrow roster decode when supported", func() {
+		supervisor := &rosterSupervisor{sessions: []Session{}}
+		ledger := &rosterAdoptLedger{
+			rosterLedger: rosterLedger{rows: []LedgerRow{{SessionID: "should-not-be-read"}}},
+			adoptRows: []LedgerAdoptRow{{
+				SessionID:        "abcdef1234567890",
+				AgentID:          "agent_1",
+				Label:            "foreign-live",
+				Cwd:              "/tmp",
+				SpawnerSessionID: "spawner-1",
+			}},
+		}
+		liveness := &rosterLiveness{live: map[string]struct{}{"abcdef1234567890": {}}}
+
+		roster := NewRoster(supervisor, ledger, liveness, nil, nil)
+		rows, err := roster.List(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(ledger.adoptCalls).To(gomega.Equal(1))
+		gomega.Expect(ledger.fullCalls).To(gomega.Equal(0))
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].SessionID).To(gomega.Equal("abcdef1234567890"))
+		gomega.Expect(rows[0].AgentID).To(gomega.Equal("agent_1~abcdef12"))
+		gomega.Expect(rows[0].Label).To(gomega.Equal("foreign-live"))
+		gomega.Expect(rows[0].ParentSession).NotTo(gomega.BeNil())
+		gomega.Expect(*rows[0].ParentSession).To(gomega.Equal("spawner-1"))
 	})
 
 	// SC1's three-population pin. Before the join, rowForOwn set no

@@ -250,13 +250,14 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
        IFS= read -r -d '' PAY
        IFS= read -r -d '' SUBJ
        IFS= read -r -d '' PLAN
+       IFS= read -r -d '' NAME
        while IFS= read -r -d '' o; do OPT+=(--option "$o"); done
      } < <(printf '%s' "$row" | python3 -c '
 import json, sys
 r = json.load(sys.stdin)
 fields = [r["dedup_key"], r["liveness_ref"], r["recommend"], r["payload"],
           r.get("subject_page", ""),
-          json.dumps({"row_card": True, "blockers": [r]})] + list(r["options"])
+          json.dumps({"row_card": True, "blockers": [r]}), r["name"]] + list(r["options"])
 sys.stdout.write("\0".join(fields) + "\0")')
      STEM="$STATE_DIR/$(printf '%s' "$KEY" | shasum -a 256 | cut -c1-16)"
      [ -f "$STEM.acted" ] && continue
@@ -273,9 +274,15 @@ sys.stdout.write("\0".join(fields) + "\0")')
      if [ -n "$ID" ]; then
        printf '%s\n' "$ID" > "$STEM.item"
        printf '%s' "$PLAN" > "$STEM.plan.json"
+       claude-wrapper waiting-approval-state log --item-id "$ID" --row "$NAME"
      fi
    done < /tmp/flagged-rowcards.jsonl
    ```
+
+   ⚠️ **The `log` line keeps the operator's answer when the two files do not.** Step 0 removes
+   them after an answer it could not match, and the next card overwrites them after a dismissal;
+   `manager-approval decide` refuses the row by the logged card. When it fails, print its error
+   in the round.
 
    ⚠️ **Record the item id and its one-row plan together.** Step 0 matches the answer against the
    plan the card was posted from; a one-row plan cannot be renumbered by a later round, which is

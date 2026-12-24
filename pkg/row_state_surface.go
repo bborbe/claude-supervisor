@@ -122,18 +122,27 @@ func (s *RowStateSurface) Serve(
 		// Corroboration only: a store outage must not hide a live worker.
 		heartbeats = nil
 	}
-	verdicts, err := LivenessVerdicts(ctx, s.Registry, children, heartbeats)
-	if err != nil {
-		result.Detail = err.Error()
+	if s.Registry == nil {
+		result.Detail = errors.Errorf(ctx, "session registry is required").Error()
 		return result, nil
 	}
+	// One registry read per request serves both the verdicts and the entry:
+	// LivenessVerdicts reads the registry itself, and asking it plus
+	// registryEntry ran the pid-checked read twice on every single-row poll.
+	live, liveErr := s.Registry.Live(ctx)
+	if liveErr != nil {
+		result.Detail = errors.Wrapf(ctx, liveErr, "read live registry entries failed").Error()
+		return result, nil
+	}
+	verdicts := LivenessVerdictsFromEntries(live, children, heartbeats)
 	facts := RowStateFacts{
 		SessionID:     page.SessionID,
 		WantsClosed:   s.wantsClosed(page),
 		LaunchState:   s.launchState(ctx, page.SessionID),
 		Verdict:       verdictForID(verdicts, page.SessionID),
 		Child:         childForID(children, page.SessionID),
-		RegistryEntry: s.registryEntry(ctx, page.SessionID),
+		RegistryEntry: registryEntryFromEntries(live, page.SessionID),
+		Mode:          page.Mode,
 	}
 	state, sessionType := DeriveRowSessionState(facts)
 	result.State = state
@@ -170,6 +179,7 @@ func (s *RowStateSurface) readPage(
 		RunningSet: row.RunningSet,
 		Flag:       rowFlag(row),
 		FlagSetBy:  row.FlagSetBy,
+		Mode:       row.Mode,
 	}, nil
 }
 
@@ -236,17 +246,9 @@ func (s *RowStateSurface) launchState(ctx context.Context, id string) LaunchStat
 	return s.LaunchState(ctx, id)
 }
 
-// registryEntry returns the session's live registry entry, nil when absent or
-// unreadable. An unreadable registry is reported by LivenessVerdicts, which
-// runs first and turns the whole row unknown.
-func (s *RowStateSurface) registryEntry(ctx context.Context, id string) *RegistryEntry {
-	if s.Registry == nil {
-		return nil
-	}
-	entries, err := s.Registry.Live(ctx)
-	if err != nil {
-		return nil
-	}
+// registryEntryFromEntries returns the session's registry entry from entries
+// the caller already read, nil when absent.
+func registryEntryFromEntries(entries []RegistryEntry, id string) *RegistryEntry {
 	for i := range entries {
 		if entries[i].SessionID == id {
 			return &entries[i]
