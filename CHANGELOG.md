@@ -14,6 +14,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## v0.595.0
 
+- feat: **the park gate honours a one-shot release of the park a session's last closer declares.** Clearing a page's `defer_date` did not free a row whose closer named a future deadline: the gate read the closer again, held the row and wrote the date back. `pkg.ReleasePark` writes a release record for that session and closer, in a file of its own so a tick writing the baseline at the same moment cannot lose it; the next tick opens the row and the open consumes the record, which expires after one hour. A park declared on a card, an operator hold, `status: hold`, `blocked_by`, caps and flag provenance still hold the row.
+
+## v0.595.0
+
 - feat: **a Stop hook points at a held board answer at the turn end without carrying the answer.** `claude-wrapper answer-pointer` (`pkg/answerpointer`, Stop hook in `hooks/hooks.json`, timeout 10 s, kill switch `SUPERVISOR_ANSWER_POINTER=off`) lists the session's held board answers (`history?producer_id=<session>`, state open with `answered_at` and `answer_id`) carrying the controller's `pointer_ready` capability (inert against a controller that does not report it), claims each answer generation and prints a pointer naming only the card id, a shortened single-line question and the click time — never the answer label, because the harness frames Stop-hook output as data carrying no message, answer or approval from the user. The session reads the answer with `attention-ask poll <item id>`. Permission and command-approval cards, hidden answers and headless sessions are skipped; a pre-existing live claim is skipped so one answer id is pointed at once; `stop_hook_active` exits 0. Tests: `pkg/answerpointer/answer_pointer_test.go`, `pkg/hooks_manifest_test.go`. Change set: `pkg/answerpointer/`, `main_subcmd_answer_pointer.go`, `hooks/hooks.json`, `pkg/hooks_manifest_test.go`, `docs/answer-pointer.md`, `README.md`, `CHANGELOG.md`. Task: bc52fbb6-0af0-4367-95a9-c972ac4191fc
 
 ## v0.594.7
