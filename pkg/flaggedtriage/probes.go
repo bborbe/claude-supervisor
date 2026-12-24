@@ -158,7 +158,7 @@ var (
 	prWordRe    = regexp.MustCompile(`(?i)\b(?:PRs?|pull\s+requests?)\b`)
 	// referenceRe and referenceWordRe are all a wait on references alone consists of.
 	referenceRe = regexp.MustCompile(`(?:https?://)?github\.com/[\w.-]+/[\w.-]+/pull/\d+[^\s)]*|` +
-		`[\w.-]+/[\w.-]+#\d+|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
+		`[\w.-]+/[\w.-]+#\d+(?:[\s,]+(?:and|or)?[\s,]*#\d+)*|\[\[[^\[\]]+\]\]|\b[0-9a-f]{32}\b|\bhead\s+[0-9a-f]{7,40}\b`)
 	referenceWordRe = regexp.MustCompile(`(?i)\b(?:PRs?|pull|requests?|merged?|closed?|(?:re-)?review(?:s|ed)?|` +
 		`bot|verdict|operator\s+answers?|cards?|answer(?:s|ed)|approv(?:al|ed)|wait(?:s|ing)?|at|for|on|of|the|and|or|until|to|be|is|are|both|its|head)\b`)
 	wordRe    = regexp.MustCompile(`[\p{L}\p{N}]`)
@@ -205,7 +205,6 @@ func onlyReferences(text string) bool {
 }
 
 // pullRequestRefs is observablereprobe's parse with its bare `#N` entries settled.
-//
 // A bare number repeating a qualified one is dropped. One beside references to a
 // single repo belongs to that repo ("owner/repo#65 and #66"). Without any
 // qualified reference it counts only in a text that says "PR", so "nightly

@@ -336,6 +336,7 @@ var _ = ginkgo.Describe("Triage observables", func() {
 		},
 		ginkgo.Entry("one still pending holds", "o/r#1 and #2", flaggedtriage.ReasonVerified),
 		ginkgo.Entry("one with work to do runs", "o/r#1 and o/r#3", flaggedtriage.ShouldRun),
+		ginkgo.Entry("a bare number beside a cleared reference runs", "o/r#2 and #3", flaggedtriage.ShouldRun),
 		ginkgo.Entry("one unreadable is not verified", "o/r#1 and o/r#9", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a bare number names no repo", "review of PR #1", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("work to do beside a later date", "soak until 2026-12-28, then o/r#3", flaggedtriage.CouldNotVerify),
