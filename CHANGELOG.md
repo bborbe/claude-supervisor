@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **one worker-caps census serves every (mode, operatorNamed) key of a flagged-tick pass.** `capsCheckMemo` memoized `CheckWorker` per key, but each key still ran the full census (ledger, heartbeats, children) and `ResolveSpawnAxes`; the census does not depend on the mode or the caller's operatorNamed assertion, only the refusal wording and the soft-cap pass do. `spawnCaps` now exposes `workerCapsSnapshotFor` (an optional interface, so test fakes keep falling back to `CheckWorker`), the snapshot resolves the axes once and runs the census lazily on the first key whose axes are not all off, and each key evaluates `workerAxesRefusal` against the shared counts. Measured on the v0.594.7 300 s profile (`/tmp/claude-wrapper-v0.594.7-profile-20261224-1830.pb.gz`, 19.27 s total): `FlaggedTick.Run` 0.23 s, of which `capsCheckMemo.check` 0.05 s (census: ledger 0.02, heartbeats 0.02, children 0.02). Tests: `pkg/caps_check_memo_test.go` (one snapshot and one count for two keys of a pass, a new pass builds a new one). Change set: `pkg/spawn_limits.go`, `pkg/flagged_tick.go`, `pkg/caps_check_memo_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+
 ## v0.597.1
 
 - **fix** — af81c92 move perf bullet into v0.596.0 section
