@@ -445,8 +445,10 @@ type BoardDelivery struct {
 	// close another daemon's card — the defect this close exists to remove.
 	SessionDir func(id string) string
 	// CardCloser withdraws a card whose worker exited with the park unanswered.
+	// It can name the close reason so a permission card closes with
+	// `worker_exited`; other card classes keep the empty close.
 	// Nil disables the exited-worker close.
-	CardCloser AttentionCloser
+	CardCloser AttentionReasonCloser
 	// mu guards refusals and terminal. tick runs on one goroutine, but the
 	// question-park path reaches deliver through runAsync, so the maps are shared.
 	mu sync.Mutex
@@ -586,6 +588,12 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 	}
 }
 
+// WorkerExitedCloseReason names the close path for a permission card whose
+// worker exited with the park unanswered. The store accepts it only on an open,
+// unanswered permission card whose session reads not live, and lets it through
+// the manager-tier close guard's reason exemption.
+const WorkerExitedCloseReason = "worker_exited"
+
 // closeExitedWorkerCards closes a card whose subject session this daemon spawned
 // and which has since exited, leaving the park unanswered.
 //
@@ -631,8 +639,16 @@ func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []Boar
 				continue
 			}
 		}
-		if err := d.CardCloser.Close(ctx, item.ItemID); err != nil {
-			log.Printf("board delivery: item %s left open — close after worker exit failed: %v", item.ItemID, err)
+		var closeErr error
+		if item.AnswerMechanism == "permission" {
+			// The named reason is what lets the close through the tier-manager
+			// guard; a permission card is the only class the store accepts it on.
+			closeErr = d.CardCloser.CloseWithReason(ctx, item.ItemID, WorkerExitedCloseReason)
+		} else {
+			closeErr = d.CardCloser.Close(ctx, item.ItemID)
+		}
+		if closeErr != nil {
+			log.Printf("board delivery: item %s left open — close after worker exit failed: %v", item.ItemID, closeErr)
 			continue
 		}
 		log.Printf("board delivery: item %s closed — worker %s exited with the park open", item.ItemID, subject)
