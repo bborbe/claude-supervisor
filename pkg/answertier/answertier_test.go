@@ -805,14 +805,14 @@ var _ = ginkgo.Describe("Resolve: TaskOf replaces the whole-index lookup", func(
 			indexCalls++
 			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
 		}
-		inputs.TaskOf = func(_ context.Context, sessionID string) (fleetsessions.TaskRef, bool) {
+		inputs.TaskOf = func(_ context.Context, sessionID string) (fleetsessions.TaskRef, bool, string) {
 			if sessionID != "w-task" {
-				return fleetsessions.TaskRef{}, false
+				return fleetsessions.TaskRef{}, false, ""
 			}
 			return fleetsessions.TaskRef{
 				Title: "Task One",
 				Path:  filepath.Join(f.vault, "25 Tasks", "Task One.md"),
-			}, true
+			}, true, ""
 		}
 		verdict, code := answertier.VerdictOf(
 			context.Background(), "w-task", "goal-mgr", fleetRegistry(), inputs,
@@ -830,13 +830,325 @@ var _ = ginkgo.Describe("Resolve: TaskOf replaces the whole-index lookup", func(
 			indexCalls++
 			return fleetsessions.Index{Titles: map[string][]string{}, Meta: map[string]fleetsessions.TaskMeta{}}
 		}
-		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool) {
-			return fleetsessions.TaskRef{}, false
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
 		}
 		verdict, _ := answertier.VerdictOf(
 			context.Background(), "w-missing", "fleet-mgr", fleetRegistry(), inputs,
 		)
 		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
 		gomega.Expect(indexCalls).To(gomega.Equal(0))
+	})
+})
+
+var _ = ginkgo.Describe("Resolve: unreadable owner", func() {
+	var f *fixture
+
+	ginkgo.BeforeEach(func() {
+		f = newFixture()
+	})
+
+	ginkgo.It("resolves a worker page without claude_session_id to cannot-tell, never fleet", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "goal-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
+	})
+
+	ginkgo.It("does not treat a page stamped by a predecessor as an unstamped page", func() {
+		// A freshly spawned worker whose page still carries its predecessor's
+		// claude_session_id is unanchored, not a page whose owner was lost: it must
+		// fall to the spawner ladder (here: fleet), never to cannot-tell, so nobody
+		// gains the right to answer because an owner cannot be read.
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {filepath.Join(f.vault, "25 Tasks"): true},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
+		gomega.Expect(verdict.Expected).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("does not let a same-title stamped page in another vault hide an unstamped page", func() {
+		// The page in THIS vault's task directory has no claude_session_id; a stamped
+		// page with the same title in another vault is a different page and must not
+		// turn this one into "stamped by a predecessor".
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {filepath.Join("/other/vault", "25 Tasks"): true},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
+	})
+
+	ginkgo.It("does not let a stamped same-title page in an earlier vault hide an unstamped page in another vault", func() {
+		// The same-title page in the FIRST vault is stamped by a predecessor; the
+		// same-title page in the second vault has no claude_session_id. The unstamped
+		// page must still yield cannot-tell, never fleet.
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.Roots = []string{"/vault-a", "/vault-b"}
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.IndexFor = func(_ context.Context, vault string) *fleetboard.VaultIndex {
+			return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{
+				TaskTitles: []string{"Task One"},
+				TaskPaths:  map[string]string{"task one": "25 Tasks/Task One.md"},
+				TaskGoals:  map[string][]string{"task one": {"Goal One"}},
+			})
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {filepath.Join("/vault-a", "25 Tasks"): true},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
+	})
+
+	ginkgo.It("treats the worker unanchored when every vault's same-title page is stamped", func() {
+		// Both vaults carry a same-title page stamped by a predecessor: no page
+		// records a lost owner, so the worker stays unanchored and the spawner
+		// ladder applies (here: fleet).
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.Roots = []string{"/vault-a", "/vault-b"}
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.IndexFor = func(_ context.Context, vault string) *fleetboard.VaultIndex {
+			return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{
+				TaskTitles: []string{"Task One"},
+				TaskPaths:  map[string]string{"task one": "25 Tasks/Task One.md"},
+				TaskGoals:  map[string][]string{"task one": {"Goal One"}},
+			})
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {
+						filepath.Join("/vault-a", "25 Tasks"): true,
+						filepath.Join("/vault-b", "25 Tasks"): true,
+					},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
+		gomega.Expect(verdict.Expected).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("treats a pathless vault-api index's predecessor-stamped page as unanchored", func() {
+		// A vault-api index built without task paths (TaskPaths empty) still names
+		// the page; the page is located on disk so a predecessor-stamped page is not
+		// misread as unstamped.
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.IndexFor = func(context.Context, string) *fleetboard.VaultIndex {
+			return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{
+				TaskTitles: []string{"Task One"},
+				TaskGoals:  map[string][]string{"task one": {"Goal One"}},
+			})
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {filepath.Join(f.vault, "25 Tasks"): true},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
+		gomega.Expect(verdict.Expected).To(gomega.Equal("fleet-mgr"))
+	})
+
+	ginkgo.It("reports cannot-tell when the checked task index cannot be read", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = nil
+		inputs.TaskIndex = nil
+		inputs.TaskIndexChecked = func(context.Context) (fleetsessions.Index, string) {
+			return fleetsessions.Index{}, "the task page listing could not be read completely"
+		}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-task", "goal-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("could not be read completely"))
+	})
+
+	ginkgo.It("never resolves the name-matched page's live manager as the owner", func() {
+		// Task One's goal (Goal One) has a live goal manager in fleetRegistry; the
+		// name match must still only ever lead to cannot-tell, never to an owner.
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "goal-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+	})
+
+	ginkgo.It("resolves a partial task index to cannot-tell, never fleet", func() {
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, "the task page listing could not be read completely"
+		}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-task", "fleet-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("could not be read completely"))
+	})
+
+	ginkgo.It("resolves a vault-api row without a session to cannot-tell, never fleet", func() {
+		probes := f.probes(map[string]bool{
+			"goal-mgr": true, "goal2-mgr": true, "topic-mgr": true, "topic2-mgr": true,
+		}, nil)
+		probes.PageLister = fakeLister{rows: map[string][]pkg.VaultAPIRow{
+			"goal": {
+				{Vault: "vault", Path: "24 Goals/Goal One.md", SessionID: ""},
+				{Vault: "vault", Path: "24 Goals/Goal Two.md", SessionID: "goal2-mgr"},
+			},
+			"topic": {
+				{Vault: "vault", Path: "23 Topics/Topic One.md", SessionID: "topic-mgr"},
+				{Vault: "vault", Path: "23 Topics/Topic Two.md", SessionID: "topic2-mgr"},
+			},
+		}}
+		inputs := f.inputs(probes)
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-task", "fleet-mgr", fleetRegistry(), inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no session in the vault-api index"))
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("Goal One"))
+	})
+})
+
+var _ = ginkgo.Describe("FleetManagerSessionLive: a dead registration does not hide a live one", func() {
+	ginkgo.It("prefers a live Fleet Manager over a dead one with the same name", func() {
+		registry := fleetboard.Registry{
+			"fleet-dead": {Name: "Fleet Manager"},
+			"fleet-live": {Name: "Fleet Manager"},
+		}
+		liveness := map[string]bool{"fleet-dead": false, "fleet-live": true}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, liveness)).
+			To(gomega.Equal("fleet-live"))
+	})
+
+	ginkgo.It("does not name a dead Fleet Manager as the expected tier", func() {
+		f := newFixture()
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.Liveness = func(context.Context) map[string]bool {
+			return map[string]bool{"fleet-dead": false}
+		}
+		registry := fleetboard.Registry{"fleet-dead": {Name: "Fleet Manager"}}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-orphan", "fleet-dead", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps the deterministic pick when liveness carries no evidence", func() {
+		registry := fleetboard.Registry{
+			"fleet-b": {Name: "Fleet Manager"},
+			"fleet-a": {Name: "Fleet Manager"},
+		}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, nil)).
+			To(gomega.Equal("fleet-a"))
+	})
+
+	ginkgo.It("returns empty when no Fleet Manager is registered", func() {
+		registry := fleetboard.Registry{"goal-mgr": {Name: "Goal One Goal Manager"}}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, nil)).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("returns empty when the only Fleet Manager is dead and no other is listed", func() {
+		registry := fleetboard.Registry{"fleet-dead": {Name: "Fleet Manager"}}
+		liveness := map[string]bool{"fleet-dead": false}
+		gomega.Expect(answertier.FleetManagerSessionLive(registry, liveness)).To(gomega.BeEmpty())
 	})
 })
