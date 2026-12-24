@@ -180,7 +180,7 @@ var _ = ginkgo.Describe("Triage sessions", func() {
 		ginkgo.Entry("busy and writing runs", "busy", time.Minute, flaggedtriage.Running),
 		ginkgo.Entry("in a shell call runs", "shell", time.Minute, flaggedtriage.Running),
 		ginkgo.Entry("busy but silent is not decided", "busy", 30*time.Minute, flaggedtriage.CouldNotVerify),
-		ginkgo.Entry("idle does not", "idle", time.Second, flaggedtriage.ShouldRun),
+		ginkgo.Entry("idle with every box ticked is not decided", "idle", time.Second, flaggedtriage.CouldNotVerify),
 	)
 	ginkgo.It("puts an idle session's open card to the operator with its question", func() {
 		w := one(pkg.VaultWaitPage{})

@@ -121,14 +121,16 @@ var _ = ginkgo.Describe("Triage waits that are not read yet", func() {
 			pkg.VaultWaitPage{DeferDate: future, Body: progress + "waiting for o/r#2\n"}, "deferred", nil),
 		ginkgo.Entry("undeferred prose", pkg.VaultWaitPage{ParkEvent: "Jana signs off"}, "", nil),
 		ginkgo.Entry("Progress names a PR, no defer", pkg.VaultWaitPage{Body: progress + "waiting for o/r#2\n"}, "", nil),
+		ginkgo.Entry("Progress names a date", pkg.VaultWaitPage{Body: progress + "waiting until 2026-12-28\n"}, "", nil),
+		ginkgo.Entry("Progress names a person", pkg.VaultWaitPage{Body: progress + "Jana signs off\n"}, "", nil),
 	)
 	ginkgo.It("does not restart a row whose blockers are done but whose park is unread", func() {
 		w := one(pkg.VaultWaitPage{BlockedBy: []string{"[[B]]"}, DeferDate: future})
 		w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
 		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
 	})
-	ginkgo.It("still restarts a row whose Progress names nothing to wait on", func() {
-		gomega.Expect(only(one(pkg.VaultWaitPage{Body: progress + "started\n"})).Verdict).
+	ginkgo.It("still restarts a row whose Progress section is empty", func() {
+		gomega.Expect(only(one(pkg.VaultWaitPage{Body: "# Success Criteria\n- [ ] a\n# Progress\n"})).Verdict).
 			To(gomega.Equal(flaggedtriage.ShouldRun))
 	})
 	ginkgo.DescribeTable("a merged reference does not clear the rest of the sentence",

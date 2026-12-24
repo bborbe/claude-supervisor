@@ -249,6 +249,9 @@ func (e *evaluator) decidePage(
 		return decision{verdict: NeedsOperator, reason: "the session waits on a prompt that has no card",
 			evidence: []string{"no open card for the session"}, question: question}
 	}
+	if why := unreadWait(entry, session, page); why != "" {
+		return undecided(why)
+	}
 	if open, total, sections := gatingBoxes(page.Body); sections > 0 && total > 0 && open == 0 {
 		return decision{verdict: ShouldRun, reason: "finished but not closed",
 			evidence: []string{fmt.Sprintf("gating boxes: 0 open of %d", total)}}
@@ -291,9 +294,6 @@ func (e *evaluator) decidePark(
 	session SessionState,
 	page pkg.VaultWaitPage,
 ) decision {
-	if why := unreadWait(entry, session, page); why != "" {
-		return undecided(why)
-	}
 	state, _, err := pkg.DeferState(ctx, page.DeferDate, e.now)
 	switch state {
 	case pkg.DeferDeferred:

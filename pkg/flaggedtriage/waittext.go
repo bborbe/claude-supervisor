@@ -43,8 +43,7 @@ func gatingBoxes(body string) (open, total, sections int) {
 	return open, total, sections
 }
 
-// unreadWait names a wait of the row that nothing here reads yet, "" when there is
-// none. Such a row must stay undecided, whatever else is known about it.
+// unreadWait names a wait of the row that nothing here reads yet; such a row must stay undecided.
 func unreadWait(entry pkg.OpenableEntry, session SessionState, page pkg.VaultWaitPage) string {
 	if session.Live {
 		return "the live session's closer may declare a wait"
@@ -58,7 +57,7 @@ func unreadWait(entry pkg.OpenableEntry, session SessionState, page pkg.VaultWai
 		return ""
 	}
 	for _, match := range progressRe.FindAllStringSubmatch(page.Body, -1) {
-		if namesObservable(match[1]) {
+		if !onlyReferences(match[1]) || namesObservable(match[1]) {
 			return "the Progress section names something the row may wait on"
 		}
 	}
