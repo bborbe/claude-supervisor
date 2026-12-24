@@ -139,7 +139,48 @@ var _ = ginkgo.Describe("ManagerRecommend review fixes", func() {
 	})
 })
 
-var _ = ginkgo.Describe("ManagerRecommend round-3 review fixes", func() {
+var _ = ginkgo.Describe("ManagerRecommend round-4 edge cases", func() {
+	ginkgo.It("does not accept a fenced heading as a closing section", func() {
+		body := "```\n# Success Criteria\n\n- [x] SC1: fake\n\n# Definition of Done\n```\n"
+		pages := fakePages{pages: map[string]managerrecommend.Page{
+			"goal/Subject": {Title: "Subject", Body: body},
+		}}
+		_, err := managerrecommend.Decider{Pages: pages}.
+			Decide(context.Background(), managerrecommend.TierGoal, "Subject", today)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+	ginkgo.It("errors on two tasks with one title", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		one := managerrecommend.Page{Title: "Work", Status: "in_progress", Phase: "execution", Goals: []string{"Subject"}}
+		two := one
+		pages := fakePages{
+			pages: map[string]managerrecommend.Page{"goal/Subject": subject},
+			tasks: []managerrecommend.Page{one, two},
+		}
+		_, err := managerrecommend.Decider{Pages: pages}.
+			Decide(context.Background(), managerrecommend.TierGoal, "Subject", today)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+	ginkgo.It("retries a timed-out list once and succeeds", func() {
+		reader := &timeoutOnceReader{rows: []pkg.VaultAPIRow{{ID: "1", Title: "Work", Status: "in_progress", Phase: "execution"}}}
+		pages := &managerrecommend.VaultPages{Reader: reader, Vault: "v"}
+		tasks, err := pages.Tasks(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(tasks).To(gomega.HaveLen(1))
+		gomega.Expect(reader.calls).To(gomega.Equal(2))
+	})
+	ginkgo.It("prints the close decision with exit 0", func() {
+		reader := goalReader{body: "# Success Criteria\n\n- [x] SC1: done\n\n# Definition of Done\n\n- [x] DoD1: done\n"}
+		var out, errOut bytes.Buffer
+		code := managerrecommend.Run(context.Background(), []string{
+			"decide", "--vault", "v", "--tier", "goal", "--subject", "Subject", "--today", today,
+		}, reader, &out, &errOut)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(`"state": "close"`))
+	})
+})
+
+var _ = ginkgo.Describe("ManagerRecommend defer_date precedence and timeout retry", func() {
 	subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
 	work := func(status, phase string) managerrecommend.Page {
 		return managerrecommend.Page{
@@ -171,7 +212,7 @@ var _ = ginkgo.Describe("ManagerRecommend round-3 review fixes", func() {
 	})
 })
 
-var _ = ginkgo.Describe("ManagerRecommend round-2 review fixes", func() {
+var _ = ginkgo.Describe("ManagerRecommend blocker, checkbox and parser edge cases", func() {
 	ginkgo.It("rejects a defer date with trailing junk and accepts RFC3339", func() {
 		_, ok := managerrecommend.ParseDay("2026-12-24xyz")
 		gomega.Expect(ok).To(gomega.BeFalse())
@@ -271,5 +312,44 @@ func (r rowReader) ListVaultFields(
 }
 
 func (r rowReader) Page(_ context.Context, _, _, _ string) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
+
+// timeoutOnceReader fails the first list with the vault-api timeout sentinel.
+type timeoutOnceReader struct {
+	rows  []pkg.VaultAPIRow
+	calls int
+}
+
+func (r *timeoutOnceReader) ListVaultFields(
+	_ context.Context, _, _ string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	r.calls++
+	if r.calls == 1 {
+		return nil, pkg.ErrVaultAPITimeout
+	}
+	return r.rows, nil
+}
+
+func (r *timeoutOnceReader) Page(_ context.Context, _, _, _ string) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
+
+// goalReader answers one goal page with the given body.
+type goalReader struct{ body string }
+
+func (g goalReader) ListVaultFields(
+	_ context.Context, kind, _ string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	if kind == "goal" {
+		return []pkg.VaultAPIRow{{ID: "1", Title: "Subject", Status: "in_progress", Phase: "execution", PhaseSet: true}}, nil
+	}
+	return nil, nil
+}
+
+func (g goalReader) Page(_ context.Context, kind, _, _ string) (pkg.VaultAPIPage, error) {
+	if kind == "goal" {
+		return pkg.VaultAPIPage{Body: g.body}, nil
+	}
 	return pkg.VaultAPIPage{}, nil
 }

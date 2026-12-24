@@ -54,16 +54,19 @@ const (
 	StateWaitBlocked State = "wait-blocked"
 )
 
+// Reason is an open item's classification.
+type Reason string
+
 // Item classification reasons, printed in the manager's report.
 const (
-	ReasonCanMove        = "can-move-now"
-	ReasonMissingTask    = "no-task-covers-item"
-	ReasonOperator       = "waits-on-operator"
-	ReasonUnapprovedTask = "task-not-approved"
-	ReasonDeferred       = "task-deferred"
-	ReasonBlocked        = "blocked-by-open-task"
-	ReasonBlockedNoDate  = "blocked-no-date"
-	ReasonUndatedDefer   = "defer-date-invalid"
+	ReasonCanMove        Reason = "can-move-now"
+	ReasonMissingTask    Reason = "no-task-covers-item"
+	ReasonOperator       Reason = "waits-on-operator"
+	ReasonUnapprovedTask Reason = "task-not-approved"
+	ReasonDeferred       Reason = "task-deferred"
+	ReasonBlocked        Reason = "blocked-by-open-task"
+	ReasonBlockedNoDate  Reason = "blocked-no-date"
+	ReasonUndatedDefer   Reason = "defer-date-invalid"
 )
 
 // Recommendation is one piece of work the manager may offer, tied to the item it closes.
@@ -172,6 +175,9 @@ func (d Decider) Decide(ctx context.Context, tier Tier, subject, today string) (
 	}
 	rows := map[string]Page{}
 	for _, task := range tasks {
+		if _, duplicate := rows[task.Title]; duplicate {
+			return decision, errors.Errorf(ctx, "two tasks are named %q", task.Title)
+		}
 		rows[task.Title] = task
 	}
 	classified := make([]itemClass, 0, len(items))
@@ -191,7 +197,7 @@ func (d Decider) Decide(ctx context.Context, tier Tier, subject, today string) (
 			continue
 		}
 		decision.Waiting = append(decision.Waiting, Waiting{
-			Item: c.item.text, Task: c.task, Reason: c.reason, Until: c.until,
+			Item: c.item.text, Task: c.task, Reason: string(c.reason), Until: c.until,
 		})
 	}
 	if decision.State == StateDefer {
@@ -204,7 +210,7 @@ func (d Decider) Decide(ctx context.Context, tier Tier, subject, today string) (
 type itemClass struct {
 	item   box
 	task   string
-	reason string
+	reason Reason
 	until  string
 }
 
@@ -259,7 +265,7 @@ func (d Decider) classifyItem(
 	today string,
 ) itemClass {
 	result := itemClass{item: item, reason: ReasonMissingTask}
-	order := map[string]int{
+	order := map[Reason]int{
 		ReasonCanMove: 0, ReasonUnapprovedTask: 1, ReasonOperator: 1,
 		ReasonDeferred: 2, ReasonBlocked: 2, ReasonBlockedNoDate: 3, ReasonUndatedDefer: 3,
 	}
@@ -285,7 +291,7 @@ func (d Decider) classifyItem(
 
 // classifyTask classifies one task row for the recommendation rule. An empty reason means
 // the task is terminal and closes nothing.
-func classifyTask(task Page, rows map[string]Page, today string) (reason, until string) {
+func classifyTask(task Page, rows map[string]Page, today string) (reason Reason, until string) {
 	if task.Status == "completed" || task.Status == "aborted" {
 		return "", ""
 	}
@@ -428,9 +434,19 @@ func labelWord(label string) *regexp.Regexp {
 
 // hasClosingSections reports whether the page carries both closing sections of its kind.
 // A page missing one is not a subject with nothing left — it is unreadable as a subject.
+// A heading inside a fenced code block is not a section heading.
 func hasClosingSections(kind, body string) bool {
 	found := map[string]bool{}
+	fenced := false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
 		heading := strings.TrimRight(line, " \t")
 		if strings.HasPrefix(heading, "# ") {
 			found[heading] = true
