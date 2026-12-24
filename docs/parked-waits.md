@@ -159,6 +159,23 @@ and there is no per-class variant of it. A bounded pull request park uses the
 same constant. No other bound is configurable either:
 the probe timeout and the TCP dial timeout are constants too.
 
+## Releasing a park early
+
+The closer outlives the park, so clearing the page's `defer_date` alone frees nothing: the gate reads
+the same closer, holds the row and writes the date back. `pkg.ReleasePark` therefore
+writes a release record for the session, a file of its own beside the row's baseline, so the tick's
+baseline write cannot overwrite it. While the session id and the closer hash
+match and the stamp is under one hour old, neither a declared wait nor `held-no-park` holds the row, and
+no `defer_date` is written. The open that follows deletes the release and the baseline, so the release counts once: a
+session that parks again, even on the identical closer, is held as usual. `parked-on-card` is not
+covered; only its card releases it. Operator holds, `status: hold`, `blocked_by`, caps, the
+recently-spawned guard, resume-churn and flag provenance are separate gates and still apply; a row
+they refuse for longer than the hour needs a new release.
+
+The gate sees a card only when `⏰ Ends:` names it. A caller therefore refuses a session with any open
+card before it releases. Only the tick's own open spends the release: after an open by name the stamp
+stays until it expires.
+
 ## What is not probeable
 
 A declaration must name an observable this build can address safely. A bare
