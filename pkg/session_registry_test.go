@@ -8,6 +8,7 @@ import (
 	"context"
 	"os"
 	"strings"
+	"time"
 
 	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
@@ -187,6 +188,30 @@ var _ = ginkgo.Describe("TranscriptReader", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(state.LastMessage).To(gomega.BeNil())
 		gomega.Expect(state.CurrentToolCall).To(gomega.BeNil())
+	})
+
+	ginkgo.It("advances held_seconds on a cached in-flight tool call", func() {
+		now := time.Date(2026, 11, 7, 10, 0, 0, 0, time.UTC)
+		clock := libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			return libtime.DateTime(now)
+		})
+		reader = NewTranscriptReaderInDir(clock, projectsDir)
+		writeTranscript(projectsDir, "/work/dir", "sess-1", []string{
+			`{"type":"assistant","timestamp":"2026-11-07T10:00:00Z","message":{"content":[{"type":"tool_use","id":"live","name":"Bash","input":{}}]}}`,
+		})
+
+		first, err := reader.State(ctx, "sess-1", ptrTo("/work/dir"))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(first.CurrentToolCall).NotTo(gomega.BeNil())
+		gomega.Expect(first.CurrentToolCall.HeldSeconds).NotTo(gomega.BeNil())
+		gomega.Expect(*first.CurrentToolCall.HeldSeconds).To(gomega.Equal(0))
+
+		now = now.Add(7 * time.Second)
+		second, err := reader.State(ctx, "sess-1", ptrTo("/work/dir"))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(second.CurrentToolCall).NotTo(gomega.BeNil())
+		gomega.Expect(second.CurrentToolCall.HeldSeconds).NotTo(gomega.BeNil())
+		gomega.Expect(*second.CurrentToolCall.HeldSeconds).To(gomega.Equal(7))
 	})
 
 	ginkgo.It("recomputes the cached state when the transcript grows", func() {

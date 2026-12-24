@@ -944,7 +944,27 @@ func (t *transcriptReader) cachedState(
 	if !ok || entry.size != size || !entry.modTime.Equal(modTime) {
 		return nil, false
 	}
-	return cloneTranscriptState(entry.state), true
+	state := cloneTranscriptState(entry.state)
+	refreshHeldSeconds(state, t.now.Now().Time())
+	return state, true
+}
+
+// refreshHeldSeconds recomputes a cached in-flight call's duration from the
+// record's own started_at, so a cached transcript whose tool call is still
+// running reports the elapsed hold on every poll instead of the first reading.
+func refreshHeldSeconds(state *TranscriptState, now time.Time) {
+	if state == nil || state.CurrentToolCall == nil || state.CurrentToolCall.StartedAt == nil {
+		return
+	}
+	started, err := time.Parse(time.RFC3339Nano, *state.CurrentToolCall.StartedAt)
+	if err != nil {
+		return
+	}
+	held := int(now.Sub(started).Seconds())
+	if held < 0 {
+		held = 0
+	}
+	state.CurrentToolCall.HeldSeconds = &held
 }
 
 // storeState remembers one State result for path.
