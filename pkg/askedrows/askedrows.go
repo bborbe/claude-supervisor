@@ -8,8 +8,9 @@
 // each keep one state file per topic or goal, replaced by the next card. That is enough to find the last card and
 // not enough to know what the operator ever answered: a declined card is forgotten when the
 // next one is posted. Each `write` therefore also appends to a log here, and a reader finds
-// every card that named a row. The flagged round's per-row cards are found in the files it
-// keeps for each: the plan that names the row, beside the card's id.
+// every card that named a row. The flagged round logs its per-row cards too; those it posted
+// before that are found in the files it keeps for each: the plan that names the row, beside
+// the card's id.
 //
 // A row is known by its page title, so a renamed page has no card any more.
 package askedrows
@@ -215,8 +216,8 @@ func damaged(ctx context.Context, err error, record []byte, row string) error {
 }
 
 // flaggedCard returns the id of the flagged round's card when its plan asked about the row.
-// A plan without an id was never posted, or its answer was not understood and the round
-// asks again.
+// A plan without an id says nothing: it was never posted, or the round removed the id, and
+// then the log holds the card.
 func flaggedCard(ctx context.Context, plan []byte, itemPath, row string) (string, error) {
 	var posted struct {
 		Blockers []struct {

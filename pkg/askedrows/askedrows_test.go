@@ -123,6 +123,32 @@ var _ = ginkgo.Describe("rows an approval card asked about", func() {
 		gomega.Expect(asked.OperatorAnswered(ctx, "Row <A>")).To(gomega.Equal(id("a")))
 	})
 
+	ginkgo.Context("the flagged round's row card, logged when posted", func() {
+		var stem string
+		post := func(card string) {
+			stem = filepath.Join(dir, "row")
+			gomega.Expect(os.WriteFile(stem+".item", []byte(card+"\n"), 0o600)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(stem+".plan.json", []byte(
+				`{"row_card":true,"blockers":[{"name":"Row A","action":"approve"}]}`), 0o600)).To(gomega.Succeed())
+			gomega.Expect(waitingapproval.Run(ctx, waitingapproval.Config{StateDir: dir},
+				[]string{"log", "--item-id", card, "--row", "Row A"}, io.Discard, io.Discard)).To(gomega.Equal(0))
+		}
+		ginkgo.It("keeps an answer the round could not match, after it removed the files", func() {
+			post(id("a"))
+			cards[id("a")] = `{"state":"answered","answer":{"kind":"text","value":"wait until Monday"},` + answered + `}`
+			gomega.Expect(os.Remove(stem + ".item")).To(gomega.Succeed())
+			gomega.Expect(os.Remove(stem + ".plan.json")).To(gomega.Succeed())
+			gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(id("a")))
+		})
+		ginkgo.It("keeps a dismissal after the next card replaced the files", func() {
+			post(id("a"))
+			cards[id("a")] = `{"state":"closed","answered_by":"attention-board"}`
+			post(id("b"))
+			cards[id("b")] = `{"state":"open"}`
+			gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(id("a")))
+		})
+	})
+
 	ginkgo.It("ignores a flagged plan that asked nothing about the row, or was never posted", func() {
 		plan := func(stem, action string) {
 			gomega.Expect(os.WriteFile(filepath.Join(dir, stem+".plan.json"), []byte(
