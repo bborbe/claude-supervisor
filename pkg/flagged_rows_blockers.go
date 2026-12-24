@@ -5,7 +5,6 @@
 package pkg
 
 import (
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -60,25 +59,20 @@ func FlaggedListedBlockers(block string) []string {
 // reads `status: completed` — the port of `_blocker_completed()`. False on any
 // doubt: a missing or unreadable file, or no `status:` key, means "cannot verify
 // it is done", which the caller keeps as still-blocked.
+//
+// The live top folder is searched first, then tasksDir/archive/, so a blocker
+// task archived after it finished still reads as completed.
 func FlaggedBlockerCompleted(name, tasksDir string) bool {
 	title := strings.Trim(strings.TrimSpace(name), `'"`)
 	if strings.HasPrefix(title, "[[") && strings.HasSuffix(title, "]]") {
 		title = title[2 : len(title)-2]
 	}
 	title = strings.ToLower(strings.TrimSpace(strings.SplitN(title, "|", 2)[0]))
-	entries, err := os.ReadDir(tasksDir)
-	if err != nil {
-		return false
-	}
-	for _, entry := range entries {
-		fileName := entry.Name()
-		if !strings.HasSuffix(fileName, ".md") {
+	for _, entry := range TaskPageEntries(tasksDir) {
+		if strings.ToLower(strings.TrimSuffix(entry.Base, ".md")) != title {
 			continue
 		}
-		if strings.ToLower(strings.TrimSuffix(fileName, ".md")) != title {
-			continue
-		}
-		text := FlaggedReadText(filepath.Join(tasksDir, fileName))
+		text := FlaggedReadText(filepath.Join(tasksDir, filepath.FromSlash(entry.RelPath)))
 		frontmatter := ""
 		if text != "" {
 			frontmatter = FlaggedFrontmatter(text)
