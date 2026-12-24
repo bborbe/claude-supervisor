@@ -53,9 +53,11 @@ var _ = ginkgo.Describe("TabTurnIsMachineMessage", func() {
 	ginkgo.It("reads the first prompt of the turn's promptId group as operator", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		path := filepath.Join(dir, "sid-1.jsonl")
+		// The later isMeta entry is machine-shaped, so only the first-of-group
+		// selection answers operator — a newest-entry implementation would say true.
 		writeTabFile(dir, "sid-1.jsonl", strings.Join([]string{
 			`{"type":"user","timestamp":"2026-12-24T09:18:36.131Z","promptId":"turn-op","message":{"content":"approve: create vault task"}}`,
-			`{"type":"user","timestamp":"2026-12-24T09:18:44.303Z","promptId":"turn-op","isMeta":true,"message":{"content":"Create one task file in the vault"}}`,
+			`{"type":"user","timestamp":"2026-12-24T09:18:44.303Z","promptId":"turn-op","isMeta":true,"message":{"content":"<system-reminder>\n<tools-used-before-summary>Write</tools-used-before-summary>\n</system-reminder>"}}`,
 		}, "\n")+"\n")
 		closeTS := time.Date(2026, 12, 24, 9, 19, 8, 0, time.UTC)
 		gomega.Expect(TabTurnIsMachineMessage(path, closeTS)).To(gomega.BeFalse())
@@ -118,9 +120,9 @@ var _ = ginkgo.Describe("TabRecordWriter.turnIsMachineMessage", func() {
 			`{"type":"user","timestamp":"2026-12-23T17:39:28.110Z","promptId":"turn-machine","message":{"content":"<task-notification>x</task-notification>"}}`+"\n")
 		forward := false
 		closeLine := &TabCloseLine{
-			ClosedBy: "UserPromptSubmit",
-			Forward:  &forward,
-			TS:       float64(time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC).UnixNano()) / float64(time.Second),
+			ClosedBy:   "UserPromptSubmit",
+			Forward:    &forward,
+			TS:         float64(time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC).UnixNano()) / float64(time.Second),
 			Transcript: path,
 		}
 		gomega.Expect(newWriter().turnIsMachineMessage(context.Background(), "sid-1", closeLine)).

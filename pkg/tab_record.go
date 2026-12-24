@@ -110,16 +110,18 @@ type TabQuestionUnit struct {
 
 // TabOpenItem is the open question as `<sid>.open.json` carries it.
 type TabOpenItem struct {
-	ItemID     string            `json:"item_id"`
-	Kind       string            `json:"kind"`
-	Detail     string            `json:"detail"`
-	ToolName   string            `json:"tool_name"`
-	ToolUseID  string            `json:"tool_use_id"`
-	Event      string            `json:"event"`
-	Options    []TabOption       `json:"options"`
-	Questions  []TabQuestionUnit `json:"questions"`
-	TS         float64           `json:"ts"`
-	Transcript string            `json:"transcript"`
+	ItemID    string            `json:"item_id"`
+	Kind      string            `json:"kind"`
+	Detail    string            `json:"detail"`
+	ToolName  string            `json:"tool_name"`
+	ToolUseID string            `json:"tool_use_id"`
+	Event     string            `json:"event"`
+	Options   []TabOption       `json:"options"`
+	Questions []TabQuestionUnit `json:"questions"`
+	TS        float64           `json:"ts"`
+	// Transcript is the transcript path the open line recorded, used to read the
+	// turn-starting prompt of a supersede close.
+	Transcript string `json:"transcript"`
 }
 
 // TabCloseLine is the last close line in `<sid>.events.jsonl`, with the id of
