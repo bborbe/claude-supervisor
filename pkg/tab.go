@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -108,7 +109,12 @@ func (t *tabClient) Spawn(ctx context.Context, options TabSpawnOptions) (string,
 	// caller-supplied value (cwd, launcher, tab name, prompt, env) is single-quoted
 	// into the one bash -lc string BuildTabInner renders, so none of them reaches
 	// this argv as a separate word.
-	output, err := exec.CommandContext(ctx, t.bin, args...).Output()
+	cmd := exec.CommandContext(ctx, t.bin, args...)
+	// wezterm's CLI snapshots its own environment into the spawn request
+	// (portable-pty CommandBuilder::from_argv reads the CLI process env), so the
+	// child must not inherit the daemon's worker credentials.
+	cmd.Env = StripWorkerCredentialEnv(os.Environ(), nil)
+	output, err := cmd.Output()
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "could not open a tab")
 	}

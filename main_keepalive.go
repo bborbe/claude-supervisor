@@ -238,6 +238,13 @@ var parkEventRunner = func() pkg.KeepaliveScriptRunner {
 			return "", parkevent.ExitUsage, err
 		}
 	}
+	// The daemon answers the due-watch liveness check in-process (the same
+	// liveness-oracle CLI the binary runs) instead of spawning claude-wrapper
+	// once per due watch; the test overrides keep the exec path.
+	if strings.TrimSpace(os.Getenv("PARK_EVENT_LIVENESS")) == "" &&
+		strings.TrimSpace(os.Getenv("CLAUDE_WRAPPER_BIN")) == "" {
+		deps.Liveness = inProcessParkEventLiveness
+	}
 	return parkevent.ScriptRunner(deps)
 }
 
