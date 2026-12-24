@@ -8,6 +8,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.596.0
+
+- **perf** — 460bac1 retain vault-api list body buffer across GC
+- **perf** — 1145bb3 reconcile confirmers read only the frontmatter fields their decision uses
+- **feat** — f349d6e the park gate honours a one-shot release of a closer's park
+- **fix** — eaf29a6 a park release rejects future stamps and counts when it lands mid-probe, cc6df72 keep a park release in its own record so the tick cannot overwrite it
+
 ## v0.595.1
 
 - perf: **the reconcile confirmers read only the frontmatter fields their decision uses.** `readReconcilePage` spawned 11 `vault-cli … get` processes per page; `VaultCLIStoppedRowConfirmer.ConfirmWanted` (status, flag, flag_set_by, defer_date, running) and `ConfirmStopped` (plus claude_session_id) now call `readReconcilePageKeys` with only the fields `DecideReconcile` consumes, keeping `status` first as the page-existence check. Measured on the v0.594.7 300 s profile (`/tmp/claude-wrapper-v0.594.7-profile-20261224-1830.pb.gz`, 19.27 s total): `FlaggedTick.Run` 0.23 s, of which `confirmWanted` 0.08 s (`readReconcilePage` 0.08 s) and `capsCheckMemo.check` 0.05 s. Tests: `pkg/reconcile_confirm_keys_test.go`. Change set: `pkg/reconcile_surface.go`, `pkg/auto_close.go`, `pkg/reconcile_confirm_keys_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
