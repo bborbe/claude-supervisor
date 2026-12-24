@@ -58,6 +58,7 @@ three tiers). A worker row is reported upward to this topic manager.
 | 2b | Quiet check | every tick, after the readings | `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-quiet.md` |
 | 3 | Sweep — the goal rows and their manager state | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/topic-sweep.md` |
 | 4c | Closure — close what the evidence already finished | every tick, after the sweep | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-closure.md` |
+| 4f | Approve the goals and tasks the topic's criteria need | an unflagged `phase: todo` row, before row 5 | `${CLAUDE_PLUGIN_ROOT}/commands/steps/manager-approve.md` |
 | 4g | Recommend scope | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/manager-recommend.md` |
 | 5 | Drive — dispatch the act leg for every declared goal | every tick, after the sweep | `${CLAUDE_PLUGIN_ROOT}/commands/steps/topic-drive-act.md` |
 | 5d | Own parks | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/own-parks.md` |
