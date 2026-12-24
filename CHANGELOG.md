@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.597.1
+
+- **fix** — af81c92 move perf bullet into v0.596.0 section
+
 ## v0.597.0
 
 - **feat** — 2c75ad5 wake a parked task when its PR, release or blocking task is done
