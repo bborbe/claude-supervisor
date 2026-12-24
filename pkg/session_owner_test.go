@@ -21,9 +21,13 @@ import (
 // fakeOwnerPages answers ListAll from a fixed kind -> rows map.
 type fakeOwnerPages struct {
 	rows map[string][]VaultAPIRow
+	err  error
 }
 
 func (f *fakeOwnerPages) ListAll(_ context.Context, kind string) ([]VaultAPIRow, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
 	return f.rows[kind], nil
 }
 
@@ -109,6 +113,14 @@ var _ = ginkgo.Describe("SessionOwnerResolver", func() {
 		resolver := NewSessionOwnerResolver(
 			&fakeOwnerPages{},
 			&fakeOwnerLedger{err: os.ErrClosed},
+		)
+		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("returns empty on a vault read error rather than fleet", func() {
+		resolver := NewSessionOwnerResolver(
+			&fakeOwnerPages{err: os.ErrClosed},
+			&fakeOwnerLedger{rows: map[string]*LedgerRow{}},
 		)
 		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.BeEmpty())
 	})

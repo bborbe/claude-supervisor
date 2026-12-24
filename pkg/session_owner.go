@@ -49,10 +49,13 @@ func ObservedOwnerFor(kind, title string) string {
 // attention-controller): a goal or topic page stamped with the session's id, a
 // task page stamped with it (its first declared goal), a worker-manager
 // registration naming the session, and — walking the spawn ledger's spawner
-// edge within one vault — the spawner's own subject. Nothing named a subject is
-// `fleet`, never empty: `fleet` is the tier that owns unowned work.
+// edge within one vault — the spawner's own subject. When the reads succeeded
+// and nothing named a subject, the owner is `fleet` (the tier that owns unowned
+// work). When a vault-api or ledger read failed, ResolveOwner returns "" so the
+// caller retries instead of storing a transient outage as the owner.
 type OwnerResolver interface {
-	// ResolveOwner returns the owner value for sessionID.
+	// ResolveOwner returns the owner value for sessionID, or "" when a read
+	// error prevented resolving.
 	ResolveOwner(ctx context.Context, sessionID string) string
 	// ManagerOwner reports whether sessionID is a manager by a goal/topic page
 	// stamp or a worker-manager registration, and the owner that names it. ok is
@@ -96,13 +99,21 @@ func (r *SessionOwnerResolver) ResolveOwner(ctx context.Context, sessionID strin
 	}
 	seen := make(map[string]struct{}, ownerTierMaxDepth)
 	current := strings.TrimSpace(sessionID)
-	ledgerErrored := false
+	readErrored := false
 	for depth := 0; current != "" && depth < ownerTierMaxDepth; depth++ {
 		if _, loop := seen[current]; loop {
 			break
 		}
 		seen[current] = struct{}{}
-		if owner := r.subjectOwner(ctx, current); owner != "" {
+		owner, subjectErr := r.subjectOwner(ctx, current)
+		if subjectErr != nil {
+			// A vault-api read error is "cannot tell", not "unowned": returning
+			// `fleet` here would store a transient outage as the session's owner
+			// for its whole life. Return "" so the caller retries.
+			readErrored = true
+			break
+		}
+		if owner != "" {
 			return owner
 		}
 		if r.ledger == nil {
@@ -113,7 +124,7 @@ func (r *SessionOwnerResolver) ResolveOwner(ctx context.Context, sessionID strin
 			// A ledger read error is "cannot tell", not "unowned": returning
 			// `fleet` here would store a transient failure as the session's owner
 			// for its whole life. Return "" so the caller retries.
-			ledgerErrored = true
+			readErrored = true
 			break
 		}
 		if row == nil {
@@ -128,7 +139,7 @@ func (r *SessionOwnerResolver) ResolveOwner(ctx context.Context, sessionID strin
 		// answer. Only the same-vault check needs the next row.
 		nextRow, nextErr := r.ledger.Lookup(ctx, next)
 		if nextErr != nil {
-			ledgerErrored = true
+			readErrored = true
 			break
 		}
 		// The spawn edge confers ownership only within one vault, the same rule
@@ -139,7 +150,7 @@ func (r *SessionOwnerResolver) ResolveOwner(ctx context.Context, sessionID strin
 		}
 		current = next
 	}
-	if ledgerErrored {
+	if readErrored {
 		return ""
 	}
 	return ObservedOwnerFleet
@@ -150,10 +161,10 @@ func (r *SessionOwnerResolver) ManagerOwner(ctx context.Context, sessionID strin
 	if r == nil || strings.TrimSpace(sessionID) == "" {
 		return "", false
 	}
-	if goal := r.pageOwner(ctx, sessionID, OpenKindGoal); goal != "" {
+	if goal, err := r.pageOwner(ctx, sessionID, OpenKindGoal); err == nil && goal != "" {
 		return goal, true
 	}
-	if topic := r.pageOwner(ctx, sessionID, OpenKindTopic); topic != "" {
+	if topic, err := r.pageOwner(ctx, sessionID, OpenKindTopic); err == nil && topic != "" {
 		return topic, true
 	}
 	if subject, branch := r.register(sessionID); subject != "" || branch == "fleet" {
@@ -174,59 +185,74 @@ func (r *SessionOwnerResolver) ManagerOwner(ctx context.Context, sessionID strin
 // The order follows the routing chain's: a task page stamped with the session
 // (its first declared goal), then a goal page stamp, then a topic page stamp,
 // then a worker-manager registration.
-func (r *SessionOwnerResolver) subjectOwner(ctx context.Context, sessionID string) string {
+func (r *SessionOwnerResolver) subjectOwner(
+	ctx context.Context,
+	sessionID string,
+) (string, error) {
 	if r == nil || sessionID == "" {
-		return ""
+		return "", nil
 	}
-	if goal := r.taskGoalOwner(ctx, sessionID); goal != "" {
-		return goal
+	if goal, err := r.taskGoalOwner(ctx, sessionID); err != nil {
+		return "", err
+	} else if goal != "" {
+		return goal, nil
 	}
-	if goal := r.pageOwner(ctx, sessionID, OpenKindGoal); goal != "" {
-		return goal
+	if goal, err := r.pageOwner(ctx, sessionID, OpenKindGoal); err != nil {
+		return "", err
+	} else if goal != "" {
+		return goal, nil
 	}
-	if topic := r.pageOwner(ctx, sessionID, OpenKindTopic); topic != "" {
-		return topic
+	if topic, err := r.pageOwner(ctx, sessionID, OpenKindTopic); err != nil {
+		return "", err
+	} else if topic != "" {
+		return topic, nil
 	}
 	if subject, branch := r.register(sessionID); subject != "" || branch == "fleet" {
 		switch branch {
 		case OpenKindGoal:
-			return ObservedOwnerFor(OpenKindGoal, subject)
+			return ObservedOwnerFor(OpenKindGoal, subject), nil
 		case OpenKindTopic:
-			return ObservedOwnerFor(OpenKindTopic, subject)
+			return ObservedOwnerFor(OpenKindTopic, subject), nil
 		case "fleet":
-			return ObservedOwnerFleet
+			return ObservedOwnerFleet, nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // pageOwner returns the owner of the goal or topic page whose
 // `claude_session_id` is sessionID, or "".
-func (r *SessionOwnerResolver) pageOwner(ctx context.Context, sessionID, kind string) string {
+func (r *SessionOwnerResolver) pageOwner(
+	ctx context.Context,
+	sessionID, kind string,
+) (string, error) {
 	if r == nil || r.pages == nil || sessionID == "" {
-		return ""
+		return "", nil
 	}
 	rows, err := r.pages.ListAll(ctx, kind)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	for _, row := range rows {
 		if strings.TrimSpace(row.SessionID) == sessionID && strings.TrimSpace(row.Title) != "" {
-			return ObservedOwnerFor(kind, row.Title)
+			return ObservedOwnerFor(kind, row.Title), nil
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // taskGoalOwner returns `goal:<first declared goal>` of the task page stamped
 // with sessionID, or "".
-func (r *SessionOwnerResolver) taskGoalOwner(ctx context.Context, sessionID string) string {
+func (r *SessionOwnerResolver) taskGoalOwner(
+	ctx context.Context,
+	sessionID string,
+) (string, error) {
 	if r == nil || r.pages == nil || sessionID == "" {
-		return ""
+		return "", nil
 	}
 	rows, err := r.pages.ListAll(ctx, OpenKindTask)
 	if err != nil {
-		return ""
+		return "", err
 	}
 	for _, row := range rows {
 		if strings.TrimSpace(row.SessionID) != sessionID {
@@ -234,11 +260,11 @@ func (r *SessionOwnerResolver) taskGoalOwner(ctx context.Context, sessionID stri
 		}
 		for _, goal := range row.Goals {
 			if title := wikilinkTitle(goal); title != "" {
-				return ObservedOwnerGoalPrefix + title
+				return ObservedOwnerGoalPrefix + title, nil
 			}
 		}
 	}
-	return ""
+	return "", nil
 }
 
 // resolveSpawnOwner fills a spawn's record owner when the caller left it empty.
