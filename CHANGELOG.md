@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the flagged tick closes a finished session that no terminal shows.** A `completed` or `aborted` page's live session is now an auto-close candidate (`reason=finished`), through the same guards as a held row, when a dtach server holds it with no client attached (`DtachDetachedSessions`) and no other page records it as unfinished. A finished session in an open tab is left alone. Before, only the daemon's own children were closed on a finished page, so a tab session whose self-exit did not happen ran on until someone noticed.
+- fix: **an old "you run: `/exit`" closer no longer holds the close of a session with no pane.** Nobody can type into such a session, so `gate-held` refused forever on a request the close itself fulfils. Any other unanswered closer still refuses.
+
 ## v0.589.6
 
 - fix: **the task-folder lookups also read the archive subfolder (`<tasks_dir>/archive/`), so an archived blocker reads as completed and archived tasks resolve by name.** New `pkg/archive_task_pages.go` (`TaskPageEntries`: live top folder first, then `archive/` in lexical order); `FlaggedBlockerCompleted` and `Resolve`/`Hits` (`pkg/flagged_rows_blockers.go`, `pkg/resolvetaskfile.go`) search the archive when the live folder has no match (a live page still wins); `managerpredispatch` `taskIndex`/`tasksIndexForWrite` (`pkg/managerpredispatch/vault.go`) map archived names to their archive path so writes go to the page that was found; `pkg/fleetreadingsgate/collect.go` reads archived pages via `readTaskRows`. A vault with no archive folder behaves as before. Tests: `pkg/archive_task_lookup_test.go`, `pkg/managerpredispatch/archive_lookup_test.go`, `pkg/fleetreadingsgate/archive_terms_test.go`. Change set: `pkg/archive_task_pages.go`, `pkg/flagged_rows_blockers.go`, `pkg/resolvetaskfile.go`, `pkg/managerpredispatch/vault.go`, `pkg/fleetreadingsgate/collect.go`, `pkg/archive_task_lookup_test.go`, `pkg/managerpredispatch/archive_lookup_test.go`, `pkg/fleetreadingsgate/archive_terms_test.go`, `CHANGELOG.md`. Task: cc67ec85-726f-4aae-a188-410b8cd748f5
