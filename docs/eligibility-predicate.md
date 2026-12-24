@@ -344,6 +344,17 @@ when it has none, exactly as the reopen decision reads it. The `running` and
 `running_set` fields, and `flag` and `flag_set_by`, are part of the unfiltered index
 read (`indexFieldsByKind`) for the same reason.
 
+The candidate set also carries **finished** rows: a `completed` or `aborted`
+task whose recorded session is still live, offered with reason `finished`
+(`closableFinished`, `pkg/auto_close.go`) when every page that session owns is
+terminal. A finished row is offered only while **no terminal shows the
+session**: `withoutAttachedFinished` drops every `finished` candidate whose
+session is not in `DetachedSessionReader.Detached` (`DtachDetachedSessions` —
+the session registry plus the process table), so a finished session with an
+attached tab stays alive, as do an `in_progress` and an operator-held
+(`refused:held-session`) session in the same tick. The tick's one log line per
+attempt names `reason=finished`.
+
 That read is cached, so a `running: false` candidate is confirmed first: the tick
 re-reads the page file through `vault-cli` (`VaultCLIStoppedRowConfirmer`) and runs the
 same decision on it. A page that no longer asks for the close, because the operator

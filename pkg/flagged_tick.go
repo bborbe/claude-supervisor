@@ -625,6 +625,9 @@ type FlaggedTick struct {
 	// StoppedRows re-reads a `running: false` row's page before AutoClose closes
 	// it, so a stale list row never closes a session. Nil refuses that close.
 	StoppedRows StoppedRowConfirmer
+	// DetachedSessions names the sessions no terminal shows; only those are closed
+	// for a finished row. Nil closes none of them.
+	DetachedSessions DetachedSessionReader
 	// WantedRows re-reads an admitted row's page before it is opened, so a stale
 	// list row never undoes the operator's stop. Nil skips the re-read.
 	WantedRows WantedRowConfirmer
