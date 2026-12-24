@@ -1134,8 +1134,9 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 		taskResolver:    s.policy.TaskResolver,
 		openCards:       s.policy.OpenCards,
 		recordWriter:    s.recordWriter,
-		ownerResolver:   s.ownerResolver,
-		ownerSourceID:   ownerSourceID(options),
+		ownerResolver:    s.ownerResolver,
+		ownerSourceID:    ownerSourceID(options),
+		ownerFromSpawner: strings.TrimSpace(options.Resume) == "" && strings.TrimSpace(options.SpawnerSessionID) != "",
 		recordQueue:     make(chan ObservedRecord, 1),
 		recordToken:     recordToken,
 		tokenRegistered: tokenRegistered,
@@ -1684,6 +1685,10 @@ type child struct {
 	// retry would resolve the new session id, whose ledger row may not exist yet,
 	// and freeze `fleet`.
 	ownerSourceID string
+	// ownerFromSpawner reports whether ownerSourceID is a SPAWNER session id (a
+	// fresh spawn) rather than a resumed session id. A spawner-inherited owner
+	// must apply the one-vault rule, exactly as spawn did.
+	ownerFromSpawner bool
 	// recordQueue holds the newest record awaiting a post.
 	//
 	// ⚠️ It is size ONE and a publish REPLACES rather than blocks. `apply` folds

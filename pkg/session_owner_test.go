@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -457,6 +458,84 @@ var _ = ginkgo.Describe("spawn directory resume", func() {
 		)
 		_, _, ok = spawns.Lookup("tab-2")
 		gomega.Expect(ok).To(gomega.BeFalse(), "a resume must not record the open request's identity")
+	})
+})
+
+// fakeSpawnOwnerResolver answers SpawnOwner per spawner and records the cwd the
+// retry passed, so a spec can assert the one-vault rule reached the resolver.
+type fakeSpawnOwnerResolver struct {
+	owners  map[string]string
+	lastCwd string
+}
+
+func (f *fakeSpawnOwnerResolver) ResolveOwner(context.Context, string) string {
+	return "resolver-called"
+}
+
+func (f *fakeSpawnOwnerResolver) ManagerOwner(context.Context, string) (string, bool, error) {
+	return "", false, nil
+}
+
+func (f *fakeSpawnOwnerResolver) SpawnOwner(
+	_ context.Context, spawnerSessionID, cwd string,
+) string {
+	f.lastCwd = cwd
+	if strings.HasSuffix(cwd, "/other/25 Tasks") {
+		return ObservedOwnerFleet
+	}
+	if owner, ok := f.owners[spawnerSessionID]; ok {
+		return owner
+	}
+	return ObservedOwnerFleet
+}
+
+var _ = ginkgo.Describe("poster owner retry", func() {
+	ginkgo.It("applies the one-vault rule when resolving a fresh spawn's owner", func() {
+		resolver := &fakeSpawnOwnerResolver{owners: map[string]string{"mgr-1": "goal:Goal One"}}
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			ctx:              context.Background(),
+			id:               "w-1",
+			ownerResolver:    resolver,
+			ownerSourceID:    "mgr-1",
+			ownerFromSpawner: true,
+			session:          Session{ID: "w-1", Cwd: "/Users/x/vaults/private-personal/25 Tasks"},
+			recordWriter:     writer,
+			recordToken:      "tok",
+		}
+		c.postRecord(ObservedRecord{SessionID: "w-1"})
+		gomega.Expect(resolver.lastCwd).To(gomega.Equal("/Users/x/vaults/private-personal/25 Tasks"))
+		gomega.Expect(writer.snapshot()[0].Owner).To(gomega.Equal("goal:Goal One"))
+
+		otherWriter := &recordingSessionRecordWriter{}
+		other := &child{
+			ctx:              context.Background(),
+			id:               "w-2",
+			ownerResolver:    resolver,
+			ownerSourceID:    "mgr-1",
+			ownerFromSpawner: true,
+			session:          Session{ID: "w-2", Cwd: "/Users/x/vaults/other/25 Tasks"},
+			recordWriter:     otherWriter,
+			recordToken:      "tok",
+		}
+		other.postRecord(ObservedRecord{SessionID: "w-2"})
+		gomega.Expect(otherWriter.snapshot()[0].Owner).To(gomega.Equal("fleet"))
+	})
+
+	ginkgo.It("resolves a resumed session's owner from the session itself", func() {
+		resolver := &fakeSpawnOwnerResolver{owners: map[string]string{"w-1": "goal:Resumed Goal"}}
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			ctx:           context.Background(),
+			id:            "w-1",
+			ownerResolver: resolver,
+			ownerSourceID: "w-1",
+			session:       Session{ID: "w-1"},
+			recordWriter:  writer,
+			recordToken:   "tok",
+		}
+		c.postRecord(ObservedRecord{SessionID: "w-1"})
+		gomega.Expect(writer.snapshot()[0].Owner).To(gomega.Equal("resolver-called"))
 	})
 })
 

@@ -450,7 +450,7 @@ func (c *child) postRecord(record ObservedRecord) {
 		if sourceID == "" {
 			sourceID = c.id
 		}
-		owner := c.ownerResolver.ResolveOwner(resolveCtx, sourceID)
+		owner := c.resolveRetryOwner(resolveCtx, sourceID)
 		cancel()
 		if owner != "" {
 			record.Owner = owner
@@ -466,6 +466,20 @@ func (c *child) postRecord(record ObservedRecord) {
 
 // ownerResolveTimeout bounds the poster's owner re-resolution.
 const ownerResolveTimeout = 5 * time.Second
+
+// resolveRetryOwner resolves the owner a spawn could not settle at spawn time.
+//
+// ⚠️ A fresh spawn inherits its SPAWNER's owner only within one vault: the
+// retry must apply the same rule spawn did (`SpawnOwner`), or a transient ledger
+// error at spawn would let the retry attribute a cross-vault spawner's owner.
+func (c *child) resolveRetryOwner(ctx context.Context, sourceID string) string {
+	if c.ownerFromSpawner {
+		if aware, ok := c.ownerResolver.(SpawnOwnerResolver); ok {
+			return aware.SpawnOwner(ctx, sourceID, c.session.Cwd)
+		}
+	}
+	return c.ownerResolver.ResolveOwner(ctx, sourceID)
+}
 
 // drainRecordQueue posts the newest queued record, if any.
 func (c *child) drainRecordQueue() {

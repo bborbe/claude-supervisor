@@ -45,6 +45,10 @@ const (
 	// tabRoleLookupTimeout bounds one ledger lookup inside the writer's single
 	// loop, so a stalled ledger store costs one refresh rather than the loop.
 	tabRoleLookupTimeout = 5 * time.Second
+	// tabOwnerLookupTimeout bounds one owner/manager lookup inside the writer's
+	// single loop, for the same reason: a stalled vault-api read must cost one
+	// refresh, not the loop.
+	tabOwnerLookupTimeout = 5 * time.Second
 	// tabRoleLookupMaxAttempts is how many 404 answers are retried before an
 	// empty role is settled. A tab registers in the registry BEFORE its spawn
 	// path posts the ledger row (`pkg/open_tab.go` `resolveSessionID` then
@@ -541,7 +545,9 @@ func (w *TabRecordWriter) resolveTabIdentity(
 ) (string, string) {
 	managerLookupFailed := false
 	if w.owners != nil {
-		managerOwner, ok, err := w.owners.ManagerOwner(ctx, sessionID)
+		ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+		managerOwner, ok, err := w.owners.ManagerOwner(ownerCtx, sessionID)
+		cancel()
 		if err != nil {
 			// A vault-api read error is "cannot tell", not "not a manager": retry
 			// on the next refresh rather than letting the fallbacks below post a
@@ -555,7 +561,9 @@ func (w *TabRecordWriter) resolveTabIdentity(
 	if w.spawns != nil {
 		if spawnRole, spawnOwner, ok := w.spawns.Lookup(sessionID); ok {
 			if spawnOwner == "" && w.owners != nil {
-				spawnOwner = w.owners.ResolveOwner(ctx, sessionID)
+				ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+				spawnOwner = w.owners.ResolveOwner(ownerCtx, sessionID)
+				cancel()
 			}
 			return spawnRole, spawnOwner
 		}
@@ -627,7 +635,9 @@ func (w *TabRecordWriter) ownerForRole(
 		return ObservedOwnerOperator
 	}
 	if w.owners != nil {
-		return w.owners.ResolveOwner(ctx, sessionID)
+		ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+		defer cancel()
+		return w.owners.ResolveOwner(ownerCtx, sessionID)
 	}
 	return ObservedOwnerFleet
 }
