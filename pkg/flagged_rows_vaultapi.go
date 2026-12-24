@@ -392,7 +392,7 @@ func deferredRowsFrom(allByKind map[string][]VaultAPIRow) []FlaggedRow {
 
 // ClosableRows lists every task, goal or topic row whose page says its session
 // should not be running — `status: hold`, or an in-progress row deferred beyond
-// DeferredAutoCloseFloor — and whose recorded session is LIVE.
+// DeferredAutoCloseFloor, or a finished one — and whose recorded session is LIVE.
 //
 // It is the tick's auto-close candidate set, disjoint from Rows: a held row is
 // not `in_progress`, so Rows never returns it, and a deferred row Rows does
@@ -427,9 +427,15 @@ func (s VaultAPIFlaggedRowsSource) closableRowsFrom(
 		return nil, errors.Wrap(ctx, verdictErr, "liveness verdicts")
 	}
 	index := subjectIndexFrom(allByKind)
+	unfinished := sessionsWithUnfinishedPages(allByKind)
 	rows := make([]ClosableRow, 0)
 	for _, kind := range kindDirs {
 		for _, item := range allByKind[kind.Kind] {
+			// A session stays stamped on a page after it ends, so a finished page
+			// says nothing about a session that holds another, open one.
+			if terminalTaskStatus(item.Status) && unfinished[item.SessionID] {
+				continue
+			}
 			row, ok := s.closableRow(ctx, kind.Kind, item, index, liveByID)
 			if ok {
 				rows = append(rows, row)
@@ -437,6 +443,20 @@ func (s VaultAPIFlaggedRowsSource) closableRowsFrom(
 		}
 	}
 	return rows, nil
+}
+
+// sessionsWithUnfinishedPages is every session recorded on a page of any kind that
+// is neither completed nor aborted.
+func sessionsWithUnfinishedPages(allByKind map[string][]VaultAPIRow) map[string]bool {
+	sessions := map[string]bool{}
+	for _, items := range allByKind {
+		for _, item := range items {
+			if !terminalTaskStatus(item.Status) {
+				sessions[item.SessionID] = true
+			}
+		}
+	}
+	return sessions
 }
 
 // closableRow projects one row into the close pass's vocabulary, or reports
@@ -458,6 +478,11 @@ func (s VaultAPIFlaggedRowsSource) closableRow(
 	if item.Status == "hold" {
 		base.Reason = "hold"
 		base.Detail = "status: hold"
+		return base, true
+	}
+	if terminalTaskStatus(item.Status) {
+		base.Reason = closableFinished
+		base.Detail = "status: " + item.Status
 		return base, true
 	}
 	if item.Status != "in_progress" {

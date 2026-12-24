@@ -172,7 +172,6 @@ def capture_undriven_plan(scripts, workdir):
         "coverage_ran": True,
         "goal_phase": "execution",
         "rows": [],
-        "pending": [],
         "cap": {"mode": "headless", "live": 1, "soft": 3},
         "card": {"open": False},
     }
@@ -210,12 +209,6 @@ def capture_undriven_plan(scripts, workdir):
         "card": with_rows([row_card]),
         "card_open": with_rows([row_card], card={"open": True}),
         "second_file_next_round": with_rows([row_two_way, row_wide]),
-        "pending_approve": with_rows([], pending=[
-            {"task": "Some Task", "planned_by": "goal-plan-undriven", "door": "two-way",
-             "phase": "todo"},
-            {"task": "Operator Row", "planned_by": "goal-plan-undriven", "door": "two-way",
-             "phase": "todo", "operator_flagged": True},
-        ]),
         "malformed": {"coverage_ran": True},
         "row_without_box": with_rows([{"kind": "sc", "driving": "none",
                                        "proposal": "create", "door": "two-way",

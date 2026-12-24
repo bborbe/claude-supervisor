@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
@@ -81,6 +82,58 @@ type RowStateBatchSurface struct {
 	Joiner PaneJoiner
 	// Now supplies the clock the defer check reads. Nil means wall clock.
 	Now libtime.CurrentDateTimeGetter
+
+	// titleIndexes keeps the title index of each vault+kind group while the row
+	// list is the same slice. The row source serves one cached slice for its
+	// TTL, and the board's batches arrive inside that TTL, so rebuilding the
+	// index per batch re-walked thousands of rows for the same answer: 4.42 s
+	// (5.93 % of one core) on the v0.587.3 300 s profile.
+	titleIndexes rowStateTitleIndexCache
+}
+
+// rowStateTitleIndexCache holds one title index per vault+kind group, keyed by
+// the row list it was built from. A slice returned again by the row source is
+// the same list, so the index is reused; a new slice rebuilds it.
+type rowStateTitleIndexCache struct {
+	mu      sync.Mutex
+	byGroup map[rowStateGroup]rowStateTitleIndex
+}
+
+// rowStateTitleIndex pairs an index with the row list it indexes. Holding the
+// list keeps its backing array alive, so a later slice at the same address
+// cannot be a different list.
+type rowStateTitleIndex struct {
+	rows  []VaultAPIRow
+	index map[string]int
+}
+
+// indexFor returns the title index of rows for group, reusing the cached index
+// when rows is the same list.
+func (c *rowStateTitleIndexCache) indexFor(
+	group rowStateGroup, rows []VaultAPIRow,
+) map[string]int {
+	c.mu.Lock()
+	entry, cached := c.byGroup[group]
+	c.mu.Unlock()
+	if cached && sameRowList(entry.rows, rows) {
+		return entry.index
+	}
+	index := indexRowsByTitle(rows)
+	c.mu.Lock()
+	if c.byGroup == nil {
+		c.byGroup = map[rowStateGroup]rowStateTitleIndex{}
+	}
+	c.byGroup[group] = rowStateTitleIndex{rows: rows, index: index}
+	c.mu.Unlock()
+	return index
+}
+
+// sameRowList reports whether a and b are the same row list.
+func sameRowList(a, b []VaultAPIRow) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return len(a) == 0 || &a[0] == &b[0]
 }
 
 // ServeBatch answers every requested row in request order. A malformed request
@@ -143,7 +196,6 @@ func (s *RowStateBatchSurface) ServeBatch(
 	// row. It maps title to the row's index so the 872-byte row is not copied
 	// into the map, and a group asked for one row keeps the plain scan rather
 	// than building an index over the whole list.
-	titleIndexByGroup := map[rowStateGroup]map[string]int{}
 	for i := range request.Rows {
 		req := request.Rows[i]
 		res := RowStateResult{
@@ -190,11 +242,7 @@ func (s *RowStateBatchSurface) ServeBatch(
 		var row VaultAPIRow
 		var ok bool
 		if groupCounts[group] > 1 {
-			index, indexed := titleIndexByGroup[group]
-			if !indexed {
-				index = indexRowsByTitle(rows)
-				titleIndexByGroup[group] = index
-			}
+			index := s.titleIndexes.indexFor(group, rows)
 			if at, found := index[req.Name]; found {
 				row, ok = rows[at], true
 			}

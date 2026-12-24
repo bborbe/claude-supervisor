@@ -24,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
@@ -238,9 +239,7 @@ func (r *Runner) runWrapper(
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	if len(envOverride) > 0 {
-		cmd.Env = overrideEnv(os.Environ(), envOverride)
-	}
+	cmd.Env = wrapperEnv(os.Environ(), envOverride)
 	err := cmd.Run()
 	if err == nil {
 		return stdout.String(), stderr.String(), 0, true
@@ -249,6 +248,14 @@ func (r *Runner) runWrapper(
 		return stdout.String(), stderr.String(), exitErr.ExitCode(), true
 	}
 	return "", "", 0, false
+}
+
+// wrapperEnv is the environment the wrapper child runs with: the inherited
+// environment without the daemon's own worker credentials, with the caller's
+// overrides applied. It is set on every run, so an empty override map does not
+// fall back to the process environment.
+func wrapperEnv(inherited []string, overrides map[string]string) []string {
+	return overrideEnv(pkg.StripWorkerCredentialEnv(inherited, overrides), overrides)
 }
 
 // overrideEnv replaces keys in the inherited environment.

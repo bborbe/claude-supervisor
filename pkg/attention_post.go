@@ -83,6 +83,17 @@ func NewAttentionCloser(baseURL string, client *http.Client) AttentionCloser {
 	return &attentionPoster{baseURL: strings.TrimRight(baseURL, "/"), client: client}
 }
 
+// NewAttentionReasonCloser creates a closer that can also name a close reason.
+// It returns the same client as NewAttentionCloser, widened so the exited-worker
+// close path sends `worker_exited` while every other closer keeps the empty
+// close.
+func NewAttentionReasonCloser(baseURL string, client *http.Client) AttentionReasonCloser {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	return &attentionPoster{baseURL: strings.TrimRight(baseURL, "/"), client: client}
+}
+
 type attentionPoster struct {
 	baseURL string
 	client  *http.Client
@@ -152,6 +163,16 @@ func (p *attentionPoster) Post(
 // AttentionCloser withdraws a card this process posted.
 type AttentionCloser interface {
 	Close(ctx context.Context, itemID string) error
+}
+
+// AttentionReasonCloser withdraws a card and can name the close reason.
+//
+// The exited-worker close needs `worker_exited`: an arm-less, reason-less close
+// of a tier-manager held permission card is refused 409 by the store, while the
+// named reason is exempt. Every other closer keeps AttentionCloser's empty close.
+type AttentionReasonCloser interface {
+	AttentionCloser
+	CloseWithReason(ctx context.Context, itemID, reason string) error
 }
 
 // AttentionItem is the slice of a stored card a poller reads.
@@ -243,12 +264,38 @@ func describeValue(value any) string {
 // own item" — it carries no answering arm, so the close is not recorded as an
 // operator answer.
 func (p *attentionPoster) Close(ctx context.Context, itemID string) error {
+	return p.closeCard(ctx, itemID, nil)
+}
+
+// CloseWithReason withdraws one card naming a close reason: POST
+// /api/1.0/attention/{itemID}/close with `{"reason":"<reason>"}` and no arm.
+//
+// The store routes a reason-bearing body through CloseWithReason; an older
+// store ignores the unknown field and runs its arm-less Close, so the
+// exited-worker close of a tier-manager permission card is still refused 409
+// and the card stays open rather than crashing.
+func (p *attentionPoster) CloseWithReason(ctx context.Context, itemID, reason string) error {
+	body, err := json.Marshal(map[string]string{"reason": reason})
+	if err != nil {
+		return errors.Wrapf(ctx, err, "marshal close reason failed")
+	}
+	return p.closeCard(ctx, itemID, body)
+}
+
+func (p *attentionPoster) closeCard(ctx context.Context, itemID string, body []byte) error {
+	var reader io.Reader
+	if body != nil {
+		reader = bytes.NewReader(body)
+	}
 	req, err := http.NewRequestWithContext(
 		ctx, http.MethodPost,
-		p.baseURL+AttentionPath+"/"+url.PathEscape(itemID)+"/close", nil,
+		p.baseURL+AttentionPath+"/"+url.PathEscape(itemID)+"/close", reader,
 	)
 	if err != nil {
 		return errors.Wrapf(ctx, err, "build attention close request failed")
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {

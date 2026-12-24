@@ -77,31 +77,65 @@ func Matches(basename, stem string, prefix bool) bool {
 //
 // A missing folder is skipped, and an absolute or `..`-bearing folder is refused rather
 // than honoured: it would probe a directory the vault does not own.
+//
+// For the tasks folder every vault's live top folder is searched first and the archive
+// folders (`<tasks>/archive/`) only when no vault's top folder holds a match, so a live
+// page in one vault wins over an archived copy in another and the returned path is the
+// page a caller writes to.
 func Hits(vaults []VaultRef, key, stem string, prefix bool) []string {
-	var found []string
+	var live, archived []string
 	for _, vault := range vaults {
 		folder := dir(vault, key)
 		if folder == "" || filepath.IsAbs(folder) || strings.Contains(folder, "..") {
 			continue
 		}
 		full := filepath.Join(vault.Path, folder)
-		entries, err := os.ReadDir(full)
-		if err != nil {
+		live = append(live, topFolderHits(full, stem, prefix)...)
+		if key == "tasks_dir" {
+			archived = append(archived, archiveFolderHits(full, stem, prefix)...)
+		}
+	}
+	if len(live) > 0 {
+		return live
+	}
+	return archived
+}
+
+// topFolderHits lists the matches directly inside one folder.
+func topFolderHits(full, stem string, prefix bool) []string {
+	entries, err := os.ReadDir(full)
+	if err != nil {
+		return nil
+	}
+	var found []string
+	for _, entry := range entries {
+		if !Matches(NormalizeBasename(entry.Name()), stem, prefix) {
 			continue
 		}
-		for _, entry := range entries {
-			if !Matches(NormalizeBasename(entry.Name()), stem, prefix) {
-				continue
-			}
-			// os.Stat, not entry.Info(): DirEntry.Info is lstat-based, so a symlink
-			// reads as a non-directory regular entry. Python's os.path.isfile follows
-			// the link, so a symlinked page resolves there and would not here.
-			info, statErr := os.Stat(filepath.Join(full, entry.Name()))
-			if statErr != nil || !info.Mode().IsRegular() {
-				continue
-			}
-			found = append(found, filepath.Join(full, entry.Name()))
+		// os.Stat, not entry.Info(): DirEntry.Info is lstat-based, so a symlink
+		// reads as a non-directory regular entry. Python's os.path.isfile follows
+		// the link, so a symlinked page resolves there and would not here.
+		info, statErr := os.Stat(filepath.Join(full, entry.Name()))
+		if statErr != nil || !info.Mode().IsRegular() {
+			continue
 		}
+		found = append(found, filepath.Join(full, entry.Name()))
+	}
+	return found
+}
+
+// archiveFolderHits lists the matches under `<tasks>/archive/`, in the same
+// order TaskPageEntries returns them.
+func archiveFolderHits(full, stem string, prefix bool) []string {
+	var found []string
+	for _, entry := range TaskPageEntries(full) {
+		if entry.RelPath == entry.Base {
+			continue
+		}
+		if !Matches(NormalizeBasename(entry.Base), stem, prefix) {
+			continue
+		}
+		found = append(found, filepath.Join(full, filepath.FromSlash(entry.RelPath)))
 	}
 	return found
 }

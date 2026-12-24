@@ -81,6 +81,14 @@ var _ = ginkgo.Describe("prepares one subject", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("read timeout"))
 	})
+
+	ginkgo.It("carries the pass's in-flight cache into the prepared config", func() {
+		cfg := prepareConfig()
+		shared := NewSharedReads(cfg.Tasks)
+		_, err := PrepareShared(ctx, cfg, shared)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(shared.inFlight).NotTo(gomega.BeNil())
+	})
 })
 
 var _ = ginkgo.Describe("labels a bare status", func() {
