@@ -74,6 +74,29 @@ var _ = ginkgo.Describe("TabTurnIsMachineMessage", func() {
 		gomega.Expect(TabTurnIsMachineMessage(path, closeTS)).To(gomega.BeTrue())
 	})
 
+	ginkgo.It("keeps an operator turn operator when a queued command arrives mid-turn", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "sid-1.jsonl")
+		// The queued_command attachment (no promptId) is newer than the operator's
+		// prompt: it must not be read as the turn-starting prompt.
+		writeTabFile(dir, "sid-1.jsonl", strings.Join([]string{
+			`{"type":"user","timestamp":"2026-12-23T17:39:28.110Z","promptId":"turn-op","message":{"content":"approve: create vault task"}}`,
+			`{"type":"attachment","timestamp":"2026-12-23T17:39:29.151Z","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>a</task-id>"}}`,
+		}, "\n")+"\n")
+		closeTS := time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC)
+		gomega.Expect(TabTurnIsMachineMessage(path, closeTS)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("falls back to the newest prompt when no entry carries a promptId", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "sid-1.jsonl")
+		writeTabFile(dir, "sid-1.jsonl", strings.Join([]string{
+			`{"type":"attachment","timestamp":"2026-12-23T17:39:29.151Z","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>a</task-id>"}}`,
+		}, "\n")+"\n")
+		closeTS := time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC)
+		gomega.Expect(TabTurnIsMachineMessage(path, closeTS)).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("ignores a turn that started after the close timestamp", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		path := filepath.Join(dir, "sid-1.jsonl")

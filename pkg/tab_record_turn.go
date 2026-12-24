@@ -89,6 +89,9 @@ func TabTurnIsMachineMessage(transcriptPath string, closeTS time.Time) bool {
 	}
 	// entries is newest-first. The first entry carrying a promptId anchors the
 	// turn; the earliest entry of that same promptId is the turn-starting prompt.
+	// A queued_command attachment carries no promptId and can arrive mid-turn
+	// (newer than the anchor), so empty-promptId entries are skipped rather than
+	// read as the turn's first prompt.
 	anchor := ""
 	for _, entry := range entries {
 		if entry.promptID != "" {
@@ -99,14 +102,22 @@ func TabTurnIsMachineMessage(transcriptPath string, closeTS time.Time) bool {
 	if anchor == "" {
 		return IsMachineMessagePrompt(entries[0].text)
 	}
-	start := entries[0]
+	start := ""
+	found := false
 	for _, entry := range entries {
+		if entry.promptID == "" {
+			continue
+		}
 		if entry.promptID != anchor {
 			break
 		}
-		start = entry
+		start = entry.text
+		found = true
 	}
-	return IsMachineMessagePrompt(start.text)
+	if !found {
+		return IsMachineMessagePrompt(entries[0].text)
+	}
+	return IsMachineMessagePrompt(start)
 }
 
 // turnIsMachineMessage reports whether the turn that produced the close was
