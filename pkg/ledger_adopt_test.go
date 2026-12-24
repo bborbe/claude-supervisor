@@ -88,6 +88,18 @@ var _ = ginkgo.Describe("the streaming adopt decode", func() {
 		}))
 	})
 
+	ginkgo.It("skips nested and escaped payloads and reads null fields as empty", func() {
+		body := []byte(`[
+			{"session_id":"w1","result":{"nested":["x",{"b":"y"}]},"parent_session":"m1","status":null,"mode":"headless","label":"a \"quoted\" label"}
+		]`)
+
+		rows, err := decodeAdopt(body)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{
+			{SessionID: "w1", ParentSessionID: "m1", Mode: "headless", Label: `a "quoted" label`},
+		}))
+	})
+
 	ginkgo.It("serves the same row order and duplicates the full decode serves", func() {
 		// The adopt decision walks the raw row list; a reader that collapsed
 		// duplicates would decide a different fleet than Rows did.
