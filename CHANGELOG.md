@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.589.6
 
 - fix: **the task-folder lookups also read the archive subfolder (`<tasks_dir>/archive/`), so an archived blocker reads as completed and archived tasks resolve by name.** New `pkg/archive_task_pages.go` (`TaskPageEntries`: live top folder first, then `archive/` in lexical order); `FlaggedBlockerCompleted` and `Resolve`/`Hits` (`pkg/flagged_rows_blockers.go`, `pkg/resolvetaskfile.go`) search the archive when the live folder has no match (a live page still wins); `managerpredispatch` `taskIndex`/`tasksIndexForWrite` (`pkg/managerpredispatch/vault.go`) map archived names to their archive path so writes go to the page that was found; `pkg/fleetreadingsgate/collect.go` reads archived pages via `readTaskRows`. A vault with no archive folder behaves as before. Tests: `pkg/archive_task_lookup_test.go`, `pkg/managerpredispatch/archive_lookup_test.go`, `pkg/fleetreadingsgate/archive_terms_test.go`. Change set: `pkg/archive_task_pages.go`, `pkg/flagged_rows_blockers.go`, `pkg/resolvetaskfile.go`, `pkg/managerpredispatch/vault.go`, `pkg/fleetreadingsgate/collect.go`, `pkg/archive_task_lookup_test.go`, `pkg/managerpredispatch/archive_lookup_test.go`, `pkg/fleetreadingsgate/archive_terms_test.go`, `CHANGELOG.md`. Task: cc67ec85-726f-4aae-a188-410b8cd748f5
 
