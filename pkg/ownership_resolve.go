@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	libtime "github.com/bborbe/time"
 
@@ -86,8 +87,17 @@ type OwnershipProbes struct {
 	PageLister OwnershipPageLister
 }
 
-// DefaultOwnershipProbes wires the probes the daemon already runs.
-func DefaultOwnershipProbes() OwnershipProbes {
+// defaultOwnershipProbesOnce holds the process-wide probes every uncustomised
+// caller shares.
+//
+// Each probe owns caches that are only useful ACROSS calls — the transcript
+// source's per-directory listing and idle cache, the manager-liveness transcript
+// index, state cache and gate index, the cluster reachability TTL. Building a
+// fresh set per call threw every cache away: measured 2026-12-24 on the v0.589.1
+// 300 s profile, `answerTierResolver.Resolve` held 3.13 s of which
+// `KeeperDetail` 1.16 s (`runLoopState` 0.64 s, `runSessionVerdict` 0.61 s), and
+// every resolve rebuilt the probes through `withDefaults` and `answerTierDeps`.
+var defaultOwnershipProbesOnce = sync.OnceValue(func() OwnershipProbes {
 	return OwnershipProbes{
 		SessionVerdict:    NewInProcessSessionLivenessProbe(DefaultOracleProbeSources("", libtime.NewCurrentDateTime())),
 		LoopState:         NewLoopStateProbe(NewInProcessManagerLiveness()),
@@ -95,6 +105,15 @@ func DefaultOwnershipProbes() OwnershipProbes {
 		RegistrationVault: ManagerRegistrationVault,
 		PageLister:        VaultAPIClientFromEnv(VaultAPIURL()),
 	}
+})
+
+// DefaultOwnershipProbes wires the probes the daemon already runs.
+//
+// The same probe set is returned on every call: the probes carry caches that
+// exist to be shared, and a fresh set per call re-reads the transcript tree, the
+// state directory and the process table every time.
+func DefaultOwnershipProbes() OwnershipProbes {
+	return defaultOwnershipProbesOnce()
 }
 
 // ManagerRegistrationDir resolves the per-session subject registrations.
@@ -309,6 +328,10 @@ func OfPage(
 
 // withDefaults fills every nil probe from DefaultOwnershipProbes.
 func (p OwnershipProbes) withDefaults() OwnershipProbes {
+	if p.SessionVerdict != nil && p.LoopState != nil && p.Registration != nil &&
+		p.RegistrationVault != nil && p.PageLister != nil {
+		return p
+	}
 	defaults := DefaultOwnershipProbes()
 	if p.SessionVerdict == nil {
 		p.SessionVerdict = defaults.SessionVerdict

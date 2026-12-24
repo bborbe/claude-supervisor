@@ -692,11 +692,20 @@ func taskProgressStamp(options Options) *float64 {
 	if !filepath.IsAbs(directory) {
 		directory = filepath.Join(options.Vault, options.Dir)
 	}
+	want := strings.ToLower(options.Task) + ".md"
+	// Fast path: the page is named after the task, so one stat replaces listing
+	// the whole task directory (measured 0.40 s of the v0.589.1 300 s profile in
+	// os.ReadDir, once per stalled tab per tick). The case-insensitive scan below
+	// still runs when the exact name is absent.
+	if info, statErr := os.Stat(filepath.Join(directory, options.Task+".md")); statErr == nil &&
+		!info.IsDir() {
+		seconds := float64(info.ModTime().UnixNano()) / 1e9
+		return &seconds
+	}
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return nil
 	}
-	want := strings.ToLower(options.Task) + ".md"
 	for _, entry := range entries {
 		if strings.ToLower(entry.Name()) != want {
 			continue
