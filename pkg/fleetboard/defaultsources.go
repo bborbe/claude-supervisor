@@ -153,7 +153,7 @@ func defaultNeedsSource(ctx context.Context, stateDir string) func() []FeedRecor
 		if err != nil {
 			return nil
 		}
-		_, all, err := sweepgate.ReadFeedRecords(ctx, cfg, clock())
+		_, all, err := sweepgate.SharedFeedCache().ReadFeedRecords(ctx, cfg, clock())
 		if err != nil {
 			return nil
 		}
