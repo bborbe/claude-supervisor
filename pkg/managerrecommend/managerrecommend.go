@@ -289,7 +289,18 @@ func classifyTask(task Page, rows map[string]Page, today string) (reason, until 
 	if task.Status == "completed" || task.Status == "aborted" {
 		return "", ""
 	}
-	if task.Status == "hold" || task.Status == "backlog" || task.Status == "next" {
+	if task.Status == "hold" || task.Status == "backlog" {
+		return ReasonOperator, ""
+	}
+	// An operator-wait state is decided before any defer_date: a date never hides a
+	// decision the operator still owes.
+	if task.Phase == "todo" && !task.approved() {
+		return ReasonUnapprovedTask, ""
+	}
+	if task.Phase == "human_review" || task.Phase == "ai_review" {
+		return ReasonOperator, ""
+	}
+	if task.Phase == "" && !task.approved() {
 		return ReasonOperator, ""
 	}
 	if task.DeferInvalid {
@@ -315,18 +326,6 @@ func classifyTask(task Page, rows map[string]Page, today string) (reason, until 
 			return ReasonBlocked, earliest
 		}
 		return ReasonBlockedNoDate, ""
-	}
-	if task.Phase == "todo" {
-		if task.approved() {
-			return ReasonCanMove, ""
-		}
-		return ReasonUnapprovedTask, ""
-	}
-	if task.Phase == "human_review" || task.Phase == "ai_review" {
-		return ReasonOperator, ""
-	}
-	if task.Phase == "" && !task.approved() {
-		return ReasonOperator, ""
 	}
 	return ReasonCanMove, ""
 }

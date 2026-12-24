@@ -15,9 +15,10 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
-// isTimeout reports whether err is a timeout: a net.Error timeout or a deadline.
+// isTimeout reports whether err is a timeout: the vault-api client's timeout sentinel,
+// a deadline, or a net timeout.
 func isTimeout(err error) bool {
-	if stderrors.Is(err, context.DeadlineExceeded) {
+	if stderrors.Is(err, pkg.ErrVaultAPITimeout) || stderrors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
 	var netErr net.Error

@@ -139,6 +139,38 @@ var _ = ginkgo.Describe("ManagerRecommend review fixes", func() {
 	})
 })
 
+var _ = ginkgo.Describe("ManagerRecommend round-3 review fixes", func() {
+	subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+	work := func(status, phase string) managerrecommend.Page {
+		return managerrecommend.Page{
+			Title: "Work", Status: status, Phase: phase,
+			Goals: []string{"Subject"}, Body: "# Tasks\n\n- [ ] work — SC1\n",
+		}
+	}
+	ginkgo.It("treats status next as ready to start, not waiting on the operator", func() {
+		row := work("next", "execution")
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{row}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateRecommend))
+	})
+	ginkgo.It("never lets a future defer_date hide an unapproved todo task", func() {
+		row := work("in_progress", "todo")
+		row.DeferDate = "2027-01-05"
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{row}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateWaitOperator))
+		gomega.Expect(decision.Defer).To(gomega.BeNil())
+	})
+	ginkgo.It("never lets a future defer_date hide a human_review task", func() {
+		row := work("in_progress", "human_review")
+		row.DeferDate = "2027-01-05"
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{row}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateWaitOperator))
+		gomega.Expect(decision.Defer).To(gomega.BeNil())
+	})
+})
+
 var _ = ginkgo.Describe("ManagerRecommend round-2 review fixes", func() {
 	ginkgo.It("rejects a defer date with trailing junk and accepts RFC3339", func() {
 		_, ok := managerrecommend.ParseDay("2026-12-24xyz")
