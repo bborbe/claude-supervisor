@@ -7,12 +7,12 @@ package selfexit
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/goalclosureread"
 )
 
 // pagesTimeout bounds one vault-api read. It is longer than the client's default,
@@ -77,11 +77,17 @@ func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (re
 	if refusal != "" {
 		return "", refusal
 	}
+	if headless {
+		// A headless SDK query has no pane of its own and inherits its spawner's
+		// $WEZTERM_PANE, so exiting would close the spawner's tab. Its process ends
+		// with its turn, so it refuses on every anchor, finished or not.
+		return "", d.headlessRefusal(ctx, sid, tasks)
+	}
 	if len(tasks.held) > 0 {
 		// Held tasks decide alone, even over a live goal or topic: a session that
 		// opened a goal and then worked its task stays stamped on both, and must be
 		// able to close when the task is done.
-		return d.heldTasksReason(ctx, sid, tasks.held, headless)
+		return d.heldTasksReason(ctx, sid, tasks.held)
 	}
 	var pages pageScan
 	for _, kind := range []string{"goal", "topic"} {
@@ -91,11 +97,6 @@ func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (re
 		}
 		pages.held = append(pages.held, scan.held...)
 		pages.handed = append(pages.handed, scan.handed...)
-	}
-	if headless {
-		if refusal := headlessPageRefusal(pages, len(tasks.handed) > 0); refusal != "" {
-			return "", refusal
-		}
 	}
 	switch {
 	case len(pages.held) > 0:
@@ -110,29 +111,41 @@ func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (re
 		"no task, goal or topic carries claude_session_id %s — nothing proves the work is finished", sid)
 }
 
-// headlessPageRefusal refuses a headless SDK query on any goal or topic anchor. Its
-// process ends with its turn, so it needs no exit, and the pane it would close is
-// its spawner's.
-func headlessPageRefusal(pages pageScan, taskHanded bool) string {
-	candidates := pages.held
-	if len(candidates) == 0 && !taskHanded {
-		candidates = pages.handed
+// headlessRefusal names the page a headless SDK query is anchored on, when one is
+// readable. An unreadable list names no page: the refusal is the same either way.
+func (d Deps) headlessRefusal(ctx context.Context, sid string, tasks pageScan) string {
+	label := ""
+	for _, p := range slices.Concat(tasks.held, tasks.handed) {
+		label = p.label()
+		break
 	}
-	if len(candidates) == 0 {
-		return ""
+	for _, kind := range []string{"goal", "topic"} {
+		if label != "" {
+			break
+		}
+		scan, refusal := d.scanPages(ctx, kind, sid)
+		if refusal != "" {
+			continue
+		}
+		for _, p := range slices.Concat(scan.held, scan.handed) {
+			label = p.label()
+			break
+		}
+	}
+	if label == "" {
+		label = "session " + sid
 	}
 	return fmt.Sprintf("%s: this session is a headless SDK query with no pane of its own "+
-		"— it inherits its spawner's $WEZTERM_PANE, so exiting would close that tab",
-		candidates[0].label())
+		"— it inherits its spawner's $WEZTERM_PANE, so exiting would close that tab", label)
 }
 
 // heldTasksReason requires every held task to be finished or parked. A session can
 // carry a completed task and a live one; the live one must win.
-func (d Deps) heldTasksReason(ctx context.Context, sid string, held []page, headless bool) (string, string) {
+func (d Deps) heldTasksReason(ctx context.Context, sid string, held []page) (string, string) {
 	reasons := make([]string, 0, len(held))
 	for _, task := range held {
 		label := task.label()
-		ok, verdict := taskVerdict(task, d.Now, headless)
+		ok, verdict := taskVerdict(task, d.Now)
 		if ok && task.row.Status == "completed" {
 			ok, verdict = d.boxesVerdict(ctx, task, verdict)
 		}
@@ -163,21 +176,14 @@ func (d Deps) heldPagesReason(sid string, held []page) (string, string) {
 	return fmt.Sprintf("%s (session %s)", strings.Join(reasons, "; "), sid), ""
 }
 
-// openBox matches a `- [ ]` or `- [/]` checkbox at any indent.
-var openBox = regexp.MustCompile(`(?m)^[ \t]*-[ \t]*\[[ /]\]`)
-
 const parkedPrefix = "parked until "
 
-func taskVerdict(task page, now time.Time, headless bool) (bool, string) {
+func taskVerdict(task page, now time.Time) (bool, string) {
 	status, deferDate := task.row.Status, task.deferDate()
 	if status == "aborted" {
 		return true, status
 	}
 	if status == "in_progress" && deferDate != "" {
-		if headless {
-			return false, "task is parked, but this session is a headless SDK query with no pane of its own " +
-				"— it inherits its spawner's $WEZTERM_PANE, so exiting would close that tab"
-		}
 		return parkVerdict("task is in_progress", deferDate, now)
 	}
 	if status != "completed" {
@@ -195,7 +201,8 @@ func (d Deps) boxesVerdict(ctx context.Context, task page, verdict string) (bool
 	if err != nil {
 		return false, fmt.Sprintf("its page is unreadable (%v) — open boxes cannot be ruled out", err)
 	}
-	if open := len(openBox.FindAllString(content.Body, -1)); open > 0 {
+	// The same boxes `vault-cli task complete` refuses on: `-`, `*` or `+` bullets.
+	if open := goalclosureread.VerbOpenBoxes(content.Body); open > 0 {
 		return false, fmt.Sprintf("task is completed but carries %d open box(es)", open)
 	}
 	return true, verdict

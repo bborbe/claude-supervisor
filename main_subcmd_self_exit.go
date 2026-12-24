@@ -10,6 +10,8 @@ import (
 	"flag"
 	"os"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg/selfexit"
 )
 
@@ -38,5 +40,5 @@ func runSelfExit(argv []string) int {
 		flags.Usage()
 		return selfexit.ExitUsage
 	}
-	return selfexit.Run(context.Background(), selfexit.NewDeps(), *session, *dryRun)
+	return selfexit.Run(context.Background(), selfexit.NewDeps(libtime.NewCurrentDateTime()), *session, *dryRun)
 }

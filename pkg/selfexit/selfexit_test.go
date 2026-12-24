@@ -298,6 +298,12 @@ var _ = Describe("Run", func() {
 			f.expectStay("not owned by this session")
 		})
 
+		It("refuses a headless entrypoint even on a finished task and a matching pane", func() {
+			f.registry("sdk-cli")
+			f.expectStay("Anchor.md: this session is a headless SDK query")
+			Expect(f.killed).To(BeEmpty())
+		})
+
 		It("refuses a pane on another session's tty", func() {
 			f.env["WEZTERM_PANE"] = "300"
 			f.expectStay("pane tty /dev/ttys300, pid 4242 tty /dev/ttys777")
@@ -401,6 +407,7 @@ exec -a claude bash -c 'bash -c "exec -a claude sleep 60" & echo $! > %[1]s/chil
 			Entry("phase not done", "completed", row{Phase: "execution"}, "", "phase is execution, not done"),
 			Entry("a phase vault-api could not read", "completed", row{Phase: "done", PhaseRaw: "in_progress"}, "", "phase is in_progress"),
 			Entry("open boxes", "completed", done, "- [ ] a\n  - [/] b\n", "carries 2 open box(es)"),
+			Entry("open boxes on * bullets", "completed", done, "* [ ] a\n  * [/] b\n", "carries 2 open box(es)"),
 			Entry("hold", "hold", row{}, "", "task status is hold"),
 			Entry("in progress", "in_progress", row{}, "", "task status is in_progress"),
 			Entry("date-only defer", "in_progress", row{DeferDate: "2999-01-01T00:00:00Z", DeferDateRaw: "2999-01-01"}, "", "is not a future instant"),

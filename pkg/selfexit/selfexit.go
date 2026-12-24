@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	libtime "github.com/bborbe/time"
+
 	"github.com/bborbe/claude-supervisor/pkg"
 )
 
@@ -54,12 +56,12 @@ type Deps struct {
 }
 
 // NewDeps wires the live system.
-func NewDeps() Deps {
+func NewDeps(now libtime.CurrentDateTimeGetter) Deps {
 	home, _ := os.UserHomeDir()
 	return Deps{
 		Getenv:    os.Getenv,
 		Home:      home,
-		Now:       time.Now(),
+		Now:       now.Now().Time(),
 		Processes: pkg.ReadDtachSnapshot,
 		Panes:     listPanes,
 		Pages:     newPageReader(),

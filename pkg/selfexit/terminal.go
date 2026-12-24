@@ -154,6 +154,7 @@ func (d Deps) resolveTerminal(ctx context.Context, sid string) (terminal, string
 	}
 	panes, err := d.Panes(ctx)
 	if err != nil {
+		d.warn(fmt.Sprintf("wezterm pane list unreadable (%v) — no pane is proven", err))
 		panes = nil
 	}
 	target := terminal{pid: rec.pid, headless: rec.entrypoint == headlessEntrypoint, isCaller: rec.pid == caller}
@@ -245,7 +246,9 @@ func normTTY(value string) string {
 func listPanes(ctx context.Context) ([]Pane, error) {
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(runCtx, "wezterm", "cli", "list", "--format", "json").Output()
+	// --no-auto-start: without it a vanished WezTerm socket makes every call spawn
+	// a stray wezterm-mux-server that then answers as the pane source (pkg/pane_driver.go).
+	out, err := exec.CommandContext(runCtx, "wezterm", "cli", "--no-auto-start", "list", "--format", "json").Output()
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "wezterm cli list failed")
 	}
@@ -268,7 +271,7 @@ func killPane(ctx context.Context, paneID string) error {
 	runCtx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
 	// #nosec G204 -- paneID is digits only: matched above or printed from an int.
-	if err := exec.CommandContext(runCtx, "wezterm", "cli", "kill-pane", "--pane-id", paneID).Run(); err != nil {
+	if err := exec.CommandContext(runCtx, "wezterm", "cli", "--no-auto-start", "kill-pane", "--pane-id", paneID).Run(); err != nil {
 		return errors.Wrapf(ctx, err, "wezterm cli kill-pane %s failed", paneID)
 	}
 	return nil
