@@ -51,6 +51,10 @@ type eventLogCache struct {
 	scanDir func(ctx context.Context, dir string) ([]bulkdir.Entry, error)
 	// now is the clock the listing TTL reads; nil means time.Now.
 	now func() time.Time
+	// scanTTL overrides eventScanTTL when positive. The tick uses the package
+	// bound; FeedCache uses a shorter one so a board read still sees a new log
+	// promptly.
+	scanTTL time.Duration
 	// scanAt is when scanEntries was taken; zero means no listing is held.
 	scanAt time.Time
 	// scanEntries is the feed directory listing reused for eventScanTTL, so a
@@ -222,7 +226,11 @@ func (c *eventLogCache) scan(ctx context.Context, feedDir string) ([]bulkdir.Ent
 	if c.now != nil {
 		now = c.now
 	}
-	if !c.scanAt.IsZero() && c.scanFeedDir == feedDir && now().Sub(c.scanAt) < eventScanTTL {
+	ttl := eventScanTTL
+	if c.scanTTL > 0 {
+		ttl = c.scanTTL
+	}
+	if !c.scanAt.IsZero() && c.scanFeedDir == feedDir && now().Sub(c.scanAt) < ttl {
 		return c.scanEntries, false, nil
 	}
 	entries, err := c.scanDir(ctx, feedDir)

@@ -7,7 +7,7 @@ An interactive session started by a `cc-*` launcher runs under `dtach`: the tab 
 | `POST /api/1.0/sessions/{id}/attach` | Focuses the session's WezTerm tab, or opens a new one (`dtach -a <socket> -r ctrl_l`) and brings it to the front. |
 | `POST /api/1.0/sessions/{id}/detach` | Closes the session's WezTerm tab. The session keeps running. |
 
-Neither takes a body. `POST …/jump` is unchanged: it focuses an existing tab and never opens one.
+Neither takes a body. `POST …/jump` focuses an existing tab and never opens one. When no WezTerm pane shows the session, it focuses the Ghostty or iTerm2 tab on the session's tty through AppleScript and answers with `terminal` and `tty` instead of a `pane_id`. That is best effort: only an application that is already running is asked, and macOS may ask once for Automation permission.
 
 ## Answers
 
