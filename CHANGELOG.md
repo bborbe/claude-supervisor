@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.594.2
+## Unreleased
 
 - feat: **every session record now carries its `role` and `owner` from session start — spawned headless workers, spawned tabs, goal/topic managers and hand-opened tabs alike.** `ObservedRecord` gains `owner` (`goal:<title>`, `topic:<title>`, `fleet` or `operator`); the headless writer resolves it at spawn from the spawner's page stamp, task goal, worker-manager registration and spawn-ledger chain (`pkg/session_owner.go`, supervisor `WithOwnerResolver`), and persists it in `SessionRecord.options.owner` for adopted children and exited records; a vault-api or ledger read error resolves to `""` so the poster retries from the same spawn source id instead of storing `fleet` permanently; the tab writer posts role and owner in its FIRST record from the spawn call's own record (`pkg/tab_spawn_directory.go`, `WithTabSpawnDirectory`) even when the ledger answers 404, omits both until the ledger settles rather than mislabelling a spawned tab as hand-opened, settles a hand-opened tab to `worker` / `operator`, and re-resolves from goal/topic page stamps and fleet-manager registrations so a running tab that becomes a manager after its start updates (`aceb9457`). Tests: `pkg/session_owner_test.go` (resolver cases, vault and ledger error cases; first-post role+owner for all four session kinds including a 404 ledger; late manager update; headless spawn first record). Change set: `pkg/session_owner.go`, `pkg/tab_spawn_directory.go`, `pkg/session_record_writer.go`, `pkg/session.go`, `pkg/supervisor.go`, `pkg/supervisor_options.go`, `pkg/pty_spawn.go`, `pkg/open_headless.go`, `pkg/open_tab.go`, `pkg/tab_spawn.go`, `pkg/tab_record.go`, `pkg/tab_record_writer.go`, `pkg/adopt.go`, `main.go`, `main_jobs.go`, `pkg/session_owner_test.go`, `pkg/tab_record_writer_test.go`, `CHANGELOG.md`. Task: 0b79c313-4e22-414e-bd56-c4198dde350a
+
+## v0.594.2
+
 - fix: **`manager-recommend` returns `close` for a subject whose status is `completed` or `aborted`.** A completed goal with a leftover open box on its page was reported as `recommend` (live run on 2026-12-24); a closed subject now recommends nothing and lists its open boxes. Tests: `pkg/managerrecommend/more_test.go`. Task: 9d112f79-79ea-45e1-9cd9-e06e2ad6e2ec
 
 ## v0.594.1
