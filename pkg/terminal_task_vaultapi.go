@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 
 	"github.com/bborbe/errors"
 
@@ -22,6 +23,27 @@ import (
 type VaultScopedTaskLister interface {
 	ListVault(ctx context.Context, kind string, vault string) ([]VaultAPIRow, error)
 	Page(ctx context.Context, kind, id, vault string) (VaultAPIPage, error)
+}
+
+// vaultTaskFieldLister is the optional projected half of the vault-api client.
+//
+// HTTPVaultAPIClient serves a vault-scoped task list narrowed to the named
+// fields; a lister that does not implement it (a test fake, an older client)
+// keeps working through the full-row fallback in readVaults.
+type vaultTaskFieldLister interface {
+	ListVaultFields(
+		ctx context.Context, kind, vault string, fields []string,
+	) ([]VaultAPIRow, error)
+}
+
+// anchoredTaskLookupFields is the projection readVaults asks vault-api for: the
+// fields resolveFrom reads (id, status, claude_session_id, defer_date, path).
+//
+// The full vault task list is 13.98 MB of JSON for private-personal (measured
+// 2026-12-14) while this projection is a fraction of it; the v0.597.4 300 s
+// profile put ListVault at 0.38 s, 0.37 s of it this resolver's full-row read.
+var anchoredTaskLookupFields = []string{
+	"id", "status", "claude_session_id", "defer_date", "path",
 }
 
 // NewVaultAPIAnchoredTaskResolver resolves the anchored task through vault-api
@@ -122,11 +144,28 @@ type vaultRead struct {
 	err   error
 }
 
-// readVaults lists every configured vault once.
+// readVaults lists every configured vault once, projected to the fields the
+// resolver reads when the client serves a projection.
 func (r *vaultAPIAnchoredTaskResolver) readVaults(ctx context.Context) []vaultRead {
 	reads := make([]vaultRead, len(r.vaults))
+	projected, hasFields := r.client.(vaultTaskFieldLister)
 	for i, vault := range r.vaults {
-		rows, err := r.client.ListVault(ctx, "task", vault)
+		var (
+			rows []VaultAPIRow
+			err  error
+		)
+		if hasFields {
+			rows, err = projected.ListVaultFields(ctx, "task", vault, anchoredTaskLookupFields)
+			// A vault-api that predates one of the projected fields answers 400
+			// unknown_field; fall back to the full vault list so the resolver keeps
+			// working against an older index. Any other error is an outage and is
+			// returned, never turned into a second download.
+			if err != nil && stderrors.Is(err, ErrVaultAPIUnknownField) {
+				rows, err = r.client.ListVault(ctx, "task", vault)
+			}
+		} else {
+			rows, err = r.client.ListVault(ctx, "task", vault)
+		}
 		reads[i] = vaultRead{vault: vault, rows: rows, err: err}
 	}
 	return reads
