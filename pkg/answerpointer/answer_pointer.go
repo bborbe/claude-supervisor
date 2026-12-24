@@ -30,6 +30,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // DefaultStoreURL is the attention store when `ATTENTION_STORE_URL` is unset.
@@ -127,6 +129,9 @@ func (p HTTPPointerer) Pointers(ctx context.Context, session string) ([]Pointer,
 	}
 	pointers := make([]Pointer, 0, len(items))
 	for _, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
 		if !pointable(item) {
 			continue
 		}
@@ -201,7 +206,7 @@ func (p HTTPPointerer) held(
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("history read answered %d", resp.StatusCode)
+		return nil, errors.Errorf(ctx, "history read answered %d", resp.StatusCode)
 	}
 	var items []Item
 	if err := json.NewDecoder(resp.Body).Decode(&items); err != nil {
@@ -209,6 +214,9 @@ func (p HTTPPointerer) held(
 	}
 	held := make([]Item, 0, len(items))
 	for _, item := range items {
+		if ctx.Err() != nil {
+			break
+		}
 		if item.State == "open" && item.AnsweredAt != "" && item.AnswerID != "" {
 			held = append(held, item)
 		}
@@ -275,7 +283,7 @@ func (p HTTPPointerer) claim(
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("claim answered %d", resp.StatusCode)
+		return nil, errors.Errorf(ctx, "claim answered %d", resp.StatusCode)
 	}
 	var claim struct {
 		ClaimToken string `json:"claim_token"`
@@ -285,7 +293,7 @@ func (p HTTPPointerer) claim(
 		return nil, err
 	}
 	if claim.ClaimToken == "" {
-		return nil, fmt.Errorf("claim returned no token")
+		return nil, errors.Errorf(ctx, "claim returned no token")
 	}
 	if claim.ClaimedAt == "" {
 		return nil, nil
