@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.597.0
+
+- **feat** — 2c75ad5 wake a parked task when its PR, release or blocking task is done
+- **fix** — 844c1c4 end every wait on a pull request once it is merged or closed, 408b35c keep a shared event watch wakeable and never block the event wake, 3dd41dd leave no sleep marker on a task deferred with --wake-on, b3d9266 keep a defer_date that is moved while an event wake reads the holds
+
 ## v0.596.0
 
 - **perf** — 460bac1 retain vault-api list body buffer across GC
