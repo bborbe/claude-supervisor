@@ -84,7 +84,7 @@ var _ = ginkgo.Describe("answer-pointer", func() {
 				_, _ = w.Write([]byte(`{"session_type":"tab"}`))
 			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/history":
 				_, _ = w.Write([]byte(`[
-					{"item_id":"item-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one — answer card item-1","answer_mechanism":"message","worker_mode":"interactive"}
+					{"item_id":"item-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one — answer card item-1","answer_mechanism":"message","worker_mode":"interactive","pointer_ready":true}
 				]`))
 			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim-answer"):
 				claimCount++
@@ -170,13 +170,14 @@ var _ = ginkgo.Describe("answer-pointer", func() {
 				_, _ = w.Write([]byte(`{"session_type":"tab"}`))
 			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/history":
 				_, _ = w.Write([]byte(`[
-					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one\noption","answer_mechanism":"message","worker_mode":"interactive","answer":{"kind":"option","value":"Option A"}},
+					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one\noption","answer_mechanism":"message","worker_mode":"interactive","pointer_ready":true,"answer":{"kind":"option","value":"Option A"}},
 					{"item_id":"answered-2","state":"answered","answer_id":"aid-2","answered_at":"2026-12-24T10:00:00Z","payload":"Done"},
 					{"item_id":"open-3","state":"open","payload":"No answer yet"},
-					{"item_id":"perm-4","state":"open","answer_id":"aid-4","answered_at":"2026-12-24T10:00:00Z","payload":"Allow?","answer_mechanism":"permission"},
-					{"item_id":"approve-5","state":"open","answer_id":"aid-5","answered_at":"2026-12-24T10:00:00Z","payload":"Run it?","dedup_key":"command-approval:run","interrupt_class":"approve"},
-					{"item_id":"hidden-6","state":"open","answer_id":"aid-6","answered_at":"2026-12-24T10:00:00Z","payload":"Handled elsewhere","answer":{"kind":"hidden"}},
-					{"item_id":"headless-7","state":"open","answer_id":"aid-7","answered_at":"2026-12-24T10:00:00Z","payload":"Headless question","worker_mode":"headless"}
+					{"item_id":"perm-4","state":"open","answer_id":"aid-4","answered_at":"2026-12-24T10:00:00Z","payload":"Allow?","answer_mechanism":"permission","pointer_ready":true},
+					{"item_id":"approve-5","state":"open","answer_id":"aid-5","answered_at":"2026-12-24T10:00:00Z","payload":"Run it?","dedup_key":"command-approval:run","interrupt_class":"approve","pointer_ready":true},
+					{"item_id":"hidden-6","state":"open","answer_id":"aid-6","answered_at":"2026-12-24T10:00:00Z","payload":"Handled elsewhere","pointer_ready":true,"answer":{"kind":"hidden"}},
+					{"item_id":"headless-7","state":"open","answer_id":"aid-7","answered_at":"2026-12-24T10:00:00Z","payload":"Headless question","worker_mode":"headless","pointer_ready":true},
+					{"item_id":"notready-8","state":"open","answer_id":"aid-8","answered_at":"2026-12-24T10:00:00Z","payload":"Controller without the capability","answer_mechanism":"message","worker_mode":"interactive"}
 				]`))
 			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim-answer"):
 				var body map[string]string
@@ -240,7 +241,7 @@ var _ = ginkgo.Describe("answer-pointer", func() {
 				_, _ = w.Write([]byte(`{"session_type":"tab"}`))
 			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/history":
 				_, _ = w.Write([]byte(`[
-					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one","answer_mechanism":"message","worker_mode":"interactive"}
+					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one","answer_mechanism":"message","worker_mode":"interactive","pointer_ready":true}
 				]`))
 			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim-answer"):
 				claimCount++
@@ -266,7 +267,7 @@ var _ = ginkgo.Describe("answer-pointer", func() {
 				_, _ = w.Write([]byte(`{"session_type":"tab"}`))
 			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/history":
 				_, _ = w.Write([]byte(`[
-					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one","answer_mechanism":"message","worker_mode":"interactive"}
+					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one","answer_mechanism":"message","worker_mode":"interactive","pointer_ready":true}
 				]`))
 			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim-answer"):
 				w.WriteHeader(http.StatusConflict)
@@ -281,5 +282,79 @@ var _ = ginkgo.Describe("answer-pointer", func() {
 		pointers, err := pointerer.Pointers(context.Background(), "sess-1")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(pointers).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("stays inert without the controller's pointer_ready capability", func() {
+		now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+		claimCount := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/session-record/sess-1":
+				_, _ = w.Write([]byte(`{"session_type":"tab"}`))
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/history":
+				_, _ = w.Write([]byte(`[
+					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one","answer_mechanism":"message","worker_mode":"interactive"}
+				]`))
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim-answer"):
+				claimCount++
+				_, _ = w.Write([]byte(`{"claim_token":"tok-1","claimed_at":"` + now.Format(time.RFC3339) + `"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		ginkgo.DeferCleanup(srv.Close)
+
+		pointerer := answerpointer.HTTPPointerer{StoreURL: srv.URL, Now: func() time.Time { return now }}
+		pointers, err := pointerer.Pointers(context.Background(), "sess-1")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(pointers).To(gomega.BeEmpty())
+		gomega.Expect(claimCount).To(gomega.Equal(0),
+			"a controller without the capability must not be claimed against")
+	})
+
+	ginkgo.It("points again only after the claim lease expires (a retry, not a read answer)", func() {
+		now := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+		var claimTimes []time.Time
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/session-record/sess-1":
+				_, _ = w.Write([]byte(`{"session_type":"tab"}`))
+			case r.Method == http.MethodGet && r.URL.Path == "/api/1.0/attention/history":
+				_, _ = w.Write([]byte(`[
+					{"item_id":"held-1","state":"open","answer_id":"aid-1","answered_at":"2026-12-24T10:00:00Z","payload":"Pick one","answer_mechanism":"message","worker_mode":"interactive","pointer_ready":true}
+				]`))
+			case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/claim-answer"):
+				// The store returns the live lease while it lasts, then a fresh
+				// lease once it has expired.
+				if len(claimTimes) == 0 {
+					claimTimes = append(claimTimes, now)
+				}
+				_, _ = w.Write([]byte(`{"claim_token":"tok-1","claimed_at":"` + claimTimes[len(claimTimes)-1].Format(time.RFC3339) + `"}`))
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		ginkgo.DeferCleanup(srv.Close)
+
+		first, err := answerpointer.HTTPPointerer{
+			StoreURL: srv.URL, Now: func() time.Time { return now },
+		}.Pointers(context.Background(), "sess-1")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(first).To(gomega.HaveLen(1))
+
+		// Inside the lease: the same live lease → no second pointer.
+		inside, err := answerpointer.HTTPPointerer{
+			StoreURL: srv.URL, Now: func() time.Time { return now.Add(time.Minute) },
+		}.Pointers(context.Background(), "sess-1")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(inside).To(gomega.BeEmpty())
+
+		// Past the 2-minute lease the store grants a fresh lease → a retry.
+		claimTimes = append(claimTimes, now.Add(3*time.Minute))
+		after, err := answerpointer.HTTPPointerer{
+			StoreURL: srv.URL, Now: func() time.Time { return now.Add(3 * time.Minute) },
+		}.Pointers(context.Background(), "sess-1")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(after).To(gomega.HaveLen(1))
 	})
 })

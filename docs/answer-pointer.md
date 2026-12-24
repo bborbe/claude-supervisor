@@ -15,6 +15,7 @@ The session reads the answer itself with `attention-ask poll <item id>`; the sto
 ## What it lists
 
 - `GET /api/1.0/attention/history?producer_id=<session>&limit=1000`, keeping `state == "open"` with `answered_at` and `answer_id` — a held answer.
+- **Capability gate:** only an item carrying `pointer_ready: true` — the attention controller's flag that this held answer is deliverable by the pointer route (the controller keeps the card open, settles it when the transcript shows the item id after the click, and its typed route skips a claimed answer). A controller that does not report it leaves every item false, so the hook is **inert** until the controller half is live — an install order alone would let the pointer and the idle typed route both deliver one answer.
 - Skipped: `answer_mechanism: permission` cards, command-approval cards (`dedup_key` prefix `command-approval:` + `interrupt_class: approve`), `hidden` answers, and headless sessions (the session record's `session_type: headless`). An unreadable session record yields no pointer.
 
 ## One pointer per answer id

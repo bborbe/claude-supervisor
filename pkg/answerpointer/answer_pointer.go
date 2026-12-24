@@ -60,6 +60,13 @@ type Item struct {
 	DedupKey        string  `json:"dedup_key"`
 	InterruptClass  string  `json:"interrupt_class"`
 	Answer          *Answer `json:"answer,omitempty"`
+	// PointerReady is the attention controller's capability flag on a held
+	// answer this route may point at. ⚠️ A controller that does not report it
+	// leaves every item false, so the hook is inert until the controller half
+	// (keep the card deliverable, settle it on the transcript's item id, skip a
+	// claimed answer on the typed route) is live — an install order alone would
+	// let the pointer and the idle typed route both deliver one answer.
+	PointerReady bool `json:"pointer_ready,omitempty"`
 }
 
 // Pointer is one board answer the session may read.
@@ -209,11 +216,18 @@ func (p HTTPPointerer) held(
 
 // pointable reports whether the card is one this route may point at.
 //
+// ⚠️ The controller's `pointer_ready` capability gates the whole route: a
+// controller that does not report it gets no pointer, so the hook is inert
+// until the controller half is live.
+//
 // ⚠️ Permission cards and command-approval cards are left to their own routes
 // (a permission prompt is never released by this route; a command-approval
 // answer is consumed by the approve-run helper). A hidden answer is "handled
 // elsewhere" and carries nothing to read. A headless card is not pointed at.
 func pointable(item Item) bool {
+	if !item.PointerReady {
+		return false
+	}
 	if item.AnswerMechanism == "permission" {
 		return false
 	}
