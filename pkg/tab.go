@@ -112,8 +112,9 @@ func (t *tabClient) Spawn(ctx context.Context, options TabSpawnOptions) (string,
 	cmd := exec.CommandContext(ctx, t.bin, args...)
 	// wezterm's CLI snapshots its own environment into the spawn request
 	// (portable-pty CommandBuilder::from_argv reads the CLI process env), so the
-	// child must not inherit the daemon's worker credentials.
-	cmd.Env = StripWorkerCredentialEnv(os.Environ(), nil)
+	// child must not inherit the daemon's worker credentials, and the A2A token
+	// names are stripped here as spawnEnv does for a headless child.
+	cmd.Env = withoutEnv(StripWorkerCredentialEnv(os.Environ(), nil), strippedEnvPrefix)
 	output, err := cmd.Output()
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "could not open a tab")
@@ -214,6 +215,12 @@ var inheritedSessionVars = []string{
 	"CLAUDE_CODE_CHILD_SESSION",
 }
 
+// tabEnvStrip unsets every SUPERVISOR_A2A_TOKEN_* key in the pane's shell before
+// the launcher runs. The pane can inherit the WezTerm server's environment, so
+// the same prefix spawnEnv strips for a headless child is stripped here too.
+// `compgen -e` lists exported names only, so no token value is ever read.
+const tabEnvStrip = `for _cc_v in $(compgen -e); do case "$_cc_v" in SUPERVISOR_A2A_TOKEN_*) unset "$_cc_v";; esac; done; unset _cc_v; `
+
 // BuildTabInner renders the `bash -lc` command a spawned pane runs.
 //
 // Three details are load-bearing and each was a measured defect:
@@ -236,6 +243,7 @@ var inheritedSessionVars = []string{
 //     and an empty Prompt omits the trailing prompt word.
 func BuildTabInner(options TabSpawnOptions) string {
 	var builder strings.Builder
+	builder.WriteString(tabEnvStrip)
 	if options.ResetSessionEnv {
 		builder.WriteString("unset ")
 		builder.WriteString(strings.Join(inheritedSessionVars, " "))
@@ -249,6 +257,11 @@ func BuildTabInner(options TabSpawnOptions) string {
 		builder.WriteString("export CC_SUPERVISOR_RESUME=1; ")
 	}
 	for name, value := range options.Env {
+		// A caller-supplied A2A token name is never exported: the strip above
+		// would otherwise be undone by the export that follows it.
+		if strings.HasPrefix(name, strippedEnvPrefix) {
+			continue
+		}
 		builder.WriteString("export ")
 		builder.WriteString(name)
 		builder.WriteString("=")
@@ -368,6 +381,14 @@ func validateEnvNames(ctx context.Context, env map[string]string, allowed map[st
 		}
 		if allowed[name] {
 			continue
+		}
+		if strings.HasPrefix(name, strippedEnvPrefix) {
+			return errors.Errorf(
+				ctx,
+				"env cannot set %s: the A2A controller tokens belong to the daemon and a "+
+					"session never calls the controllers. Omit it",
+				name,
+			)
 		}
 		if why, reserved := reservedEnvNames[name]; reserved {
 			return errors.Errorf(ctx, "env cannot set %s: %s. Omit it", name, why)
