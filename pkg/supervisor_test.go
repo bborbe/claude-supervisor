@@ -198,6 +198,46 @@ var _ = ginkgo.Describe("spawnEnv", func() {
 		}
 	})
 
+	ginkgo.It("strips every SUPERVISOR_A2A_TOKEN_* key the daemon inherits", func() {
+		env := spawnEnv([]string{
+			"PATH=/usr/bin",
+			"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV=dummy-octopus-dev",
+			"SUPERVISOR_A2A_TOKEN_DOCKER=dummy-docker",
+			"SUPERVISOR_A2A_TOKEN_SUN=dummy-sun",
+		}, nil)
+		gomega.Expect(env).To(gomega.ContainElement("PATH=/usr/bin"))
+		for _, entry := range env {
+			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_"))
+		}
+	})
+
+	// An override must not reintroduce a stripped key: the strip runs on the
+	// merged result, not only on the inherited environment.
+	ginkgo.It("strips a SUPERVISOR_A2A_TOKEN_* key supplied as an override", func() {
+		env := spawnEnv(nil, map[string]string{
+			"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV": "dummy-octopus-dev",
+			"SUPERVISOR_A2A_TOKEN_DOCKER":      "dummy-docker",
+			"ANTHROPIC_BASE_URL":               "http://127.0.0.1:8788",
+		})
+		gomega.Expect(env).To(gomega.ContainElement("ANTHROPIC_BASE_URL=http://127.0.0.1:8788"))
+		for _, entry := range env {
+			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_"))
+		}
+	})
+
+	// Only the prefixed keys are stripped: unrelated entries, including a
+	// key that merely contains the prefix, pass through unchanged.
+	ginkgo.It("keeps unrelated entries and a key that only contains the prefix", func() {
+		env := spawnEnv([]string{
+			"PATH=/usr/bin",
+			"MY_SUPERVISOR_A2A_TOKEN_NOTE=dummy-note",
+			"BARE",
+		}, nil)
+		gomega.Expect(env).To(gomega.ContainElement("PATH=/usr/bin"))
+		gomega.Expect(env).To(gomega.ContainElement("MY_SUPERVISOR_A2A_TOKEN_NOTE=dummy-note"))
+		gomega.Expect(env).To(gomega.ContainElement("BARE"))
+	})
+
 	// The daemon's own credentials stay in the daemon: a worker that inherits them
 	// can print them.
 	ginkgo.It("drops the daemon's own worker credentials from the inherited environment", func() {
