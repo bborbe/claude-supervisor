@@ -449,7 +449,7 @@ var _ = ginkgo.Describe("wake writes", func() {
 		var out, errOut bytes.Buffer
 		code := flaggedtriage.Run(context.Background(), w.argv(), &out, &errOut, deps)
 		gomega.Expect(code).To(gomega.Equal(4), errOut.String())
-		baseline := pkg.NewParkedStore(filepath.Join(state, "parked")).Load(context.Background(), sid)
+		baseline := pkg.NewParkedStore(filepath.Join(state, "parked")).Load(context.Background(), "release:"+sid)
 		gomega.Expect(baseline).NotTo(gomega.BeNil())
 		gomega.Expect(baseline.Class).To(gomega.Equal(pkg.ParkedUntil))
 		gomega.Expect(baseline.Released.Equal(now)).To(gomega.BeTrue())
