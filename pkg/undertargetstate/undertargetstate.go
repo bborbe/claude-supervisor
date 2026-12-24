@@ -29,6 +29,7 @@
 package undertargetstate
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -42,6 +43,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bborbe/claude-supervisor/pkg/askedrows"
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
@@ -485,6 +487,9 @@ func cmdWrite(parsed *args, out, errOut io.Writer, dir string) int {
 	}
 	if message := validateStartability(rows, seen); message != "" {
 		return refuse(errOut, message)
+	}
+	if err := askedrows.Record(context.Background(), dir, parsed.single["item-id"], rows); err != nil {
+		return refuse(errOut, err.Error())
 	}
 	path, err := writeState(dir, parsed.single["topic"], parsed.single["item-id"], rows, seen, parsed.single["now"])
 	if err != nil {

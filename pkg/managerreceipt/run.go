@@ -300,7 +300,7 @@ func (r *Runner) dispatch(ctx context.Context, a *options) (int, error) {
 func (r *Runner) dispatchMode(ctx context.Context, a *options, subject string) (int, error) {
 	switch {
 	case a.check:
-		return r.check(ctx, subject, a.branch, a.tier)
+		return r.check(ctx, subject, a.branch, a.tier, a.session)
 	case a.budget:
 		return r.budget(ctx, subject, a.branch)
 	case a.renderCached:
@@ -356,7 +356,7 @@ func (r *Runner) dispatchDebt(ctx context.Context, a *options, subject string) (
 		return 0, &usageError{"--debt is fleet-only: the goal/topic tier writes no debt, so an " +
 			"empty read there would be a false clear. Pass --branch fleet."}
 	}
-	return r.debt(ctx, subject, a.branch, a.only)
+	return r.debt(ctx, subject, a.branch, a.only, a.session)
 }
 
 // dispatchAbandon validates the fleet-only recovery and runs --abandon.

@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -98,6 +99,103 @@ var _ = ginkgo.Describe("RowStateBatchSurface", func() {
 		gomega.Expect(result.Rows[3].State).To(gomega.Equal(RowSessionStateLive))
 	})
 
+	ginkgo.It("keeps the first row a duplicated title carries", func() {
+		rows.rows["task|private-personal"] = []VaultAPIRow{
+			{Title: "Dup", SessionID: "s1", Status: "in_progress", Running: true, RunningSet: true},
+			{Title: "Dup", SessionID: "s2", Status: "in_progress", Running: true, RunningSet: true},
+		}
+
+		result, err := surface.ServeBatch(ctx, RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "private-personal", Kind: "task", Name: "Dup"},
+		}})
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.Rows[0].SessionID).To(gomega.Equal("s1"))
+		gomega.Expect(result.Rows[0].State).To(gomega.Equal(RowSessionStateLive))
+	})
+
+	ginkgo.It("keeps the first row a duplicated title carries through the cached index", func() {
+		rows.rows["task|private-personal"] = []VaultAPIRow{
+			{Title: "Dup", SessionID: "s1", Status: "in_progress", Running: true, RunningSet: true},
+			{Title: "Dup", SessionID: "s2", Status: "in_progress", Running: true, RunningSet: true},
+		}
+
+		result, err := surface.ServeBatch(ctx, RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "private-personal", Kind: "task", Name: "Dup"},
+			{Vault: "private-personal", Kind: "task", Name: "Missing"},
+		}})
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.Rows[0].SessionID).To(gomega.Equal("s1"))
+		gomega.Expect(result.Rows[1].State).To(gomega.Equal(RowSessionStateUnknown))
+	})
+
+	ginkgo.It("reuses the title index across batches while the row list is the same", func() {
+		request := RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "private-personal", Kind: "task", Name: "Idle"},
+			{Vault: "private-personal", Kind: "task", Name: "Live"},
+		}}
+
+		_, err := surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		group := rowStateGroup{vault: "private-personal", kind: "task"}
+		first, cached := surface.titleIndexes.byGroup[group]
+		gomega.Expect(cached).To(gomega.BeTrue())
+
+		_, err = surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		second, cached := surface.titleIndexes.byGroup[group]
+		gomega.Expect(cached).To(gomega.BeTrue())
+		gomega.Expect(fmt.Sprintf("%p", second.index)).
+			To(gomega.Equal(fmt.Sprintf("%p", first.index)))
+		gomega.Expect(&second.rows[0] == &first.rows[0]).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("rebuilds the title index when the row list changes", func() {
+		request := RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "private-personal", Kind: "task", Name: "Idle"},
+			{Vault: "private-personal", Kind: "task", Name: "Live"},
+		}}
+		_, err := surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		group := rowStateGroup{vault: "private-personal", kind: "task"}
+		first := surface.titleIndexes.byGroup[group]
+
+		rows.rows["task|private-personal"] = []VaultAPIRow{
+			{Title: "Idle", SessionID: "s2", Status: "in_progress", Running: true, RunningSet: true},
+			{Title: "Live", SessionID: "s1", Status: "in_progress", Running: true, RunningSet: true},
+		}
+		result, err := surface.ServeBatch(ctx, request)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.Rows[0].SessionID).To(gomega.Equal("s2"))
+		gomega.Expect(result.Rows[0].State).To(gomega.Equal(RowSessionStateLive))
+
+		second := surface.titleIndexes.byGroup[group]
+		gomega.Expect(fmt.Sprintf("%p", second.index)).
+			ToNot(gomega.Equal(fmt.Sprintf("%p", first.index)))
+	})
+
+	ginkgo.It("refuses every row of a foreign vault with the same detail", func() {
+		surface.Vaults = fixedVaultLister{vaults: []Vault{
+			{Name: "private-personal", Path: "/vault"},
+			{Name: "seibert-personal", Path: "/foreign"},
+		}}
+		rows.rows["task|seibert-personal"] = []VaultAPIRow{
+			{Title: "A", SessionID: "s1", Status: "in_progress"},
+		}
+
+		result, err := surface.ServeBatch(ctx, RowStateBatchRequest{Rows: []RowStateRequest{
+			{Vault: "seibert-personal", Kind: "task", Name: "A"},
+			{Vault: "seibert-personal", Kind: "task", Name: "A"},
+		}})
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.Rows[0].State).To(gomega.Equal(RowSessionStateUnknown))
+		gomega.Expect(result.Rows[0].Detail).To(gomega.ContainSubstring("refusing to open a row from vault"))
+		gomega.Expect(result.Rows[1].Detail).To(gomega.Equal(result.Rows[0].Detail))
+		gomega.Expect(rows.calls).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("reports unknown with a detail for an unknown vault and a missing page", func() {
 		result, err := surface.ServeBatch(ctx, RowStateBatchRequest{Rows: []RowStateRequest{
 			{Vault: "other", Kind: "task", Name: "Live"},
@@ -174,5 +272,5 @@ var _ = ginkgo.DescribeTable("RowStateBatchSurface keeps an operator-flagged row
 )
 
 var _ = ginkgo.It("projects the flag and its writer for the batch row state", func() {
-	gomega.Expect(rowStateListFields).To(gomega.ContainElements("flag", "flag_set_by"))
+	gomega.Expect(rowStateListFields).To(gomega.ContainElements("flag", "flag_set_by", "mode"))
 })

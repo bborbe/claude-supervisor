@@ -12,10 +12,14 @@ When: every tick — after the re-arm (row 1), before the read half
 **once**, passing the round id, this session's id, the vault and the absolute tasks dir. The
 delegate reads the step files, runs rows 0, 2–3, 5, 7–10, 12, 15–16, 16b, 18 and 20 — dispatching the
 existing sweep and readings legs, taking the provenance acts, the cause check
-and the escalation, and writing the render to `<round>.render` — persists the round, and returns
-the ≤ 1 KB verdict plus the artifact paths. You keep rows 1, 11, 13, 14, 17 and 19: the re-arm,
-the operator questions, the watchers, the voice and the round tail, and you print the render
-file **after** that tail. The split, and why the manager no longer reads the step files, is
+and the escalation, and writing the render to `<round>.render` plus the one-screen short form
+`<round>.screen` (`claude-wrapper fleet-screen --round <round> --session <your session id>`) —
+persists the round, and returns the ≤ 1 KB verdict plus the artifact paths. You keep rows 1, 11,
+13, 14, 17 and 19: the re-arm, the operator questions, the watchers, the voice and the round
+tail, and you print `<round>.screen` **after** that tail and never read `<round>.render`. After
+the tail's `manager-receipt --check` (and `--debt`) runs, append its verdict lines to both files
+with `claude-wrapper fleet-screen --round <round> --append-tail <path to the file holding the captured check output>`, then
+print `<round>.screen`. The split, and why the manager no longer reads the step files, is
 `agents/fleet-round.md`.
 
 ⚠️ **The round id is the `round=` token `manager-receipt --start` printed — verbatim.**
@@ -63,9 +67,10 @@ already holds. A delegate that overruns twice is a defect to report, not a third
 ⚠️ **Row 19 (the tail) runs after the delegate returns, never before.** It judges the `re-arm`
 epoch and the receipt **you** wrote — an arm that has not landed yet reads `skipped: re-arm` on
 a round that armed perfectly. ⚠️ **The render file is already written by then** (row 20 is the
-delegate's), so the tail cannot reach inside it: a skip it finds must be stated **in the tail's
-own output, printed after the render file**, never assumed to appear in the block. That is the
-order this line enforces — tail, then print.
+delegate's), and the tail reaches it through `claude-wrapper fleet-screen --round <round>
+--append-tail <file>`, which appends the verdict lines it finds to both `<round>.screen` and
+`<round>.render` before the print: a skip it finds is stated in the tail's output and lands in
+the printed `<round>.screen`. That is the order this line enforces — tail, then print.
 
 ⚠️ **Row 7 is the delegate's now, and it reads its own `parks=` file.** The delegate runs
 row 5d and hands back `parks-answered` / `parks-routed` / `parks-escalated` plus the `parks=`

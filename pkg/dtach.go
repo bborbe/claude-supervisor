@@ -240,6 +240,24 @@ func holdingSocket(byPID map[int]DtachProc, pid int) string {
 	return ""
 }
 
+// OwnSocketForPID returns the dtach socket that holds pid's own session, "" when
+// none does. Unlike SocketForPID it never answers with the socket of a session pid
+// was merely started from, so it is the one to use before ending anything.
+func (s DtachSnapshot) OwnSocketForPID(pid int) string {
+	return holdingSocket(s.byPID(), pid)
+}
+
+// ClientTTYs returns the tty (with the `/dev/` prefix) of every client attached to
+// socket, empty when the session is detached.
+func (s DtachSnapshot) ClientTTYs(socket string) []string {
+	bare := s.clientTTYs(socket)
+	ttys := make([]string, 0, len(bare))
+	for _, tty := range bare {
+		ttys = append(ttys, "/dev/"+tty)
+	}
+	return ttys
+}
+
 // clientTTYs returns the bare tty of every client attached to socket. dtach
 // mirrors clients, so one session can show in several terminals at once.
 func (s DtachSnapshot) clientTTYs(socket string) []string {

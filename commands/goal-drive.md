@@ -58,7 +58,9 @@ Paths are relative to `${CLAUDE_PLUGIN_ROOT}/`.
 | 4 | Classify rows | every tick, after the sweep | `commands/steps/goal-classify.md` |
 | 4b | Coverage | every tick, before the drive leg | `commands/steps/goal-coverage.md` |
 | 4d | Plan undriven boxes | every tick, after row 4b | `commands/steps/goal-plan-undriven.md` |
+| 4g | Recommend scope | every tick | `commands/steps/manager-recommend.md` |
 | 4e | Recheck stalled goal | the `claude-wrapper goal-stall` trigger fired (exit 10), or a criterion's probe is invalid | `commands/steps/goal-recheck.md` |
+| 4f | Approve | an unflagged `phase: todo` row, before row 5 | `commands/steps/manager-approve.md` |
 | 5 | Drive | every tick, after the table renders | `commands/steps/goal-drive.md` |
 | 5b | Parked workers | every tick, after the drive leg returns | `commands/steps/goal-parked.md` |
 | 5d | Own parks | every tick | `commands/steps/own-parks.md` |

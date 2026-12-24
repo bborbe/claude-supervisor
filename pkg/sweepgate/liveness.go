@@ -144,14 +144,7 @@ func ReadRegistry(ctx context.Context, dir string) (map[string]RegistryRecord, e
 // live. A missing file is (false, true); any other stat error is (false, false),
 // which means "could not read", never "not live".
 func HeartbeatLive(ctx context.Context, dir, sessionID string, now time.Time) (bool, bool) {
-	info, err := os.Stat(filepath.Join(dir, sessionID+".json"))
-	if err != nil {
-		if os.IsNotExist(err) {
-			return false, true
-		}
-		return false, false
-	}
-	return now.Sub(info.ModTime()) < heartbeatTTLSeconds*time.Second, true
+	return readHeartbeatFact(dir, sessionID).live(now)
 }
 
 // FeedRecord is one attention-feed record, from any of the three sources.
@@ -642,6 +635,9 @@ func EnrichLiveness(
 	if heartbeat == nil {
 		now := cfg.Now.Now().Time()
 		heartbeat = func(sid string) (bool, bool) {
+			if cfg.inFlight != nil {
+				return cfg.inFlight.heartbeat(cfg, sid).live(now)
+			}
 			return HeartbeatLive(ctx, cfg.HeartbeatDir, sid, now)
 		}
 	}

@@ -20,6 +20,10 @@ type inboxRequest struct {
 	Text string `json:"text"`
 	// ExpiresInSeconds is optional; zero or absent means the supervisor's default.
 	ExpiresInSeconds int64 `json:"expires_in_seconds"`
+	// AnswerID is the attention answer generation this message carries, when it
+	// carries one. It makes the message idempotent: a repeated message with the
+	// same answer id is recorded once and delivered once.
+	AnswerID string `json:"answer_id"`
 }
 
 // maxInboxExpirySeconds is the largest expiry that still fits a time.Duration.
@@ -94,6 +98,7 @@ func handleInboxPost(
 	item, deduplicated, err := supervisor.Enqueue(ctx, id, pkg.InboxRequest{
 		Text:      body.Text,
 		ExpiresIn: time.Duration(body.ExpiresInSeconds) * time.Second,
+		AnswerID:  body.AnswerID,
 	})
 	if err != nil {
 		writeError(resp, statusFor(err), err)
