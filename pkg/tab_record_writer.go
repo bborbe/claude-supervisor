@@ -518,8 +518,16 @@ func (w *TabRecordWriter) resolveTabIdentity(
 	role, owner string,
 	roleResolved bool,
 ) (string, string) {
+	managerLookupFailed := false
 	if w.owners != nil {
-		if managerOwner, ok := w.owners.ManagerOwner(ctx, sessionID); ok {
+		managerOwner, ok, err := w.owners.ManagerOwner(ctx, sessionID)
+		if err != nil {
+			// A vault-api read error is "cannot tell", not "not a manager": retry
+			// on the next refresh rather than letting the fallbacks below post a
+			// manager tab as worker/operator during a vault outage.
+			managerLookupFailed = true
+			log.Printf("WARNING: tab session %s manager owner lookup failed: %v", sessionID, err)
+		} else if ok {
 			return RoleManager, managerOwner
 		}
 	}
@@ -569,12 +577,13 @@ func (w *TabRecordWriter) resolveTabIdentity(
 		}
 	}
 	if role == "" {
-		if w.ledger != nil && (lookupFailed || !roleResolved) {
-			// The ledger has not settled yet: an early 404 may be a spawned tab's
-			// row still in flight, and a failed lookup is a store outage. Omit
-			// both fields and retry rather than posting worker/operator for a
-			// spawned tab; the spawn directory above already covers tabs this
-			// daemon spawned.
+		if managerLookupFailed || (w.ledger != nil && (lookupFailed || !roleResolved)) {
+			// The manager lookup failed (a vault-api outage), or the ledger has
+			// not settled yet: an early 404 may be a spawned tab's row still in
+			// flight, and a failed lookup is a store outage. Omit both fields and
+			// retry rather than posting worker/operator for a spawned or manager
+			// tab; the spawn directory above already covers tabs this daemon
+			// spawned.
 			return "", ""
 		}
 		// Settled with no ledger row: a hand-opened tab — a session no manager

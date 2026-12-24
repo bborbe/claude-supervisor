@@ -59,8 +59,10 @@ type OwnerResolver interface {
 	ResolveOwner(ctx context.Context, sessionID string) string
 	// ManagerOwner reports whether sessionID is a manager by a goal/topic page
 	// stamp or a worker-manager registration, and the owner that names it. ok is
-	// false for a session neither source calls a manager.
-	ManagerOwner(ctx context.Context, sessionID string) (owner string, ok bool)
+	// false for a session neither source calls a manager. A vault-api read error
+	// returns err, never ok=false: a "cannot tell" is not "not a manager", so a
+	// caller retries instead of mislabelling a manager tab as a worker's.
+	ManagerOwner(ctx context.Context, sessionID string) (owner string, ok bool, err error)
 }
 
 // ownerTierMaxDepth bounds the spawn-ancestor walk, the same bound the routing
@@ -157,27 +159,35 @@ func (r *SessionOwnerResolver) ResolveOwner(ctx context.Context, sessionID strin
 }
 
 // ManagerOwner implements OwnerResolver.
-func (r *SessionOwnerResolver) ManagerOwner(ctx context.Context, sessionID string) (string, bool) {
+func (r *SessionOwnerResolver) ManagerOwner(ctx context.Context, sessionID string) (string, bool, error) {
 	if r == nil || strings.TrimSpace(sessionID) == "" {
-		return "", false
+		return "", false, nil
 	}
-	if goal, err := r.pageOwner(ctx, sessionID, OpenKindGoal); err == nil && goal != "" {
-		return goal, true
+	goal, err := r.pageOwner(ctx, sessionID, OpenKindGoal)
+	if err != nil {
+		return "", false, err
 	}
-	if topic, err := r.pageOwner(ctx, sessionID, OpenKindTopic); err == nil && topic != "" {
-		return topic, true
+	if goal != "" {
+		return goal, true, nil
+	}
+	topic, err := r.pageOwner(ctx, sessionID, OpenKindTopic)
+	if err != nil {
+		return "", false, err
+	}
+	if topic != "" {
+		return topic, true, nil
 	}
 	if subject, branch := r.register(sessionID); subject != "" || branch == "fleet" {
 		switch branch {
 		case OpenKindGoal:
-			return ObservedOwnerFor(OpenKindGoal, subject), true
+			return ObservedOwnerFor(OpenKindGoal, subject), true, nil
 		case OpenKindTopic:
-			return ObservedOwnerFor(OpenKindTopic, subject), true
+			return ObservedOwnerFor(OpenKindTopic, subject), true, nil
 		case "fleet":
-			return ObservedOwnerFleet, true
+			return ObservedOwnerFleet, true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 // subjectOwner returns the owner one rung's own subject names, or "".
