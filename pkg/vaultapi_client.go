@@ -600,13 +600,8 @@ func (c HTTPVaultAPIClient) fetchListRows(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.getDecoded(ctx, path, func(body io.Reader, contentLength int64) error {
-		buf := vaultAPIListBufferPool.Get().(*bytes.Buffer)
-		buf.Reset()
-		defer func() {
-			if buf.Cap() <= vaultAPIListMaxPooledBuffer {
-				vaultAPIListBufferPool.Put(buf)
-			}
-		}()
+		buf := takeVaultAPIListBuffer()
+		defer putVaultAPIListBuffer(buf)
 		// A response that declares its length lets the buffer allocate once
 		// instead of growing through every doubling step.
 		if contentLength > 0 && contentLength <= vaultAPIListMaxPooledBuffer {
@@ -652,17 +647,54 @@ const vaultAPIListHintBytesPerRow = 1024
 // pre-allocate relative to the body size.
 const vaultAPIListHintBodyMultiple = 4
 
-// vaultAPIListBufferPool reuses the list-response body buffer across downloads.
+// vaultAPIListBodies reuses the list-response body buffer across downloads.
+//
 // The v0.591.1 30 s allocation profile (09:39:35) showed io.ReadAll 92.66 MB
 // from fetchListRows; the raw body is only read until the decode has copied the
-// row strings out. A buffer larger than the cap is dropped rather than pinned.
-var vaultAPIListBufferPool = sync.Pool{
-	New: func() any { return &bytes.Buffer{} },
+// row strings out. A sync.Pool was cleared on every GC cycle, so a 20–30 MB
+// vault list re-grew its buffer each time (v0.594.7 alloc_space: bytes.growSlice
+// 4.98 GB, 16.8 % of all allocations). A small free list survives GC and keeps
+// one or two buffers at the size the vault-api serves.
+var vaultAPIListBodies struct {
+	sync.Mutex
+	free []*bytes.Buffer
 }
 
-// vaultAPIListMaxPooledBuffer bounds the capacity a pooled body buffer may
-// retain.
-const vaultAPIListMaxPooledBuffer = 32 << 20
+// vaultAPIListBodySlots is how many oversized buffers the free list retains.
+const vaultAPIListBodySlots = 2
+
+// vaultAPIListMaxPooledBuffer bounds the capacity a retained body buffer may
+// keep. vault-api answers a 20 MB task list with a buffer that grows to 32 MiB
+// (or slightly above it on the last doubling), so 64 MiB retains the real list
+// buffers instead of dropping them on every request.
+const vaultAPIListMaxPooledBuffer = 64 << 20
+
+// takeVaultAPIListBuffer returns a retained buffer, or a fresh one when the
+// free list is empty or another download holds it.
+func takeVaultAPIListBuffer() *bytes.Buffer {
+	vaultAPIListBodies.Lock()
+	defer vaultAPIListBodies.Unlock()
+	if n := len(vaultAPIListBodies.free); n > 0 {
+		buf := vaultAPIListBodies.free[n-1]
+		vaultAPIListBodies.free = vaultAPIListBodies.free[:n-1]
+		buf.Reset()
+		return buf
+	}
+	return &bytes.Buffer{}
+}
+
+// putVaultAPIListBuffer returns a buffer to the free list when it fits.
+func putVaultAPIListBuffer(buf *bytes.Buffer) {
+	buf.Reset()
+	if buf.Cap() > vaultAPIListMaxPooledBuffer {
+		return
+	}
+	vaultAPIListBodies.Lock()
+	defer vaultAPIListBodies.Unlock()
+	if len(vaultAPIListBodies.free) < vaultAPIListBodySlots {
+		vaultAPIListBodies.free = append(vaultAPIListBodies.free, buf)
+	}
+}
 
 // vaultAPIListCapacityHint reads the item count from a list envelope's trailing
 // `"total"` member. It only sizes the row slice before decoding, so it is
@@ -1332,13 +1364,8 @@ func (c HTTPVaultAPIClient) Decision(
 // row's enrichment.
 func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error {
 	return c.getDecoded(ctx, path, func(body io.Reader, contentLength int64) error {
-		buf := vaultAPIListBufferPool.Get().(*bytes.Buffer)
-		buf.Reset()
-		defer func() {
-			if buf.Cap() <= vaultAPIListMaxPooledBuffer {
-				vaultAPIListBufferPool.Put(buf)
-			}
-		}()
+		buf := takeVaultAPIListBuffer()
+		defer putVaultAPIListBuffer(buf)
 		if contentLength > 0 && contentLength <= vaultAPIListMaxPooledBuffer {
 			buf.Grow(int(contentLength))
 		}

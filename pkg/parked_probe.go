@@ -156,37 +156,55 @@ func (p PRProbe) probeOne(
 	probeCtx context.Context,
 	ref PullRequestRef,
 ) (ParkedObservation, error) {
-	out, err := p.Runner.Run(
-		probeCtx,
-		"gh", "pr", "view",
-		strconv.Itoa(ref.Number),
-		"--repo", ref.Owner+"/"+ref.Repo,
-		"--json", "headRefOid,reviewDecision,state",
-	)
-	if err != nil {
-		return ParkedObservation{}, errors.Wrapf(
-			ctx, err, "read pull request %s/%s#%d failed",
-			ref.Owner, ref.Repo, ref.Number,
-		)
-	}
-	if probeErr := probeCtx.Err(); probeErr != nil {
-		return ParkedObservation{}, errors.Wrapf(ctx, probeErr, "probe pull request timed out")
-	}
 	var payload struct {
 		HeadRefOID     string `json:"headRefOid"`
 		ReviewDecision string `json:"reviewDecision"`
 		State          string `json:"state"`
 	}
-	if err := json.Unmarshal(out, &payload); err != nil {
-		return ParkedObservation{}, errors.Wrapf(
-			ctx, err, "decode pull request %s/%s#%d failed",
-			ref.Owner, ref.Repo, ref.Number,
-		)
+	if err := viewPullRequest(
+		ctx, probeCtx, p.Runner, ref, "headRefOid,reviewDecision,state", &payload,
+	); err != nil {
+		return ParkedObservation{}, err
 	}
 	return ParkedObservation{
 		Fingerprint: payload.HeadRefOID + "|" + payload.ReviewDecision + "|" + payload.State,
 		Satisfied:   payload.State == "MERGED" || payload.State == "CLOSED",
 	}, nil
+}
+
+// viewPullRequest reads fields of one pull request into payload through a fixed
+// `gh pr view` argv. probeCtx bounds the read; ctx is used to build errors.
+func viewPullRequest(
+	ctx context.Context,
+	probeCtx context.Context,
+	runner CommandRunner,
+	ref PullRequestRef,
+	fields string,
+	payload any,
+) error {
+	out, err := runner.Run(
+		probeCtx,
+		"gh", "pr", "view",
+		strconv.Itoa(ref.Number),
+		"--repo", ref.Owner+"/"+ref.Repo,
+		"--json", fields,
+	)
+	if err != nil {
+		return errors.Wrapf(
+			ctx, err, "read pull request %s/%s#%d failed",
+			ref.Owner, ref.Repo, ref.Number,
+		)
+	}
+	if probeErr := probeCtx.Err(); probeErr != nil {
+		return errors.Wrapf(ctx, probeErr, "probe pull request timed out")
+	}
+	if err := json.Unmarshal(out, payload); err != nil {
+		return errors.Wrapf(
+			ctx, err, "decode pull request %s/%s#%d failed",
+			ref.Owner, ref.Repo, ref.Number,
+		)
+	}
+	return nil
 }
 
 // HostProbe observes whether a declared host accepts a TCP connection.

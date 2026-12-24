@@ -58,4 +58,45 @@ var _ = ginkgo.Describe("the per-pass spawn-caps memo", func() {
 		memo := newCapsCheckMemo(nil)
 		gomega.Expect(memo.check(ctx, "headless", false)).NotTo(gomega.HaveOccurred())
 	})
+
+	ginkgo.It("shares one census across the keys of a pass when the caps value exposes a snapshot", func() {
+		caps := &snapshotSpawnCaps{limit: 50}
+		memo := newCapsCheckMemo(caps)
+
+		gomega.Expect(memo.check(ctx, "headless", true)).NotTo(gomega.HaveOccurred())
+		gomega.Expect(memo.check(ctx, "interactive", false)).NotTo(gomega.HaveOccurred())
+
+		gomega.Expect(caps.snapshots.Load()).To(gomega.Equal(int64(1)))
+		gomega.Expect(caps.counts.Load()).To(gomega.Equal(int64(1)))
+		gomega.Expect(caps.calls.Load()).To(gomega.Equal(int64(0)))
+
+		// A new pass reads the census again.
+		gomega.Expect(newCapsCheckMemo(caps).check(ctx, "headless", true)).
+			NotTo(gomega.HaveOccurred())
+		gomega.Expect(caps.snapshots.Load()).To(gomega.Equal(int64(2)))
+		gomega.Expect(caps.counts.Load()).To(gomega.Equal(int64(2)))
+	})
 })
+
+// snapshotSpawnCaps is a SpawnCaps that answers through a shared snapshot, so a
+// spec can assert the census is built once for two keys of one pass.
+type snapshotSpawnCaps struct {
+	countingSpawnCaps
+	snapshots atomic.Int64
+	counts    atomic.Int64
+	limit     int
+}
+
+func (c *snapshotSpawnCaps) workerCapsSnapshotFor(
+	_ context.Context, _ string,
+) *workerCapsSnapshot {
+	c.snapshots.Add(1)
+	limit := c.limit
+	return &workerCapsSnapshot{
+		axes: SpawnAxes{Worker: ConcurrentLimits{Limit: &limit}},
+		count: func(context.Context) (workerModeCounts, error) {
+			c.counts.Add(1)
+			return workerModeCounts{}, nil
+		},
+	}
+}

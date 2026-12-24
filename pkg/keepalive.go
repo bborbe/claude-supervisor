@@ -219,14 +219,19 @@ func (j *KeepaliveJob) TickAndLog(ctx context.Context) {
 // runOne runs one procedure and renders its line.
 func (j *KeepaliveJob) runOne(ctx context.Context, procedure KeepaliveProcedure) string {
 	effect, err := procedure.Run(ctx)
+	return effectLine(KeepaliveJobName, procedure.Name(), effect, err)
+}
+
+// effectLine renders the line one procedure run leaves behind.
+func effectLine(job string, action string, effect KeepaliveEffect, err error) string {
 	if err != nil {
-		return JobLine(KeepaliveJobName, procedure.Name(),
+		return JobLine(job, action,
 			"result", string(KeepaliveResultError),
 			"reason", err.Error(),
 		)
 	}
 	if !effect.Result.Known() {
-		return JobLine(KeepaliveJobName, procedure.Name(),
+		return JobLine(job, action,
 			"result", string(KeepaliveResultError),
 			"reason", "unknown result "+string(effect.Result),
 		)
@@ -236,7 +241,7 @@ func (j *KeepaliveJob) runOne(ctx context.Context, procedure KeepaliveProcedure)
 		// reads as work and proves nothing — the same defect as a stub. A report
 		// (`kept`) or a refusal (`skipped`, `capped`) legitimately has no session:
 		// a wake miss may be a subject with no manager at all.
-		return JobLine(KeepaliveJobName, procedure.Name(),
+		return JobLine(job, action,
 			"result", string(KeepaliveResultError),
 			"reason", "result "+string(effect.Result)+" without a session id",
 		)
@@ -257,7 +262,7 @@ func (j *KeepaliveJob) runOne(ctx context.Context, procedure KeepaliveProcedure)
 	if len(effect.Reparked) > 0 {
 		kv = append(kv, "repark", strings.Join(effect.Reparked, ","))
 	}
-	return JobLine(KeepaliveJobName, procedure.Name(), kv...)
+	return JobLine(job, action, kv...)
 }
 
 // Tick runs every procedure once and returns the effects, which is the form a

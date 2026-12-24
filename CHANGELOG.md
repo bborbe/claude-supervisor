@@ -12,8 +12,30 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **`claude-wrapper flagged-triage [--json]` gives every flagged row of the daemon's openable census one verdict: `running`, `reason-verified`, `should-run`, `needs-operator` or `could-not-verify`.** A row whose session exited was missing from the live-session sweep, and a row with a future `defer_date` was trusted although its pull request had merged. The subcommand is read-only; it probes blockers, pull requests and attention cards. A failed probe, or a wait it does not read yet (a release, a date, a Progress entry, the census `waiting_on`), is `could-not-verify`. A row whose page flag is off is listed as `flag_off`, and a row whose session the operator holds asks instead of restarting.
 
+## v0.597.2
+
+- perf: **one worker-caps census serves every (mode, operatorNamed) key of a flagged-tick pass.** `capsCheckMemo` memoized `CheckWorker` per key, but each key still ran the full census (ledger, heartbeats, children) and `ResolveSpawnAxes`; the census does not depend on the mode or the caller's operatorNamed assertion, only the refusal wording and the soft-cap pass do. `spawnCaps` now exposes `workerCapsSnapshotFor` (an optional interface, so test fakes keep falling back to `CheckWorker`), the snapshot resolves the axes once and runs the census lazily on the first key whose axes are not all off, and each key evaluates `workerAxesRefusal` against the shared counts. Measured on the v0.594.7 300 s profile (`/tmp/claude-wrapper-v0.594.7-profile-20261224-1830.pb.gz`, 19.27 s total): `FlaggedTick.Run` 0.23 s, of which `capsCheckMemo.check` 0.05 s (census: ledger 0.02, heartbeats 0.02, children 0.02). Tests: `pkg/caps_check_memo_test.go` (one snapshot and one count for two keys of a pass, a new pass builds a new one). Change set: `pkg/spawn_limits.go`, `pkg/flagged_tick.go`, `pkg/caps_check_memo_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+
+## v0.597.1
+
+- **fix** — af81c92 move perf bullet into v0.596.0 section
+
+## v0.597.0
+
+- **feat** — 2c75ad5 wake a parked task when its PR, release or blocking task is done
+- **fix** — 844c1c4 end every wait on a pull request once it is merged or closed, 408b35c keep a shared event watch wakeable and never block the event wake, 3dd41dd leave no sleep marker on a task deferred with --wake-on, b3d9266 keep a defer_date that is moved while an event wake reads the holds
+
+## v0.596.0
+
+- **perf** — 460bac1 retain vault-api list body buffer across GC
+- perf: **the vault-api list body buffer survives GC instead of re-growing a 20–30 MB buffer on every list download.** Measured on the v0.594.7 heap alloc_space profile (`/tmp/h5947.pb.gz`, 29.64 GB total over ~25 min): `bytes.growSlice` 4.98 GB (16.82 %), of which `HTTPVaultAPIClient.fetchListRows.func1` 3.66 GB and `get.func1` 0.62 GB — the `sync.Pool` holding the body buffer is cleared on every GC cycle, so each 20–30 MB vault-api list re-grew its buffer through every doubling step; vault-api answers chunked (no Content-Length), so the pre-grow path never fires. `vaultAPIListBodies` is now a two-slot mutex free list that survives GC, with the retained-cap bound raised 32 MiB → 64 MiB because a 20 MB body grows to a 32 MiB buffer (or slightly above on the last doubling) and was being dropped on every request. Tests: focused vault-api/list-decode specs pass. Change set: `pkg/vaultapi_client.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
+- **perf** — 1145bb3 reconcile confirmers read only the frontmatter fields their decision uses
+- **feat** — f349d6e the park gate honours a one-shot release of a closer's park
+- **fix** — eaf29a6 a park release rejects future stamps and counts when it lands mid-probe, cc6df72 keep a park release in its own record so the tick cannot overwrite it
+
 ## v0.595.1
 
+- perf: **the reconcile confirmers read only the frontmatter fields their decision uses.** `readReconcilePage` spawned 11 `vault-cli … get` processes per page; `VaultCLIStoppedRowConfirmer.ConfirmWanted` (status, flag, flag_set_by, defer_date, running) and `ConfirmStopped` (plus claude_session_id) now call `readReconcilePageKeys` with only the fields `DecideReconcile` consumes, keeping `status` first as the page-existence check. Measured on the v0.594.7 300 s profile (`/tmp/claude-wrapper-v0.594.7-profile-20261224-1830.pb.gz`, 19.27 s total): `FlaggedTick.Run` 0.23 s, of which `confirmWanted` 0.08 s (`readReconcilePage` 0.08 s) and `capsCheckMemo.check` 0.05 s. Tests: `pkg/reconcile_confirm_keys_test.go`. Change set: `pkg/reconcile_surface.go`, `pkg/auto_close.go`, `pkg/reconcile_confirm_keys_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
 - fix: **the answer-pointer Stop hook is bounded and sanitized.** The hook runs at every session's turn end, also while inert, and made 2+N sequential requests with a 10 s client timeout inside a 10 s hook limit. It now has one 2 s overall deadline (`OverallDeadline`) and an 800 ms per-request timeout (`DefaultRequestTimeout`), the hook timeout drops to 5 s, and a run that hits the deadline exits 0 (fail open). It reads the arms' open set (`GET /api/1.0/attention`) instead of `history?producer_id=<session>&limit=1000` (measured on this host: ~2 ms / 133 KB for 80 open items vs ~0.9 s warm, up to ~6 s under load for the history read), filters to the session client-side, and skips the session-record read when the session has no held answer. The card id is rendered only when it is 32 lowercase hex and the click time only when it parses as RFC3339 (re-rendered), control characters are stripped from the question, and a claim answering an error, unreadable JSON, no token or no `claimed_at` is skipped. Tests: HTTP error branches, slow store deadline, id/time shape, open-read session filter (`pkg/answerpointer/answer_pointer_test.go`). Change set: `pkg/answerpointer/answer_pointer.go`, `pkg/answerpointer/answer_pointer_test.go`, `main_subcmd_answer_pointer.go`, `hooks/hooks.json`, `docs/answer-pointer.md`, `CHANGELOG.md`. Task: bc52fbb6-0af0-4367-95a9-c972ac4191fc
 
 ## v0.595.0
