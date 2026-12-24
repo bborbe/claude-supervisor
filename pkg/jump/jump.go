@@ -485,7 +485,7 @@ func defaultLoadNeeds(stateDir string) []wnmsurface.Record {
 	if err != nil {
 		return nil
 	}
-	_, all, err := sweepgate.ReadFeedRecords(ctx, cfg, time.Now())
+	_, all, err := sweepgate.SharedFeedCache().ReadFeedRecords(ctx, cfg, time.Now())
 	if err != nil {
 		return nil
 	}

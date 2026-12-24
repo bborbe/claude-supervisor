@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const (
@@ -169,24 +171,9 @@ func taskTerms(
 	nowDT time.Time,
 	alive map[string]bool,
 ) ([]string, error) {
-	entries, err := os.ReadDir(tasksDir)
+	rows, err := readTaskRows(tasksDir)
 	if err != nil {
-		return nil, pyOSError(err, tasksDir)
-	}
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".md") {
-			names = append(names, entry.Name())
-		}
-	}
-	sort.Strings(names)
-	rows := make([]taskRow, 0, len(names))
-	for _, name := range names {
-		text, err := readText(filepath.Join(tasksDir, name))
-		if err != nil {
-			return nil, err
-		}
-		rows = append(rows, taskRow{entry: name, fm: splitFrontmatter(text)})
+		return nil, err
 	}
 	blocks := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -228,6 +215,26 @@ func taskTerms(
 		))
 	}
 	return terms, nil
+}
+
+// readTaskRows reads every task page under tasksDir: the live top-folder pages
+// first, then the archived pages under tasksDir/archive/, each row carrying the
+// page's base name and its split frontmatter. An unreadable top folder keeps the
+// Python OSError shape; a vault with no archive folder yields the live rows only.
+func readTaskRows(tasksDir string) ([]taskRow, error) {
+	if _, err := os.ReadDir(tasksDir); err != nil {
+		return nil, pyOSError(err, tasksDir)
+	}
+	pageEntries := pkg.TaskPageEntries(tasksDir)
+	rows := make([]taskRow, 0, len(pageEntries))
+	for _, page := range pageEntries {
+		text, err := readText(filepath.Join(tasksDir, filepath.FromSlash(page.RelPath)))
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, taskRow{entry: page.Base, fm: splitFrontmatter(text)})
+	}
+	return rows, nil
 }
 
 // approvalBucket mirrors `_approval_bucket`: `0` / `1` for an approved, non-terminal,

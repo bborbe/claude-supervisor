@@ -20,7 +20,7 @@ const defaultWaits = "the machine event your panel names"
 // backticks — so a real title either silently corrupts the command (`$5` becomes an
 // empty positional) or executes as command substitution in their shell.
 // `ShellQuote` is the repo's convention for exactly this.
-func NudgeText(row Row, minutes, limitMin int, exitScript, parkEventPath, taskName string) string {
+func NudgeText(row Row, minutes, limitMin int, exitCommand, parkEventPath, taskName string) string {
 	waits := row.WaitsOn
 	if waits == "" {
 		waits = defaultWaits
@@ -35,7 +35,7 @@ func NudgeText(row Row, minutes, limitMin int, exitScript, parkEventPath, taskNa
 	b.WriteString("(b) Set `defer_date` to that re-check TIME with its offset: register writes it; confirm with ")
 	fmt.Fprintf(&b, "`vault-cli task get %s defer_date`, and if it is not that instant run ", task)
 	fmt.Fprintf(&b, "`vault-cli task set %s defer_date \"<same ISO-8601 instant>\"`. Never a bare date. ", task)
-	fmt.Fprintf(&b, "(c) Stop your watcher, then free the slot with `python3 %s` as your last call.", exitScript)
+	fmt.Fprintf(&b, "(c) Stop your watcher, then free the slot with `%s` as your last call.", exitCommand)
 	return b.String()
 }
 

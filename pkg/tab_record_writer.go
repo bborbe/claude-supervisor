@@ -98,6 +98,10 @@ type TabRecordWriter struct {
 
 	mutex    sync.Mutex
 	sessions map[string]*tabTracked
+	// promptKinds caches the transcript prompt classification per close line
+	// (`<transcript>|<closeTS>`) so a refresh does not re-read the transcript
+	// for the same close.
+	promptKinds map[string]TabPromptKind
 }
 
 // tabTracked is one adopted tab's in-memory state.
@@ -440,6 +444,7 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		return
 	}
 	state := w.readTabHookState(sessionID)
+	question := ReadTabQuestionState(w.attention, sessionID, w.promptKindFunc(ctx, sessionID))
 
 	w.mutex.Lock()
 	wasTracked := tracked.heartbeatSeen
@@ -485,6 +490,7 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		Close:      state.close,
 		WasTracked: wasTracked,
 		Role:       role,
+		Question:   &question,
 	})
 	w.mutex.Lock()
 	tracked.record = record

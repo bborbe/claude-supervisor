@@ -463,10 +463,10 @@ output — the fleet table.
 - **The goal round files the task an undriven SC/DoD box needs, and routes it by its door** —
   goal-round row 4d (`commands/steps/goal-plan-undriven.md`, decision in
   `claude-wrapper undriven-plan`). At most one file per goal per tick. A two-way row it filed
-  is approved `--by manager` and opens through the ordinary `To open` path; a one-way row
+  is decided by round step 4f (`commands/steps/manager-approve.md`) like any other; a one-way row
   waits on the round's approve card; a wide-reach row gets a `### Decision:` block and a
-  talk-through. Every other `phase: todo` row stays the operator's —
-  `docs/fleet-surface.md` § Approval provenance owns the boundary. A **manager-measurable**
+  talk-through. What a manager may approve, and what stays the
+  operator's, is `docs/fleet-surface.md` § Approval provenance. A **manager-measurable**
   box — one whose proof is a single read-only command or vault read the manager runs itself
   (a count, a measurement, "All Success Criteria checked", "Goal page synced") — is never
   filed: the decision returns `manager-ticks` and the manager measures and ticks it with the

@@ -5,6 +5,7 @@
 package proposemanagers
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/askedrows"
 )
 
 // keySlugPattern is the allowed shape of a card key's slug base.
@@ -194,6 +197,10 @@ func (r *runner) writeState(item candidate, itemID string, now string) (string, 
 	}
 	encoded, err := encodeState(payload)
 	if err != nil {
+		return "", err
+	}
+	// The state file is replaced when the goal is proposed again; the log keeps the answer.
+	if err := askedrows.Record(context.Background(), r.env.stateDir, itemID, []string{item.Goal}); err != nil {
 		return "", err
 	}
 	path := statePath(r.env.stateDir, cardKey(item))

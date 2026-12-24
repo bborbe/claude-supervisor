@@ -646,7 +646,7 @@ func startBoardDelivery(
 		Store:      pkg.NewBoardStore(attentionURL, nil),
 		Decider:    decider,
 		SessionDir: sessionDir,
-		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
+		CardCloser: pkg.NewAttentionReasonCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
 		AnswerTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
@@ -768,6 +768,8 @@ func newFlaggedTick(
 			VaultCLI: pkg.ExecCommandRunner{},
 			Now:      now,
 		},
+		// A finished row's session is closed only when no terminal shows it.
+		DetachedSessions: pkg.DtachDetachedSessions{Registry: registry},
 		// The admitted rows come from that cached list too, so each page is re-read
 		// before its session is opened.
 		WantedRows: pkg.VaultCLIStoppedRowConfirmer{
