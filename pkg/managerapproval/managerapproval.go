@@ -6,8 +6,8 @@
 //
 // A goal manager may approve a task, and a topic manager a goal or a task, when the row
 // closes a named, still-open closing item of the manager's own subject (operator,
-// 2026-12-24). Everything that can be read from disk is read here and never taken from
-// the caller: the row's phase and membership, the subject's phase, whether the item is
+// 2026-12-24). Everything the vault can answer is read here and never taken from the
+// caller: the row's phase and membership, the subject's phase, whether the item is
 // open, and whether its text is still the text the operator approved.
 //
 // The last one is the guard against a manager widening its own mandate. Vault commits are
@@ -20,13 +20,9 @@ package managerapproval
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
-
-	"go.yaml.in/yaml/v3"
 )
 
 // Tier is the tier of the manager asking.
@@ -59,7 +55,7 @@ const (
 )
 
 // Candidate is one row the manager proposes. Only the manager's judgment is carried here;
-// facts are read from disk.
+// facts are read from the vault.
 type Candidate struct {
 	Name string `json:"name"`
 	// Kind is `task` or `goal`.
@@ -118,11 +114,28 @@ type Decision struct {
 	Confirm []Confirmation `json:"confirm"`
 }
 
-// Dirs are the vault-relative page directories.
-type Dirs struct {
-	Tasks  string
-	Goals  string
-	Topics string
+// Page is one vault page as the decision needs it.
+type Page struct {
+	// Path is the page's vault-relative path, for its history.
+	Path   string
+	Status string
+	Phase  string
+	// OperatorFlagged is true for a flag the operator set, which is itself an approval.
+	OperatorFlagged bool
+	Goals           []string
+	Topics          []string
+	ApprovedAt      string
+	ApprovedBy      string
+	ApprovedFor     string
+	ApprovedForItem string
+	ConfirmedAt     string
+	ConfirmedBy     string
+	Body            string
+}
+
+// Pages reads a page by kind and title. found is false when there is no such page.
+type Pages interface {
+	Page(ctx context.Context, kind, title string) (page Page, found bool, err error)
 }
 
 // History returns a page's text at the first revision committed at or after a time.
@@ -132,23 +145,15 @@ type History interface {
 
 // Decider answers approval requests for one vault.
 type Decider struct {
-	Root    string
-	Dirs    Dirs
+	Pages   Pages
 	History History
-}
-
-// page is one parsed vault page.
-type page struct {
-	path  string
-	front map[string]any
-	body  string
 }
 
 // owner is a subject whose closing items can carry an approval.
 type owner struct {
 	name    string
 	kind    string
-	page    page
+	page    Page
 	changed map[string]bool
 }
 
@@ -206,14 +211,14 @@ func (d Decider) judge(
 	if candidate.Kind == "goal" && request.Tier != TierTopic {
 		return nil, box{}, ReasonTier
 	}
-	row, ok := d.readPage(candidate.Kind, candidate.Name)
+	row, ok := d.readPage(ctx, candidate.Kind, candidate.Name)
 	if !ok {
 		return nil, box{}, ReasonUnreadable
 	}
-	if text(row.front["phase"]) != "todo" {
+	if row.Phase != "todo" {
 		return nil, box{}, ReasonNotTodo
 	}
-	if operatorFlagged(row.front) {
+	if row.OperatorFlagged {
 		return nil, box{}, ReasonFlagged
 	}
 	if candidate.Door != "two-way" {
@@ -257,7 +262,7 @@ func (d Decider) resolveOwner(
 	ctx context.Context,
 	request Request,
 	candidate Candidate,
-	row page,
+	row Page,
 	owners map[string]*owner,
 ) (*owner, string) {
 	name, kind := request.Subject, string(request.Tier)
@@ -268,7 +273,7 @@ func (d Decider) resolveOwner(
 		}
 		name, kind = candidate.Owner, "goal"
 	}
-	if !links(row.front, kind+"s", name) {
+	if !row.belongsTo(kind, name) {
 		return nil, ReasonOtherSubject
 	}
 	subject, seen := owners[kind+"/"+name]
@@ -279,39 +284,37 @@ func (d Decider) resolveOwner(
 	if subject == nil {
 		return nil, ReasonUnreadable
 	}
-	if nested && !links(subject.page.front, "topics", request.Subject) {
+	if nested && !subject.page.belongsTo("topic", request.Subject) {
 		return nil, ReasonOtherSubject
 	}
-	if nested && !d.active("topic", request.Subject) {
+	if nested && !d.active(ctx, "topic", request.Subject) {
 		return nil, ReasonSubjectNotActive
 	}
-	if !inExecution(subject.page.front) {
+	if !subject.page.inExecution() {
 		return nil, ReasonSubjectNotActive
 	}
 	return subject, ""
 }
 
 // active reports whether a page exists and is in execution.
-func (d Decider) active(kind, name string) bool {
-	subject, ok := d.readPage(kind, name)
-	return ok && inExecution(subject.front)
+func (d Decider) active(ctx context.Context, kind, name string) bool {
+	subject, ok := d.readPage(ctx, kind, name)
+	return ok && subject.inExecution()
 }
 
 // loadOwner reads a subject and marks which of its open items changed since the baseline.
 // Without a readable baseline every item counts as changed.
 func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
-	subject, ok := d.readPage(kind, name)
+	subject, ok := d.readPage(ctx, kind, name)
 	if !ok {
 		return nil
 	}
 	result := &owner{name: name, kind: kind, page: subject, changed: map[string]bool{}}
 	approved := map[string]bool{}
-	if since, found := baseline(subject.front); found {
-		if old, err := d.History.TextSince(ctx, subject.path, since); err == nil {
-			if _, body, ok := split(old); ok {
-				for _, item := range boxes(kind, body) {
-					approved[item.key] = true
-				}
+	if since, found := subject.baseline(); found {
+		if old, err := d.History.TextSince(ctx, subject.Path, since); err == nil {
+			for _, item := range boxes(kind, old) {
+				approved[item.key] = true
 			}
 		}
 	}
@@ -325,7 +328,7 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 
 func (o *owner) openItems() []box {
 	var open []box
-	for _, item := range boxes(o.kind, o.page.body) {
+	for _, item := range boxes(o.kind, o.page.Body) {
 		if item.open {
 			open = append(open, item)
 		}
@@ -343,40 +346,14 @@ func (o *owner) changedItems() []string {
 	return items
 }
 
-// readPage reads one page by kind and name. A name that is not a plain file name is
-// refused, so a candidate cannot point outside its directory.
-func (d Decider) readPage(kind, name string) (page, bool) {
-	dir := map[string]string{"task": d.Dirs.Tasks, "goal": d.Dirs.Goals, "topic": d.Dirs.Topics}[kind]
-	if dir == "" || name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
-		return page{}, false
+// readPage reads one page. An unreadable page and a missing one are the same answer here:
+// nothing can be proven about it, so nothing is approved.
+func (d Decider) readPage(ctx context.Context, kind, name string) (Page, bool) {
+	if name == "" {
+		return Page{}, false
 	}
-	path := filepath.Join(dir, name+".md")
-	content, err := os.ReadFile(filepath.Join(d.Root, path)) // #nosec G304 -- name is a plain base name
-	if err != nil {
-		return page{}, false
-	}
-	front, body, ok := split(string(content))
-	if !ok {
-		return page{}, false
-	}
-	return page{path: path, front: front, body: body}, true
-}
-
-// split separates a page into parsed frontmatter and body.
-func split(content string) (map[string]any, string, bool) {
-	content = strings.ReplaceAll(content, "\r\n", "\n")
-	if !strings.HasPrefix(content, "---\n") {
-		return nil, "", false
-	}
-	head, body, found := strings.Cut(content[len("---\n"):], "\n---\n")
-	if !found {
-		return nil, "", false
-	}
-	front := map[string]any{}
-	if err := yaml.Unmarshal([]byte(head), &front); err != nil {
-		return nil, "", false
-	}
-	return front, body, true
+	page, found, err := d.Pages.Page(ctx, kind, name)
+	return page, found && err == nil
 }
 
 // box is one checkbox of a closing section.
@@ -389,7 +366,6 @@ type box struct {
 var (
 	boxLine  = regexp.MustCompile(`^[-*+] \[(.)\]\s+(.*)$`)
 	boxLabel = regexp.MustCompile(`^\W*((?:SC|DoD|G)\s*\d+[a-z]?)\b`)
-	wikilink = regexp.MustCompile(`\[\[([^\]|#]+)`)
 )
 
 // maxItemLabel bounds the item text written to frontmatter when the item has no label.
@@ -407,7 +383,8 @@ func (b box) label() string {
 	return b.text
 }
 
-// boxes returns the checkboxes of a page's closing sections: Success Criteria plus
+// boxes returns the checkboxes of a page's closing sections, from its body or its full
+// text: Success Criteria plus
 // Definition of Done on a goal, plus Completion Gate on a topic. Indented lines below a
 // box belong to it, so a change there counts as a change of the item.
 func boxes(kind, body string) []box {
@@ -455,76 +432,43 @@ func normalise(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
 
-// baseline is the later of the operator's approval and the operator's confirmation of
-// changed criteria. An approval or confirmation by anyone else is not a baseline.
-func baseline(front map[string]any) (time.Time, bool) {
+// baseline is the later of the approval and the operator's confirmation of changed
+// criteria. An approval counts when the operator gave it, or when a topic manager approved
+// the goal under this package's rule and recorded what for.
+func (p Page) baseline() (time.Time, bool) {
 	var latest time.Time
-	for _, pair := range [][2]string{
-		{"approved_at", "approved_by"}, {"criteria_confirmed_at", "criteria_confirmed_by"},
-	} {
-		if text(front[pair[1]]) != "operator" && !(pair[0] == "approved_at" && managerApproved(front)) {
-			continue
-		}
-		if at, ok := moment(front[pair[0]]); ok && at.After(latest) {
-			latest = at
-		}
+	byManager := p.ApprovedBy == "manager" && p.ApprovedFor != "" && p.ApprovedForItem != ""
+	if p.ApprovedBy == "operator" || byManager {
+		latest = later(latest, p.ApprovedAt)
+	}
+	if p.ConfirmedBy == "operator" {
+		latest = later(latest, p.ConfirmedAt)
 	}
 	return latest, !latest.IsZero()
 }
 
-// managerApproved reports a goal its topic manager approved under this package's rule:
-// it carries the subject and the item it was approved for.
-func managerApproved(front map[string]any) bool {
-	return text(front["approved_by"]) == "manager" &&
-		text(front["approved_for"]) != "" && text(front["approved_for_item"]) != ""
-}
-
-func inExecution(front map[string]any) bool {
-	return text(front["status"]) == "in_progress" && text(front["phase"]) == "execution"
-}
-
-func operatorFlagged(front map[string]any) bool {
-	by := text(front["flag_set_by"])
-	return text(front["flag"]) == "true" && (by == "operator" || by == "legacy")
-}
-
-// links reports whether a frontmatter list names a page.
-func links(front map[string]any, key, name string) bool {
-	entries, ok := front[key].([]any)
-	if !ok {
-		return false
+func later(latest time.Time, value string) time.Time {
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(value))
+	if err != nil || !at.After(latest) {
+		return latest
 	}
-	for _, entry := range entries {
-		match := wikilink.FindStringSubmatch(text(entry))
-		if match != nil && strings.TrimSpace(match[1]) == name {
+	return at
+}
+
+func (p Page) inExecution() bool {
+	return p.Status == "in_progress" && p.Phase == "execution"
+}
+
+// belongsTo reports whether the page names a goal or topic as its parent.
+func (p Page) belongsTo(kind, name string) bool {
+	parents := p.Goals
+	if kind == "topic" {
+		parents = p.Topics
+	}
+	for _, parent := range parents {
+		if parent == name {
 			return true
 		}
 	}
 	return false
-}
-
-func text(value any) string {
-	switch typed := value.(type) {
-	case string:
-		return strings.TrimSpace(typed)
-	case bool:
-		if typed {
-			return "true"
-		}
-		return "false"
-	default:
-		return ""
-	}
-}
-
-func moment(value any) (time.Time, bool) {
-	switch typed := value.(type) {
-	case time.Time:
-		return typed, true
-	case string:
-		at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(typed))
-		return at, err == nil
-	default:
-		return time.Time{}, false
-	}
 }

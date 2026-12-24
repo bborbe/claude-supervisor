@@ -415,6 +415,21 @@ type VaultAPIPage struct {
 	// WikilinkTargets returns an empty list rather than parsing the untyped
 	// Frontmatter map itself.
 	WikilinkLinks []string `json:"wikilink_targets"`
+	// Approval is the record's approval fields: who approved the page and when, what a
+	// manager approved it for, and the operator's confirmation of changed criteria. It is
+	// the typed read for the manager-approval decision, so that caller does not reach into
+	// the untyped Frontmatter map. A field the page does not carry is empty.
+	Approval VaultAPIApproval `json:"-"`
+}
+
+// VaultAPIApproval is the approval part of one record's frontmatter.
+type VaultAPIApproval struct {
+	At                  string
+	By                  string
+	For                 string
+	ForItem             string
+	CriteriaConfirmedAt string
+	CriteriaConfirmedBy string
 }
 
 // WikilinkTargets returns every `[[target]]` name the page's frontmatter values
@@ -1113,6 +1128,13 @@ func (c HTTPVaultAPIClient) Page(
 			Running          json.RawMessage `json:"running"`
 			Created          json.RawMessage `json:"created"`
 			ManagerSessionID json.RawMessage `json:"manager_session_id"`
+
+			ApprovedAt          json.RawMessage `json:"approved_at"`
+			ApprovedBy          json.RawMessage `json:"approved_by"`
+			ApprovedFor         json.RawMessage `json:"approved_for"`
+			ApprovedForItem     json.RawMessage `json:"approved_for_item"`
+			CriteriaConfirmedAt json.RawMessage `json:"criteria_confirmed_at"`
+			CriteriaConfirmedBy json.RawMessage `json:"criteria_confirmed_by"`
 		} `json:"frontmatter"`
 	}
 	if err := json.Unmarshal(raw, &typed); err != nil {
@@ -1127,6 +1149,14 @@ func (c HTTPVaultAPIClient) Page(
 		Created:          decodePageString(typed.Fm.Created),
 		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
 		WikilinkLinks:    payload.WikilinkTargets,
+		Approval: VaultAPIApproval{
+			At:                  decodePageString(typed.Fm.ApprovedAt),
+			By:                  decodePageString(typed.Fm.ApprovedBy),
+			For:                 decodePageString(typed.Fm.ApprovedFor),
+			ForItem:             decodePageString(typed.Fm.ApprovedForItem),
+			CriteriaConfirmedAt: decodePageString(typed.Fm.CriteriaConfirmedAt),
+			CriteriaConfirmedBy: decodePageString(typed.Fm.CriteriaConfirmedBy),
+		},
 	}, nil
 }
 

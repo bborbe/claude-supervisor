@@ -10,24 +10,24 @@ When: an unflagged `phase: todo` row, before row 5
 
 A goal manager approves tasks, a topic manager goals and tasks, when the row closes a named open closing item of its own subject (operator, 2026-12-24). A row that is refused stays at `phase: todo` and rides the round's waiting-approval card as before.
 
-**The decision has ONE home — `claude-wrapper manager-approval decide`.** It reads phase, flag, membership, the open items and the approval baseline from disk. Never re-derive its verdict, never approve a row it did not return, and never run `vault-cli … approve --by manager` anywhere else.
+**The decision has ONE home — `claude-wrapper manager-approval decide`.** It reads phase, flag, membership, the open items and the approval baseline from the vault. Never re-derive its verdict, never approve a row it did not return, and never run `vault-cli … approve --by manager` anywhere else.
 
 ## 1. Decide
 
 ```bash
-claude-wrapper manager-approval decide --vault-root "<vault root>" --tier <goal|topic> \
-  --subject "$SUBJECT" --tasks-dir "<tasks_dir>" --goals-dir "<goals_dir>" --topics-dir "<topics_dir>" <<'PAYLOAD'
+claude-wrapper manager-approval decide --vault "<vault>" --vault-root "<vault root>" \
+  --tier <goal|topic> --subject "$SUBJECT" <<'PAYLOAD'
 {"cap": {"live": 0, "soft": 0}, "candidates": [{"name": "", "kind": "task", "owner": "", "item": "", "door": "", "door_reason": "", "covered_by": ""}]}
 PAYLOAD
 ```
 
-⚠️ **The heredoc delimiter is QUOTED**: names and items are vault prose. Read `SUBJECT`, and every other name below, into a variable through a quoted heredoc too. The three directories come from `vault-cli config list --output json`.
+⚠️ **The heredoc delimiter is QUOTED**: names and items are vault prose. Read `SUBJECT`, and every other name below, into a variable through a quoted heredoc too.
 
 - **`cap`** — `claude-wrapper worker-sessions --count` and `claude-wrapper worker-target`.
 - **`candidates`** — ranked, most important first; an item approved for one row counts as covered for the next.
   - goal tier: the goal's unflagged `phase: todo` tasks, whoever filed them.
   - topic tier: declared goals at `phase: todo`, topic-direct tasks, and tasks of a declared goal this tier keeps (`claude-wrapper takeover-leg` answers `act`). Name that goal in `owner`. A goal with a live manager of its own approves its own tasks.
-  - **`item`** — the closing item the row closes, copied verbatim from the owner's page: `# Success Criteria` or `# Definition of Done` on a goal, `# Success Criteria` or `# Completion Gate` on a topic. Take it from the row's own `— closes SC<n>` trace or its body; a row you cannot tie to an item gets `""` and is refused. Never pick the nearest-sounding one.
+  - **`item`** — the closing item the row closes, copied verbatim from the owner's page, with the indented lines below it: `# Success Criteria` or `# Definition of Done` on a goal, `# Success Criteria` or `# Completion Gate` on a topic. Take it from the row's own `— closes SC<n>` trace or its body; a row you cannot tie to an item gets `""` and is refused. Never pick the nearest-sounding one.
   - **`door`**, **`door_reason`** — classified as in `commands/steps/goal-plan-undriven.md` § 1, over everything the row will do. A production, irreversible or credential step makes the whole row one-way.
   - **`covered_by`** — the running task that already covers the item, or `""` after you looked. Leaving it out refuses the row.
 

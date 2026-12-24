@@ -7,11 +7,14 @@ package main
 import (
 	"os"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerapproval"
 )
 
 func init() {
 	registerSubcommand("manager-approval", func(argv []string) int {
-		return managerapproval.Run(subcommandContext(), argv, os.Stdin, os.Stdout, os.Stderr)
+		return managerapproval.Run(
+			subcommandContext(), argv, pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()),
+			os.Stdin, os.Stdout, os.Stderr)
 	})
 }

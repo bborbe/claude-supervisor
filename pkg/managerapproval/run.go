@@ -75,25 +75,29 @@ func (g GitHistory) git(ctx context.Context, args ...string) (string, error) {
 
 // Run is the `manager-approval decide` CLI: the request on stdin, the decision on stdout.
 // Exit 2 on bad usage or a malformed request, with nothing on stdout.
-func Run(ctx context.Context, args []string, stdin io.Reader, out, errOut io.Writer) int {
+func Run(
+	ctx context.Context,
+	args []string,
+	reader VaultReader,
+	stdin io.Reader,
+	out, errOut io.Writer,
+) int {
 	if len(args) == 0 || args[0] != "decide" {
 		_, _ = fmt.Fprintln(errOut, "manager-approval: usage: manager-approval decide "+
-			"--vault-root DIR --tier goal|topic --subject NAME < request.json")
+			"--vault NAME --vault-root DIR --tier goal|topic --subject NAME < request.json")
 		return 2
 	}
 	flags := flag.NewFlagSet("manager-approval decide", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	root := flags.String("vault-root", "", "vault root directory")
+	vault := flags.String("vault", "", "vault name, as vault-api knows it")
+	root := flags.String("vault-root", "", "vault root directory, for the page history")
 	tier := flags.String("tier", "", "tier of the asking manager: goal or topic")
 	subject := flags.String("subject", "", "the manager's own goal or topic")
-	tasks := flags.String("tasks-dir", "25 Tasks", "task directory, relative to the vault root")
-	goals := flags.String("goals-dir", "24 Goals", "goal directory, relative to the vault root")
-	topics := flags.String("topics-dir", "23 Topics", "topic directory, relative to the vault root")
 	if err := flags.Parse(args[1:]); err != nil {
 		return 2
 	}
-	if *root == "" || *subject == "" || (*tier != string(TierGoal) && *tier != string(TierTopic)) {
-		_, _ = fmt.Fprintln(errOut, "manager-approval: --vault-root, --tier goal|topic and --subject are required")
+	if *vault == "" || *root == "" || *subject == "" || (*tier != string(TierGoal) && *tier != string(TierTopic)) {
+		_, _ = fmt.Fprintln(errOut, "manager-approval: --vault, --vault-root, --tier goal|topic and --subject are required")
 		return 2
 	}
 	var request Request
@@ -109,8 +113,7 @@ func Run(ctx context.Context, args []string, stdin io.Reader, out, errOut io.Wri
 	}
 	request.Tier, request.Subject = Tier(*tier), *subject
 	decision := Decider{
-		Root:    *root,
-		Dirs:    Dirs{Tasks: *tasks, Goals: *goals, Topics: *topics},
+		Pages:   &VaultPages{Reader: reader, Vault: *vault},
 		History: GitHistory{Root: *root},
 	}.Decide(ctx, request)
 	encoder := json.NewEncoder(out)

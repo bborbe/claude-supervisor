@@ -8,14 +8,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+	"go.yaml.in/yaml/v3"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerapproval"
 )
 
@@ -54,6 +58,70 @@ func (v vault) write(path, content string) {
 	full := filepath.Join(v.root, path)
 	gomega.Expect(os.MkdirAll(filepath.Dir(full), 0o750)).To(gomega.Succeed())
 	gomega.Expect(os.WriteFile(full, []byte(content), 0o600)).To(gomega.Succeed())
+}
+
+// ListVaultFields and Page make the throwaway vault answer like vault-api does.
+func (v vault) ListVaultFields(
+	_ context.Context, kind, _ string, _ []string,
+) ([]pkg.VaultAPIRow, error) {
+	if v.root == "" {
+		return nil, errors.New("vault-api is down")
+	}
+	dir := map[string]string{"task": "25 Tasks", "goal": "24 Goals", "topic": "23 Topics"}[kind]
+	files, err := filepath.Glob(filepath.Join(v.root, dir, "*.md"))
+	if err != nil {
+		return nil, err
+	}
+	var rows []pkg.VaultAPIRow
+	for _, file := range files {
+		title := strings.TrimSuffix(filepath.Base(file), ".md")
+		front, _ := v.record(dir + "/" + title + ".md")
+		word := func(key string) string { value, _ := front[key].(string); return value }
+		names := func(key string) []string {
+			var result []string
+			entries, _ := front[key].([]any)
+			for _, entry := range entries {
+				result = append(result, entry.(string))
+			}
+			return result
+		}
+		_, phaseSet := front["phase"]
+		rows = append(rows, pkg.VaultAPIRow{
+			ID: dir + "/" + title + ".md", Title: title, Path: dir + "/" + title + ".md",
+			Status: word("status"), Phase: word("phase"), PhaseSet: phaseSet,
+			Flag: word("flag") == "true", FlagSetBy: word("flag_set_by"),
+			Goals: names("goals"), Topics: names("topics"),
+		})
+	}
+	return rows, nil
+}
+
+func (v vault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error) {
+	front, body := v.record(id)
+	word := func(key string) string {
+		switch value := front[key].(type) {
+		case string:
+			return value
+		case time.Time:
+			return value.Format(time.RFC3339Nano)
+		}
+		return ""
+	}
+	return pkg.VaultAPIPage{Body: body, Approval: pkg.VaultAPIApproval{
+		At: word("approved_at"), By: word("approved_by"),
+		For: word("approved_for"), ForItem: word("approved_for_item"),
+		CriteriaConfirmedAt: word("criteria_confirmed_at"),
+		CriteriaConfirmedBy: word("criteria_confirmed_by"),
+	}}, nil
+}
+
+func (v vault) record(path string) (map[string]any, string) {
+	content, err := os.ReadFile(filepath.Join(v.root, path))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	parts := strings.SplitN(string(content), "---\n", 3)
+	front := map[string]any{}
+	gomega.Expect(yaml.Unmarshal([]byte(parts[1]), &front)).To(gomega.Succeed())
+	return front, parts[2]
 }
 
 func frontmatter(lines ...string) string {
@@ -129,8 +197,7 @@ func decideAs(
 ) managerapproval.Decision {
 	soft := 10
 	return managerapproval.Decider{
-		Root:    v.root,
-		Dirs:    managerapproval.Dirs{Tasks: "25 Tasks", Goals: "24 Goals", Topics: "23 Topics"},
+		Pages:   &managerapproval.VaultPages{Reader: v, Vault: "test"},
 		History: managerapproval.GitHistory{Root: v.root},
 	}.Decide(context.Background(), managerapproval.Request{
 		Tier: tier, Subject: subject, Candidates: rows,
@@ -217,6 +284,43 @@ var _ = ginkgo.Describe("manager approval", func() {
 			c.Name = "../24 Goals/Next Goal"
 		}, managerapproval.ReasonUnreadable),
 	)
+
+	ginkgo.It("refuses every row while the vault cannot be read", func() {
+		expectRefused(asGoal(vault{}, candidate(nil)), managerapproval.ReasonUnreadable)
+	})
+
+	ginkgo.It("reads a parent link with an alias or a heading", func() {
+		for _, link := range []string{"[[Fast Board|the board]]", "[[Fast Board#Status]]", "Fast Board"} {
+			v := standard()
+			v.write("25 Tasks/Cache It.md", todoTask("goals:\n    - '"+link+"'"))
+			gomega.Expect(asGoal(v, candidate(nil)).Approve).To(gomega.HaveLen(1), link)
+		}
+	})
+
+	ginkgo.It("retries a list read that failed once", func() {
+		pages := &managerapproval.VaultPages{Reader: &coldStart{vault: standard()}, Vault: "test"}
+		page, found, err := pages.Page(context.Background(), "task", "Cache It")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(page.Phase).To(gomega.Equal("todo"))
+	})
+
+	ginkgo.It("refuses a title two pages share", func() {
+		pages := &managerapproval.VaultPages{Reader: twins{}, Vault: "test"}
+		_, found, err := pages.Page(context.Background(), "task", "Twin")
+		gomega.Expect(found).To(gomega.BeFalse())
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("accepts as baseline a goal its topic manager approved with a recorded reason", func() {
+		v := standard()
+		byManager := strings.Replace(approvedPage(), "approved_by: operator",
+			"approved_by: manager\napproved_for: Speed\napproved_for_item: G1", 1)
+		v.write("24 Goals/Fast Board.md", byManager+goalBody)
+		gomega.Expect(asGoal(v, candidate(nil)).Approve).To(gomega.HaveLen(1))
+		v.write("24 Goals/Fast Board.md", strings.Replace(byManager, "\napproved_for_item: G1", "", 1)+goalBody)
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonUnconfirmed)
+	})
 
 	ginkgo.It("refuses a second task for the item it just approved", func() {
 		decision := asGoal(standard(), candidate(nil),
@@ -340,7 +444,8 @@ var _ = ginkgo.Describe("manager approval", func() {
 	ginkgo.Context("command", func() {
 		run := func(v vault, input string, args ...string) (string, string, int) {
 			var out, errOut bytes.Buffer
-			code := managerapproval.Run(context.Background(), args, strings.NewReader(input), &out, &errOut)
+			code := managerapproval.Run(
+				context.Background(), args, v, strings.NewReader(input), &out, &errOut)
 			return out.String(), errOut.String(), code
 		}
 		ginkgo.It("prints the decision as JSON", func() {
@@ -351,7 +456,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 			})
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			out, errOut, code := run(v, string(payload),
-				"decide", "--vault-root", v.root, "--tier", "goal", "--subject", "Fast Board")
+				"decide", "--vault", "test", "--vault-root", v.root, "--tier", "goal", "--subject", "Fast Board")
 			gomega.Expect(code).To(gomega.Equal(0), errOut)
 			var decision managerapproval.Decision
 			gomega.Expect(json.Unmarshal([]byte(out), &decision)).To(gomega.Succeed())
@@ -364,12 +469,36 @@ var _ = ginkgo.Describe("manager approval", func() {
 			gomega.Expect(errOut).NotTo(gomega.BeEmpty())
 		},
 			ginkgo.Entry("no verb", ""),
-			ginkgo.Entry("unknown tier", "{}", "decide", "--vault-root", "/x", "--subject", "A", "--tier", "fleet"),
-			ginkgo.Entry("not JSON", "nope", "decide", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
+			ginkgo.Entry("unknown tier", "{}", "decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "fleet"),
+			ginkgo.Entry("not JSON", "nope", "decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
 			ginkgo.Entry("no capacity", `{"candidates":[]}`,
-				"decide", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
+				"decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
 			ginkgo.Entry("a misspelt field", `{"cap":{"live":1,"soft":2},"candidates":[{"coverd_by":""}]}`,
-				"decide", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
+				"decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
 		)
 	})
 })
+
+// twins is a vault holding two tasks with one title.
+type twins struct{ vault }
+
+func (twins) ListVaultFields(
+	context.Context, string, string, []string,
+) ([]pkg.VaultAPIRow, error) {
+	return []pkg.VaultAPIRow{{ID: "1", Title: "Twin"}, {ID: "2", Title: "Twin"}}, nil
+}
+
+// coldStart is a vault whose first list read times out.
+type coldStart struct {
+	vault
+	calls int
+}
+
+func (c *coldStart) ListVaultFields(
+	ctx context.Context, kind, vaultName string, fields []string,
+) ([]pkg.VaultAPIRow, error) {
+	if c.calls++; c.calls == 1 {
+		return nil, errors.New("timeout")
+	}
+	return c.vault.ListVaultFields(ctx, kind, vaultName, fields)
+}
