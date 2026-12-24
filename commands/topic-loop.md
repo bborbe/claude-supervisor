@@ -175,6 +175,15 @@ code edits, no repo/PR/k8s verification, no investigation, no real debugging.
 - **A topic manager drives each declared goal directly and opens workers on demand.** It runs
   the goal-drive act leg for every goal it declares (keeping each goal's workers alive), and it
   may open a worker with `/supervisor:open --task`.
+- ⚠️ **Recommend only the work this topic's own closing items need** — its `# Success Criteria`
+  and `# Completion Gate`, never another subject's and never a vault-wide list (operator,
+  2026-12-24). All items met → recommend nothing and close or suggest closing. An open item can
+  move now → recommend only the work that item needs, naming it. Open items, nothing can start
+  now → find when they can start and set `defer_date`; never defer while work can start, an
+  operator question is open, or a task is unapproved or missing. The rule is
+  `docs/manager-recommend.md`; the decision is `claude-wrapper manager-recommend decide` (round
+  row 4g, `commands/steps/manager-recommend.md`) — it holds when the operator asks the manager a
+  question outside a round too.
 - **Never present a manager-owned action as an `AskUserQuestion` option.** Opening or
   resuming an approved goal, readying a row, repairing a page box — execute them,
   then report them as a table line. The modal is reserved for operator-only decisions
