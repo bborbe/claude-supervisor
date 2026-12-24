@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.594.1
+
+- **fix** — ef7a10f manager-recommend credits items named in a task's criteria, not only its Tasks, 601fc71 credit a goal-referencing task line without matching a task's own criteria labels, 088eb92 match cross-references to the goal item instead of any goal-mentioning line
+
 ## v0.594.0
 
 - **fix** — 16f7a79 move allocation-cut bullet under Unreleased above v0.592.0
