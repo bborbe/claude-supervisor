@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.589.2
+
+- **fix** — 3b40eb1 the defer command no longer promises a close that the exit check can refuse
+
 ## v0.589.1
 
 - fix: **the exited-worker close names the reason `worker_exited` for a permission card, so the store stops refusing it 409 as a tier-manager held gate.** `closeExitedWorkerCards` calls `CloseWithReason(ctx, itemID, "worker_exited")` for a `permission` card (POST `/close` with `{"reason":"worker_exited"}` and no arm); every other card class keeps the empty close, and `BoardDelivery.CardCloser` is now `AttentionReasonCloser` so only this path can send a reason. An old store ignores the unknown field and runs its arm-less Close, so the wrapper still fails safely with 409 and the card stays open. Tests: `pkg/board_close_exited_test.go`. Task: c3e09fcb-fb00-4fa2-b9b1-d9ff013ec9f2
