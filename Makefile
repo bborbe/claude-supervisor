@@ -205,8 +205,8 @@ check-drive-nudges-sent: $(CHECK_BIN)
 check-freeable-tabs-acted: $(CHECK_BIN)
 	@$(CHECK_BIN) freeable-tabs-acted
 
-# A finished headless (`sdk-cli`) worker cannot self-close: vault-cli's session-self-exit.py
-# proves a tty and always answers `SELF-EXIT: stay` for one, so the round must close it
+# A finished headless (`sdk-cli`) worker cannot self-close: `claude-wrapper self-exit`
+# proves a terminal and always answers `SELF-EXIT: stay` for one, so the round must close it
 # through the close command. Measured 2026-11-10: a finished worker sat idle 45 minutes with
 # its PR merged, and the reap leg only drafted a message it could never act on.
 check-headless-reap-close: $(CHECK_BIN)
