@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **`claude-wrapper self-exit` ends a finished session's own process, including a session whose terminal tab is gone.** The Go port of vault-cli's `session-self-exit.py` (same arguments, `SELF-EXIT:` line and exit codes) in the new `pkg/selfexit`. The Python closed only the WezTerm pane; under dtach that kills the viewer and leaves claude running with no terminal, and a session already in that state was refused and asked the operator for an `/exit` nobody could type. The session's own claude process is now signalled and confirmed gone, then the tab is closed. Ownership is the strict `DtachSnapshot.OwnSocketForPID` plus the session's own tty, so a claude started from another session's shell never resolves to that session; a headless worker still always refuses. `$WEZTERM_PANE` is no longer compared for a dtach-held session; instead a real exit requires that the session's process runs the command, so `--session <other>` works only with `--dry-run`. Pages are read through vault-api instead of the files, and an outage refuses. Stricter than the Python: every held task must be finished, a handover needs a successor, and an unwatched park always refuses because `park-event` ships with this binary. The park nudge now hands out this command.
 
+## v0.589.2
+
+- **fix** — 3b40eb1 the defer command no longer promises a close that the exit check can refuse
+
 ## v0.589.1
 
 - fix: **the exited-worker close names the reason `worker_exited` for a permission card, so the store stops refusing it 409 as a tier-manager held gate.** `closeExitedWorkerCards` calls `CloseWithReason(ctx, itemID, "worker_exited")` for a `permission` card (POST `/close` with `{"reason":"worker_exited"}` and no arm); every other card class keeps the empty close, and `BoardDelivery.CardCloser` is now `AttentionReasonCloser` so only this path can send a reason. An old store ignores the unknown field and runs its arm-less Close, so the wrapper still fails safely with 409 and the card stays open. Tests: `pkg/board_close_exited_test.go`. Task: c3e09fcb-fb00-4fa2-b9b1-d9ff013ec9f2
