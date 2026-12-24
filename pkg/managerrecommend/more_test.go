@@ -139,6 +139,25 @@ var _ = ginkgo.Describe("ManagerRecommend review fixes", func() {
 	})
 })
 
+var _ = ginkgo.Describe("ManagerRecommend completed subjects", func() {
+	ginkgo.It("returns close for a completed goal even with an open page box", func() {
+		pages := fakePages{pages: map[string]managerrecommend.Page{
+			"goal/Subject": {Title: "Subject", Status: "completed", Body: goalBody},
+		}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateClose))
+		gomega.Expect(decision.Recommend).To(gomega.BeEmpty())
+		gomega.Expect(decision.Defer).To(gomega.BeNil())
+	})
+	ginkgo.It("returns close for an aborted topic", func() {
+		pages := fakePages{pages: map[string]managerrecommend.Page{
+			"topic/Topic": {Title: "Topic", Status: "aborted", Body: "# Success Criteria\n\n- [ ] SC1: open\n\n# Completion Gate\n\n- [ ] G1: open\n"},
+		}}
+		decision := decide(managerrecommend.TierTopic, "Topic", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateClose))
+	})
+})
+
 var _ = ginkgo.Describe("ManagerRecommend round-4 edge cases", func() {
 	ginkgo.It("does not accept a fenced heading as a closing section", func() {
 		body := "```\n# Success Criteria\n\n- [x] SC1: fake\n\n# Definition of Done\n```\n"

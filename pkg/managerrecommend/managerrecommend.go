@@ -145,6 +145,14 @@ func (d Decider) Decide(ctx context.Context, tier Tier, subject, today string) (
 	if !found {
 		return decision, errors.Errorf(ctx, "subject %s %q not found", tier, subject)
 	}
+	if page.Status == "completed" || page.Status == "aborted" {
+		// A closed subject recommends nothing, whatever boxes remain on its page.
+		for _, item := range openBoxes(string(tier), page.Body) {
+			decision.OpenItems = append(decision.OpenItems, item.text)
+		}
+		decision.State = StateClose
+		return decision, nil
+	}
 	if !hasClosingSections(string(tier), page.Body) {
 		return decision, errors.Errorf(ctx, "subject %s %q has no closing sections", tier, subject)
 	}
