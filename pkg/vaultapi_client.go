@@ -587,7 +587,7 @@ func (c HTTPVaultAPIClient) fetchListRows(
 	var payload struct {
 		Items []VaultAPIRow `json:"items"`
 	}
-	if err := c.getDecoded(ctx, path, func(body io.Reader) error {
+	if err := c.getDecoded(ctx, path, func(body io.Reader, contentLength int64) error {
 		buf := vaultAPIListBufferPool.Get().(*bytes.Buffer)
 		buf.Reset()
 		defer func() {
@@ -595,6 +595,11 @@ func (c HTTPVaultAPIClient) fetchListRows(
 				vaultAPIListBufferPool.Put(buf)
 			}
 		}()
+		// A response that declares its length lets the buffer allocate once
+		// instead of growing through every doubling step.
+		if contentLength > 0 && contentLength <= vaultAPIListMaxPooledBuffer {
+			buf.Grow(int(contentLength))
+		}
 		if _, err := buf.ReadFrom(body); err != nil {
 			return errors.Wrap(ctx, ErrVaultAPIUnavailable, "read vault-api body")
 		}
@@ -1114,38 +1119,25 @@ func (c HTTPVaultAPIClient) Page(
 	if vault != "" {
 		path += "?vault=" + url.QueryEscape(vault)
 	}
-	var raw json.RawMessage
-	if err := c.get(ctx, path, &raw); err != nil {
-		return VaultAPIPage{}, err
-	}
 	var payload struct {
 		Fm              map[string]any `json:"frontmatter"`
 		Body            string         `json:"body"`
 		Members         []string       `json:"members"`
 		WikilinkTargets []string       `json:"wikilink_targets"`
 	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page body")
-	}
-	var typed struct {
-		Fm struct {
-			CardID           string          `json:"card_id"`
-			Running          json.RawMessage `json:"running"`
-			Created          json.RawMessage `json:"created"`
-			ManagerSessionID json.RawMessage `json:"manager_session_id"`
-		} `json:"frontmatter"`
-	}
-	if err := json.Unmarshal(raw, &typed); err != nil {
-		return VaultAPIPage{}, errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api page frontmatter")
+	// One decode of the page body: the typed frontmatter scalars are read from
+	// the already-decoded frontmatter map instead of re-decoding the raw body.
+	if err := c.get(ctx, path, &payload); err != nil {
+		return VaultAPIPage{}, err
 	}
 	return VaultAPIPage{
 		Frontmatter:      payload.Fm,
 		Body:             payload.Body,
 		Members:          payload.Members,
-		CardID:           typed.Fm.CardID,
-		Running:          decodePageRunning(typed.Fm.Running),
-		Created:          decodePageString(typed.Fm.Created),
-		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
+		CardID:           pageScalarString(payload.Fm["card_id"]),
+		Running:          pageScalarRunning(payload.Fm["running"]),
+		Created:          pageScalarString(payload.Fm["created"]),
+		ManagerSessionID: pageScalarString(payload.Fm["manager_session_id"]),
 		WikilinkLinks:    payload.WikilinkTargets,
 	}, nil
 }
@@ -1210,50 +1202,45 @@ func recordScalarString(value any) string {
 	}
 }
 
-// decodePageString reads one record-frontmatter scalar tolerantly: a JSON string
-// is unquoted, any other non-null value keeps its literal text, and absent or
-// null is "". It exists so a page's `created:` date — written quoted or as a
-// YAML date — never fails the whole page decode.
-func decodePageString(raw json.RawMessage) string {
-	text := strings.TrimSpace(string(raw))
-	if text == "" || text == "null" {
+// pageScalarString renders one decoded frontmatter scalar tolerantly: a string
+// keeps its text, any other non-null value is rendered to its text, and absent
+// or null is "".
+func pageScalarString(value any) string {
+	switch typed := value.(type) {
+	case nil:
 		return ""
+	case string:
+		return typed
+	case float64:
+		return strconv.FormatFloat(typed, 'f', -1, 64)
+	default:
+		return strings.TrimSpace(fmt.Sprint(typed))
 	}
-	var word string
-	if err := json.Unmarshal(raw, &word); err == nil {
-		return word
-	}
-	return text
 }
 
-// decodePageRunning reads the record's `running` value tolerantly, the way the
+// pageScalarRunning reads the record's `running` value tolerantly, the way the
 // deleted frontmatter reader did: a page may spell a boolean as bool, number,
 // or string ("true"/"yes"/"1"/"false"/"no"/"0"), and a strict *bool decode
 // would fail the whole page for every caller. nil means absent or unparseable
 // — never a stand-down.
-func decodePageRunning(raw json.RawMessage) *bool {
-	text := strings.TrimSpace(string(raw))
-	if text == "" || text == "null" {
+func pageScalarRunning(value any) *bool {
+	switch typed := value.(type) {
+	case nil:
 		return nil
-	}
-	var flag bool
-	if err := json.Unmarshal(raw, &flag); err == nil {
+	case bool:
+		flag := typed
 		return &flag
-	}
-	var number float64
-	if err := json.Unmarshal(raw, &number); err == nil {
-		value := number != 0
-		return &value
-	}
-	var word string
-	if err := json.Unmarshal(raw, &word); err == nil {
-		switch strings.ToLower(strings.TrimSpace(word)) {
+	case float64:
+		flag := typed != 0
+		return &flag
+	case string:
+		switch strings.ToLower(strings.TrimSpace(typed)) {
 		case "true", "yes", "1":
-			value := true
-			return &value
+			flag := true
+			return &flag
 		case "false", "no", "0":
-			value := false
-			return &value
+			flag := false
+			return &flag
 		}
 	}
 	return nil
@@ -1326,12 +1313,21 @@ func (c HTTPVaultAPIClient) Decision(
 // an incomplete index, and treating it as an empty page would silently drop a
 // row's enrichment.
 func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error {
-	return c.getDecoded(ctx, path, func(body io.Reader) error {
-		raw, err := io.ReadAll(body)
-		if err != nil {
+	return c.getDecoded(ctx, path, func(body io.Reader, contentLength int64) error {
+		buf := vaultAPIListBufferPool.Get().(*bytes.Buffer)
+		buf.Reset()
+		defer func() {
+			if buf.Cap() <= vaultAPIListMaxPooledBuffer {
+				vaultAPIListBufferPool.Put(buf)
+			}
+		}()
+		if contentLength > 0 && contentLength <= vaultAPIListMaxPooledBuffer {
+			buf.Grow(int(contentLength))
+		}
+		if _, err := buf.ReadFrom(body); err != nil {
 			return errors.Wrap(ctx, ErrVaultAPIUnavailable, "read vault-api body")
 		}
-		if err := json.Unmarshal(raw, out); err != nil {
+		if err := json.Unmarshal(buf.Bytes(), out); err != nil {
 			return errors.Wrap(ctx, ErrVaultAPIUnavailable, "decode vault-api body")
 		}
 		return nil
@@ -1344,7 +1340,7 @@ func (c HTTPVaultAPIClient) get(ctx context.Context, path string, out any) error
 func (c HTTPVaultAPIClient) getDecoded(
 	ctx context.Context,
 	path string,
-	decode func(io.Reader) error,
+	decode func(io.Reader, int64) error,
 ) error {
 	base := strings.TrimRight(c.BaseURL, "/")
 	if base == "" {
@@ -1420,7 +1416,7 @@ func (c HTTPVaultAPIClient) getDecoded(
 			text,
 		)
 	}
-	return decode(response.Body)
+	return decode(response.Body, response.ContentLength)
 }
 
 // String renders the client's target for a log line.

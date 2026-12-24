@@ -188,6 +188,29 @@ var _ = ginkgo.Describe("TranscriptReader", func() {
 		gomega.Expect(state.LastMessage).To(gomega.BeNil())
 		gomega.Expect(state.CurrentToolCall).To(gomega.BeNil())
 	})
+
+	ginkgo.It("recomputes the cached state when the transcript grows", func() {
+		path := writeTranscript(projectsDir, "/work/dir", "sess-1", []string{
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"first"}]}}`,
+		})
+		first, err := reader.State(ctx, "sess-1", ptrTo("/work/dir"))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(first.LastMessage).NotTo(gomega.BeNil())
+		gomega.Expect(*first.LastMessage).To(gomega.Equal("first"))
+
+		file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		gomega.Expect(err).To(gomega.BeNil())
+		_, err = file.WriteString(
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"second"}]}}` + "\n",
+		)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(file.Close()).To(gomega.Succeed())
+
+		second, err := reader.State(ctx, "sess-1", ptrTo("/work/dir"))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(second.LastMessage).NotTo(gomega.BeNil())
+		gomega.Expect(*second.LastMessage).To(gomega.Equal("second"))
+	})
 })
 
 // ptrTo returns a pointer to a copy of value.

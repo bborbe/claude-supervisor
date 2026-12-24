@@ -889,6 +889,84 @@ func NewTranscriptReaderInDir(
 type transcriptReader struct {
 	now         libtime.CurrentDateTimeGetter
 	projectsDir string
+
+	// stateCache remembers the last State result per transcript path together
+	// with the file size and mtime it was computed from. A roster sweep reads
+	// every session's tail on every tick, while most transcripts do not change
+	// between ticks; a size+mtime match skips the read and JSON decode.
+	stateMu    sync.Mutex
+	stateCache map[string]transcriptStateCacheEntry
+}
+
+// transcriptStateCacheEntry is one cached State result and the file identity
+// it was computed from.
+type transcriptStateCacheEntry struct {
+	size    int64
+	modTime time.Time
+	state   *TranscriptState
+}
+
+// cloneTranscriptState returns a copy the caller may hold independently of the
+// cache.
+func cloneTranscriptState(state *TranscriptState) *TranscriptState {
+	if state == nil {
+		return nil
+	}
+	clone := *state
+	if state.LastMessage != nil {
+		message := *state.LastMessage
+		clone.LastMessage = &message
+	}
+	if state.CurrentToolCall != nil {
+		call := *state.CurrentToolCall
+		if call.StartedAt != nil {
+			started := *call.StartedAt
+			call.StartedAt = &started
+		}
+		if call.HeldSeconds != nil {
+			held := *call.HeldSeconds
+			call.HeldSeconds = &held
+		}
+		clone.CurrentToolCall = &call
+	}
+	return &clone
+}
+
+// cachedState returns the cached State for path when the file identity matches.
+func (t *transcriptReader) cachedState(
+	path string,
+	size int64,
+	modTime time.Time,
+) (*TranscriptState, bool) {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	entry, ok := t.stateCache[path]
+	if !ok || entry.size != size || !entry.modTime.Equal(modTime) {
+		return nil, false
+	}
+	return cloneTranscriptState(entry.state), true
+}
+
+// storeState remembers one State result for path.
+func (t *transcriptReader) storeState(
+	path string,
+	size int64,
+	modTime time.Time,
+	state *TranscriptState,
+) {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	if t.stateCache == nil {
+		t.stateCache = map[string]transcriptStateCacheEntry{}
+	}
+	if len(t.stateCache) >= 512 {
+		t.stateCache = map[string]transcriptStateCacheEntry{}
+	}
+	t.stateCache[path] = transcriptStateCacheEntry{
+		size:    size,
+		modTime: modTime,
+		state:   cloneTranscriptState(state),
+	}
 }
 
 // transcriptTailBytes bounds one transcript read.
@@ -1074,6 +1152,19 @@ func (t *transcriptReader) State(
 	sessionID string,
 	cwd *string,
 ) (*TranscriptState, error) {
+	path, pathErr := t.transcriptPath(ctx, sessionID, cwd)
+	if pathErr != nil {
+		return nil, pathErr
+	}
+	if path == "" {
+		return &TranscriptState{}, nil
+	}
+	info, statErr := os.Stat(path)
+	if statErr == nil {
+		if cached, ok := t.cachedState(path, info.Size(), info.ModTime()); ok {
+			return cached, nil
+		}
+	}
 	records, err := t.tailLines(ctx, sessionID, cwd)
 	if err != nil {
 		return nil, err
@@ -1096,6 +1187,9 @@ func (t *transcriptReader) State(
 		if state.CurrentToolCall != nil && state.LastMessage != nil {
 			break
 		}
+	}
+	if statErr == nil {
+		t.storeState(path, info.Size(), info.ModTime(), state)
 	}
 	return state, nil
 }
