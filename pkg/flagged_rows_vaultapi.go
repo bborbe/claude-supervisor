@@ -554,11 +554,16 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 // id. Dropping it there stops every deferred task from ever being closed, and the
 // only symptom is an empty close set — caught by the projecting fake, not by a
 // compile error.
+//
+// `blocked_by` on the task set is LoadDueParkIndex's: its due-park loader asks
+// for this same projection so the read cache serves it from the one unfiltered
+// task list already downloaded per TTL, instead of a second 11.2 MB download
+// (1.99 GB of the v0.597.4 1.7 h allocation profile).
 var indexFieldsByKind = map[string][]string{
 	"task": {
 		"id", "title", "status", "vault", "claude_session_id",
 		"goals", "defer_date", "flag", "flag_set_by", "role", "mode",
-		"running", "running_set", "path",
+		"running", "running_set", "path", "blocked_by",
 	},
 	"goal": {
 		"title", "status", "vault", "claude_session_id",
