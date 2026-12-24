@@ -88,4 +88,19 @@ var _ = ginkgo.Describe("archive task lookup", func() {
 		gomega.Expect(onlyAmbiguous).To(gomega.BeNil())
 		gomega.Expect(only).To(gomega.Equal(filepath.Join(plain, "25 Tasks/Only Task.md")))
 	})
+
+	ginkgo.It("prefers a live page in another vault over an archived copy", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		archivedVault := filepath.Join(root, "archived")
+		liveVault := filepath.Join(root, "live")
+		writeTaskPage(archivedVault, "25 Tasks/archive/2026/12/01/Multi Task.md", "---\n---\n")
+		writeTaskPage(liveVault, "25 Tasks/Multi Task.md", "---\n---\n")
+		vaults := []VaultRef{
+			{Path: archivedVault, TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+			{Path: liveVault, TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+		}
+		resolved, ambiguous := Resolve("Multi Task", vaults)
+		gomega.Expect(ambiguous).To(gomega.BeNil())
+		gomega.Expect(resolved).To(gomega.Equal(filepath.Join(liveVault, "25 Tasks/Multi Task.md")))
+	})
 })

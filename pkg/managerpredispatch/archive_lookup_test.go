@@ -7,6 +7,7 @@ package managerpredispatch
 import (
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -80,5 +81,24 @@ func TestTasksIndexForWriteResolvesArchivedPages(t *testing.T) {
 		dir, "archive", "2026", "12", "01", "Archived.md",
 	) {
 		t.Fatalf("resolveTaskFile(Archived) = %q, want the archived page", got)
+	}
+}
+
+func TestDeriveVerdictNamesArchivedIndexUsesBaseTitle(t *testing.T) {
+	parsed := newJSONObject()
+	parsed.set("Archived.md", map[string]any{"verdict": "approve"})
+	index := map[string]string{"archived.md": "archive/2026/12/01/Archived.md"}
+	out, refusal, renamed := deriveVerdictNames(parsed, index, false, io.Discard)
+	if refusal != "" {
+		t.Fatalf("unexpected refusal %q", refusal)
+	}
+	if !out.has("Archived") {
+		t.Fatalf("archived page must re-key to its base title Archived, got keys %v", out.keys)
+	}
+	if out.has("archive/2026/12/01/Archived") {
+		t.Fatal("the archive path must not become the verdict key")
+	}
+	if renamed["Archived"] != "Archived.md" {
+		t.Fatalf("renamed = %v, want Archived -> Archived.md", renamed)
 	}
 }

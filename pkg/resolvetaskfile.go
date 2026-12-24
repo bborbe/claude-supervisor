@@ -78,25 +78,27 @@ func Matches(basename, stem string, prefix bool) bool {
 // A missing folder is skipped, and an absolute or `..`-bearing folder is refused rather
 // than honoured: it would probe a directory the vault does not own.
 //
-// For the tasks folder the live top folder is searched first and the archive folder
-// (`<tasks>/archive/`) only when the top folder holds no match, so a live page always
-// wins over an archived page of the same name and the returned path is the page a
-// caller writes to.
+// For the tasks folder every vault's live top folder is searched first and the archive
+// folders (`<tasks>/archive/`) only when no vault's top folder holds a match, so a live
+// page in one vault wins over an archived copy in another and the returned path is the
+// page a caller writes to.
 func Hits(vaults []VaultRef, key, stem string, prefix bool) []string {
-	var found []string
+	var live, archived []string
 	for _, vault := range vaults {
 		folder := dir(vault, key)
 		if folder == "" || filepath.IsAbs(folder) || strings.Contains(folder, "..") {
 			continue
 		}
 		full := filepath.Join(vault.Path, folder)
-		hits := topFolderHits(full, stem, prefix)
-		if len(hits) == 0 && key == "tasks_dir" {
-			hits = archiveFolderHits(full, stem, prefix)
+		live = append(live, topFolderHits(full, stem, prefix)...)
+		if key == "tasks_dir" {
+			archived = append(archived, archiveFolderHits(full, stem, prefix)...)
 		}
-		found = append(found, hits...)
 	}
-	return found
+	if len(live) > 0 {
+		return live
+	}
+	return archived
 }
 
 // topFolderHits lists the matches directly inside one folder.

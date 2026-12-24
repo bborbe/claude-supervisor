@@ -217,9 +217,6 @@ func taskTerms(
 	return terms, nil
 }
 
-// approvalBucket mirrors `_approval_bucket`: `0` / `1` for an approved, non-terminal,
-// not-live row; `-` otherwise.
-//
 // readTaskRows reads every task page under tasksDir: the live top-folder pages
 // first, then the archived pages under tasksDir/archive/, each row carrying the
 // page's base name and its split frontmatter. An unreadable top folder keeps the
@@ -240,6 +237,8 @@ func readTaskRows(tasksDir string) ([]taskRow, error) {
 	return rows, nil
 }
 
+// approvalBucket mirrors `_approval_bucket`: `0` / `1` for an approved, non-terminal,
+// not-live row; `-` otherwise.
 func approvalBucket(item fmTermsItem, prov provEntry, nowDT time.Time, alive map[string]bool) string {
 	if !prov.approved {
 		return "-"
