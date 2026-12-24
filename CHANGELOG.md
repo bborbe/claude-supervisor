@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the anchored-task resolver reads a narrow vault-scoped task projection instead of the full vault task list, cutting the largest full-row JSON decode on the daemon.** Measured on the v0.597.4 300 s profile (`/tmp/claude-wrapper-v0.597.4-profile-20261224-2246.pb.gz`, 17.35 s total, 480 POST): `HTTPVaultAPIClient.ListVault` 0.38 s of which `vaultAPIAnchoredTaskResolver.readVaults` 0.37 s — every `ResolveAll` (the close-on-terminal reaper's per-tick anchor lookup) decoded private-personal's 13.98 MB full-row task list to read only `id`, `status`, `claude_session_id`, `defer_date` and `path`. `readVaults` now asks `ListVaultFields` for those five fields when the client serves a projection, falls back to `ListVault` on `400 unknown_field` only, and keeps the full-list path for listers without the method. Tests: `pkg/terminal_task_vaultapi_test.go` (projection requested, unknown-field fallback, outage not retried, unprojected lister); focused suite 15/15 passes. Change set: `pkg/terminal_task_vaultapi.go`, `pkg/terminal_task_vaultapi_test.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
+
 ## v0.597.6
 
 - perf: **the sweep-gate event-log listing is reused for 180 s instead of 60 s, keeping one directory scan per pass even when a pass runs past a minute.** Measured on the v0.597.4 300 s profile (`/tmp/claude-wrapper-v0.597.4-profile-20261224-2246.pb.gz`, 17.35 s total): `sweepgate.(*TickRunner).Run` 2.93 s, of which `eventLogCache.scan` 0.72 s (`bulkdir.ScanDir` over ~9,700 entries) — the 60 s bound re-listed mid-pass under load. 180 s stays far under the 15-minute sweep interval and the per-file refresh still re-reads every log whose size or mtime moved. Tests: `pkg/sweepgate` suite passes. Change set: `pkg/sweepgate/event_log_cache.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
