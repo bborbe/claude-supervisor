@@ -507,7 +507,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 
 		page, err := client.Page(ctx, "goal", "some-goal", "")
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(page.Approval).To(gomega.Equal(pkg.VaultAPIApproval{
+		gomega.Expect(page.Approval).To(gomega.Equal(VaultAPIApproval{
 			At: "2026-12-24T00:05:51+01:00", By: "manager", For: "Fast Board", ForItem: "SC1",
 			CriteriaConfirmedAt: "2026-12-24 01:00:00 +0100 +0100", CriteriaConfirmedBy: "operator",
 		}))
@@ -515,7 +515,7 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Body\n"}`)
 		page, err = client.Page(ctx, "goal", "some-goal", "")
 		gomega.Expect(err).To(gomega.BeNil())
-		gomega.Expect(page.Approval).To(gomega.Equal(pkg.VaultAPIApproval{}))
+		gomega.Expect(page.Approval).To(gomega.Equal(VaultAPIApproval{}))
 	})
 
 	ginkgo.It("sends the vault qualifier on a goal content read", func() {
