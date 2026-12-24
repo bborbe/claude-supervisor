@@ -23,7 +23,14 @@ import (
 // MB of 8.66 MB), and for every other string, on a timer-driven read of the
 // whole ledger.
 type LedgerAdoptRow struct {
-	SessionID        string `json:"session_id"`
+	SessionID string `json:"session_id"`
+	// AgentID, Label, Cwd and SpawnedAt are the roster identity fields; the
+	// roster reads the ledger through this same narrow decode so listing agents
+	// no longer decodes every row's `result` payload.
+	AgentID          string `json:"agent_id"`
+	Label            string `json:"label"`
+	Cwd              string `json:"cwd"`
+	SpawnedAt        string `json:"spawned_at"`
 	Role             string `json:"role"`
 	SpawnerSessionID string `json:"spawner_session_id"`
 	// ParentSessionID is the file ledger's legacy spelling of the spawn edge.
@@ -91,6 +98,10 @@ func adoptRowsFromLedgerRows(rows []LedgerRow) []LedgerAdoptRow {
 	for index := range rows {
 		out[index] = LedgerAdoptRow{
 			SessionID:        rows[index].SessionID,
+			AgentID:          rows[index].AgentID,
+			Label:            rows[index].Label,
+			Cwd:              rows[index].Cwd,
+			SpawnedAt:        rows[index].SpawnedAt,
 			Role:             rows[index].Role,
 			SpawnerSessionID: rows[index].SpawnerSessionID,
 			ParentSessionID:  rows[index].ParentSessionID,
