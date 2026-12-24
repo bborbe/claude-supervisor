@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.593.0
 
 - feat: **PermissionRequest on AskUserQuestion runs the attention-controller menu-answer hook for pane-less dtach sessions.** `hooks/hooks.json` gains a second PermissionRequest group matched to `AskUserQuestion` that runs `$HOME/.local/bin/attention-controller-menu-answer-hook` (from `bborbe/attention-controller`'s `make install-menu-answer-hook` / cask) and always exits 0: a missing binary, a non-zero exit or an unreachable board leaves the menu exactly as before; a detached dtach session gets an `allow` + `updatedInput` answer from its board card, while an attached session is left to the terminal menu. The manifest contract test asserts both PermissionRequest groups (exactly two: permission hook unscoped, menu hook scoped to AskUserQuestion, both fail-open). `attention-controller-permission-answer-hook` (v0.179.1) returns immediately when `tool_name == AskUserQuestion` (`cmd/permission-answer-hook/main.go:1095-1100`), so the menu hook alone owns menus; `docs/permission-allowlist.md` and `docs/worker-question-routing.md` say so. Task: 446da978-c7c6-4219-9bef-010a0d1f2251
 
