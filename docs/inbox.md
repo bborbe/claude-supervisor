@@ -9,11 +9,18 @@ nothing blocking — never into a running turn.
 
 ### POST /api/1.0/sessions/{id}/inbox
 
-Body: `{"text": "...", "expires_in_seconds": 3600}`. `expires_in_seconds` is
+Body: `{"text": "...", "expires_in_seconds": 3600, "answer_id": "..."}`. `expires_in_seconds` is
 optional (default 60 minutes). Text beginning with `/` is a slash command and
 must be on the `run_slash_command` allowlist (`/compact`, `/reload-plugins`,
 `/mcp reconnect <server>`, `/effort <level>`, `/model <name>`,
 `/color <colour>`, `/rename <name>`); anything else is a message.
+
+`answer_id` is optional: the attention answer generation the message carries.
+It is the inbox's idempotency key — a repeated message carrying the same answer
+id returns the existing item (`deduplicated: true`) and is delivered once,
+across the accepted, delivered and ran states. An item that expired undelivered
+(or whose session ended before it settled) does not hold the answer id: the
+answer never reached the session, so a redelivery may land.
 
 `202`:
 
