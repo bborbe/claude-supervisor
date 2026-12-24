@@ -31,7 +31,7 @@ func row(sid, bucket string, minutes int) parknudge.Row {
 
 // baseOpts is the 900 s threshold with both gates off.
 func baseOpts() parknudge.Options {
-	return parknudge.Options{LimitSeconds: 900, ExitScript: "/x/self-exit.py", ParkEventPath: "/x/park-event.py"}
+	return parknudge.Options{LimitSeconds: 900, ExitCommand: "claude-wrapper self-exit", ParkEventPath: "/x/park-event.py"}
 }
 
 // alwaysAnchored resolves every sid to a task name.

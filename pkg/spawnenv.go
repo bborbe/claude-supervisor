@@ -1,7 +1,10 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
 package pkg
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 // compactionDefaults are the environment values a spawned child must carry even
 // when neither the caller nor this process supplies them.
@@ -25,11 +28,40 @@ var compactionDefaults = map[string]string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "900000",
 }
 
+// workerCredentialEnvNames are the daemon's own credentials, never a worker's.
+// The daemon reads GATEWAY_SECRET for its vault-api calls and
+// ATTENTION_SPAWNER_TOKEN for child-token registration in its own process; a
+// child that inherited either could print it.
+var workerCredentialEnvNames = []string{
+	GatewaySecretEnv,
+	SpawnerTokenEnv,
+}
+
+// StripWorkerCredentialEnv returns inherited without the daemon's worker
+// credentials, unless overrides names one explicitly: a caller that sets a key
+// has made a decision to hand that value to this child.
+func StripWorkerCredentialEnv(inherited []string, overrides map[string]string) []string {
+	kept := make([]string, 0, len(inherited))
+	for _, entry := range inherited {
+		key, _, ok := strings.Cut(entry, "=")
+		if ok && slices.Contains(workerCredentialEnvNames, key) {
+			if _, overridden := overrides[key]; !overridden {
+				continue
+			}
+		}
+		kept = append(kept, entry)
+	}
+	return kept
+}
+
 // spawnEnv is the environment a child is started with: the compaction defaults
 // filled in where nothing upstream supplies them, then merged over the inherited
-// environment.
+// environment without the daemon's own worker credentials.
 func spawnEnv(inherited []string, overrides map[string]string) []string {
-	return childEnv(inherited, withDefaults(inherited, overrides, compactionDefaults))
+	return childEnv(
+		StripWorkerCredentialEnv(inherited, overrides),
+		withDefaults(inherited, overrides, compactionDefaults),
+	)
 }
 
 // withDefaults returns overrides plus every key of defaults that neither the
