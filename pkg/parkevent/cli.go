@@ -551,13 +551,15 @@ func cmdRelease(ctx context.Context, deps *Deps, argv []string, stdout io.Writer
 				remaining = append(remaining, existing)
 			}
 		}
+		releasedTask := record.Tasks[member]
 		record.Sessions = remaining
-		if record.WakeOn != nil && record.Subject == "task:"+record.Tasks[member] {
-			// The watch stays with its peers. Keeping this subject would route the
-			// task's next register straight back to it.
+		delete(record.Tasks, member)
+		if record.WakeOn != nil && record.Subject == "task:"+releasedTask && !parksTask(record, releasedTask) {
+			// The watch stays with peers on other tasks. Keeping this subject would
+			// route the released task's next register straight back to it; a peer
+			// still on the task keeps it so the one-watch-per-subject rule holds.
 			record.Subject = ""
 		}
-		delete(record.Tasks, member)
 		if len(remaining) == 0 {
 			return deps.Store.Remove(ctx, key)
 		}
@@ -574,6 +576,16 @@ func cmdRelease(ctx context.Context, deps *Deps, argv []string, stdout io.Writer
 	}
 	fmt.Fprintf(stdout, "released %s — watch %s keeps %d session(s)\n", truncate(member), slug, kept)
 	return nil
+}
+
+// parksTask reports whether any remaining session of the watch parks task.
+func parksTask(record *Watch, task string) bool {
+	for _, session := range record.Sessions {
+		if record.Tasks[session] == task {
+			return true
+		}
+	}
+	return false
 }
 
 type storeUnreadableError struct{ reason string }

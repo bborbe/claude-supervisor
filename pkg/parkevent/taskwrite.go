@@ -338,16 +338,19 @@ func followEarlierRecheck(
 func followPage(ctx context.Context, deps *Deps, record *Watch, previous string, vault string, task string) error {
 	page, err := ReadTaskPage(ctx, deps.VaultCLI, task, vault)
 	if err != nil {
-		return err
+		return errors.Wrapf(ctx, err, "read page of '%s'", task)
+	}
+	if page.Name != task {
+		return errors.Errorf(ctx, "'%s' resolved to another page '%s'", task, page.Name)
 	}
 	if isFinished(page) {
 		return errors.Errorf(ctx, "status %s", page.Status)
 	}
 	if err := sameInstant(ctx, page.DeferDate, previous); err != nil {
-		return err
+		return errors.Wrapf(ctx, err, "page of '%s'", task)
 	}
 	if err := setField(ctx, deps.VaultCLI, task, "defer_date", record.RecheckAt, vault); err != nil {
-		return err
+		return errors.Wrapf(ctx, err, "move page of '%s'", task)
 	}
 	if !IsFuture(record.RecheckAt, deps.Now()) {
 		return nil
