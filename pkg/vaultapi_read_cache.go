@@ -50,6 +50,9 @@ type VaultReadCache struct {
 	mu       sync.Mutex
 	entries  map[string]vaultReadCacheEntry
 	inflight map[string]chan struct{}
+	// clearedAt is the last Clear: a fetch that started before it must not be
+	// stored after it, or the rows Clear dropped would come straight back.
+	clearedAt time.Time
 }
 
 type vaultReadCacheEntry struct {
@@ -90,6 +93,22 @@ var defaultVaultReadCache = NewVaultReadCache(
 	DefaultVaultReadCacheMaxEntries,
 	nil,
 )
+
+// RefreshVaultReads drops every cached row list, so the next read downloads the
+// rows. It is for a caller that has just written a page and is about to act on
+// the row it changed.
+func RefreshVaultReads() { defaultVaultReadCache.Clear() }
+
+// Clear drops every entry. A fetch already in flight is not stored.
+func (c *VaultReadCache) Clear() {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = map[string]vaultReadCacheEntry{}
+	c.clearedAt = c.now()
+}
 
 // Rows returns the cached rows for key, fetching them through fetch on a miss.
 //
@@ -163,6 +182,9 @@ func (c *VaultReadCache) RowsAt(
 // storeLocked records one fetched row list with the fetch's START time,
 // dropping expired entries and then the oldest entry when the cache is full.
 func (c *VaultReadCache) storeLocked(key string, rows []VaultAPIRow, at time.Time) {
+	if at.Before(c.clearedAt) {
+		return
+	}
 	now := c.now()
 	for k, entry := range c.entries {
 		if now.Sub(entry.at) >= c.ttl {
