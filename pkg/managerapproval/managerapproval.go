@@ -311,12 +311,11 @@ func (d Decider) goalInTopic(
 	if goal.belongsTo("topic", topicName) {
 		return true
 	}
+	// Loaded like any other owner: a topic cached here is later reused as the subject
+	// whose items carry approvals, so it needs its baseline and changed set.
 	subject, seen := owners["topic/"+topicName]
 	if !seen {
-		subject = nil
-		if topicPage, ok := d.readPage(ctx, "topic", topicName); ok {
-			subject = &owner{name: topicName, kind: "topic", page: topicPage}
-		}
+		subject = d.loadOwner(ctx, "topic", topicName)
 		owners["topic/"+topicName] = subject
 	}
 	if subject == nil {

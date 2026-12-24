@@ -44,8 +44,8 @@ PAYLOAD
   A failed command stops that row; report it and go on with the next. Do not spawn here: the row reaches the drive leg like any approved row, and its readiness audit still applies.
 - **`refused[]`** — print `<name> — <reason>` in the round's table.
 - **`confirm[]`** — criteria changed since the operator approved the subject, or it has no approval date. The operator confirms once per subject:
-  1. Post ONE card per entry with `attention-ask post --producer-kind manager --dedup-key "<key>" --payload "<subject and every string in items, verbatim>" --option confirm --option "not now" --recommend confirm`. The dedup key is `criteria-confirm:<subject>:<first 12 characters of the sha256 of the items joined by newlines>`. The store suppresses a second push with the same producer and dedup key while the card is open, so a repeated post returns the same item and never duplicates; `post` prints `ITEM_ID:` and `POLL:`, and `attention-ask poll <ITEM_ID>` reads the answer. An open card is not posted again.
-  2. On `ANSWERED: confirm`, run § 1 again. Only when `items` is still exactly the list on the card, write both fields on the subject:
+  1. Read the payload and each option into variables through a QUOTED heredoc, never interpolated on the command line: an item is vault prose and can carry a backtick or a `$(…)`. Post ONE card per entry with `attention-ask post --producer-kind manager --dedup-key "$KEY" --payload "$PAYLOAD" --option confirm --option "not now" --recommend confirm`, where `$PAYLOAD` names the subject and every string in `items` verbatim. The dedup key is `criteria-confirm:<subject>:<first 12 characters of the sha256 of the items joined by newlines>`. The store suppresses a second push with the same producer and dedup key while the card is open, so a repeated post returns the same item and never duplicates; `post` prints `ITEM_ID:` and `POLL:`, and `attention-ask poll <ITEM_ID>` reads the answer. An open card is not posted again.
+  2. `attention-ask poll` prints `ANSWERED: option: <label>`. On `ANSWERED: option: confirm`, run § 1 again. Only when `items` is still exactly the list on the card, write both fields on the subject:
 
      ```bash
      vault-cli --vault "<vault>" <goal|topic> set "$SUBJECT_NAME" criteria_confirmed_by operator
@@ -55,7 +55,7 @@ PAYLOAD
      ⚠️ The value must be RFC 3339 with a colon in the offset or a `Z`, which `date -u …Z` writes; a `+0100` offset without the colon is not read, so the confirmation would never count.
 
      A different list means the page moved after the card was posted: write nothing and post the new list. ⚠️ **Never write these fields without that answer** — they are the operator's record, and writing them yourself is approving your own criteria.
-  3. On `ANSWERED: not now`, write nothing to the confirmation fields and record the decline so it is not asked again: `vault-cli --vault "<vault>" <goal|topic> set "$SUBJECT_NAME" criteria_declined_hash "<first 12 characters of that sha256>"`. Before posting, skip an entry whose `criteria_declined_hash` equals its key's hash; the hash changes only when `items` change, so a changed list is asked once more.
+  3. On `ANSWERED: option: not now`, write nothing to the confirmation fields and record the decline so it is not asked again: `vault-cli --vault "<vault>" <goal|topic> set "$SUBJECT_NAME" criteria_declined_hash "<first 12 characters of that sha256>"`. Before posting, skip an entry whose `criteria_declined_hash` equals its key's hash; the hash changes only when `items` change, so a changed list is asked once more.
   4. The subject's rows are decided on the next tick, once the vault sync has committed the page.
 
 ⚠️ **Exit 2 means no decision.** Print the stderr line and approve nothing this tick.

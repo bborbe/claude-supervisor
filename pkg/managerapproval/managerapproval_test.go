@@ -388,6 +388,20 @@ var _ = ginkgo.Describe("manager approval", func() {
 		gomega.Expect(decision.Approve).To(gomega.HaveLen(2))
 	})
 
+	ginkgo.It("asks for confirmation when a topic's own item changed, for a goal in its Goals section", func() {
+		v := newVault()
+		v.write("23 Topics/Speed.md", approvedPage()+"# Success Criteria\n\n- [ ] SC1: The fleet is quick.\n\n## Goals\n\n- [[Next Goal]] — SC1\n\n# Completion Gate\n\n- [ ] G1 — Every goal is closed.\n")
+		v.write("24 Goals/Next Goal.md", frontmatter("status: next", "phase: todo")+goalBody)
+		v.commit(commitAt)
+		v.write("23 Topics/Speed.md", approvedPage()+"# Success Criteria\n\n- [ ] SC1: The fleet is quick everywhere.\n\n## Goals\n\n- [[Next Goal]] — SC1\n\n# Completion Gate\n\n- [ ] G1 — Every goal is closed.\n")
+		v.commit(laterAt)
+		decision := asTopic(v, candidate(func(c *managerapproval.Candidate) {
+			c.Name, c.Kind, c.Item = "Next Goal", "goal", "SC1: The fleet is quick everywhere."
+		}))
+		expectRefused(decision, managerapproval.ReasonUnconfirmed)
+		gomega.Expect(decision.Confirm).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("refuses a goal that is not under the asking topic", func() {
 		v := standard()
 		v.write("24 Goals/Fast Board.md", approvedPage()+goalBody)
