@@ -62,6 +62,16 @@ var _ = Describe("session inbox route", func() {
 		Expect(sup.enqueued).To(Equal([]pkg.InboxRequest{{Text: "hello"}}))
 	})
 
+	It("passes answer_id through to the inbox request", func() {
+		rec := serve(http.MethodPost, `{"text":"attention answer","answer_id":"answer-1"}`)
+
+		Expect(rec.Code).To(Equal(http.StatusAccepted))
+		Expect(sup.enqueued).To(Equal([]pkg.InboxRequest{{
+			Text:     "attention answer",
+			AnswerID: "answer-1",
+		}}))
+	})
+
 	It("reports a collapsed slash command as deduplicated", func() {
 		sup.inboxDeduplicated = true
 
