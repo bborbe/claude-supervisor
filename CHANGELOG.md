@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.589.4
+
+- **fix** — 1293842 keep the stalled-tab stamp fast path inside the task directory
+- **perf** — 0dd0576 share ownership probes, stat task stamp, in-process park-event liveness
+
 ## Unreleased
 
 - fix: **workers started by the service no longer inherit `GATEWAY_SECRET` or `ATTENTION_SPAWNER_TOKEN`.** `spawnEnv` (`pkg/spawnenv.go`) now strips both names from the inherited environment before merging overrides; the headless start path (`pkg/supervisor.go`) and the PTY tab start path (`pkg/pty_spawn.go` via `ptyEnv`) both go through it, and an explicit caller override stays possible. The WezTerm tab path strips them from the `wezterm cli spawn` child (`pkg/tab.go`), whose CLI snapshots its environment into the spawn request and so would otherwise forward them into the new pane. The other `os.Environ()` child spawns (`pkg/crashed_managers_probe.go`, `pkg/managerreceipt/config.go` on every run including nil overrides, `pkg/proposemanagers/instruments.go`) strip the same names. Tests: `pkg/supervisor_test.go`, `pkg/pty_spawn_test.go`, `pkg/tab_test.go`, `pkg/managerreceipt/wrapper_env_test.go`. Task: 651949fc-bd9a-4ed4-854c-50c5346206ba
