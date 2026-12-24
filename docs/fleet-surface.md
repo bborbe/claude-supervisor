@@ -1298,7 +1298,8 @@ round filed itself): a **goal manager** a task of its own goal, a **topic manage
 its own topic, a topic-direct task, or a task of a goal of its own topic that it keeps (the
 round offers those goals only when `claude-wrapper takeover-leg` answers `act`; a goal with
 its own live manager approves its own tasks), each closing a named, still-open closing item of
-that subject. Refused, and left on the operator's approve card: a one-way step, no named open
+that subject. Refused, and left on the operator's approve card: a one-way step (a reviewed pull
+request to the operator's own repo and its automatic release is not one), no named open
 item, another subject, a subject not in execution, an item an open approved or running row
 covers, a row named on an approval card the operator already answered (every step that
 posts one logs it for `pkg/askedrows`, by page title; a question asked in free text is not

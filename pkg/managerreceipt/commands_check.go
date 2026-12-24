@@ -564,7 +564,7 @@ func (r *Runner) writeDebtFor(
 }
 
 // check validates the round and prints its verdict.
-func (r *Runner) check(ctx context.Context, topic, branch string, tier string) (int, error) {
+func (r *Runner) check(ctx context.Context, topic, branch string, tier string, session string) (int, error) {
 	now := r.epoch()
 	s, err := slug(ctx, topic, branch)
 	if err != nil {
@@ -578,7 +578,7 @@ func (r *Runner) check(ctx context.Context, topic, branch string, tier string) (
 		return ExitSkipped, nil
 	}
 	if now-*started > limit {
-		return r.checkLapsed(ctx, s, branch, d, *started, limit, basis, now, tier)
+		return r.checkLapsed(ctx, s, branch, d, *started, limit, basis, now, tier, session)
 	}
 	skipped, refused := r.skips(ctx, s, branch, d, *started, limit, now, tier)
 	r.writeDebtFor(ctx, s, branch, skipped)
@@ -591,6 +591,7 @@ func (r *Runner) check(ctx context.Context, topic, branch string, tier string) (
 	for _, pair := range refused {
 		fmt.Fprintf(r.Out, "%s — refused: %s — %s\n", RefusedSentinel, pair.step, pair.reason)
 	}
+	r.printChatBlockDebt(branch, session, d)
 	if len(skipped) > 0 {
 		return ExitSkipped, nil
 	}
@@ -603,11 +604,23 @@ func (r *Runner) check(ctx context.Context, topic, branch string, tier string) (
 	return 0, nil
 }
 
+// printChatBlockDebt prints the previous round's chat-block report when it differs from its
+// <round>.screen. It is a report, never a gate: it prints on exit 0 too and changes no exit
+// code, so a round that already did its work is not refused.
+func (r *Runner) printChatBlockDebt(branch, session string, d map[string]any) {
+	if branch != "fleet" {
+		return
+	}
+	if line := r.chatBlockDebt(session, d); line != "" {
+		fmt.Fprintln(r.Out, line)
+	}
+}
+
 // checkLapsed validates a round whose cadence limit has lapsed on its own step
 // evidence.
 func (r *Runner) checkLapsed(
 	ctx context.Context, s, branch string, d map[string]any,
-	started, limit float64, basis string, now float64, tier string,
+	started, limit float64, basis string, now float64, tier string, session string,
 ) (int, error) {
 	roundEndValue := roundEnd(d, started)
 	if roundEndValue == nil {
@@ -628,6 +641,7 @@ func (r *Runner) checkLapsed(
 	for _, pair := range refused {
 		fmt.Fprintf(r.Out, "%s — refused: %s — %s\n", RefusedSentinel, pair.step, pair.reason)
 	}
+	r.printChatBlockDebt(branch, session, d)
 	if len(skipped) > 0 {
 		return ExitSkipped, nil
 	}
