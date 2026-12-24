@@ -512,9 +512,16 @@ func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, 
 	return verdict.Token, verdict.Detail, nil
 }
 
-// exitHandover matches a closer that only asks the operator to type `/exit`. One
-// that names a second command is a different request.
-var exitHandover = regexp.MustCompile("(?i)^you run\\s*[:—–-]*\\s*`?/exit`?\\s*(?:$|[.(—–-][^`/]*$)")
+// exitHandover matches a closer that only asks the operator to type `/exit`: a bare
+// `you run: /exit`, optionally followed by a dash and an explanatory reason that
+// starts like a statement ("the pane cannot close itself"). A closer that asks a
+// question, names a second command or continues with an instruction ("— then
+// restart the host", "— or should I wait?", ". Also run …") is a different request
+// and keeps the gate held.
+var exitHandover = regexp.MustCompile(
+	"(?i)^you run\\s*[:—–-]*\\s*`?/exit`?\\s*[.!]?\\s*" +
+		"(?:$|[—–-]\\s*(?:the|this|that|because|since|it|its|there|no|nobody|nothing)\\b[^`/?]*$)",
+)
 
 // exitHandoverIsMoot reports a gate nobody can release: the closer asks for `/exit`
 // and the session has no pane to type it into. Holding the close on it would keep
