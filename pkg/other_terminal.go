@@ -138,11 +138,18 @@ func (o *otherTerminal) Focus(ctx context.Context, pid int) (*OtherTerminalFocus
 
 // sessionTTYs returns the ttys (with the `/dev/` prefix) of the terminals showing
 // pid's session: its dtach clients, or its own tty when dtach does not hold it.
+//
+// A pid that is not a claude has none: a killed session leaves its registry entry,
+// and its pid can belong to any program by now.
 func (s DtachSnapshot) sessionTTYs(pid int) []string {
+	proc := s.byPID()[pid]
+	if !proc.isClaude() {
+		return nil
+	}
 	if socket := s.OwnSocketForPID(pid); socket != "" {
 		return s.ClientTTYs(socket)
 	}
-	tty := strings.TrimPrefix(s.byPID()[pid].TTY, "/dev/")
+	tty := strings.TrimPrefix(proc.TTY, "/dev/")
 	if tty == "" || tty == "??" {
 		return nil
 	}

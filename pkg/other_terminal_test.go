@@ -78,6 +78,14 @@ var _ = Describe("OtherTerminal", func() {
 		Expect(result).To(Equal(&pkg.OtherTerminalFocus{Terminal: "ghostty", TTY: "/dev/ttys020"}))
 	})
 
+	It("finds nothing when the session's pid belongs to another program by now", func() {
+		shown["ghostty"] = "/dev/ttys020"
+		result, err := focus("11 60 ttys020 vim notes.txt\n" + ghostty)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(result).To(BeNil())
+		Expect(asked).To(BeEmpty())
+	})
+
 	It("never asks an application that is not running", func() {
 		result, err := focus(server + client)
 		Expect(err).NotTo(HaveOccurred())
