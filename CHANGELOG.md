@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.592.0
+## Unreleased
 
 - feat: **PermissionRequest on AskUserQuestion runs the attention-controller menu-answer hook for pane-less dtach sessions.** `hooks/hooks.json` gains a second PermissionRequest group matched to `AskUserQuestion` that runs `$HOME/.local/bin/attention-controller-menu-answer-hook` (from `bborbe/attention-controller`'s `make install-menu-answer-hook` / cask) and always exits 0: a missing binary, a non-zero exit or an unreachable board leaves the menu exactly as before; a detached dtach session gets an `allow` + `updatedInput` answer from its board card, while an attached session is left to the terminal menu. The manifest contract test asserts both PermissionRequest groups (exactly two: permission hook unscoped, menu hook scoped to AskUserQuestion, both fail-open). `attention-controller-permission-answer-hook` (v0.179.1) returns immediately when `tool_name == AskUserQuestion` (`cmd/permission-answer-hook/main.go:1095-1100`), so the menu hook alone owns menus; `docs/permission-allowlist.md` and `docs/worker-question-routing.md` say so. Task: 446da978-c7c6-4219-9bef-010a0d1f2251
+
+## v0.592.0
+
 - feat: **a session-start/resume drain hook and an answer-id-idempotent inbox deliver a pending attention answer once.** `claude-wrapper answer-drain` is registered as the `SessionStart` hook (`hooks/hooks.json`, one unscoped group, pinned by the manifest contract test): it reads the hook payload's `session_id`, lists the session's held answers (`GET /api/1.0/attention/history?producer_id=<session>`, state `open` with `answered_at` and `answer_id`), claims and consumes each (`claim-answer` → `consume-answer`, recording the consumption receipt), and writes the drained answers to stdout (Claude Code adds SessionStart stdout to the session context); fail-open (always exit 0), kill switch `SUPERVISOR_ANSWER_DRAIN=off`. The inbox gains `answer_id` (`POST /api/1.0/sessions/{id}/inbox` body and the item's `answer_id` field): a repeated message carrying the same answer id returns the existing item (`deduplicated: true`) and is delivered once — across accepted, delivered and ran states; an item that expired undelivered does not hold the id, so a redelivery may land. Tests: `pkg/answerdrain/answer_drain_test.go`, `pkg/inbox_test.go`. Task: 4f738530-d2bf-4f27-bc78-bb61c7571e04
 
 ## v0.591.1
