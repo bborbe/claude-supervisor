@@ -123,6 +123,7 @@ var _ = ginkgo.Describe("Triage waits that are not read yet", func() {
 		ginkgo.Entry("Progress names a PR, no defer", pkg.VaultWaitPage{Body: progress + "waiting for o/r#2\n"}, "", nil),
 		ginkgo.Entry("Progress names a date", pkg.VaultWaitPage{Body: progress + "waiting until 2026-12-28\n"}, "", nil),
 		ginkgo.Entry("Progress names a person", pkg.VaultWaitPage{Body: progress + "Jana signs off\n"}, "", nil),
+		ginkgo.Entry("Progress waits on a review word only", pkg.VaultWaitPage{Body: progress + "waiting for the review\n"}, "", nil),
 	)
 	ginkgo.It("does not restart a row whose blockers are done but whose park is unread", func() {
 		w := one(pkg.VaultWaitPage{BlockedBy: []string{"[[B]]"}, DeferDate: future})

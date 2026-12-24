@@ -248,6 +248,8 @@ var _ = ginkgo.Describe("Triage page rules", func() {
 			w := one(pkg.VaultWaitPage{
 				BlockedBy: []string{"[[B|alias]]"}, DeferDate: deferDate, ParkEvent: event,
 			})
+			w.rows[0]["reason"] = "blocked"
+			w.rows[0]["waiting_on"] = map[string]any{"summary": "blocked by 1 task(s)", "blockers": []string{"[[B|alias]]"}}
 			if kind != "" {
 				w.pages[kind+":B"] = pkg.VaultWaitPage{Status: status}
 			}

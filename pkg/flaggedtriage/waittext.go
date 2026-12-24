@@ -49,15 +49,15 @@ func unreadWait(entry pkg.OpenableEntry, session SessionState, page pkg.VaultWai
 		return "the live session's closer may declare a wait"
 	}
 	if on := entry.WaitingOn; on != nil && (strings.HasPrefix(entry.Reason, "parked-") ||
-		strings.HasPrefix(entry.Reason, string(pkg.ParkedNoDeclaration)) ||
-		on.PRURL != "" || on.CardID != "" || len(on.Blockers) > 0 || on.Until != "") {
+		strings.HasPrefix(entry.Reason, string(pkg.ParkedNoDeclaration)) || on.PRURL != "" ||
+		on.CardID != "" || on.Until != "" || len(on.Blockers) > 0 && len(page.BlockedBy) == 0) {
 		return "census waiting_on: " + on.Summary
 	}
 	if page.ParkEvent != "" {
 		return ""
 	}
 	for _, match := range progressRe.FindAllStringSubmatch(page.Body, -1) {
-		if !onlyReferences(match[1]) || namesObservable(match[1]) {
+		if wordRe.MatchString(match[1]) {
 			return "the Progress section names something the row may wait on"
 		}
 	}
