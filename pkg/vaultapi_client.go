@@ -20,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -587,10 +588,17 @@ func (c HTTPVaultAPIClient) fetchListRows(
 		Items []VaultAPIRow `json:"items"`
 	}
 	if err := c.getDecoded(ctx, path, func(body io.Reader) error {
-		raw, err := io.ReadAll(body)
-		if err != nil {
+		buf := vaultAPIListBufferPool.Get().(*bytes.Buffer)
+		buf.Reset()
+		defer func() {
+			if buf.Cap() <= vaultAPIListMaxPooledBuffer {
+				vaultAPIListBufferPool.Put(buf)
+			}
+		}()
+		if _, err := buf.ReadFrom(body); err != nil {
 			return errors.Wrap(ctx, ErrVaultAPIUnavailable, "read vault-api body")
 		}
+		raw := buf.Bytes()
 		payload.Items = make([]VaultAPIRow, 0, vaultAPIListCapacityHint(raw))
 		decoder := jsontext.NewDecoder(bytes.NewReader(raw))
 		if err := jsonv2.UnmarshalDecode(decoder, &payload); err != nil {
@@ -626,6 +634,18 @@ const vaultAPIListHintBytesPerRow = 1024
 // vaultAPIListHintBodyMultiple is the most row storage a capacity hint may
 // pre-allocate relative to the body size.
 const vaultAPIListHintBodyMultiple = 4
+
+// vaultAPIListBufferPool reuses the list-response body buffer across downloads.
+// The v0.591.1 30 s allocation profile (09:39:35) showed io.ReadAll 92.66 MB
+// from fetchListRows; the raw body is only read until the decode has copied the
+// row strings out. A buffer larger than the cap is dropped rather than pinned.
+var vaultAPIListBufferPool = sync.Pool{
+	New: func() any { return &bytes.Buffer{} },
+}
+
+// vaultAPIListMaxPooledBuffer bounds the capacity a pooled body buffer may
+// retain.
+const vaultAPIListMaxPooledBuffer = 32 << 20
 
 // vaultAPIListCapacityHint reads the item count from a list envelope's trailing
 // `"total"` member. It only sizes the row slice before decoding, so it is
