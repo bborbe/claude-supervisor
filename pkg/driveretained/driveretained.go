@@ -124,19 +124,37 @@ type Ledger struct {
 // Row is one retained row's disposition, as rendered and as written to the merge
 // payload. Field order is alphabetical to match Python's `sort_keys=True` output.
 type Row struct {
-	Carried        bool   `json:"carried"`
-	Name           string `json:"name"`
-	PriorVerdict   string `json:"prior_verdict"`
-	Probe          string `json:"probe"`
-	ProbeInputs    string `json:"probe_inputs"`
-	ProbeRound     string `json:"probe_round"`
-	ReprobeProbe   string `json:"reprobe_probe"`
+	// Carried is true when the row's inputs matched the stored fingerprint and
+	// the row was carried forward without a probe.
+	Carried bool `json:"carried"`
+	// Name is the session's display name from the ledger entry.
+	Name string `json:"name"`
+	// PriorVerdict is the entry's stored verdict before this round.
+	PriorVerdict string `json:"prior_verdict"`
+	// Probe is the probe result string, unchanged for a carried row.
+	Probe string `json:"probe"`
+	// ProbeInputs is the change-signal fingerprint this round saw, written back
+	// to the ledger as `probe_inputs`.
+	ProbeInputs string `json:"probe_inputs"`
+	// ProbeRound is the round tag of the last probe; carried forward unchanged
+	// on a carried row and written back as `probe_round`.
+	ProbeRound string `json:"probe_round"`
+	// ReprobeProbe is the dedup-key observation probe string for the next round.
+	ReprobeProbe string `json:"reprobe_probe"`
+	// ReprobeVerdict is the dedup-key observation verdict for the next round.
 	ReprobeVerdict string `json:"reprobe_verdict"`
-	SessionID      string `json:"session_id"`
-	Suppression    string `json:"suppression"`
-	TaskFile       string `json:"task_file"`
-	UnchangedSince int64  `json:"unchanged_since"`
-	Verdict        string `json:"verdict"`
+	// SessionID is the session's id (or 8-char display handle in the ledger).
+	SessionID string `json:"session_id"`
+	// Suppression is "signalled" when the observation changed this round,
+	// "already signalled" otherwise.
+	Suppression string `json:"suppression"`
+	// TaskFile is the task page path the entry re-reads.
+	TaskFile string `json:"task_file"`
+	// UnchangedSince is when the current inputs were first seen unchanged
+	// (epoch seconds), written back as `unchanged_since`.
+	UnchangedSince int64 `json:"unchanged_since"`
+	// Verdict is this round's observed verdict (or the last one when carried).
+	Verdict string `json:"verdict"`
 	// AgeSeconds is the unchanged age this round computed; display only, never
 	// written back to the ledger.
 	AgeSeconds int64 `json:"-"`
@@ -145,10 +163,18 @@ type Row struct {
 // Inputs are the row inputs the change-signal gate compares: a row whose inputs
 // are unchanged since the last probe is carried forward with its last verdict.
 type Inputs struct {
-	TaskMTime    int64
-	Status       string
-	Phase        string
-	OpenBoxes    int
+	// TaskMTime is the task file's modification time in epoch seconds (0 when
+	// the file cannot be stat'ed).
+	TaskMTime int64
+	// Status is the task file's `status:` frontmatter value.
+	Status string
+	// Phase is the task file's `phase:` frontmatter value.
+	Phase string
+	// OpenBoxes is the task file's gating-section open-box count.
+	OpenBoxes int
+	// DigestBucket is the digest's CLASSIFICATION class for the session, or
+	// "none" / "absent" / "unreadable" when not supplied, not listed or the
+	// digest could not be read.
 	DigestBucket string
 }
 
