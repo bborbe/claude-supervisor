@@ -155,6 +155,43 @@ var _ = ginkgo.Describe("VaultReadCache", func() {
 		gomega.Expect(calls).To(gomega.Equal(6))
 	})
 
+	ginkgo.It("evicts the least-recently-used entry when the row budget is exceeded", func() {
+		cache.maxEntries = 8
+		cache.maxBytes = 3 * vaultReadCacheRowBytes
+		for _, key := range []string{"a", "b", "c"} {
+			now = now.Add(time.Second)
+			_, err = cache.Rows(context.Background(), key, fetch)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		}
+		// Touch "a" so "b" becomes the least-recently-used entry.
+		now = now.Add(time.Second)
+		_, err = cache.Rows(context.Background(), "a", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		now = now.Add(time.Second)
+		_, err = cache.Rows(context.Background(), "d", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(calls).To(gomega.Equal(4))
+
+		_, err = cache.Rows(context.Background(), "a", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(calls).To(gomega.Equal(4))
+		_, err = cache.Rows(context.Background(), "c", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(calls).To(gomega.Equal(4))
+		_, err = cache.Rows(context.Background(), "b", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(calls).To(gomega.Equal(5))
+	})
+
+	ginkgo.It("does not cache one row list larger than the byte budget", func() {
+		cache.maxBytes = vaultReadCacheRowBytes / 2
+		_, err = cache.Rows(context.Background(), "key", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		_, err = cache.Rows(context.Background(), "key", fetch)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(calls).To(gomega.Equal(2))
+	})
+
 	ginkgo.It("disables itself when the ttl is not positive", func() {
 		gomega.Expect(NewVaultReadCache(0, 4, clock)).To(gomega.BeNil())
 		gomega.Expect(NewVaultReadCache(-time.Second, 4, clock)).To(gomega.BeNil())

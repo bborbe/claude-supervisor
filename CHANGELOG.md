@@ -10,7 +10,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **`VaultReadCache` bounds its retained rows by a byte budget and evicts least-recently-used entries, so the daemon's largest live-heap retainer no longer pins the collector against `GOMEMLIMIT`.** Measured on the v0.597.2 heap profile (`/tmp/h5972b.pb.gz`, 22:16): the daemon runs with `GOMEMLIMIT=1024MiB`, live heap 881.91 MB of which `VaultReadCache` held 438.86 MB — `NextGC` clamped to the live set and GC ran continuously (219.77 s of 321.09 s in a 300 s window). The entry cap alone could not bound this: one 70,000-row task projection is ~61 MB and several projections of the same vault fill the 64-entry cap. `VaultReadCache` now estimates each entry as `len(rows) × 2048` bytes (VaultAPIRow struct plus decoded strings), caps retained rows at `DefaultVaultReadCacheMaxBytes` (256 MiB), tracks `lastUsed` on every hit, and evicts the least-recently-used entry until both the entry cap and the byte budget fit; a single list larger than the whole budget is not cached. Tests: `pkg/vaultapi_read_cache_test.go` (LRU eviction at the row budget, oversized list not cached); existing cache specs pass. Change set: `pkg/vaultapi_read_cache.go`, `pkg/vaultapi_read_cache_test.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
 - feat: **`claude-wrapper flagged-triage [--json]` gives every flagged row of the daemon's openable census one verdict: `running`, `reason-verified`, `should-run`, `needs-operator` or `could-not-verify`.** A row whose session exited was missing from the live-session sweep, and a row with a future `defer_date` was trusted although its pull request had merged. The subcommand is read-only; it probes blockers, pull requests and attention cards. A failed probe, or a wait it does not read yet (a release, a date, a Progress entry, the census `waiting_on`), is `could-not-verify`. A row whose page flag is off is listed as `flag_off`, and a row whose session the operator holds asks instead of restarting.
+
+## v0.597.4
+
+- **fix** — f0517c8 move NormalizeCloser perf bullet into v0.597.3 section
 
 ## v0.597.3
 
