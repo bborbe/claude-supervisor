@@ -197,6 +197,28 @@ var _ = ginkgo.Describe("spawnEnv", func() {
 			gomega.Expect(entry).NotTo(gomega.HavePrefix("CLAUDE_CODE_MAX_OUTPUT_TOKENS="))
 		}
 	})
+
+	// The daemon's own credentials stay in the daemon: a worker that inherits them
+	// can print them.
+	ginkgo.It("drops the daemon's own worker credentials from the inherited environment", func() {
+		env := spawnEnv([]string{
+			"PATH=/usr/bin",
+			"GATEWAY_SECRET=invented-gateway-value",
+			"ATTENTION_SPAWNER_TOKEN=invented-spawner-value",
+		}, nil)
+		gomega.Expect(env).To(gomega.ContainElement("PATH=/usr/bin"))
+		gomega.Expect(env).NotTo(gomega.ContainElement(gomega.HavePrefix("GATEWAY_SECRET=")))
+		gomega.Expect(env).NotTo(gomega.ContainElement(gomega.HavePrefix("ATTENTION_SPAWNER_TOKEN=")))
+	})
+
+	ginkgo.It("keeps a worker credential the caller explicitly overrides", func() {
+		env := spawnEnv(
+			[]string{"GATEWAY_SECRET=invented-inherited-value"},
+			map[string]string{"GATEWAY_SECRET": "invented-override-value"},
+		)
+		gomega.Expect(env).To(gomega.ContainElement("GATEWAY_SECRET=invented-override-value"))
+		gomega.Expect(env).NotTo(gomega.ContainElement("GATEWAY_SECRET=invented-inherited-value"))
+	})
 })
 
 var _ = ginkgo.Describe("validateEnv", func() {

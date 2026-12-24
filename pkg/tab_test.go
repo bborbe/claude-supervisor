@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -344,5 +346,33 @@ var _ = ginkgo.Describe("SubmissionConfirmedVisible", func() {
 	ginkgo.It("still refuses when the message never appeared", func() {
 		gomega.Expect(SubmissionConfirmedVisible("❯ \n\x1b[36m/other\x1b[0m\n❯ \n", "/reload-plugins")).
 			To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("tabClient.Spawn environment", func() {
+	ginkgo.It("does not hand the daemon's worker credentials to the wezterm CLI child", func() {
+		gomega.Expect(os.Setenv("GATEWAY_SECRET", "invented-gateway-value")).To(gomega.Succeed())
+		gomega.Expect(os.Setenv("ATTENTION_SPAWNER_TOKEN", "invented-spawner-value")).To(gomega.Succeed())
+		defer func() {
+			_ = os.Unsetenv("GATEWAY_SECRET")
+			_ = os.Unsetenv("ATTENTION_SPAWNER_TOKEN")
+		}()
+		bin := filepath.Join(ginkgo.GinkgoT().TempDir(), "fake-wezterm")
+		script := "#!/bin/sh\n" +
+			"if [ -n \"${GATEWAY_SECRET:-}\" ] || [ -n \"${ATTENTION_SPAWNER_TOKEN:-}\" ]; then\n" +
+			"  echo LEAK\n" +
+			"else\n" +
+			"  echo 4242\n" +
+			"fi\n"
+		gomega.Expect(os.WriteFile(bin, []byte(script), 0o755)).To(gomega.Succeed())
+		client := newTabClientWithSubmitDelay(bin, time.Millisecond)
+		paneID, err := client.Spawn(context.Background(), TabSpawnOptions{
+			Cwd:      "/work",
+			Launcher: "/scripts/cc-x",
+			TabName:  "t",
+			Prompt:   "hello",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(paneID).To(gomega.Equal("4242"))
 	})
 })
