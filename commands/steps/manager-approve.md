@@ -42,6 +42,6 @@ PAYLOAD
   ```
 
   A failed command stops that row: set both fields back to `""`, report it and go on with the next. Do not spawn here: the row reaches the drive leg like any approved row, and its readiness audit still applies.
-- **`refused[]`** — print `<name> — <reason>` in the round's table. Every one stays the operator's. `item-changed-since-approval`: the item was reworded since the subject was approved. `subject-approval-not-recorded`: the subject has no approval to compare with. `operator-answered`: the operator already answered a card naming the row; when that answer approved it, the gate-relay row acts on it, otherwise it was turned down.
+- **`refused[]`** — print `<name> — <reason>` in the round's table. Every one stays the operator's. `item-changed-since-approval`: the item was reworded since the subject was approved. `subject-approval-not-recorded`: the subject has no approval to compare with. `operator-answered`: the operator already answered a card naming the row, and `card` is its id. `attention-ask poll` it: an answer that approves the row by name is acted on as `commands/steps/goal-gates.md` acts on `ANSWERED:`, any other turned it down. `operator-answer-unreadable`: a card naming the row cannot be read; report it, never treat it as unanswered.
 
 ⚠️ **Exit 2 means no decision.** Print the stderr line and approve nothing this tick.

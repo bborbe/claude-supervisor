@@ -5,6 +5,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -15,9 +16,14 @@ import (
 
 func init() {
 	registerSubcommand("manager-approval", func(argv []string) int {
+		dirs, err := askedrows.DefaultDirs(subcommandContext())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "manager-approval: %v\n", err)
+			return 2
+		}
 		return managerapproval.Run(
 			subcommandContext(), argv, pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()),
-			askedrows.Answers{Dirs: askedrows.DefaultDirs(), Poll: attentionaskpoll.ConfigFromEnv()},
+			askedrows.Answers{Dirs: dirs, Poll: attentionaskpoll.ConfigFromEnv()},
 			os.Stdin, os.Stdout, os.Stderr)
 	})
 }

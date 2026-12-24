@@ -59,13 +59,22 @@ var _ = ginkgo.Describe("rows an approval card asked about", func() {
 	ginkgo.DescribeTable("reads the card's state", func(card string, expected bool) {
 		cards[id("a")] = card
 		gomega.Expect(askedrows.Record(ctx, dir, id("a"), []string{"Row A", "Row B"})).To(gomega.Succeed())
-		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(expected))
-		gomega.Expect(asked.OperatorAnswered(ctx, "Row")).To(gomega.BeFalse())
+		want := ""
+		if expected {
+			want = id("a")
+		}
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(want))
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row")).To(gomega.BeEmpty())
 	},
 		ginkgo.Entry("open", `{"state":"open"}`, false),
 		ginkgo.Entry("expired unanswered", `{"state":"closed"}`, false),
 		ginkgo.Entry("answered", `{"state":"answered","answer":{"kind":"option","value":"y"},`+answered+`}`, true),
 		ginkgo.Entry("declined", `{"state":"answered","answer":{"kind":"skip"},`+answered+`}`, true),
+		ginkgo.Entry("answered by an unknown client",
+			`{"state":"answered","answered_at":"2026-12-24T09:00:00Z","answer":{"kind":"option","value":"not now"}}`, true),
+		ginkgo.Entry("dismissed on the board", `{"state":"closed","answered_by":"attention-board"}`, true),
+		ginkgo.Entry("reopened after a failed delivery",
+			`{"state":"open","answered_at":"2026-12-24T09:00:00Z","answer_delivery":"failed_returned"}`, false),
 		ginkgo.Entry("hidden", `{"state":"closed","answer":{"kind":"hidden"},`+answered+`}`, true),
 	)
 
@@ -74,8 +83,8 @@ var _ = ginkgo.Describe("rows an approval card asked about", func() {
 		cards[id("b")] = `{"state":"open"}`
 		gomega.Expect(askedrows.Record(ctx, dir, id("a"), []string{"Row A"})).To(gomega.Succeed())
 		gomega.Expect(askedrows.Record(ctx, dir, id("b"), []string{"Row A", "Row C"})).To(gomega.Succeed())
-		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.BeTrue())
-		gomega.Expect(asked.OperatorAnswered(ctx, "Row C")).To(gomega.BeFalse())
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(id("a")))
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row C")).To(gomega.BeEmpty())
 	})
 
 	ginkgo.DescribeTable("is told about every card by the step that posted it",
@@ -84,11 +93,22 @@ var _ = ginkgo.Describe("rows an approval card asked about", func() {
 			cards[id("b")] = `{"state":"open"}`
 			gomega.Expect(write(id("a"), "Row A")).To(gomega.Equal(0))
 			gomega.Expect(write(id("b"), "Row B")).To(gomega.Equal(0))
-			gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.BeTrue())
+			gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(id("a")))
 		},
 		ginkgo.Entry("waiting-approval-state", func(item, row string) int {
 			return waitingapproval.Run(ctx, waitingapproval.Config{StateDir: dir},
 				[]string{"write", "--topic", "t", "--item-id", item, "--row", row}, io.Discard, io.Discard)
+		}),
+		ginkgo.Entry("the flagged batch card", func(item, row string) int {
+			return waitingapproval.Run(ctx, waitingapproval.Config{StateDir: dir},
+				[]string{"log", "--item-id", item, "--row", row}, io.Discard, io.Discard)
+		}),
+		ginkgo.Entry("the flagged round's row card", func(item, row string) int {
+			stem := filepath.Join(dir, item[:4])
+			gomega.Expect(os.WriteFile(stem+".item", []byte(item+"\n"), 0o600)).To(gomega.Succeed())
+			gomega.Expect(os.WriteFile(stem+".plan.json", []byte(
+				`{"row_card":true,"blockers":[{"name":"`+row+`","action":"approve"}]}`), 0o600)).To(gomega.Succeed())
+			return 0
 		}),
 		ginkgo.Entry("under-target-state", func(item, row string) int {
 			return undertargetstate.Run([]string{"write", "--topic", "t", "--item-id", item,
@@ -100,7 +120,42 @@ var _ = ginkgo.Describe("rows an approval card asked about", func() {
 		cards[id("a")] = `{"state":"answered","answer":{"kind":"skip"},` + answered + `}`
 		gomega.Expect(os.WriteFile(filepath.Join(dir, "some-topic.json"),
 			[]byte(`{"card_item_id":"`+id("a")+`","key":"k","row_set":["Row \u003cA\u003e"]}`), 0o600)).To(gomega.Succeed())
-		gomega.Expect(asked.OperatorAnswered(ctx, "Row <A>")).To(gomega.BeTrue())
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row <A>")).To(gomega.Equal(id("a")))
+	})
+
+	ginkgo.It("ignores a flagged plan that asked nothing about the row, or was never posted", func() {
+		plan := func(stem, action string) {
+			gomega.Expect(os.WriteFile(filepath.Join(dir, stem+".plan.json"), []byte(
+				`{"blockers":[{"name":"Row A","action":"`+action+`"}]}`), 0o600)).To(gomega.Succeed())
+		}
+		plan("one", "open")
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "one.item"), []byte(id("a")), 0o600)).To(gomega.Succeed())
+		plan("two", "approve")
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("stops at a record that names the row without its card", func() {
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "t.json"),
+			[]byte(`{"row_set":["Row A"]}`), 0o600)).To(gomega.Succeed())
+		_, err := asked.OperatorAnswered(ctx, "Row A")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("refuses to record a card entry in place of the page title", func() {
+		gomega.Expect(waitingapproval.Run(ctx, waitingapproval.Config{StateDir: dir},
+			[]string{"write", "--topic", "t", "--item-id", id("a"), "--row", "Row A — closes SC1"},
+			io.Discard, io.Discard)).To(gomega.Equal(waitingapproval.ExitRefused))
+	})
+
+	ginkgo.It("looks where every step keeps its cards", func() {
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", "/xdg")
+		gomega.Expect(askedrows.DefaultDirs(ctx)).To(gomega.ContainElements(
+			"/xdg/claude-supervisor/manager-waiting-approval",
+			"/xdg/claude-supervisor/manager-under-target", "/xdg/flagged-drive"))
+		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", "")
+		ginkgo.GinkgoT().Setenv("HOME", "/home/x")
+		gomega.Expect(askedrows.DefaultDirs(ctx)).To(gomega.ContainElements(
+			"/home/x/.claude/state/flagged-drive", "/home/x/.claude/state/manager-waiting-approval"))
 	})
 
 	ginkgo.It("does not read a missing card as unanswered", func() {
@@ -114,6 +169,6 @@ var _ = ginkgo.Describe("rows an approval card asked about", func() {
 			[]byte(`{"card_item_id":"`+id("a")+`","row_set":["Row A"`+"\n"), 0o600)).To(gomega.Succeed())
 		_, err := asked.OperatorAnswered(ctx, "Row A")
 		gomega.Expect(err).To(gomega.HaveOccurred())
-		gomega.Expect(asked.OperatorAnswered(ctx, "Row B")).To(gomega.BeFalse())
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row B")).To(gomega.BeEmpty())
 	})
 })

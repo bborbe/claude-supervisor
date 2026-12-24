@@ -8,7 +8,10 @@
 // state file per topic, replaced by the next card. That is enough to find the last card and
 // not enough to know what the operator ever answered: a declined card is forgotten when the
 // next one is posted. Each `write` therefore also appends to a log here, and a reader finds
-// every card that named a row.
+// every card that named a row. The flagged round's per-row cards are found in the files it
+// keeps for each: the plan that names the row, beside the card's id.
+//
+// A row is known by its page title, so a renamed page has no card any more.
 package askedrows
 
 import (
@@ -30,8 +33,19 @@ import (
 // that lists the per-topic state files reads it as one.
 const logName = "cards.jsonl"
 
+// The endings of the two files the flagged round keeps per card
+// (`commands/steps/flagged-drive.md` step 4).
+const (
+	planEnding = ".plan.json"
+	itemEnding = ".item"
+)
+
 // producers are the state directories of the two approval cards.
 var producers = []string{"manager-waiting-approval", "manager-under-target"}
+
+// flaggedDir is the flagged round's state directory. It is kept by a shell step, below
+// `$XDG_STATE_HOME`, else below `~/.claude/state`.
+const flaggedDir = "flagged-drive"
 
 // card is one posted card. A per-topic state file carries the same two fields.
 type card struct {
@@ -65,16 +79,21 @@ func Record(ctx context.Context, stateDir, itemID string, rows []string) error {
 
 // DefaultDirs are the state directories cards are recorded in, with the place they had
 // before the service moved its state out of `~/.claude/state`.
-func DefaultDirs() []string {
-	var dirs []string
+func DefaultDirs(ctx context.Context) ([]string, error) {
 	home, err := statehome.HomeDir()
-	for _, producer := range producers {
-		dirs = append(dirs, statehome.ServiceStateDir(producer))
-		if err == nil && home != "" {
-			dirs = append(dirs, filepath.Join(home, ".claude", "state", producer))
-		}
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "find the card state directories")
 	}
-	return dirs
+	old := filepath.Join(home, ".claude", "state")
+	var dirs []string
+	for _, producer := range producers {
+		dirs = append(dirs, statehome.ServiceStateDir(producer), filepath.Join(old, producer))
+	}
+	dirs = append(dirs, filepath.Join(old, flaggedDir))
+	if xdg := os.Getenv("XDG_STATE_HOME"); xdg != "" {
+		dirs = append(dirs, filepath.Join(xdg, flaggedDir))
+	}
+	return dirs, nil
 }
 
 // Answers tells whether the operator already answered a card that named a row.
@@ -83,25 +102,25 @@ type Answers struct {
 	Poll attentionaskpoll.Config
 }
 
-// OperatorAnswered reports whether any card naming the row was answered, declined or
-// hidden. Such a row is the operator's: approved by name in the card's own step, or turned
-// down. An open card, or one that expired unanswered, says nothing. A card that cannot be
-// read is an error, never "not answered".
-func (a Answers) OperatorAnswered(ctx context.Context, row string) (bool, error) {
+// OperatorAnswered returns a card that named the row and was answered, declined, hidden or
+// dismissed, or "" when there is none. Such a row is the operator's: approved by name in the
+// card's own step, or turned down. An open card, or one that ended untouched, says nothing.
+// A card that cannot be read is an error, never "not answered".
+func (a Answers) OperatorAnswered(ctx context.Context, row string) (string, error) {
 	ids, err := cardsOf(ctx, a.Dirs, row)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	for _, id := range ids {
 		answered, err := attentionaskpoll.Answered(ctx, a.Poll, id)
 		if err != nil {
-			return false, errors.Wrapf(ctx, err, "read card %s", id)
+			return "", errors.Wrapf(ctx, err, "read card %s", id)
 		}
 		if answered {
-			return true, nil
+			return id, nil
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 // cardsOf lists the cards that named a row, the latest logged first.
@@ -119,6 +138,16 @@ func cardsOf(ctx context.Context, dirs []string, row string) ([]string, error) {
 			}
 			if err != nil {
 				return nil, errors.Wrapf(ctx, err, "read %s", path)
+			}
+			if stem, isPlan := strings.CutSuffix(path, planEnding); isPlan {
+				found, err := flaggedCard(ctx, content, stem+itemEnding, row)
+				if err != nil {
+					return nil, errors.Wrapf(ctx, err, "read a card in %s", path)
+				}
+				if found != "" && !slices.Contains(ids, found) {
+					ids = append(ids, found)
+				}
+				continue
 			}
 			records := [][]byte{content}
 			if filepath.Base(path) == logName {
@@ -147,15 +176,52 @@ func decode(ctx context.Context, record []byte, row string) (string, error) {
 	}
 	var posted card
 	if err := json.Unmarshal(record, &posted); err != nil {
-		quoted, _ := json.Marshal(row)
-		if strings.Contains(string(record), row) ||
-			strings.Contains(string(record), strings.Trim(string(quoted), `"`)) {
-			return "", errors.Wrapf(ctx, err, "damaged record names %q", row)
-		}
-		return "", nil
+		return "", damaged(ctx, err, record, row)
 	}
 	if !slices.Contains(posted.Rows, row) {
 		return "", nil
 	}
+	if posted.ItemID == "" {
+		return "", errors.Errorf(ctx, "a record names %q without its card", row)
+	}
 	return posted.ItemID, nil
+}
+
+// damaged returns the error when the unreadable record mentions the row, else nil.
+func damaged(ctx context.Context, err error, record []byte, row string) error {
+	quoted, _ := json.Marshal(row)
+	if strings.Contains(string(record), row) ||
+		strings.Contains(string(record), strings.Trim(string(quoted), `"`)) {
+		return errors.Wrapf(ctx, err, "damaged record names %q", row)
+	}
+	return nil
+}
+
+// flaggedCard returns the id of the flagged round's card when its plan asked about the row.
+// A plan without an id was never posted, or its answer was not understood and the round
+// asks again.
+func flaggedCard(ctx context.Context, plan []byte, itemPath, row string) (string, error) {
+	var posted struct {
+		Blockers []struct {
+			Name   string `json:"name"`
+			Action string `json:"action"`
+		} `json:"blockers"`
+	}
+	if err := json.Unmarshal(plan, &posted); err != nil {
+		return "", damaged(ctx, err, plan, row)
+	}
+	for _, asked := range posted.Blockers {
+		if asked.Name != row || (asked.Action != "approve" && asked.Action != "decide") {
+			continue
+		}
+		id, err := os.ReadFile(itemPath) // #nosec G304 -- beside a file listed from the state dir.
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		if err != nil {
+			return "", errors.Wrapf(ctx, err, "read %s", itemPath)
+		}
+		return strings.TrimSpace(string(id)), nil
+	}
+	return "", nil
 }

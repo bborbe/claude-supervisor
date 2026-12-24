@@ -21,6 +21,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	bberrors "github.com/bborbe/errors"
+
 	"github.com/bborbe/claude-supervisor/pkg/answeredattribution"
 )
 
@@ -226,30 +228,28 @@ func Poll(ctx context.Context, cfg Config, itemID string, answeredAt, target boo
 	}
 }
 
-// Answered reports whether the operator acted on a card: answered it, declined it or closed
-// it as handled elsewhere. Every other state is "not answered" as Poll prints it, and an id
-// or a card that cannot be read is an error.
+// Answered reports whether anyone acted on a card: answered, declined, hid or dismissed it.
+//
+// ⚠️ **It is wider than Poll's `ANSWERED:`, on purpose.** Poll releases a gate, so an act it
+// cannot attribute to the operator reads as open there. This one closes a path: a card that
+// may carry the operator's "no" must not read as never answered. False is only a live card,
+// or one that ended without anyone touching it.
 func Answered(ctx context.Context, cfg Config, itemID string) (bool, error) {
 	if !isStoreItemID(itemID) {
-		return false, fmt.Errorf("%s is not a store item id", pyRepr(itemID))
+		return false, bberrors.Errorf(ctx, "%s is not a store item id", pyRepr(itemID))
 	}
 	status, body, err := newPoller(cfg).get(ctx, "/api/1.0/attention/"+itemID)
 	if err != nil {
-		return false, err
+		return false, bberrors.Wrapf(ctx, err, "read %s", itemID)
 	}
 	if status < 200 || status >= 300 {
-		return false, fmt.Errorf("store returned %d for %s", status, itemID)
+		return false, bberrors.Errorf(ctx, "store returned %d for %s", status, itemID)
 	}
 	var item map[string]any
 	if err := json.Unmarshal(body, &item); err != nil {
-		return false, fmt.Errorf("store returned an unparseable item for %s: %w", itemID, err)
+		return false, bberrors.Wrapf(ctx, err, "store returned an unparseable item for %s", itemID)
 	}
-	switch answeredattribution.Classify(item).Verdict {
-	case answeredattribution.Attributed, answeredattribution.Declined, answeredattribution.Hidden:
-		return true, nil
-	default:
-		return false, nil
-	}
+	return answeredattribution.Classify(item).Verdict != answeredattribution.Nothing, nil
 }
 
 // isStoreItemID reports whether candidate has the shape the store mints for an item id.

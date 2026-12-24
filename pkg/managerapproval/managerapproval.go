@@ -105,6 +105,8 @@ type Approval struct {
 type Refusal struct {
 	Name   string `json:"name"`
 	Reason string `json:"reason"`
+	// Card is the answered approval card, on ReasonOperatorAnswered.
+	Card string `json:"card,omitempty"`
 }
 
 // Decision is the answer for one round.
@@ -145,9 +147,9 @@ type History interface {
 	TextsAround(ctx context.Context, path string, at time.Time) (before, after string, err error)
 }
 
-// Answers tells whether the operator already answered an approval card that named a row.
+// Answers returns an approval card that named a row and was already answered, or "".
 type Answers interface {
-	OperatorAnswered(ctx context.Context, row string) (bool, error)
+	OperatorAnswered(ctx context.Context, row string) (card string, err error)
 }
 
 // Decider answers approval requests for one vault.
@@ -190,7 +192,7 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 			reason = ReasonNoCapacity
 		}
 		if reason != "" {
-			decision.Refused = append(decision.Refused, Refusal{Name: candidate.Name, Reason: reason})
+			decision.Refused = append(decision.Refused, Refusal{Name: candidate.Name, Reason: reason, Card: item.card})
 			continue
 		}
 		room--
@@ -277,11 +279,12 @@ func (d Decider) judge(
 	if covered[normalise(item.label())] {
 		return subject, item, ReasonCovered
 	}
-	answered, err := d.Answers.OperatorAnswered(ctx, candidate.Name)
+	card, err := d.Answers.OperatorAnswered(ctx, candidate.Name)
 	if err != nil {
 		return subject, item, ReasonAnswerUnreadable
 	}
-	if answered {
+	if card != "" {
+		item.card = card
 		return subject, item, ReasonOperatorAnswered
 	}
 	return subject, item, ""
@@ -439,6 +442,8 @@ type box struct {
 	open bool
 	text string
 	key  string
+	// card is the answered approval card a refusal names.
+	card string
 }
 
 var (

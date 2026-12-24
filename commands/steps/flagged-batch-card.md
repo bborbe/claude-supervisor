@@ -123,7 +123,12 @@ an older daemon.
      --risk routine)
    printf '%s\n' "$OUT"
    printf '%s\n' "$OUT" | sed -n 's/^ITEM_ID: //p' > "$ITEM_FILE"
+   [ -s "$ITEM_FILE" ] && claude-wrapper waiting-approval-state log \
+     --item-id "$(cat "$ITEM_FILE")" "${TASK_ARGS[@]/#--task/--row}"
    ```
+
+   ⚠️ **The `log` line is what keeps a "no" standing**: `manager-approval decide` refuses a row
+   on any answered card it finds there, and this card's item file names no rows.
 
    ⚠️ **Record the item id** — it is what the next round polls in step 5. Without it the batch has
    no answer to consume and re-posts every round.

@@ -99,6 +99,10 @@ func ValidateTopic(topic string) string {
 	return ""
 }
 
+// tracedRe is a card entry's ` — closes SC1` suffix. A row is looked up by its page title,
+// so an entry's whole text would record a card nobody finds.
+var tracedRe = regexp.MustCompile(` — (?:closes|supports) (?:SC|DoD|G)\s*\d`)
+
 // pyRepr renders a string the way the Python's `%r` did, so the refusal text is the one
 // callers already grep for: single quotes, switching to double only when the value itself
 // carries a single quote and no double one.
@@ -118,6 +122,9 @@ func ValidateRows(rows []string) string {
 	for _, row := range rows {
 		if strings.TrimSpace(row) == "" {
 			return "a --row is empty; the row set must name rows"
+		}
+		if tracedRe.MatchString(row) {
+			return fmt.Sprintf("--row %s carries its criterion; pass the bare page title", pyRepr(row))
 		}
 		if _, dup := seen[row]; dup {
 			return "the row set repeats a row; membership is a set"
@@ -217,7 +224,7 @@ func ReadState(ctx context.Context, cfg Config, topic string) (State, bool, erro
 // Run dispatches one verb. argv is the argument list after the subcommand name.
 func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
 	if len(argv) == 0 {
-		_, _ = fmt.Fprintln(errOut, "usage: waiting-approval-state {key,verify,write,read,clear} ...")
+		_, _ = fmt.Fprintln(errOut, "usage: waiting-approval-state {key,verify,write,log,read,clear} ...")
 		return ExitRefused
 	}
 	verb, flags := argv[0], argv[1:]
@@ -228,6 +235,8 @@ func Run(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) 
 		return cmdVerify(flags, out, errOut)
 	case "write":
 		return cmdWrite(ctx, cfg, flags, out, errOut)
+	case "log":
+		return cmdLog(ctx, cfg, flags, out, errOut)
 	case "read":
 		return cmdRead(ctx, cfg, flags, out, errOut)
 	case "clear":
@@ -310,6 +319,26 @@ func cmdWrite(ctx context.Context, cfg Config, argv []string, out, errOut io.Wri
 		return refuse(errOut, fmt.Sprintf("could not write the state: %v", err))
 	}
 	_, _ = fmt.Fprintf(out, "wrote %s\n", path)
+	return ExitOK
+}
+
+// cmdLog records a card that keeps its state elsewhere, so its rows are found like those of
+// every other approval card.
+func cmdLog(ctx context.Context, cfg Config, argv []string, out, errOut io.Writer) int {
+	_, rows, opts, parseErr := parseFlags(argv)
+	if parseErr != "" {
+		return refuse(errOut, parseErr)
+	}
+	if err := ValidateRows(rows); err != "" {
+		return refuse(errOut, err)
+	}
+	if strings.TrimSpace(opts.itemID) == "" {
+		return refuse(errOut, "--item-id is empty; the log records which card was posted")
+	}
+	if err := askedrows.Record(ctx, cfg.StateDir, opts.itemID, rows); err != nil {
+		return refuse(errOut, fmt.Sprintf("could not log the card: %v", err))
+	}
+	_, _ = fmt.Fprintf(out, "logged %s\n", opts.itemID)
 	return ExitOK
 }
 

@@ -40,9 +40,12 @@ type vault struct {
 // answers holds what the operator did with the cards that named a row.
 type answers map[string]error
 
-func (a answers) OperatorAnswered(_ context.Context, row string) (bool, error) {
+func (a answers) OperatorAnswered(_ context.Context, row string) (string, error) {
 	err, asked := a[row]
-	return asked && err == nil, err
+	if !asked || err != nil {
+		return "", err
+	}
+	return "card-1", nil
 }
 
 func newVault() vault {
@@ -471,7 +474,9 @@ var _ = ginkgo.Describe("manager approval", func() {
 	ginkgo.It("leaves a row the operator already answered a card about", func() {
 		v := standard()
 		v.answers = answers{"Cache It": nil}
-		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonOperatorAnswered)
+		decision := asGoal(v, candidate(nil))
+		expectRefused(decision, managerapproval.ReasonOperatorAnswered)
+		gomega.Expect(decision.Refused[0].Card).To(gomega.Equal("card-1"))
 		gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
 			c.Name = "Second"
 		})).Approve).To(gomega.HaveLen(1))
