@@ -1497,7 +1497,7 @@ func startFleetFaces(
 	//
 	// The loops partition the row set by vault family, so no two ticks can select
 	// the same row — the one-owner guarantee the family gate used to police.
-	startFamilyTicks(ctx, mux, families, func(family pkg.FamilyConfig) *pkg.FlaggedTick {
+	ticks := startFamilyTicks(ctx, mux, families, func(family pkg.FamilyConfig) *pkg.FlaggedTick {
 		return newFlaggedTick(
 			supervisor, heartbeats,
 			openExecutor,
@@ -1523,7 +1523,7 @@ func startFleetFaces(
 	)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
-		stateDir, now, attentionURL, *vaultProbeIntervalFlag,
+		stateDir, now, attentionURL, *vaultProbeIntervalFlag, clearResumeChurn(ticks),
 	)
 
 	startFleetPusherJobs(
@@ -1533,8 +1533,8 @@ func startFleetFaces(
 	)
 }
 
-// startFamilyTicks starts one flagged tick per vault family and mounts the
-// merged openable read when any tick is live.
+// startFamilyTicks starts one flagged tick per vault family, mounts the merged
+// openable read when any tick is live, and returns the started ticks.
 //
 // The read half reports what every family's tick would open or hold, from the
 // ticks' own gates: one merged payload, so the board keeps its single URL.
@@ -1554,7 +1554,8 @@ func startFamilyTicks(
 	ledger pkg.LedgerReader,
 	registry pkg.SessionRegistry,
 	now libtime.CurrentDateTimeGetter,
-) {
+) []*pkg.FlaggedTick {
+	ticks := make([]*pkg.FlaggedTick, 0, len(families))
 	openableSources := make([]handler.OpenableSource, 0, len(families))
 	stateSources := make([]handler.FlaggedStatesSource, 0, len(families))
 	for _, family := range families {
@@ -1566,6 +1567,7 @@ func startFamilyTicks(
 			continue
 		}
 		tick := makeTick(family)
+		ticks = append(ticks, tick)
 		openableSources = append(openableSources, tick)
 		stateSources = append(stateSources, tick)
 		go startFlaggedTick(ctx, family.Interval, tick, ledger, registry, now)
@@ -1573,6 +1575,17 @@ func startFamilyTicks(
 	if len(openableSources) > 0 {
 		mux.Handle("/api/1.0/openable", handler.NewMultiOpenableHandler(openableSources...))
 		mux.Handle("/api/1.0/flagged-states", handler.NewFlaggedStatesHandler(stateSources...))
+	}
+	return ticks
+}
+
+// clearResumeChurn lifts the resume-churn hold of rows in every family's tick. A
+// key belongs to one family; the others do not know it and ignore it.
+func clearResumeChurn(ticks []*pkg.FlaggedTick) func(ctx context.Context, keys []string) {
+	return func(ctx context.Context, keys []string) {
+		for _, tick := range ticks {
+			tick.ClearResumeChurn(ctx, keys)
+		}
 	}
 }
 

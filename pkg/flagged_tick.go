@@ -29,6 +29,16 @@ type capsCheckFunc func(ctx context.Context, mode string, operatorNamed bool) er
 type capsCheckMemo struct {
 	caps SpawnCaps
 	errs map[string]error
+	// snap is the pass's shared census, built on the first key when the caps
+	// value supports it (the real spawnCaps does; test fakes need not).
+	snap *workerCapsSnapshot
+}
+
+// workerCapsSnapshotter is the optional half of SpawnCaps that builds a shared
+// worker-axes snapshot for a pass: the census does not depend on mode or
+// operatorNamed, so two keys of one tick pay for it once.
+type workerCapsSnapshotter interface {
+	workerCapsSnapshotFor(ctx context.Context, excludeSessionID string) *workerCapsSnapshot
 }
 
 func newCapsCheckMemo(caps SpawnCaps) *capsCheckMemo {
@@ -36,7 +46,8 @@ func newCapsCheckMemo(caps SpawnCaps) *capsCheckMemo {
 }
 
 // check answers CheckWorker for one row, reusing the answer for the same
-// (mode, operatorNamed) inside this memo's pass.
+// (mode, operatorNamed) inside this memo's pass. When the caps value exposes a
+// snapshot, every key of the pass shares one census instead of one per key.
 func (m *capsCheckMemo) check(ctx context.Context, mode string, operatorNamed bool) error {
 	if m == nil || m.caps == nil {
 		return nil
@@ -45,7 +56,15 @@ func (m *capsCheckMemo) check(ctx context.Context, mode string, operatorNamed bo
 	if err, seen := m.errs[key]; seen {
 		return err
 	}
-	err := m.caps.CheckWorker(ctx, mode, operatorNamed)
+	var err error
+	if snapshotter, ok := m.caps.(workerCapsSnapshotter); ok {
+		if m.snap == nil {
+			m.snap = snapshotter.workerCapsSnapshotFor(ctx, "")
+		}
+		err = m.snap.check(ctx, mode, operatorNamed)
+	} else {
+		err = m.caps.CheckWorker(ctx, mode, operatorNamed)
+	}
 	m.errs[key] = err
 	return err
 }
