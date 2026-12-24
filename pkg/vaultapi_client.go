@@ -428,8 +428,6 @@ type VaultAPIApproval struct {
 	By      string
 	For     string
 	ForItem string
-	// CriteriaConfirmedItems are the item hashes an operator confirmed for the page.
-	CriteriaConfirmedItems string
 }
 
 // WikilinkTargets returns every `[[target]]` name the page's frontmatter values
@@ -1129,11 +1127,10 @@ func (c HTTPVaultAPIClient) Page(
 			Created          json.RawMessage `json:"created"`
 			ManagerSessionID json.RawMessage `json:"manager_session_id"`
 
-			ApprovedAt             json.RawMessage `json:"approved_at"`
-			ApprovedBy             json.RawMessage `json:"approved_by"`
-			ApprovedFor            json.RawMessage `json:"approved_for"`
-			ApprovedForItem        json.RawMessage `json:"approved_for_item"`
-			CriteriaConfirmedItems json.RawMessage `json:"criteria_confirmed_items"`
+			ApprovedAt      json.RawMessage `json:"approved_at"`
+			ApprovedBy      json.RawMessage `json:"approved_by"`
+			ApprovedFor     json.RawMessage `json:"approved_for"`
+			ApprovedForItem json.RawMessage `json:"approved_for_item"`
 		} `json:"frontmatter"`
 	}
 	if err := json.Unmarshal(raw, &typed); err != nil {
@@ -1149,11 +1146,10 @@ func (c HTTPVaultAPIClient) Page(
 		ManagerSessionID: decodePageString(typed.Fm.ManagerSessionID),
 		WikilinkLinks:    payload.WikilinkTargets,
 		Approval: VaultAPIApproval{
-			At:                     decodePageString(typed.Fm.ApprovedAt),
-			By:                     decodePageString(typed.Fm.ApprovedBy),
-			For:                    decodePageString(typed.Fm.ApprovedFor),
-			ForItem:                decodePageString(typed.Fm.ApprovedForItem),
-			CriteriaConfirmedItems: decodePageString(typed.Fm.CriteriaConfirmedItems),
+			At:      decodePageString(typed.Fm.ApprovedAt),
+			By:      decodePageString(typed.Fm.ApprovedBy),
+			For:     decodePageString(typed.Fm.ApprovedFor),
+			ForItem: decodePageString(typed.Fm.ApprovedForItem),
 		},
 	}, nil
 }

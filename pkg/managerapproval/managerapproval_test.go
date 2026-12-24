@@ -132,7 +132,6 @@ func (v vault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error
 	return pkg.VaultAPIPage{Body: body, Members: members(body), Approval: pkg.VaultAPIApproval{
 		At: word("approved_at"), By: word("approved_by"),
 		For: word("approved_for"), ForItem: word("approved_for_item"),
-		CriteriaConfirmedItems: word("criteria_confirmed_items"),
 	}}, nil
 }
 
@@ -358,7 +357,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		v.write("24 Goals/Fast Board.md", byManager+goalBody)
 		gomega.Expect(asGoal(v, candidate(nil)).Approve).To(gomega.HaveLen(1))
 		v.write("24 Goals/Fast Board.md", strings.Replace(byManager, "\napproved_for_item: G1", "", 1)+goalBody)
-		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonUnconfirmed)
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonItemChanged)
 	})
 
 	ginkgo.It("refuses a second task for the item it just approved", func() {
@@ -409,6 +408,53 @@ var _ = ginkgo.Describe("manager approval", func() {
 		})).Approve).To(gomega.HaveLen(1))
 	})
 
+	ginkgo.Context("an item an earlier round approved a row for", func() {
+		earlier := func(status, phase, item string) vault {
+			v := standard()
+			v.write("25 Tasks/Second.md", frontmatter("status: "+status, "phase: "+phase, underGoal,
+				"approved_by: manager", "approved_for: Fast Board", "approved_for_item: \""+item+"\""))
+			return v
+		}
+		ginkgo.It("is covered while that row is open, running or not", func() {
+			expectRefused(asGoal(earlier("next", "planning", "SC1"), candidate(nil)),
+				managerapproval.ReasonCovered)
+		})
+		ginkgo.DescribeTable("is free otherwise", func(status, phase, item string) {
+			gomega.Expect(asGoal(earlier(status, phase, item), candidate(nil)).Approve).To(gomega.HaveLen(1))
+		},
+			ginkgo.Entry("the row is completed", "completed", "done", "SC1"),
+			ginkgo.Entry("the row is aborted", "aborted", "planning", "SC1"),
+			ginkgo.Entry("the approval never went through", "next", "todo", "SC1"),
+			ginkgo.Entry("it was approved for another item", "next", "planning", "DoD1"),
+		)
+		ginkgo.It("is covered on a topic too, by a goal only the topic page declares", func() {
+			v := newVault()
+			v.write("23 Topics/Speed.md", approvedPage()+topicBody+"\n## Goals\n\n- [[Next Goal]]\n- [[Old Goal]]\n")
+			v.write("24 Goals/Next Goal.md", frontmatter("status: next", "phase: todo")+goalBody)
+			v.write("24 Goals/Old Goal.md", frontmatter("status: next", "phase: planning",
+				"approved_for: Speed", "approved_for_item: G1")+goalBody)
+			v.settle()
+			v.write("24 Goals/Old Goal.md", frontmatter("status: next", "phase: planning",
+				"approved_for: Speed", "approved_for_item: G1")+goalBody)
+			expectRefused(asTopic(v, candidate(func(c *managerapproval.Candidate) {
+				c.Name, c.Kind, c.Item = "Next Goal", "goal", "G1 — Every goal is closed."
+			})), managerapproval.ReasonCovered)
+		})
+		ginkgo.It("is refused when a started row cannot be read", func() {
+			v := earlier("next", "planning", "SC1")
+			decision := managerapproval.Decider{
+				Pages:   &managerapproval.VaultPages{Reader: unreadable{v, "25 Tasks/Second.md"}, Vault: "test"},
+				History: managerapproval.GitHistory{Root: v.root},
+			}
+			live, soft := 1, 10
+			expectRefused(decision.Decide(context.Background(), managerapproval.Request{
+				Tier: managerapproval.TierGoal, Subject: "Fast Board",
+				Candidates: []managerapproval.Candidate{candidate(nil)},
+				Capacity:   managerapproval.Capacity{Live: &live, Soft: &soft},
+			}), managerapproval.ReasonCoverageUnknown)
+		})
+	})
+
 	ginkgo.It("approves one row once, whatever items it names", func() {
 		decision := asGoal(standard(), candidate(nil),
 			candidate(func(c *managerapproval.Candidate) { c.Item = "DoD1: Released." }))
@@ -428,7 +474,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		v.write("24 Goals/Board v2.md", approvedPage("priority: 1")+goalBody)
 		v.commit(laterAt)
 		expectRefused(decideAs(v, managerapproval.TierGoal, "Board v*", 1, candidate(nil)),
-			managerapproval.ReasonUnconfirmed)
+			managerapproval.ReasonItemChanged)
 	})
 
 	ginkgo.It("refuses when no capacity is free", func() {
@@ -462,7 +508,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		gomega.Expect(decision.Approve).To(gomega.HaveLen(2))
 	})
 
-	ginkgo.It("asks for confirmation when a topic's own item changed, for a goal in its Goals section", func() {
+	ginkgo.It("refuses when a topic's own item changed, for a goal in its Goals section", func() {
 		v := newVault()
 		v.write("23 Topics/Speed.md", approvedPage()+"# Success Criteria\n\n- [ ] SC1: The fleet is quick.\n\n## Goals\n\n- [[Next Goal]] — SC1\n\n# Completion Gate\n\n- [ ] G1 — Every goal is closed.\n")
 		v.write("24 Goals/Next Goal.md", frontmatter("status: next", "phase: todo")+goalBody)
@@ -472,8 +518,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		decision := asTopic(v, candidate(func(c *managerapproval.Candidate) {
 			c.Name, c.Kind, c.Item = "Next Goal", "goal", "SC1: The fleet is quick everywhere."
 		}))
-		expectRefused(decision, managerapproval.ReasonUnconfirmed)
-		gomega.Expect(decision.Confirm).To(gomega.HaveLen(1))
+		expectRefused(decision, managerapproval.ReasonItemChanged)
 	})
 
 	ginkgo.It("refuses a goal that is not under the asking topic", func() {
@@ -502,83 +547,22 @@ var _ = ginkgo.Describe("manager approval", func() {
 			return candidate(func(c *managerapproval.Candidate) { c.Item = reworded })
 		}
 
-		ginkgo.It("asks for an edit made between the approval and the next sync commit", func() {
+		ginkgo.It("refuses an edit made between the approval and the next sync commit", func() {
 			v := newVault()
 			v.write("24 Goals/Fast Board.md", frontmatter("status: in_progress", "phase: planning")+goalBody)
 			v.write("25 Tasks/Cache It.md", todoTask(underGoal))
 			v.commit(filedAt)
 			change(v)
-			expectRefused(asGoal(v, rewordedRow()), managerapproval.ReasonUnconfirmed)
+			expectRefused(asGoal(v, rewordedRow()), managerapproval.ReasonItemChanged)
 			gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
 				c.Item = "DoD1: Released."
 			})).Approve).To(gomega.HaveLen(1))
-		})
-		ginkgo.It("asks once per subject and lists only the changed items", func() {
-			v := standard()
-			change(v)
-			decision := asGoal(v, rewordedRow(), candidate(func(c *managerapproval.Candidate) {
-				c.Name, c.Item = "Second", reworded
-			}))
-			gomega.Expect(decision.Approve).To(gomega.BeEmpty())
-			gomega.Expect(decision.Refused).To(gomega.HaveLen(2))
-			gomega.Expect(decision.Refused[0].Reason).To(gomega.Equal(managerapproval.ReasonUnconfirmed))
-			gomega.Expect(decision.Confirm).To(gomega.HaveLen(1))
-			gomega.Expect(decision.Confirm[0].Subject).To(gomega.Equal("Fast Board"))
-			gomega.Expect(decision.Confirm[0].Kind).To(gomega.Equal("goal"))
-			gomega.Expect(decision.Confirm[0].Items).To(gomega.Equal([]string{reworded}))
-			gomega.Expect(decision.Confirm[0].Hashes).To(gomega.HaveLen(1))
-			gomega.Expect(decision.Confirm[0].Hashes[0]).To(gomega.MatchRegexp(`^[0-9a-f]{12}$`))
-		})
-		ginkgo.It("gives one hash per changed item, the same hash on every read", func() {
-			v := standard()
-			change(v)
-			first := asGoal(v, rewordedRow()).Confirm[0]
-			again := asGoal(v, rewordedRow()).Confirm[0]
-			gomega.Expect(again.Hashes).To(gomega.Equal(first.Hashes))
-			gomega.Expect(again.Key).To(gomega.Equal(first.Key))
-			gomega.Expect(first.Key).To(gomega.MatchRegexp(`^[0-9a-f]{12}$`))
-			v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(
-				strings.Replace(goalBody, sc1, reworded, 1), "DoD1: Released.", "DoD1: Live.", 1))
-			gomega.Expect(asGoal(v, rewordedRow()).Confirm[0].Key).NotTo(gomega.Equal(first.Key))
-			gomega.Expect(first.Hashes[0]).NotTo(gomega.Equal("000000000000"))
 		})
 		ginkgo.It("still approves for the unchanged items of the same goal", func() {
 			v := standard()
 			change(v)
 			decision := asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = "DoD1: Released." }))
 			gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
-			gomega.Expect(decision.Confirm).To(gomega.BeEmpty())
-		})
-		ginkgo.It("approves after the operator confirmed the item's hash, until the text changes again", func() {
-			v := standard()
-			change(v)
-			hashes := asGoal(v, rewordedRow()).Confirm[0].Hashes
-			confirmed := []string{"criteria_confirmed_items: " + strings.Join(hashes, ",")}
-			v.write("24 Goals/Fast Board.md", approvedPage(confirmed...)+
-				strings.Replace(goalBody, sc1, reworded, 1))
-			gomega.Expect(asGoal(v, rewordedRow()).Approve).To(gomega.HaveLen(1))
-
-			again := strings.Replace(reworded, "every machine", "every phone", 1)
-			v.write("24 Goals/Fast Board.md", approvedPage(confirmed...)+strings.Replace(goalBody, sc1, again, 1))
-			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = again })),
-				managerapproval.ReasonUnconfirmed)
-		})
-		ginkgo.It("keeps an earlier confirmation when another item is confirmed", func() {
-			v := standard()
-			change(v)
-			first := asGoal(v, rewordedRow()).Confirm[0].Record
-			const dod = "DoD1: Released and installed."
-			body := strings.Replace(strings.Replace(goalBody, sc1, reworded, 1), "DoD1: Released.", dod, 1)
-			v.write("24 Goals/Fast Board.md",
-				approvedPage("criteria_confirmed_items: "+first+",0123456789ab")+body)
-			dodRow := candidate(func(c *managerapproval.Candidate) { c.Item = dod })
-			second := asGoal(v, dodRow).Confirm[0]
-			gomega.Expect(second.Items).To(gomega.Equal([]string{dod}))
-			gomega.Expect(second.Record).To(gomega.Equal(first + "," + second.Hashes[0]))
-
-			v.write("24 Goals/Fast Board.md", approvedPage("criteria_confirmed_items: "+second.Record)+body)
-			gomega.Expect(asGoal(v, rewordedRow()).Approve).To(gomega.HaveLen(1))
-			gomega.Expect(asGoal(v, dodRow).Approve).To(gomega.HaveLen(1))
 		})
 		ginkgo.DescribeTable("never takes a tracking row for an item, however a code fence is written",
 			func(code, tasks string) {
@@ -601,37 +585,32 @@ var _ = ginkgo.Describe("manager approval", func() {
 			v := standard()
 			v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(goalBody, sc1, sc1+"\nAlso phones.", 1))
 			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = sc1 + " Also phones." })),
-				managerapproval.ReasonUnconfirmed)
+				managerapproval.ReasonItemChanged)
 		})
-		ginkgo.It("does not accept a hash that matches no item, nor a bare timestamp", func() {
-			v := standard()
-			change(v, "criteria_confirmed_items: 0123456789ab",
-				"criteria_confirmed_by: operator", "criteria_confirmed_at: "+laterAt)
-			expectRefused(asGoal(v, rewordedRow()), managerapproval.ReasonUnconfirmed)
-		})
-		ginkgo.It("does not let a commit that batches an edit with the confirmation bless it", func() {
-			v := standard()
-			change(v)
-			hashes := asGoal(v, rewordedRow()).Confirm[0].Hashes
-			sneaked := reworded + " And nobody reviewed it."
-			v.write("24 Goals/Fast Board.md", approvedPage("criteria_confirmed_items: "+hashes[0])+
-				strings.Replace(goalBody, sc1, sneaked, 1))
-			v.commit(laterAt)
-			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = sneaked })),
-				managerapproval.ReasonUnconfirmed)
+		ginkgo.It("does not count ticking a sub-step", func() {
+			v := newVault()
+			page := func(mark string) string {
+				return approvedPage() + strings.Replace(goalBody, sc1, sc1+"\n  - ["+mark+"] desktop", 1)
+			}
+			v.write("24 Goals/Fast Board.md", page(" "))
+			v.write("25 Tasks/Cache It.md", todoTask(underGoal))
+			v.settle()
+			v.write("24 Goals/Fast Board.md", page("x"))
+			gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
+				c.Item = sc1 + "\n  - [x] desktop"
+			})).Approve).To(gomega.HaveLen(1))
 		})
 		ginkgo.It("counts a change in an item's indented lines", func() {
 			v := standard()
 			v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(goalBody, sc1, sc1+"\n  Also phones.", 1))
 			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = sc1 + " Also phones." })),
-				managerapproval.ReasonUnconfirmed)
+				managerapproval.ReasonItemChanged)
 		})
-		ginkgo.It("needs a confirmation when the goal has no approval date", func() {
+		ginkgo.It("refuses when the goal has no approval date", func() {
 			v := standard()
 			v.write("24 Goals/Fast Board.md", frontmatter("status: in_progress", "phase: execution")+goalBody)
 			decision := asGoal(v, candidate(nil))
-			expectRefused(decision, managerapproval.ReasonUnconfirmed)
-			gomega.Expect(decision.Confirm[0].Items).To(gomega.HaveLen(2))
+			expectRefused(decision, managerapproval.ReasonItemChanged)
 		})
 		ginkgo.It("follows a rename, so a move does not hide an earlier change", func() {
 			v := standard()
@@ -642,7 +621,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 			decision := decideAs(v, managerapproval.TierGoal, "Quick Board", 1,
 				rewordedRow(), candidate(func(c *managerapproval.Candidate) { c.Item = "DoD1: Released." }))
 			gomega.Expect(decision.Refused).To(gomega.Equal([]managerapproval.Refusal{
-				{Name: "Cache It", Reason: managerapproval.ReasonUnconfirmed}}))
+				{Name: "Cache It", Reason: managerapproval.ReasonItemChanged}}))
 			gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
 		})
 	})
@@ -709,4 +688,17 @@ func (c *coldStart) ListVaultFields(
 		return nil, errors.New("timeout")
 	}
 	return c.vault.ListVaultFields(ctx, kind, vaultName, fields)
+}
+
+// unreadable is a vault in which one record cannot be read.
+type unreadable struct {
+	vault
+	id string
+}
+
+func (u unreadable) Page(ctx context.Context, kind, id, vaultName string) (pkg.VaultAPIPage, error) {
+	if id == u.id {
+		return pkg.VaultAPIPage{}, errors.New("timeout")
+	}
+	return u.vault.Page(ctx, kind, id, vaultName)
 }

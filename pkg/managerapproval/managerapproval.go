@@ -12,19 +12,19 @@
 //
 // The last one is the guard against a manager widening its own mandate. Vault commits are
 // written by a sync daemon, so git cannot say WHO changed a criterion; it can say WHETHER
-// it changed. An item whose text differs from the baseline revision needs one operator
-// confirmation per subject before it can carry an approval.
+// it changed. An item whose text differs from the baseline revision carries no approval: its
+// rows stay with the operator.
 //
 // Every unreadable or missing fact refuses the row. A refused row stays at `phase: todo`.
 package managerapproval
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // Tier is the tier of the manager asking.
@@ -47,7 +47,7 @@ const (
 	ReasonSubjectNotActive = "subject-not-in-execution"
 	ReasonCovered          = "item-already-covered"
 	ReasonCoverageUnknown  = "coverage-not-stated"
-	ReasonUnconfirmed      = "item-changed-since-approval"
+	ReasonItemChanged      = "item-changed-since-approval"
 	ReasonNoCapacity       = "no-free-capacity"
 	ReasonNotTodo          = "not-in-approval-inbox"
 	ReasonFlagged          = "already-approved-by-flag"
@@ -102,25 +102,10 @@ type Refusal struct {
 	Reason string `json:"reason"`
 }
 
-// Confirmation is the one card a subject with changed items needs. Hashes is parallel to
-// Items: the token the operator's confirmation records for each item.
-type Confirmation struct {
-	Subject string   `json:"subject"`
-	Kind    string   `json:"kind"`
-	Items   []string `json:"items"`
-	Hashes  []string `json:"hashes"`
-	// Key names this exact list of items: the card is posted and found again under it.
-	Key string `json:"key"`
-	// Record is the complete criteria_confirmed_items value to write once the operator
-	// confirmed: the earlier confirmations that still match an item, plus Hashes.
-	Record string `json:"record"`
-}
-
 // Decision is the answer for one round.
 type Decision struct {
-	Approve []Approval     `json:"approve"`
-	Refused []Refusal      `json:"refused"`
-	Confirm []Confirmation `json:"confirm"`
+	Approve []Approval `json:"approve"`
+	Refused []Refusal  `json:"refused"`
 }
 
 // Page is one vault page as the decision needs it.
@@ -139,15 +124,14 @@ type Page struct {
 	ApprovedBy      string
 	ApprovedFor     string
 	ApprovedForItem string
-	// ConfirmedItems are the item hashes the operator confirmed for this subject. A
-	// confirmed item stays approved until its text changes, which changes its hash.
-	ConfirmedItems []string
-	Body           string
+	Body            string
 }
 
 // Pages reads a page by kind and title. found is false when there is no such page.
 type Pages interface {
 	Page(ctx context.Context, kind, title string) (page Page, found bool, err error)
+	// Started returns the open pages below a subject that have left the approval inbox.
+	Started(ctx context.Context, subjectKind, subject string, members []string) ([]Page, error)
 }
 
 // History returns a page's text on both sides of a time: at the last revision committed
@@ -168,12 +152,14 @@ type owner struct {
 	kind    string
 	page    Page
 	changed map[string]bool
+	// covered holds the items a started page was already approved for; nil until read.
+	covered map[string]bool
 }
 
 // Decide answers one request. Candidates are judged in the given order, and an item
 // approved for one row counts as covered for the next.
 func (d Decider) Decide(ctx context.Context, request Request) Decision {
-	decision := Decision{Approve: []Approval{}, Refused: []Refusal{}, Confirm: []Confirmation{}}
+	decision := Decision{Approve: []Approval{}, Refused: []Refusal{}}
 	owners := map[string]*owner{}
 	taken := map[string]bool{}
 	approved := map[string]bool{}
@@ -181,7 +167,6 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 	if request.Capacity.Live != nil && request.Capacity.Soft != nil {
 		room = *request.Capacity.Soft - *request.Capacity.Live
 	}
-	confirm := map[string]int{}
 	for _, candidate := range request.Candidates {
 		subject, item, reason := d.judge(ctx, request, candidate, owners)
 		if reason == "" && approved[candidate.Kind+"/"+candidate.Name] {
@@ -192,17 +177,6 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 		}
 		if reason == "" && room <= 0 {
 			reason = ReasonNoCapacity
-		}
-		if reason == ReasonUnconfirmed {
-			if _, seen := confirm[subject.name]; !seen {
-				confirm[subject.name] = len(decision.Confirm)
-				hashes := subject.changedHashes()
-				decision.Confirm = append(decision.Confirm, Confirmation{
-					Subject: subject.name, Kind: subject.kind,
-					Items: subject.changedItems(), Hashes: hashes,
-					Key: itemHash(strings.Join(hashes, ",")), Record: subject.confirmationRecord(),
-				})
-			}
 		}
 		if reason != "" {
 			decision.Refused = append(decision.Refused, Refusal{Name: candidate.Name, Reason: reason})
@@ -276,9 +250,36 @@ func (d Decider) judge(
 		return subject, item, ReasonCovered
 	}
 	if subject.changed[item.key] {
-		return subject, item, ReasonUnconfirmed
+		return subject, item, ReasonItemChanged
+	}
+	covered, err := d.coveredItems(ctx, subject)
+	if err != nil {
+		return subject, item, ReasonCoverageUnknown
+	}
+	if covered[normalise(item.label())] {
+		return subject, item, ReasonCovered
 	}
 	return subject, item, ""
+}
+
+// coveredItems are the items a manager already approved a page for that is not closed yet.
+// The caller's covered_by names running work; a row approved in an earlier round and not
+// opened since is running nowhere, and only its record shows it.
+func (d Decider) coveredItems(ctx context.Context, subject *owner) (map[string]bool, error) {
+	if subject.covered != nil {
+		return subject.covered, nil
+	}
+	started, err := d.Pages.Started(ctx, subject.kind, subject.name, subject.page.Members)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "read started pages of %s", subject.name)
+	}
+	subject.covered = map[string]bool{}
+	for _, page := range started {
+		if page.ApprovedFor == subject.name && page.ApprovedForItem != "" {
+			subject.covered[normalise(page.ApprovedForItem)] = true
+		}
+	}
+	return subject.covered, nil
 }
 
 // resolveOwner finds the page whose item the row claims to close, and proves the row and
@@ -366,10 +367,6 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 		return nil
 	}
 	result := &owner{name: name, kind: kind, page: subject, changed: map[string]bool{}}
-	confirmed := map[string]bool{}
-	for _, token := range subject.ConfirmedItems {
-		confirmed[token] = true
-	}
 	approved := map[string]bool{}
 	if since, found := subject.baseline(); found {
 		// Approved is what both revisions hold. The later one alone would also hold an edit
@@ -385,7 +382,7 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 		}
 	}
 	for _, item := range result.openItems() {
-		if !approved[item.key] && !confirmed[item.hash] {
+		if !approved[item.key] {
 			result.changed[item.key] = true
 		}
 	}
@@ -400,43 +397,6 @@ func (o *owner) openItems() []box {
 		}
 	}
 	return open
-}
-
-func (o *owner) changedItems() []string {
-	items := []string{}
-	for _, item := range o.openItems() {
-		if o.changed[item.key] {
-			items = append(items, item.text)
-		}
-	}
-	return items
-}
-
-func (o *owner) changedHashes() []string {
-	hashes := []string{}
-	for _, item := range o.openItems() {
-		if o.changed[item.key] {
-			hashes = append(hashes, item.hash)
-		}
-	}
-	return hashes
-}
-
-// confirmationRecord keeps the earlier confirmations of items still on the page, so
-// confirming one change never revokes another.
-func (o *owner) confirmationRecord() string {
-	present := map[string]bool{}
-	for _, item := range boxes(o.kind, o.page.Body) {
-		present[item.hash] = true
-	}
-	tokens, seen := []string{}, map[string]bool{}
-	for _, token := range append(append([]string{}, o.page.ConfirmedItems...), o.changedHashes()...) {
-		if present[token] && !seen[token] {
-			seen[token] = true
-			tokens = append(tokens, token)
-		}
-	}
-	return strings.Join(tokens, ",")
 }
 
 // readPage reads one page. An unreadable page and a missing one are the same answer here:
@@ -454,7 +414,6 @@ type box struct {
 	open bool
 	text string
 	key  string
-	hash string
 }
 
 var (
@@ -544,7 +503,6 @@ func boxes(kind, body string) []box {
 	}
 	for index := range result {
 		result[index].key = normalise(result[index].text)
-		result[index].hash = itemHash(result[index].key)
 	}
 	return result
 }
@@ -604,24 +562,18 @@ func (f fence) next(line string, inItem bool) fence {
 	return fence{marker: marker, inItem: inItem}
 }
 
-// itemHash is the token an operator confirmation records for one item: the first 12 hex
-// characters of the SHA-256 of its normalised text. Content, not a timestamp: a commit
-// that batches other edits cannot bless an item the operator never saw, and any wording
-// change produces a new hash that needs a new confirmation.
-func itemHash(key string) string {
-	sum := sha256.Sum256([]byte(key))
-	return hex.EncodeToString(sum[:])[:12]
-}
+// nestedBox is a checkbox below an item, once the item's lines are joined.
+var nestedBox = regexp.MustCompile(` ([-*+]) \[.\] `)
 
-// normalise folds whitespace only: any wording change is a change.
+// normalise folds whitespace and the marks of nested checkboxes, because ticking a
+// sub-step is progress. Any wording change is a change.
 func normalise(value string) string {
-	return strings.Join(strings.Fields(value), " ")
+	return nestedBox.ReplaceAllString(strings.Join(strings.Fields(value), " "), " $1 [ ] ")
 }
 
 // baseline is the time the subject was approved. An approval counts when the operator gave
 // it, or when a topic manager approved the goal under this package's rule and recorded
-// what for. Changed items the operator later confirmed are matched by content instead
-// (ConfirmedItems), never by a timestamp.
+// what for.
 func (p Page) baseline() (time.Time, bool) {
 	byManager := p.ApprovedBy == "manager" && p.ApprovedFor != "" && p.ApprovedForItem != ""
 	if p.ApprovedBy != "operator" && !byManager {

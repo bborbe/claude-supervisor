@@ -6,6 +6,7 @@ package managerapproval
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -34,25 +35,33 @@ type VaultPages struct {
 	rows   map[string][]pkg.VaultAPIRow
 }
 
+// list returns every row of one kind, reading it once.
+func (v *VaultPages) list(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	if rows, listed := v.rows[kind]; listed {
+		return rows, nil
+	}
+	rows, err := v.Reader.ListVaultFields(ctx, kind, v.Vault, rowFields)
+	if err != nil && ctx.Err() == nil {
+		// The first read of a cold task list can outlast the client's timeout; the
+		// second is answered from the service's warm index.
+		rows, err = v.Reader.ListVaultFields(ctx, kind, v.Vault, rowFields)
+	}
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "list %s rows of %s", kind, v.Vault)
+	}
+	if v.rows == nil {
+		v.rows = map[string][]pkg.VaultAPIRow{}
+	}
+	v.rows[kind] = rows
+	return rows, nil
+}
+
 // Page finds the row by its exact title and reads its record. Two pages with one title are
 // an error: neither can be told to be the one meant.
 func (v *VaultPages) Page(ctx context.Context, kind, title string) (Page, bool, error) {
-	rows, listed := v.rows[kind]
-	if !listed {
-		var err error
-		rows, err = v.Reader.ListVaultFields(ctx, kind, v.Vault, rowFields)
-		if err != nil && ctx.Err() == nil {
-			// The first read of a cold task list can outlast the client's timeout; the
-			// second is answered from the service's warm index.
-			rows, err = v.Reader.ListVaultFields(ctx, kind, v.Vault, rowFields)
-		}
-		if err != nil {
-			return Page{}, false, errors.Wrapf(ctx, err, "list %s rows of %s", kind, v.Vault)
-		}
-		if v.rows == nil {
-			v.rows = map[string][]pkg.VaultAPIRow{}
-		}
-		v.rows[kind] = rows
+	rows, err := v.list(ctx, kind)
+	if err != nil {
+		return Page{}, false, err
 	}
 	var match *pkg.VaultAPIRow
 	for index := range rows {
@@ -67,24 +76,67 @@ func (v *VaultPages) Page(ctx context.Context, kind, title string) (Page, bool, 
 	if match == nil {
 		return Page{}, false, nil
 	}
-	record, err := v.Reader.Page(ctx, kind, match.ID, v.Vault)
-	if err != nil {
-		return Page{}, false, errors.Wrapf(ctx, err, "read %s %q", kind, title)
+	page, err := v.read(ctx, kind, *match)
+	return page, err == nil, err
+}
+
+// closedStatus are the statuses in which a page covers nothing any more.
+var closedStatus = map[string]bool{"completed": true, "aborted": true}
+
+// Started returns the open pages below a subject that have left the approval inbox: tasks
+// of a goal, and goals and direct tasks of a topic. members are the goals the topic page
+// itself declares.
+func (v *VaultPages) Started(
+	ctx context.Context, subjectKind, subject string, members []string,
+) ([]Page, error) {
+	kinds := []string{"task"}
+	if subjectKind == "topic" {
+		kinds = append(kinds, "goal")
 	}
-	phase := match.Phase
-	if !match.PhaseSet {
+	var pages []Page
+	for _, kind := range kinds {
+		rows, err := v.list(ctx, kind)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			parents := row.Goals
+			if subjectKind == "topic" {
+				parents = row.Topics
+			}
+			below := slices.Contains(linkNames(parents), subject) ||
+				(kind == "goal" && slices.Contains(members, row.Title))
+			if !below || !row.PhaseSet || row.Phase == "todo" || closedStatus[row.Status] {
+				continue
+			}
+			page, err := v.read(ctx, kind, row)
+			if err != nil {
+				return nil, err
+			}
+			pages = append(pages, page)
+		}
+	}
+	return pages, nil
+}
+
+func (v *VaultPages) read(ctx context.Context, kind string, row pkg.VaultAPIRow) (Page, error) {
+	record, err := v.Reader.Page(ctx, kind, row.ID, v.Vault)
+	if err != nil {
+		return Page{}, errors.Wrapf(ctx, err, "read %s %q", kind, row.Title)
+	}
+	phase := row.Phase
+	if !row.PhaseSet {
 		phase = ""
 	}
 	return Page{
-		Path: match.Path, Status: match.Status, Phase: phase,
-		OperatorFlagged: match.Flag &&
-			(match.FlagSetBy == "operator" || match.FlagSetBy == "legacy"),
-		Goals: linkNames(match.Goals), Topics: linkNames(match.Topics), Members: record.Members,
+		Path: row.Path, Status: row.Status, Phase: phase,
+		OperatorFlagged: row.Flag &&
+			(row.FlagSetBy == "operator" || row.FlagSetBy == "legacy"),
+		Goals: linkNames(row.Goals), Topics: linkNames(row.Topics), Members: record.Members,
 		ApprovedAt: record.Approval.At, ApprovedBy: record.Approval.By,
 		ApprovedFor: record.Approval.For, ApprovedForItem: record.Approval.ForItem,
-		ConfirmedItems: splitTokens(record.Approval.CriteriaConfirmedItems),
-		Body:           record.Body,
-	}, true, nil
+		Body: record.Body,
+	}, nil
 }
 
 // linkNames turns parent entries into page titles. vault-api serves them as written in
@@ -101,15 +153,4 @@ func linkNames(entries []string) []string {
 		}
 	}
 	return names
-}
-
-// splitTokens reads a comma-separated list of item hashes.
-func splitTokens(value string) []string {
-	var tokens []string
-	for _, part := range strings.Split(value, ",") {
-		if part = strings.TrimSpace(part); part != "" {
-			tokens = append(tokens, part)
-		}
-	}
-	return tokens
 }

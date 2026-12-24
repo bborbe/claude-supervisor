@@ -501,15 +501,13 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 
 	ginkgo.It("serves a record's approval fields typed, with missing ones empty", func() {
 		serve(http.StatusOK, `{"frontmatter":{"approved_at":"2026-12-24T00:05:51+01:00",`+
-			`"approved_by":"manager","approved_for":"Fast Board","approved_for_item":"SC1",`+
-			`"criteria_confirmed_items":"0123456789ab,abcdef012345"},`+
+			`"approved_by":"manager","approved_for":"Fast Board","approved_for_item":"SC1"},`+
 			`"body":"Body\n"}`)
 
 		page, err := client.Page(ctx, "goal", "some-goal", "")
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(page.Approval).To(gomega.Equal(VaultAPIApproval{
 			At: "2026-12-24T00:05:51+01:00", By: "manager", For: "Fast Board", ForItem: "SC1",
-			CriteriaConfirmedItems: "0123456789ab,abcdef012345",
 		}))
 
 		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Body\n"}`)
