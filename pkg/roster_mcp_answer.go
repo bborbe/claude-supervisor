@@ -265,8 +265,10 @@ func logTierProbeFailure(sessionID string, failure string) {
 }
 
 // parkCardTarget returns the attention card's current target for the park this
-// answer settles. A missing board, an unreadable store, no card or more than one
-// card yields ("", false): the caller then falls back to the resolver's verdict.
+// answer settles. A missing board or no matching card yields ("", false, ""): the
+// caller then falls back to the resolver's verdict. An unreadable board or more
+// than one matching card yields a non-empty failure, which the caller refuses on
+// (fail closed: an unreadable target cannot prove the card is not the operator's).
 func (s *RosterToolServer) parkCardTarget(
 	ctx context.Context,
 	session *Session,

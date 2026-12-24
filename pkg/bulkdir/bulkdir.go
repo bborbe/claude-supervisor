@@ -58,6 +58,9 @@ func ScanDir(ctx context.Context, dir string) ([]Entry, error) {
 func ScanDirChecked(ctx context.Context, dir string) ([]Entry, error) {
 	entries, err := bulkScanDir(ctx, dir)
 	if err == nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		return entries, nil
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {

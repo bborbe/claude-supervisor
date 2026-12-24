@@ -597,9 +597,3 @@ func expandHome(path string) string {
 	}
 	return path
 }
-
-// isDir reports whether path is an existing directory.
-func isDir(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.IsDir()
-}

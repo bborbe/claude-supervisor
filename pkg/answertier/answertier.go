@@ -412,10 +412,12 @@ func Resolve(
 }
 
 // unstampedTaskPage reports whether the worker's registry name matches a task
-// page in any vault that records NO claude_session_id. A page stamped by another
-// session — a freshly spawned worker whose page still names its predecessor — is
-// not an unstamped page: the worker is unanchored and the spawner ladder applies,
-// so nobody gains the right to answer because an owner cannot be read.
+// page in any vault that records NO claude_session_id. Every vault is scanned: an
+// unstamped same-title page in ANY vault yields cannot-tell, never fleet, even
+// when an earlier vault's same-title page is stamped. Only when every same-title
+// page found is stamped by another session — a freshly spawned worker whose page
+// still names its predecessor — or no page is found at all is the worker
+// unanchored, and the spawner ladder applies.
 func unstampedTaskPage(
 	ctx context.Context,
 	worker string,
@@ -454,9 +456,9 @@ func unstampedTaskPage(
 		if taskIndex.TitleStampedIn(title, pageDir) {
 			// The page in THIS task directory carries a session id (a predecessor's):
 			// the worker is a fresh spawn with no stamp of its own yet, not a page
-			// whose owner was lost. A stamped same-title page in another vault or
-			// directory is a different page and does not count.
-			return "", false
+			// whose owner was lost. Keep scanning the remaining vaults — an unstamped
+			// same-title page in another vault must still yield cannot-tell.
+			continue
 		}
 		return fmt.Sprintf(
 			"the worker's task page %q records no claude_session_id, so its owner could not be read",

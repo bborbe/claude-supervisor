@@ -921,6 +921,81 @@ var _ = ginkgo.Describe("Resolve: unreadable owner", func() {
 		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
 	})
 
+	ginkgo.It("does not let a stamped same-title page in an earlier vault hide an unstamped page in another vault", func() {
+		// The same-title page in the FIRST vault is stamped by a predecessor; the
+		// same-title page in the second vault has no claude_session_id. The unstamped
+		// page must still yield cannot-tell, never fleet.
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.Roots = []string{"/vault-a", "/vault-b"}
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.IndexFor = func(_ context.Context, vault string) *fleetboard.VaultIndex {
+			return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{
+				TaskTitles: []string{"Task One"},
+				TaskPaths:  map[string]string{"task one": "25 Tasks/Task One.md"},
+				TaskGoals:  map[string][]string{"task one": {"Goal One"}},
+			})
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {filepath.Join("/vault-a", "25 Tasks"): true},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(verdict.Allowed).To(gomega.BeFalse())
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierCannotTell))
+		gomega.Expect(verdict.Expected).To(gomega.BeEmpty())
+		gomega.Expect(verdict.Reason).To(gomega.ContainSubstring("records no claude_session_id"))
+	})
+
+	ginkgo.It("treats the worker unanchored when every vault's same-title page is stamped", func() {
+		// Both vaults carry a same-title page stamped by a predecessor: no page
+		// records a lost owner, so the worker stays unanchored and the spawner
+		// ladder applies (here: fleet).
+		inputs := f.inputs(f.probes(nil, nil))
+		inputs.Roots = []string{"/vault-a", "/vault-b"}
+		inputs.TaskOf = func(context.Context, string) (fleetsessions.TaskRef, bool, string) {
+			return fleetsessions.TaskRef{}, false, ""
+		}
+		inputs.IndexFor = func(_ context.Context, vault string) *fleetboard.VaultIndex {
+			return fleetboard.NewVaultIndex(fleetboard.VaultIndexInput{
+				TaskTitles: []string{"Task One"},
+				TaskPaths:  map[string]string{"task one": "25 Tasks/Task One.md"},
+				TaskGoals:  map[string][]string{"task one": {"Goal One"}},
+			})
+		}
+		inputs.TaskIndex = func(context.Context) fleetsessions.Index {
+			return fleetsessions.Index{
+				Titles: map[string][]string{"predecessor-session": {"Task One"}},
+				TitleDirs: map[string]map[string]bool{
+					"task one": {
+						filepath.Join("/vault-a", "25 Tasks"): true,
+						filepath.Join("/vault-b", "25 Tasks"): true,
+					},
+				},
+				Meta: map[string]fleetsessions.TaskMeta{},
+			}
+		}
+		registry := fleetRegistry()
+		registry["w-unstamped"] = fleetboard.RegistryEntry{Name: "Task One"}
+		verdict, code := answertier.VerdictOf(
+			context.Background(), "w-unstamped", "fleet-mgr", registry, inputs,
+		)
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(verdict.Tier).To(gomega.Equal(answertier.TierFleet))
+		gomega.Expect(verdict.Expected).To(gomega.Equal("fleet-mgr"))
+	})
+
 	ginkgo.It("treats a pathless vault-api index's predecessor-stamped page as unanchored", func() {
 		// A vault-api index built without task paths (TaskPaths empty) still names
 		// the page; the page is located on disk so a predecessor-stamped page is not
