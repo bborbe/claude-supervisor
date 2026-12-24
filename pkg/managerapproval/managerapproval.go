@@ -109,6 +109,9 @@ type Confirmation struct {
 	Kind    string   `json:"kind"`
 	Items   []string `json:"items"`
 	Hashes  []string `json:"hashes"`
+	// Record is the complete criteria_confirmed_items value to write once the operator
+	// confirmed: the earlier confirmations that still match an item, plus Hashes.
+	Record string `json:"record"`
 }
 
 // Decision is the answer for one round.
@@ -189,6 +192,7 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 				decision.Confirm = append(decision.Confirm, Confirmation{
 					Subject: subject.name, Kind: subject.kind,
 					Items: subject.changedItems(), Hashes: subject.changedHashes(),
+					Record: subject.confirmationRecord(),
 				})
 			}
 		}
@@ -399,6 +403,23 @@ func (o *owner) changedHashes() []string {
 	return hashes
 }
 
+// confirmationRecord keeps the earlier confirmations of items still on the page, so
+// confirming one change never revokes another.
+func (o *owner) confirmationRecord() string {
+	present := map[string]bool{}
+	for _, item := range boxes(o.kind, o.page.Body) {
+		present[item.hash] = true
+	}
+	tokens, seen := []string{}, map[string]bool{}
+	for _, token := range append(append([]string{}, o.page.ConfirmedItems...), o.changedHashes()...) {
+		if present[token] && !seen[token] {
+			seen[token] = true
+			tokens = append(tokens, token)
+		}
+	}
+	return strings.Join(tokens, ",")
+}
+
 // readPage reads one page. An unreadable page and a missing one are the same answer here:
 // nothing can be proven about it, so nothing is approved.
 func (d Decider) readPage(ctx context.Context, kind, name string) (Page, bool) {
@@ -439,8 +460,9 @@ func (b box) label() string {
 
 // boxes returns the checkboxes of a page's closing sections, from its body or its full
 // text: Success Criteria plus
-// Definition of Done on a goal, plus Completion Gate on a topic. Indented lines below a
-// box belong to it, so a change there counts as a change of the item.
+// Definition of Done on a goal, plus Completion Gate on a topic. The lines below a box
+// belong to it (indented, or directly following), so a change there counts as a change of
+// the item.
 func boxes(kind, body string) []box {
 	sections := map[string]bool{"# Success Criteria": true}
 	if kind == "topic" {
@@ -449,37 +471,79 @@ func boxes(kind, body string) []box {
 		sections["# Definition of Done"] = true
 	}
 	var result []box
-	inside, fenced, current := false, false, false
+	var code fence
+	inside, current, blank := false, false, false
 	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
-			fenced = !fenced
-		}
-		if !fenced && strings.HasPrefix(line, "# ") {
-			inside, current = sections[strings.TrimRight(line, " \t")], false
+		if trimmed == "" {
+			blank = true
 			continue
 		}
-		if !inside {
-			continue
+		indented := line[0] == ' ' || line[0] == '\t'
+		if code.inItem && !indented {
+			code = fence{} // the list item ended, and an unclosed fence ends with it
 		}
-		if match := boxLine.FindStringSubmatch(line); match != nil && !fenced {
+		wasFenced := code.marker != ""
+		code = code.next(line, current && indented)
+		fenced := wasFenced || code.marker != ""
+		if strings.HasPrefix(line, "# ") {
+			if !fenced {
+				inside, current, blank = sections[strings.TrimRight(line, " \t")], false, false
+				continue
+			}
+			// A code comment, or a heading an unclosed fence swallowed. The two cannot be
+			// told apart, so no later box counts until the next heading outside a fence.
+			inside = false
+		}
+		if match := boxLine.FindStringSubmatch(line); inside && match != nil && !fenced {
 			result = append(result, box{open: match[1] != "x" && match[1] != "X", text: match[2]})
-			current = true
+			current, blank = true, false
 			continue
 		}
-		if current && trimmed != "" && (line[0] == ' ' || line[0] == '\t' || fenced) {
+		lazy := !blank && !blockStart.MatchString(line)
+		current = current && (indented || fenced || lazy)
+		if current {
 			result[len(result)-1].text += " " + trimmed
-			continue
 		}
-		if trimmed != "" {
-			current = false
-		}
+		blank = false
 	}
 	for index := range result {
 		result[index].key = normalise(result[index].text)
 		result[index].hash = itemHash(result[index].key)
 	}
 	return result
+}
+
+// blockStart is a line that starts a block of its own, never the rest of a paragraph.
+var blockStart = regexp.MustCompile(`^(?:[-*+]|\d+[.)]|#{1,6})\s`)
+
+// fenceLine is a code fence: its marker run, and what follows it.
+var fenceLine = regexp.MustCompile("^\\s*(`{3,}|~{3,})(.*)$")
+
+// fence is the open code fence at a line; the zero value is none.
+type fence struct {
+	marker string
+	inItem bool
+}
+
+// next returns the state after the line. Only a run of the same character, at least as
+// long and with nothing after it, closes a fence.
+func (f fence) next(line string, inItem bool) fence {
+	match := fenceLine.FindStringSubmatch(line)
+	if match == nil {
+		return f
+	}
+	marker, rest := match[1], match[2]
+	if f.marker != "" {
+		if strings.HasPrefix(marker, f.marker) && strings.TrimSpace(rest) == "" {
+			return fence{}
+		}
+		return f
+	}
+	if marker[0] == '`' && strings.Contains(rest, "`") {
+		return f // inline code, not a fence
+	}
+	return fence{marker: marker, inItem: inItem}
 }
 
 // itemHash is the token an operator confirmation records for one item: the first 12 hex

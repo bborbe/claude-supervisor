@@ -472,6 +472,46 @@ var _ = ginkgo.Describe("manager approval", func() {
 			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = again })),
 				managerapproval.ReasonUnconfirmed)
 		})
+		ginkgo.It("keeps an earlier confirmation when another item is confirmed", func() {
+			v := standard()
+			change(v)
+			first := asGoal(v, rewordedRow()).Confirm[0].Record
+			const dod = "DoD1: Released and installed."
+			body := strings.Replace(strings.Replace(goalBody, sc1, reworded, 1), "DoD1: Released.", dod, 1)
+			v.write("24 Goals/Fast Board.md",
+				approvedPage("criteria_confirmed_items: "+first+",0123456789ab")+body)
+			dodRow := candidate(func(c *managerapproval.Candidate) { c.Item = dod })
+			second := asGoal(v, dodRow).Confirm[0]
+			gomega.Expect(second.Items).To(gomega.Equal([]string{dod}))
+			gomega.Expect(second.Record).To(gomega.Equal(first + "," + second.Hashes[0]))
+
+			v.write("24 Goals/Fast Board.md", approvedPage("criteria_confirmed_items: "+second.Record)+body)
+			gomega.Expect(asGoal(v, rewordedRow()).Approve).To(gomega.HaveLen(1))
+			gomega.Expect(asGoal(v, dodRow).Approve).To(gomega.HaveLen(1))
+		})
+		ginkgo.DescribeTable("never takes a tracking row for an item, however a code fence is written",
+			func(code, tasks string) {
+				v := newVault()
+				v.write("24 Goals/Fast Board.md", approvedPage()+"# Success Criteria\n\n- [ ] "+sc1+"\n"+code+
+					"\n# Tasks\n\n"+tasks)
+				v.write("25 Tasks/Cache It.md", todoTask(underGoal))
+				v.commit(commitAt)
+				expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = "Tidy up." })),
+					managerapproval.ReasonItemNotOpen)
+			},
+			ginkgo.Entry("closed", "  ```\n  x\n  ```\n", "- [ ] Tidy up.\n"),
+			ginkgo.Entry("unclosed in the item", "  ```\n  x\n", "```\n\n- [ ] Tidy up.\n"),
+			ginkgo.Entry("unclosed at the margin", "\n```\nx\n", "```\n\n- [ ] Tidy up.\n"),
+			ginkgo.Entry("the other marker inside", "\n```\n~~~\n```\n", "```\n\n- [ ] Tidy up.\n"),
+			ginkgo.Entry("a longer fence around a shorter one", "\n````\n```\n````\n", "```\n\n- [ ] Tidy up.\n"),
+			ginkgo.Entry("inline code on a line of its own", "  ```x```\n", "```\n\n- [ ] Tidy up.\n"),
+		)
+		ginkgo.It("counts a change in a line directly below an item", func() {
+			v := standard()
+			v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(goalBody, sc1, sc1+"\nAlso phones.", 1))
+			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = sc1 + " Also phones." })),
+				managerapproval.ReasonUnconfirmed)
+		})
 		ginkgo.It("does not accept a hash that matches no item, nor a bare timestamp", func() {
 			v := standard()
 			change(v, "criteria_confirmed_items: 0123456789ab",
