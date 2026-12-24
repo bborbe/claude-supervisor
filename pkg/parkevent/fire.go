@@ -100,6 +100,9 @@ func Fire(ctx context.Context, deps *Deps, request FireRequest) ([]TaskPage, err
 		previous := record.RecheckAt
 		fired := Iso(now)
 		for index, page := range pages {
+			if err := unmovedPage(ctx, deps, request, page); err != nil {
+				return restorePages(ctx, deps.VaultCLI, pages[:index], previous, err)
+			}
 			if err := setField(ctx, deps.VaultCLI, page.Name, "defer_date", fired, page.Vault); err != nil {
 				// The failed write itself may have landed (a timeout), so it is
 				// restored too.
@@ -214,6 +217,19 @@ func memberPage(ctx context.Context, deps *Deps, request FireRequest, task strin
 	}
 	page.Vault = vault
 	return page, nil
+}
+
+// unmovedPage re-reads a page just before it is written and refuses one that was
+// edited while the other members and the session holds were read.
+func unmovedPage(ctx context.Context, deps *Deps, request FireRequest, checked TaskPage) error {
+	page, err := memberPage(ctx, deps, request, checked.Name)
+	if err != nil {
+		return err
+	}
+	if page.Status != checked.Status {
+		return errors.Errorf(ctx, "'%s' became status %s", page.Name, page.Status)
+	}
+	return errors.Wrapf(ctx, sameInstant(ctx, page.DeferDate, checked.DeferDate), "'%s'", page.Name)
 }
 
 // isFinished reports a page no wake applies to any more.

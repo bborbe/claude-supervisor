@@ -439,6 +439,18 @@ var _ = ginkgo.Describe("EventWakeJob", func() {
 			expectWakes()
 		})
 
+		ginkgo.It("keeps a defer_date that is moved while the holds are read", func() {
+			before := *w.watch()
+			moved := "2026-12-24T08:00:00Z"
+			w.job.Hold = func(context.Context, string) (HoldState, error) {
+				w.pages[wakeTask].deferDate = moved
+				return HoldNotHeld, nil
+			}
+			w.tickAfter(eventWakeProbeInterval)
+			w.expectHeld(before, wakePage{status: "in_progress", deferDate: moved, session: wakeSession},
+				"is not the watch's re-check")
+		})
+
 		ginkgo.It("does not cut a measurement window that replaced the pull request wait", func() {
 			w.park(wakeTask, "bborbe/repo#7 merged, 24 h window")
 			w.tickAfter(eventWakeProbeInterval)
