@@ -6,7 +6,6 @@ package pkg
 
 import (
 	"context"
-	"encoding/json"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -265,10 +264,6 @@ type FlaggedRowSource interface {
 }
 
 // CommandRunner runs one command and returns its stdout.
-//
-// It exists so the exec source's argv and decode can be asserted without
-// spawning python: the argv IS the contract with the predicate, and a test that
-// ran the real script would assert nothing about it.
 type CommandRunner interface {
 	Run(ctx context.Context, name string, args ...string) ([]byte, error)
 }
@@ -283,62 +278,4 @@ func (ExecCommandRunner) Run(ctx context.Context, name string, args ...string) (
 		return nil, errors.Wrapf(ctx, err, "run %s failed", name)
 	}
 	return out, nil
-}
-
-// ExecFlaggedRowsSource reads rows by running the fleet's own predicate.
-//
-// First iteration calls the script rather than porting it: the predicate is ~900
-// lines of vault parsing with its own tested edge cases. Calling it keeps ONE
-// implementation of eligibility, which is what stops this tick and
-// `/supervisor:open --flagged` from disagreeing about which rows are eligible.
-type ExecFlaggedRowsSource struct {
-	// Script is the absolute path to `flagged-rows.py`.
-	Script string
-	// Python is the interpreter, defaulting to `python3`.
-	Python string
-	// Runner defaults to ExecCommandRunner.
-	Runner CommandRunner
-}
-
-// Rows runs the predicate and decodes its rows.
-func (s ExecFlaggedRowsSource) Rows(ctx context.Context) ([]FlaggedRow, error) {
-	python := s.Python
-	if python == "" {
-		python = "python3"
-	}
-	runner := s.Runner
-	if runner == nil {
-		runner = ExecCommandRunner{}
-	}
-	// ⚠️ The argv is fixed and has no shell: no interpolation, no
-	// user-controlled path. The script path comes from the daemon's own flag.
-	//
-	// `--no-pane` because this tick never reads a pane: `decision` skips every
-	// non-ABSENT row as not-absent before it looks at `jump`, and FlaggedRow
-	// carries no pane field. Without it the script spawned one interpreter per
-	// LIVE row to resolve a pane this process discards, and one of those helpers
-	// held a read 11m49s until predicateTimeout killed it (2026-11-16). Measured:
-	// a full run drops from 88 s to 19 s.
-	//
-	// ⚠️ Requires a predicate that knows the flag (bborbe/claude-supervisor#929).
-	// An older script rejects it as an unrecognised argument and EVERY tick then
-	// fails, so that PR must be deployed before this one.
-	out, err := runner.Run(ctx, python, s.Script, "--json", "--no-pane")
-	if err != nil {
-		return nil, errors.Wrap(ctx, err, "run flagged-rows")
-	}
-	var payload struct {
-		Rows []FlaggedRow `json:"rows"`
-	}
-	if err := json.Unmarshal(out, &payload); err != nil {
-		return nil, errors.Wrap(ctx, err, "decode flagged rows")
-	}
-	// Every row the flagged-rows predicate returns IS flagged — that is its
-	// eligibility rule — but `Flag` is `json:"-"`, so the decode leaves it false.
-	// Set it here, at the one source that knows, so a consumer that counts only
-	// flagged rows (the row-state classifier) does not silently drop them all.
-	for i := range payload.Rows {
-		payload.Rows[i].Flag = true
-	}
-	return payload.Rows, nil
 }

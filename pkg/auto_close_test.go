@@ -277,3 +277,89 @@ var _ = ginkgo.Describe("ClosableRows", func() {
 		gomega.Expect(rows[0].Reason).To(gomega.Equal("deferred"))
 	})
 })
+
+type fixedRegistry []RegistryEntry
+
+func (f fixedRegistry) Entries(context.Context) ([]RegistryEntry, error) { return f, nil }
+
+type fixedDetached struct {
+	ids map[string]bool
+	err error
+}
+
+func (f fixedDetached) Detached(context.Context) (map[string]bool, error) { return f.ids, f.err }
+
+var _ = ginkgo.Describe("the tick's close of finished sessions", func() {
+	var (
+		closer *recordingCloser
+		lines  []string
+		tick   *FlaggedTick
+	)
+
+	ginkgo.BeforeEach(func() {
+		lines = nil
+		closer = &recordingCloser{result: "closed"}
+		tick = &FlaggedTick{
+			Source: closableSource{rows: []ClosableRow{
+				{Kind: "task", Vault: "v", Name: "Detached", SessionID: "gone", Reason: "finished"},
+				{Kind: "task", Vault: "v", Name: "In a tab", SessionID: "tab", Reason: "finished"},
+				{Kind: "task", Vault: "v", Name: "Held", SessionID: "held", Reason: "hold"},
+			}},
+			AutoClose:        closer,
+			DetachedSessions: fixedDetached{ids: map[string]bool{"gone": true}},
+			OwnVault:         DaemonVault{Name: "v"},
+			Logf:             func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) },
+		}
+	})
+
+	ginkgo.It("closes one no terminal shows and leaves one in an open tab", func() {
+		tick.closeHeldAndDeferred(context.Background())
+		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:gone", "task:held"}))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("reason=finished result=closed"))
+	})
+
+	ginkgo.It("keeps every finished session when it cannot tell, and still closes the rest", func() {
+		tick.DetachedSessions = fixedDetached{err: stderrors.New("ps failed")}
+		tick.closeHeldAndDeferred(context.Background())
+		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:held"}))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("ps failed"))
+
+		closer.calls = nil
+		tick.DetachedSessions = nil
+		tick.closeHeldAndDeferred(context.Background())
+		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:held"}))
+	})
+})
+
+var _ = ginkgo.Describe("DtachDetachedSessions", func() {
+	const table = `10 1  ??      dtach -A /tmp/a.sock -r winch cc-private
+11 10 ttys001 claude --resume a
+20 1  ??      dtach -A /tmp/b.sock -r winch cc-private
+21 20 ttys002 claude --resume b
+22 1  ttys003 dtach -a /tmp/b.sock -r ctrl_l
+31 1  ttys004 claude --resume c
+41 11 ??      /bin/zsh -c claude --print
+42 41 ??      claude --print
+`
+	sessions := func(err error) DtachDetachedSessions {
+		return DtachDetachedSessions{
+			Registry: fixedRegistry{
+				{PID: 11, SessionID: "detached"}, {PID: 21, SessionID: "reattached"},
+				{PID: 31, SessionID: "no-dtach"}, {PID: 42, SessionID: "started-inside-a"},
+				{PID: 99, SessionID: "stale"},
+			},
+			Processes: func(context.Context) (DtachSnapshot, error) { return ParseDtachProcs(table), err },
+		}
+	}
+
+	ginkgo.It("names only a session dtach holds with no client", func() {
+		ids, err := sessions(nil).Detached(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ids).To(gomega.Equal(map[string]bool{"detached": true}))
+	})
+
+	ginkgo.It("reports an unreadable process table", func() {
+		_, err := sessions(stderrors.New("ps failed")).Detached(context.Background())
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})

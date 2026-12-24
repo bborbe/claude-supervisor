@@ -256,30 +256,59 @@ func observedChannelFor(session Session) string {
 	return ObservedChannelNone
 }
 
-// publishRecord queues this child's current state for the record writer.
+// publishRecord queues this child's current state for the record writer when it
+// is a REAL state change — a record identical to the last one published is
+// dropped.
 //
 // It never blocks and never grows the queue: a newer record replaces an unposted
 // one, because the reader needs the LATEST state and an intermediate `busy`
 // between two `busy` samples carries no information. Called from the tailer
 // AFTER apply returns, so it never holds the fold's lock across a network call.
+//
+// ⚠️ The tailer calls this after EVERY event line, and a streaming turn emits a
+// `stream_event` line per delta while the state stays `busy`. Before the compare
+// each delta posted the same record over HTTP — measured 2026-12-22: 44,597
+// POST /api/1.0/session-record in 18.5 min, 5 busy sessions sent 54.9 % of them
+// (one sent 7,339, up to 21 in one second). Only a changed record is posted now;
+// the 30 s re-post (publishRecordForced) keeps an unchanged one fresh.
 func (c *child) publishRecord() {
+	c.publishRecordIfChanged(false)
+}
+
+// publishRecordForced queues the current record even when it is unchanged — the
+// periodic re-post that keeps a quiet session inside the store's freshness window.
+func (c *child) publishRecordForced() {
+	c.publishRecordIfChanged(true)
+}
+
+// publishRecordIfChanged builds the record and queues it when force is set or the
+// record differs from the last one published.
+func (c *child) publishRecordIfChanged(force bool) {
 	if c.recordQueue == nil {
 		return
 	}
 	session := c.snapshot()
-	c.mutex.RLock()
+	c.mutex.Lock()
 	writer := c.recordWriter
 	token := c.recordToken
 	closed := c.closed
-	c.mutex.RUnlock()
+	last := c.lastRecord
 	// No token means no writer identity, which means the store would refuse the
 	// write with 403. Publishing anyway would fill the log with refusals for a
 	// child that is simply unrecorded.
 	if writer == nil || token == "" {
+		c.mutex.Unlock()
 		return
 	}
 	record := buildObservedRecord(*session, "", "")
 	record.Closed = closed
+	if !force && last != nil && sameObservedRecord(*last, record) {
+		c.mutex.Unlock()
+		return
+	}
+	published := record
+	c.lastRecord = &published
+	c.mutex.Unlock()
 	select {
 	case c.recordQueue <- record:
 		return
@@ -293,6 +322,59 @@ func (c *child) publishRecord() {
 	case c.recordQueue <- record:
 	default:
 	}
+}
+
+// sameObservedRecord reports whether two records carry the same state.
+//
+// Every field is compared by value, with the Question and Closed pointers
+// dereferenced, so a repeated snapshot of an unchanged session is equal while
+// any state change (activity, open/closed question, role, type) is not.
+func sameObservedRecord(a, b ObservedRecord) bool {
+	if a.SessionID != b.SessionID ||
+		a.Role != b.Role ||
+		a.Task != b.Task ||
+		a.Vault != b.Vault ||
+		a.SessionType != b.SessionType ||
+		a.Activity != b.Activity {
+		return false
+	}
+	if !sameObservedQuestion(a.Question, b.Question) {
+		return false
+	}
+	return sameObservedClosed(a.Closed, b.Closed)
+}
+
+// sameObservedQuestion compares two open-question snapshots by value.
+func sameObservedQuestion(a, b *ObservedQuestion) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	if a.ID != b.ID || a.Kind != b.Kind || a.Text != b.Text || a.Channel != b.Channel {
+		return false
+	}
+	if (a.OpenedAt == nil) != (b.OpenedAt == nil) {
+		return false
+	}
+	if a.OpenedAt != nil && !a.OpenedAt.Equal(*b.OpenedAt) {
+		return false
+	}
+	if len(a.Options) != len(b.Options) {
+		return false
+	}
+	for i := range a.Options {
+		if a.Options[i] != b.Options[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// sameObservedClosed compares two closed-question snapshots by value.
+func sameObservedClosed(a, b *ObservedClosed) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 // headlessRecordRepostInterval is how often a live headless child re-posts its
@@ -347,10 +429,10 @@ func (c *child) runRecordPoster() {
 			c.postRecord(record)
 		case <-repost.C:
 			// A quiet session has no event to publish, so its record would age out
-			// of the freshness window. publishRecord snapshots the CURRENT state and
-			// replaces any unposted record, so a re-post can neither resurrect a
+			// of the freshness window. publishRecordForced snapshots the CURRENT state
+			// and replaces any unposted record, so a re-post can neither resurrect a
 			// closed question nor overwrite a newer state with an older one.
-			c.publishRecord()
+			c.publishRecordForced()
 		}
 	}
 }

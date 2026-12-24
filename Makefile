@@ -134,6 +134,12 @@ check-step-when: $(CHECK_BIN)
 check-round-split: $(CHECK_BIN)
 	@$(CHECK_BIN) round-split
 
+# The fleet round's chat print is the one-screen `<round>.screen` and the manager never
+# reads `<round>.render`. Static docs contract by default; `--screen/--render/--board`
+# validates a live round.
+check-fleet-screen: $(CHECK_BIN)
+	@$(CHECK_BIN) fleet-screen
+
 check-manager-proposal-row: $(CHECK_BIN)
 	@$(CHECK_BIN) manager-proposal-row
 
@@ -199,8 +205,8 @@ check-drive-nudges-sent: $(CHECK_BIN)
 check-freeable-tabs-acted: $(CHECK_BIN)
 	@$(CHECK_BIN) freeable-tabs-acted
 
-# A finished headless (`sdk-cli`) worker cannot self-close: vault-cli's session-self-exit.py
-# proves a tty and always answers `SELF-EXIT: stay` for one, so the round must close it
+# A finished headless (`sdk-cli`) worker cannot self-close: `claude-wrapper self-exit`
+# proves a terminal and always answers `SELF-EXIT: stay` for one, so the round must close it
 # through the close command. Measured 2026-11-10: a finished worker sat idle 45 minutes with
 # its PR merged, and the reap leg only drafted a message it could never act on.
 check-headless-reap-close: $(CHECK_BIN)
@@ -301,12 +307,13 @@ $(TEST_FLEET_BOARD_BIN): $(shell find . -name '*.go' -not -path './vendor/*' 2>/
 test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 	@rc=0; \
 	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" node --test server/*.test.mjs || rc=1; \
-	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" FLEET_BOARD_BIN="$(TEST_FLEET_BOARD_BIN)" python3 -m unittest discover -s scripts/tests || rc=1; \
 	exit $$rc
 
 # `test`, not `check`: `check` only parses, `test` runs the suites — and `test: check`, so
 # the parse checks stay implied. CI runs this target, so depending on `check` alone is what
-# let a red suite report green: `node --test` and `unittest discover` had never run in CI.
+# let a red suite report green: `node --test` had never run in CI. The Python suite is
+# gone with the last `scripts/` script (`scripts/tests/` holds fixtures only; `make
+# check-py-count` reads 0), so the target runs the server suite alone.
 #
 # ⚠️ Requires `npm install --no-audit --no-fund` **inside `server/`** before the first run; CI
 # does exactly that at `.github/workflows/ci.yml:24-25` — the `run:` line and its
@@ -321,9 +328,9 @@ test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 # a reader following the wrong directory gets no feedback that they did. `server/package.json`'s
 # own `start` script is `bun install --no-summary && node supervisor.mjs`, so `bun install`
 # inside `server/` works too.
-precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-budget check-py-count check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
+precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-budget check-py-count check-gate-class-order check-step-when check-round-split check-fleet-screen check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
 
-.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-topic-goal-row-legend check-budget check-py-count update-py-baseline check-gate-class-order check-step-when check-round-split check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
+.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-topic-goal-row-legend check-budget check-py-count update-py-baseline check-gate-class-order check-step-when check-round-split check-fleet-screen check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
 
 # ── Go daemon (moved here 2026-12-08; provenance in CHANGELOG) ────────────
 #

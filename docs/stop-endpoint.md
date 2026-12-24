@@ -179,12 +179,16 @@ session's id to the close path.
 Every step can run twice: a second call re-clears `running` and retries the
 close. That is how vault-ui's Close button retries a refused close.
 
-## Auto-close on a held, deferred or stopped row
+## Auto-close on a held, deferred, stopped or finished row
 
 The close step alone is shared with the flagged tick. A task, goal or topic page
 that is at `status: hold`, deferred more than 15 minutes out
-(`pkg.DeferredAutoCloseFloor`), or at `in_progress` with `running: false`, is a
-page whose session should not be running. The tick runs the guarded close on
+(`pkg.DeferredAutoCloseFloor`), or at `in_progress` with `running: false` and no
+operator flag, is a
+page whose session should not be running. So is a `completed` or `aborted` page,
+under two extra conditions: no terminal shows the session (it is held by a dtach
+server with no client), and no other page records it as unfinished. A finished
+session in an open tab is left to whoever is reading it. The tick runs the guarded close on
 each such page's recorded session once per tick, so a live session that outlived
 the stop stops holding a fleet slot.
 
@@ -194,7 +198,8 @@ into or a park is closing), then runs the same close path — the daemon's own
 child table first, then `close-worker` — so the same guards and the same
 refusal tokens apply:
 
-- `refused:gate-held` — parked on an unanswered permission or question;
+- `refused:gate-held` — parked on an unanswered permission or question. A closer
+  that only asks for `/exit` does not count when the session has no pane;
 - `refused:busy-target` — mid-turn, or idle with a pending turn;
 - `refused:live-workers` / `refused:liveness-unknown` — a manager whose workers
   are live or cannot be counted.

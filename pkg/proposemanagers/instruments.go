@@ -322,7 +322,7 @@ type capFacts struct {
 
 // resolveCap calls the node resolver for the manager cap.
 func (r *runner) resolveCap() *capFacts {
-	env := append([]string{}, os.Environ()...)
+	env := append([]string{}, pkg.StripWorkerCredentialEnv(os.Environ(), nil)...)
 	env = append(env, "MANAGER_CAP_CONFIG="+r.env.config)
 	result := runCommand(
 		r.ctx,

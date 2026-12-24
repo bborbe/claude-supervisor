@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
 )
@@ -98,6 +99,16 @@ func closerTailWindowStart(size int64) int64 {
 	return size - reapcloser.WindowBytes
 }
 
+// closerResetBufPool holds the window buffer closerTailReset reads into. The
+// pooled slice is kept at reapcloser.WindowBytes capacity: every reset's window
+// is at most that size, so no reset needs to grow it.
+var closerResetBufPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, reapcloser.WindowBytes)
+		return &buf
+	},
+}
+
 // closerTailReset rebuilds the state from the file's last window.
 //
 // It mirrors reapcloser.TailLines(path, WindowBytes): a fragment starting before
@@ -110,7 +121,15 @@ func closerTailReset(path string, size int64, state *closerTailState) (string, b
 	}
 	defer func() { _ = file.Close() }()
 	windowStart := closerTailWindowStart(size)
-	buf := make([]byte, size-windowStart)
+	// The window never exceeds reapcloser.WindowBytes, so one pooled buffer of
+	// that size serves every reset: a fresh 256 KB allocation per reset showed
+	// as GC assist in the reset's CPU time.
+	pooled := closerResetBufPool.Get().(*[]byte)
+	buf := (*pooled)[:size-windowStart]
+	defer func() {
+		*pooled = buf[:0]
+		closerResetBufPool.Put(pooled)
+	}()
 	if len(buf) > 0 {
 		n, readErr := file.ReadAt(buf, windowStart)
 		if readErr != nil && readErr != io.EOF {
@@ -213,34 +232,228 @@ func closerTailAdvance(
 // rules as lastCloserText: blank lines are dropped, an undecodable line makes
 // the tail unreadable, a `result` line moves the boundary, and an assistant
 // line carrying text becomes the newest closer candidate.
+// transcriptHead is the part of a transcript record consumeCloserLine reads
+// before deciding whether a line can hold a closer.
+//
+// ⚠️ **It omits `message` on purpose.** transcriptRecord carries `message` as a
+// json.RawMessage, so decoding a line into it copies the whole message value —
+// and in a 256 KB events window only 29 of 642 lines were `assistant` and none
+// `result`: the bytes were in `user` and `stream_event` lines the closer never
+// reads. A struct without the field skips the value without copying it.
+//
+// It fails on exactly the lines transcriptRecord failed on: `message` is a
+// json.RawMessage there, which accepts any valid JSON value, so the only fields
+// whose types can reject a line are the three string fields this struct carries.
+type transcriptHead struct {
+	Type      string `json:"type"`
+	Timestamp string `json:"timestamp"`
+	Result    string `json:"result"`
+}
+
+// closerLineMarkers are the words a line must contain to possibly be an
+// assistant or result record. A line with neither cannot carry a closer: the
+// record's own `type` value would have to be one of the two words.
+var closerLineMarkers = [][]byte{[]byte("assistant"), []byte("result")}
+
+// closerLineEscapes is the only way a marker word can hide from a raw byte
+// search: a JSON `\uXXXX` escape inside the `type` value.
+var closerLineEscapes = []byte(`\u`)
+
+// closerLineDecodable reports whether json.Unmarshal into transcriptRecord would
+// succeed. It runs on the fast path for lines that cannot be a closer record:
+// those still have to be rejected when malformed or wrongly typed, exactly as
+// the full decode rejected them.
+//
+// transcriptRecord's fields are Type, Timestamp and Result (strings) and Message
+// (a json.RawMessage, which accepts any valid JSON value), so a line is rejected
+// iff it is not well-formed JSON, is not an object (null is a no-op for a
+// struct), or one of the three string fields holds a non-string, non-null value.
+// The syntax check is json.Valid rather than a hand-rolled scanner: a hand
+// scanner accepted invalid escapes, raw control characters and malformed
+// numbers that json.Unmarshal rejects, which broke parity on malformed lines.
+// Only the field-type check below is hand-written, over a body json.Valid has
+// already proved well-formed.
+func closerLineDecodable(body []byte) bool {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return false
+	}
+	if !json.Valid(trimmed) {
+		return false
+	}
+	if trimmed[0] == 'n' {
+		return true
+	}
+	if trimmed[0] != '{' {
+		return false
+	}
+	i := skipJSONSpace(trimmed, 1)
+	if i < len(trimmed) && trimmed[i] == '}' {
+		return true
+	}
+	for i < len(trimmed) {
+		key, next, ok := scanJSONStringRaw(trimmed, i)
+		if !ok {
+			return false
+		}
+		i = skipJSONSpace(trimmed, next)
+		if i >= len(trimmed) || trimmed[i] != ':' {
+			return false
+		}
+		i = skipJSONSpace(trimmed, i+1)
+		if i >= len(trimmed) {
+			return false
+		}
+		if closerKnownField(key) && trimmed[i] != '"' && trimmed[i] != 'n' {
+			return false
+		}
+		next, ok = skipCloserValue(trimmed, i)
+		if !ok {
+			return false
+		}
+		i = skipJSONSpace(trimmed, next)
+		if i >= len(trimmed) {
+			return false
+		}
+		if trimmed[i] == '}' {
+			return skipJSONSpace(trimmed, i+1) == len(trimmed)
+		}
+		if trimmed[i] != ',' {
+			return false
+		}
+		i = skipJSONSpace(trimmed, i+1)
+	}
+	return false
+}
+
+// closerKnownField reports whether a top-level key names one of transcriptRecord's
+// string fields, matched the way encoding/json matches a struct field: Unicode
+// case folding after JSON escapes are decoded. A raw byte compare would miss
+// `{"Type":123}` or `{"\u0074ype":123}`, which the full decode rejects but the
+// fast path must reject too.
+func closerKnownField(raw []byte) bool {
+	if bytes.IndexByte(raw, '\\') < 0 {
+		return bytes.EqualFold(raw, []byte("type")) ||
+			bytes.EqualFold(raw, []byte("timestamp")) ||
+			bytes.EqualFold(raw, []byte("result"))
+	}
+	var name string
+	if json.Unmarshal(append(append([]byte{'"'}, raw...), '"'), &name) != nil {
+		return false
+	}
+	return strings.EqualFold(name, "type") ||
+		strings.EqualFold(name, "timestamp") ||
+		strings.EqualFold(name, "result")
+}
+
+// skipCloserValue skips one JSON value without allocating: the context-free
+// sibling of skipJSONValue for the closer line check.
+func skipCloserValue(body []byte, i int) (int, bool) {
+	if i >= len(body) {
+		return i, false
+	}
+	switch body[i] {
+	case '"':
+		_, next, ok := scanJSONStringRaw(body, i)
+		return next, ok
+	case '{', '[':
+		var backing [32]byte
+		closers := backing[:0]
+		for i < len(body) {
+			switch body[i] {
+			case '"':
+				_, next, ok := scanJSONStringRaw(body, i)
+				if !ok {
+					return i, false
+				}
+				i = next
+			case '{':
+				closers = append(closers, '}')
+				i++
+			case '[':
+				closers = append(closers, ']')
+				i++
+			case '}', ']':
+				if len(closers) == 0 || body[i] != closers[len(closers)-1] {
+					return i, false
+				}
+				closers = closers[:len(closers)-1]
+				i++
+				if len(closers) == 0 {
+					return i, true
+				}
+			default:
+				i++
+			}
+		}
+		return i, false
+	default:
+		start := i
+		for i < len(body) && !isJSONDelimiter(body[i]) {
+			i++
+		}
+		return i, i > start
+	}
+}
+
 func consumeCloserLine(state *closerTailState, line []byte, lineStart int64) {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 {
 		return
 	}
-	var record transcriptRecord
-	if json.Unmarshal(trimmed, &record) != nil {
+	// A marker word can be spelled with a `\u` escape (`"\u0072esult"` decodes
+	// to `result`), which no raw byte search sees; such a line takes the decode
+	// path so its decoded `type` decides. `\u` is rare, so the fast path still
+	// covers the ordinary lines.
+	if !bytes.Contains(trimmed, closerLineMarkers[0]) &&
+		!bytes.Contains(trimmed, closerLineMarkers[1]) &&
+		!bytes.Contains(trimmed, closerLineEscapes) {
+		// Not a closer record — but an undecodable or wrongly typed line still
+		// makes the tail unreadable, so the line is validated without
+		// allocating a record.
+		if !closerLineDecodable(trimmed) {
+			state.badOffsets = append(state.badOffsets, lineStart)
+		}
+		state.resultNewest = false
+		return
+	}
+	var head transcriptHead
+	if json.Unmarshal(trimmed, &head) != nil {
 		state.badOffsets = append(state.badOffsets, lineStart)
 		state.resultNewest = false
 		return
 	}
-	if record.Type == "result" {
+	if head.Type == "result" {
 		state.lastResultOffset = lineStart
 		state.resultNewest = true
 		state.resultText = ""
-		if strings.TrimSpace(record.Result) != "" {
-			state.resultText = record.Result
+		if strings.TrimSpace(head.Result) != "" {
+			state.resultText = head.Result
 		}
 		return
 	}
 	state.resultNewest = false
-	if record.Type != "assistant" {
+	if head.Type != "assistant" {
 		return
 	}
-	if text := assistantTextBytes(trimmed); strings.TrimSpace(text) != "" {
+	if text := assistantMessageText(trimmed); strings.TrimSpace(text) != "" {
 		state.lastAssistantOffset = lineStart
 		state.assistantText = text
 	}
+}
+
+// assistantMessageText returns the joined text blocks of an assistant line whose
+// type/timestamp/result fields the head decode has already validated. It decodes
+// only the message object, so it never copies the whole message into a
+// json.RawMessage the way assistantTextBytes does.
+func assistantMessageText(line []byte) string {
+	var record struct {
+		Message messageBody `json:"message"`
+	}
+	if json.Unmarshal(line, &record) != nil {
+		return ""
+	}
+	return messageBodyText(record.Message)
 }
 
 // closerTailText resolves the state to the closer text for a file of size.

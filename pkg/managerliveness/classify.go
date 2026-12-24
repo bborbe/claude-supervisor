@@ -12,7 +12,10 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 var sessionIDShape = regexp.MustCompile(`^[0-9a-zA-Z-]{1,64}$`)
@@ -376,14 +379,75 @@ func absPath(path string) string {
 	return abs
 }
 
-func dirHas(dir, want string) (string, bool) {
+// pageDirListing is one page directory's entry names with the mtime they were
+// read at.
+type pageDirListing struct {
+	modTime   time.Time
+	scannedAt time.Time
+	names     []string
+}
+
+// pageDirListings memoises each page directory's entry names by mtime, so
+// pageKinds/pagePath/dirHas do not re-read the whole directory (25 Tasks holds
+// thousands of files) for every subject classified. Measured 2026-12-22 on the
+// v0.584.8 300 s profile: dirHas → os.ReadDir 0.18 s.
+var pageDirListings = struct {
+	mu      sync.Mutex
+	entries map[string]pageDirListing
+}{entries: map[string]pageDirListing{}}
+
+// maxPageDirListings bounds the cache; the daemon touches a handful of page
+// directories, so hitting the bound means a caller with many roots.
+const maxPageDirListings = 256
+
+// dirNames returns the entry names of dir, serving them from the mtime-keyed
+// cache when the directory is unchanged and its mtime is strictly older than
+// the read that cached it (a change inside the filesystem's timestamp
+// granularity forces a re-read).
+func dirNames(dir string) ([]string, error) {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return nil, err
+	}
+	pageDirListings.mu.Lock()
+	if entry, ok := pageDirListings.entries[dir]; ok &&
+		entry.modTime.Equal(info.ModTime()) &&
+		info.ModTime().Before(entry.scannedAt) {
+		names := entry.names
+		pageDirListings.mu.Unlock()
+		return names, nil
+	}
+	pageDirListings.mu.Unlock()
+	scannedAt := time.Now()
 	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	pageDirListings.mu.Lock()
+	if len(pageDirListings.entries) >= maxPageDirListings {
+		clear(pageDirListings.entries)
+	}
+	pageDirListings.entries[dir] = pageDirListing{
+		modTime:   info.ModTime(),
+		scannedAt: scannedAt,
+		names:     names,
+	}
+	pageDirListings.mu.Unlock()
+	return names, nil
+}
+
+func dirHas(dir, want string) (string, bool) {
+	names, err := dirNames(dir)
 	if err != nil {
 		return "", false
 	}
-	for _, entry := range entries {
-		if strings.ToLower(entry.Name()) == want {
-			return entry.Name(), true
+	for _, name := range names {
+		if strings.ToLower(name) == want {
+			return name, true
 		}
 	}
 	return "", false
@@ -422,7 +486,9 @@ func pagePath(subject, vault, kind string) (string, bool) {
 
 // subjectPageRunningFalse reports whether the subject's own-tier page carries
 // `running: false` — the only stand-down signal. A missing page, an unreadable
-// page, or an absent/unparseable `running` is NOT a stand-down.
+// page, or an absent/unparseable `running` is NOT a stand-down, and neither is
+// `running: false` on an unfinished operator-flagged page: the flag keeps the row
+// running, unless the page is on hold or deferred past now.
 func subjectPageRunningFalse(subject, vault, kind string) bool {
 	page, found := pagePath(subject, vault, kind)
 	if !found {
@@ -432,8 +498,22 @@ func subjectPageRunningFalse(subject, vault, kind string) bool {
 	if err != nil {
 		return false
 	}
-	running, hasRunning := frontmatterValue(string(raw), "running")
-	return hasRunning && falsy(running)
+	text := string(raw)
+	running, hasRunning := frontmatterValue(text, "running")
+	if !hasRunning || !falsy(running) {
+		return false
+	}
+	flag, _ := frontmatterValue(text, "flag")
+	setBy, _ := frontmatterValue(text, "flag_set_by")
+	switch status, _ := frontmatterValue(text, "status"); status {
+	case "completed", "aborted", "hold":
+		return true
+	}
+	if deferDate, _ := frontmatterValue(text, "defer_date"); sweepgate.IsDeferred(
+		time.Now(), sweepgate.Task{DeferDate: deferDate}) {
+		return true
+	}
+	return !sweepgate.OperatorFlaggedValue(flag, setBy)
 }
 
 // subjectDeferDate is the page's `defer_date` instant plus a reason when a value

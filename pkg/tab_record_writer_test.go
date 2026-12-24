@@ -376,6 +376,54 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		cancel()
 	})
 
+	ginkgo.It("re-posts the cached record without re-reading the hook files when nothing changed", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "idle", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+		eventsPath := filepath.Join(attentionDir, "tab-1"+tabEventsSuffix)
+		writeTabFile(attentionDir, "tab-1"+tabEventsSuffix,
+			`{"item_id":"q1","type":"close","closed_by":"PreToolUse","ts":2}`+"\n")
+
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+		)
+
+		ctx := context.Background()
+		tabWriter.adopt(ctx)
+		gomega.Expect(writer.snapshot()).To(gomega.HaveLen(1))
+		gomega.Expect(writer.snapshot()[0].record.Closed).NotTo(gomega.BeNil())
+		gomega.Expect(writer.snapshot()[0].record.Closed.By).To(gomega.Equal("pane"))
+
+		// Same-size, same-mtime rewrite: the signature cannot see it. A re-post
+		// that re-read the files would build the new close word; the cached
+		// record keeps the one the signature describes.
+		before, err := os.Stat(eventsPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		writeTabFile(attentionDir, "tab-1"+tabEventsSuffix,
+			`{"item_id":"q1","type":"close","closed_by":"SessionEnd","ts":2}`+"\n")
+		gomega.Expect(os.Chtimes(eventsPath, before.ModTime(), before.ModTime())).To(gomega.Succeed())
+
+		tabWriter.repost(ctx)
+		gomega.Expect(writer.snapshot()).To(gomega.HaveLen(2))
+		gomega.Expect(writer.snapshot()[1].record.Closed.By).To(gomega.Equal("pane"))
+
+		// A real change (size moves) still goes through refresh.
+		writeTabFile(attentionDir, "tab-1"+tabEventsSuffix,
+			`{"item_id":"q1","type":"close","closed_by":"SessionEnd","ts":2}`+"\n"+"\n")
+		tabWriter.repost(ctx)
+		gomega.Expect(writer.snapshot()).To(gomega.HaveLen(3))
+		gomega.Expect(writer.snapshot()[2].record.Closed.By).To(gomega.Equal("exit"))
+	})
+
 	ginkgo.It("never adopts a headless child the wrapper holds", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(registryDir, registryFile{

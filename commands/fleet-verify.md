@@ -71,7 +71,7 @@ render the same.
    that reads through it — never PASS, and never silently skipped.
 
 1. **BOARD COUNT vs LIVE PANES (read).** The board's `needs-input` count is an **upper bound
-   presented as a count**: it inherits `is_open_gate()` from `who-needs-me.py`, and an entry clears
+   presented as a count**: it inherits `IsOpenGate` from `pkg/wnmsurface`, and an entry clears
    only on the worker's next tool call, so a cleared gate and a live one are byte-identical.
    Report the **delta and its direction** — `board N · live M · delta ±D`. A **negative** delta
    (board over-counts) is the known defect; a positive one means panes the board does not see.

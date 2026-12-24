@@ -14,10 +14,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/managerliveness"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // `claude-wrapper task-standdown` — the task tier's stand-down behind a verb, so
@@ -184,6 +186,7 @@ func stampPageByName(
 			title, err, strings.TrimSpace(output))
 		return 1
 	}
+	warnFlagKeepsRunning(ctx, "task-standdown", "task", title, vault, leafFieldReader, errOut)
 	fmt.Fprintf(out, "stopped\t%s\n", path)
 	return 0
 }
@@ -206,6 +209,54 @@ var leafFieldWriter = func(
 	}
 	output, err := exec.CommandContext(ctx, "vault-cli", args...).CombinedOutput()
 	return string(output), err
+}
+
+// leafFieldReader reads one frontmatter field of a task page. A package variable for
+// the reason leafFieldWriter is one: a spec must not read the live vault.
+var leafFieldReader = func(ctx context.Context, title, key, vault string) (string, error) {
+	output, err := exec.CommandContext(
+		ctx, "vault-cli", "--vault", vault, "task", "get", title, key,
+	).Output()
+	return strings.TrimSpace(string(output)), err
+}
+
+// warnFlagKeepsRunning says on errOut when the page just stood down carries the
+// operator's flag: such a row counts as running although its page now says
+// `running: false`. The stand-down never touches the flag, so without this line the
+// caller would read `stopped` on a row that keeps its session. A row on hold or
+// deferred past now stays down, so it gets no such line. The verdict on stdout
+// is unchanged. An unreadable flag is reported, never guessed.
+func warnFlagKeepsRunning(
+	ctx context.Context,
+	verb, kind, name, vault string,
+	read func(ctx context.Context, name, key, vault string) (string, error),
+	errOut io.Writer,
+) {
+	flagValue, err := read(ctx, name, "flag", vault)
+	if err == nil && flagValue != "" {
+		var setBy string
+		setBy, err = read(ctx, name, "flag_set_by", vault)
+		var status string
+		if err == nil {
+			status, err = read(ctx, name, "status", vault)
+		}
+		var deferDate string
+		if err == nil {
+			deferDate, err = read(ctx, name, "defer_date", vault)
+		}
+		if err == nil && pkg.FlagLiftsStandDown(
+			status, sweepgate.OperatorFlaggedValue(flagValue, setBy), setBy, deferDate, time.Now()) {
+			fmt.Fprintf(errOut,
+				"%s: the operator's flag keeps %s %q running: `running: false` is written, but the session is not closed and a closed one is reopened until the operator removes the flag\n",
+				verb, kind, name)
+			return
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(errOut,
+			"%s: could not read the flag of %s %q (%v); an operator flag would keep it running\n",
+			verb, kind, name, err)
+	}
 }
 
 // runTaskStanddownSession is `task-standdown.py --session`: resolve the page this
@@ -303,6 +354,7 @@ func runTaskStanddownSession(
 			meta.Title, err, strings.TrimSpace(output))
 		return 1
 	}
+	warnFlagKeepsRunning(ctx, "task-standdown", "task", meta.Title, vault, leafFieldReader, errOut)
 	fmt.Fprintf(out, "stopped %s\n", meta.Title)
 	return 0
 }

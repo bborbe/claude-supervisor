@@ -157,6 +157,7 @@ deliberately — never to make a failing Go test pass.
 
 ## Known, intentional deviations
 
+- **`manager-predispatch`'s `live_digest` pins finished rows to 0.** The Python hashed the liveness-change term for every tracked row, so a `completed`/`aborted` task whose session reading flips between ABSENT and UNKNOWN moved the live digest and made `--predicate` read NOT-FROZEN although no actionable work changed. The Go `liveDigestOf` skips that term for finished rows only (`liveLivenessChangeTerm` in `pkg/managerpredispatch/digest.go`); `digestOf` and the actionable signature keep it. The `manager_predispatch_gate.json` expectations were re-baselined for that rule (three `live_digest` values: `fc9ca75d…` → `1042c17b…`, `ba81101c…` → `53531940…`, `41fbbd7c…` → `d734186a…`); the rest of every case is unchanged.
 - **The usage line names the subcommand, not the script.** The Python printed
   `usage: closure-name-safe.py <name>` (its own `argv[0]` basename); the Go prints
   `usage: closure-name-safe <name>`. Only the exit code (2) is asserted for that case.

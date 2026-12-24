@@ -213,6 +213,66 @@ func (s DtachSnapshot) ClientTTYForSocket(socket string) string {
 	return ""
 }
 
+// isClaude reports whether the process is a Claude Code CLI.
+func (p DtachProc) isClaude() bool {
+	words := strings.Fields(p.Args)
+	return len(words) > 0 && filepath.Base(words[0]) == "claude"
+}
+
+// holdingSocket returns the dtach socket that holds pid's own session, "" when
+// none does.
+//
+// ⚠️ Stricter than SocketForPID, which answers for anything below a dtach server.
+// A claude started from another session's shell sits below that session's dtach
+// too, and must not be taken for it: the walk stops at the first claude above.
+func holdingSocket(byPID map[int]DtachProc, pid int) string {
+	cur := byPID[pid]
+	for range dtachAncestorHops {
+		parent, ok := byPID[cur.PPID]
+		if !ok || cur.PPID <= 1 || parent.isClaude() {
+			return ""
+		}
+		if socket := ParseDtachSocket(parent.Args); socket != "" {
+			return socket
+		}
+		cur = parent
+	}
+	return ""
+}
+
+// OwnSocketForPID returns the dtach socket that holds pid's own session, "" when
+// none does. Unlike SocketForPID it never answers with the socket of a session pid
+// was merely started from, so it is the one to use before ending anything.
+func (s DtachSnapshot) OwnSocketForPID(pid int) string {
+	return holdingSocket(s.byPID(), pid)
+}
+
+// ClientTTYs returns the tty (with the `/dev/` prefix) of every client attached to
+// socket, empty when the session is detached.
+func (s DtachSnapshot) ClientTTYs(socket string) []string {
+	bare := s.clientTTYs(socket)
+	ttys := make([]string, 0, len(bare))
+	for _, tty := range bare {
+		ttys = append(ttys, "/dev/"+tty)
+	}
+	return ttys
+}
+
+// clientTTYs returns the bare tty of every client attached to socket. dtach
+// mirrors clients, so one session can show in several terminals at once.
+func (s DtachSnapshot) clientTTYs(socket string) []string {
+	var ttys []string
+	for _, proc := range s {
+		if proc.TTY == "" || proc.TTY == "??" {
+			continue
+		}
+		if ParseDtachSocket(proc.Args) == socket {
+			ttys = append(ttys, strings.TrimPrefix(proc.TTY, "/dev/"))
+		}
+	}
+	return ttys
+}
+
 // DtachSessionMaps is the dtach join precomputed for every pid, tty and socket in one
 // snapshot — the JSON shape `claude-wrapper dtach-sessions` prints for its callers.
 //

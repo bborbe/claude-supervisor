@@ -1337,3 +1337,95 @@ var _ = ginkgo.Describe("spawn caps after review", func() {
 		gomega.Expect(string(body)).To(gomega.ContainSubstring("s1"))
 	})
 })
+
+// ledgerReadCounter counts reads so a spec can prove LiveCountSourceWithLedger
+// reuses the tick's ledger read instead of paying a second one.
+type ledgerReadCounter struct {
+	rosterLedger
+	rowsCalls int
+}
+
+func (l *ledgerReadCounter) Rows(ctx context.Context) ([]LedgerRow, error) {
+	l.rowsCalls++
+	return l.rosterLedger.Rows(ctx)
+}
+
+// heartbeatReadCounter counts reads so a spec can prove the heartbeat probe runs
+// only when the registry did not answer.
+type heartbeatReadCounter struct {
+	stubHeartbeats
+	calls int
+}
+
+func (h *heartbeatReadCounter) Rows(ctx context.Context) ([]HeartbeatRow, error) {
+	h.calls++
+	return h.stubHeartbeats.Rows(ctx)
+}
+
+// registryReadCounter counts reads of the registry probe.
+type registryReadCounter struct {
+	capsRegistry
+	calls int
+}
+
+func (r *registryReadCounter) Live(ctx context.Context) ([]RegistryEntry, error) {
+	r.calls++
+	return r.capsRegistry.Live(ctx)
+}
+
+var _ = ginkgo.Describe("spawn caps LiveCountSourceWithLedger", func() {
+	ctx := context.Background()
+
+	ginkgo.It("answers ledger from the tick's ledger read without reading the ledger or the heartbeats again", func() {
+		ledger := &ledgerReadCounter{rosterLedger: rosterLedger{rows: []LedgerRow{{SessionID: "a"}}}}
+		beats := &heartbeatReadCounter{stubHeartbeats: stubHeartbeats{rows: []HeartbeatRow{liveBeat("a")}}}
+		caps := testCaps(ledger, beats, workerAxisConfig(3, 50), ginkgo.GinkgoT().TempDir())
+		registry := &registryReadCounter{capsRegistry: capsRegistry{live: []RegistryEntry{{SessionID: "a"}}}}
+		caps.registry = registry
+
+		gomega.Expect(caps.LiveCountSourceWithLedger(ctx, true)).To(gomega.Equal("ledger"))
+		gomega.Expect(ledger.rowsCalls).To(gomega.Equal(0))
+		gomega.Expect(beats.calls).To(gomega.Equal(0))
+		gomega.Expect(registry.calls).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("answers registry when the tick's ledger read failed", func() {
+		ledger := &ledgerReadCounter{rosterLedger: rosterLedger{err: errors.New("boom")}}
+		beats := &heartbeatReadCounter{stubHeartbeats: stubHeartbeats{rows: []HeartbeatRow{liveBeat("a")}}}
+		caps := testCaps(ledger, beats, workerAxisConfig(3, 50), ginkgo.GinkgoT().TempDir())
+		caps.registry = &registryReadCounter{capsRegistry: capsRegistry{live: []RegistryEntry{{SessionID: "a"}}}}
+
+		gomega.Expect(caps.LiveCountSourceWithLedger(ctx, false)).To(gomega.Equal("registry"))
+		gomega.Expect(ledger.rowsCalls).To(gomega.Equal(0))
+		gomega.Expect(beats.calls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("answers ledger when only the heartbeat answers and the tick's ledger read succeeded", func() {
+		ledger := &ledgerReadCounter{rosterLedger: rosterLedger{rows: []LedgerRow{{SessionID: "a"}}}}
+		beats := &heartbeatReadCounter{stubHeartbeats: stubHeartbeats{rows: []HeartbeatRow{liveBeat("a")}}}
+		caps := testCaps(ledger, beats, workerAxisConfig(3, 50), ginkgo.GinkgoT().TempDir())
+		caps.registry = &registryReadCounter{capsRegistry: capsRegistry{err: errors.New("connection refused")}}
+
+		gomega.Expect(caps.LiveCountSourceWithLedger(ctx, true)).To(gomega.Equal("ledger"))
+		gomega.Expect(beats.calls).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("answers heartbeat when the registry fails, the heartbeat answers and the ledger read failed", func() {
+		ledger := &ledgerReadCounter{rosterLedger: rosterLedger{err: errors.New("boom")}}
+		beats := &heartbeatReadCounter{stubHeartbeats: stubHeartbeats{rows: []HeartbeatRow{liveBeat("a")}}}
+		caps := testCaps(ledger, beats, workerAxisConfig(3, 50), ginkgo.GinkgoT().TempDir())
+		caps.registry = &registryReadCounter{capsRegistry: capsRegistry{err: errors.New("connection refused")}}
+
+		gomega.Expect(caps.LiveCountSourceWithLedger(ctx, false)).To(gomega.Equal("heartbeat"))
+	})
+
+	ginkgo.It("answers none when neither liveness channel answers, whatever the ledger read said", func() {
+		ledger := &ledgerReadCounter{rosterLedger: rosterLedger{rows: []LedgerRow{{SessionID: "a"}}}}
+		beats := &heartbeatReadCounter{stubHeartbeats: stubHeartbeats{err: errors.New("connection refused")}}
+		caps := testCaps(ledger, beats, workerAxisConfig(3, 50), ginkgo.GinkgoT().TempDir())
+		caps.registry = &registryReadCounter{capsRegistry: capsRegistry{err: errors.New("connection refused")}}
+
+		gomega.Expect(caps.LiveCountSourceWithLedger(ctx, true)).To(gomega.Equal("none"))
+		gomega.Expect(caps.LiveCountSourceWithLedger(ctx, false)).To(gomega.Equal("none"))
+	})
+})

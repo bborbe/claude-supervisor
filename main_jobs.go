@@ -25,6 +25,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -629,6 +630,7 @@ func startBoardDelivery(
 	attentionURL string,
 	sessions pkg.SessionStore,
 	taskIndexCache *fleetsessions.TaskIndexCache,
+	vaultIndexCache *fleetboard.VaultIndexCache,
 ) {
 	deliveryCtx, stopDelivery := signal.NotifyContext(
 		context.Background(), os.Interrupt, syscall.SIGTERM,
@@ -644,10 +646,10 @@ func startBoardDelivery(
 		Store:      pkg.NewBoardStore(attentionURL, nil),
 		Decider:    decider,
 		SessionDir: sessionDir,
-		CardCloser: pkg.NewAttentionCloser(attentionURL, nil),
+		CardCloser: pkg.NewAttentionReasonCloser(attentionURL, nil),
 		// Same resolver the roster server builds per call, so both arms decide
 		// ownership through one type.
-		AnswerTier: answerTierResolver{cache: taskIndexCache},
+		AnswerTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
 	}
 	go func() {
 		defer stopDelivery()
@@ -705,6 +707,7 @@ func newFlaggedTick(
 	attentionURL string,
 	stall pkg.ProgressStallClock,
 	autoClose pkg.AutoCloser,
+	restarter pkg.Restarter,
 	taskIndex *pkg.TaskIndexHolder,
 	shared *pkg.SharedIndexSnapshot,
 ) *pkg.FlaggedTick {
@@ -759,6 +762,31 @@ func newFlaggedTick(
 		// deferred row's live session is closed through the same guards and the
 		// same refusal tokens the operator's Stop uses.
 		AutoClose: autoClose,
+		// The close pass reads a cached list; the page file is re-read before a
+		// `running: false` row is closed.
+		StoppedRows: pkg.VaultCLIStoppedRowConfirmer{
+			VaultCLI: pkg.ExecCommandRunner{},
+			Now:      now,
+		},
+		// A finished row's session is closed only when no terminal shows it.
+		DetachedSessions: pkg.DtachDetachedSessions{Registry: registry},
+		// The admitted rows come from that cached list too, so each page is re-read
+		// before its session is opened.
+		WantedRows: pkg.VaultCLIStoppedRowConfirmer{
+			VaultCLI: pkg.ExecCommandRunner{},
+			Now:      now,
+		},
+		// The same restart primitive the reconcile endpoint serves, so a mode
+		// switch whose nudge was dropped — or refused busy-target mid-turn —
+		// lands on a later tick through the same guards.
+		Restarter: restarter,
+		// The same liveness sources the reconcile endpoint reads, so the tick
+		// measures a live session's actual mode the same way.
+		ModeLiveness: pkg.LiveVerdictLiveness{
+			Registry:   registry,
+			Children:   supervisor.List,
+			Heartbeats: heartbeats.Rows,
+		},
 		// The same vault family the open executor refuses on, applied at row
 		// SELECTION: a foreign row is skipped here and never enters the open batch,
 		// so this daemon spends no attempt on a row only another daemon can serve.

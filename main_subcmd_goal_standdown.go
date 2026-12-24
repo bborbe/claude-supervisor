@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // `claude-wrapper goal-standdown` — the goal tier's deliberate-stop page clear, the Go home
@@ -64,6 +66,16 @@ var goalStanddownExec = func(
 		return stdout.String(), stderr.String(), exitErr.ExitCode(), true
 	}
 	return "", "", 0, false
+}
+
+// asExitError narrows a wait error to its exit code without importing errors here.
+func asExitError(err error, target **exec.ExitError) bool {
+	exitErr, ok := err.(*exec.ExitError)
+	if !ok {
+		return false
+	}
+	*target = exitErr
+	return true
 }
 
 // goalStanddownConfig is the parsed CLI.
@@ -276,6 +288,22 @@ func goalStanddownShow(ctx context.Context, subject, vault string) (string, map[
 	return name, fields, true
 }
 
+// goalStanddownGetField reads one field of the goal page through `vault-cli goal get`.
+func goalStanddownGetField(ctx context.Context, name, key, vault string) (string, error) {
+	args := []string{"goal", "get", name, key}
+	if vault != "" {
+		args = append(args, "--vault", vault)
+	}
+	stdout, stderr, code, ok := goalStanddownRun(ctx, 30*time.Second, "vault-cli", args...)
+	if !ok {
+		return "", errors.Errorf(ctx, "vault-cli did not run")
+	}
+	if code != 0 {
+		return "", errors.Errorf(ctx, "exit %d: %s", code, lastNonEmptyLine(stderr))
+	}
+	return strings.TrimSpace(stdout), nil
+}
+
 // goalStanddownSetField runs one `vault-cli goal set`; "" on success, a reason on failure.
 func goalStanddownSetField(ctx context.Context, name, key, value, vault string) string {
 	args := []string{"goal", "set", name, key, value}
@@ -405,6 +433,7 @@ func goalStanddownStamp(
 		fmt.Fprintf(errOut, "could not write running: %s\n", reason)
 		return 1
 	}
+	warnFlagKeepsRunning(ctx, "goal-standdown", "goal", name, cfg.vault, goalStanddownGetField, errOut)
 	fmt.Fprintf(out, "stopped\t%s\n", name)
 	return 0
 }

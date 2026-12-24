@@ -36,23 +36,26 @@ type RowStateResult struct {
 	State       RowSessionState `json:"state"`
 	SessionType RowSessionType  `json:"session_type"`
 	Pane        string          `json:"pane"`
-	Detail      string          `json:"detail,omitempty"`
+	// Dtach is true when dtach holds the session, so its tab can be closed and
+	// opened again without ending it. Filled with Pane, for interactive sessions.
+	Dtach  bool   `json:"dtach"`
+	Detail string `json:"detail,omitempty"`
 }
 
 // RowStateSurface serves the per-row session-state read: one row's recorded
 // session against the wrapper's own liveness sources, launch state and pane.
 //
-// It reads the page through vault-cli (`claude_session_id`, `running`,
-// `status`, `defer_date`) and derives the state from the same liveness verdicts
-// the reconcile decision reads, so the board and the fleet cannot disagree
-// about whether a row has a live session. The state vocabulary and the
-// derivation are in row_state.go.
+// It reads the page's frontmatter fields (`claude_session_id`, `running`,
+// `status`, `defer_date`) from the vault index through Rows and derives the
+// state from the same liveness verdicts the reconcile decision reads, so the
+// board and the fleet cannot disagree about whether a row has a live session.
+// The state vocabulary and the derivation are in row_state.go.
 type RowStateSurface struct {
 	Vaults   VaultLister
 	OwnVault DaemonVault
-	// VaultCLI reads the page's frontmatter fields directly (`vault-cli <kind>
-	// get`), never through vault-api's cached list.
-	VaultCLI CommandRunner
+	// Rows lists a vault's rows of one kind from the vault index. The page is
+	// matched by title; no vault-cli process is spawned per read.
+	Rows RowStateRowsSource
 	// Registry reads Claude Code's session registry.
 	Registry SessionRegistry
 	// Children lists the daemon's own child table. Nil skips it.
@@ -119,18 +122,27 @@ func (s *RowStateSurface) Serve(
 		// Corroboration only: a store outage must not hide a live worker.
 		heartbeats = nil
 	}
-	verdicts, err := LivenessVerdicts(ctx, s.Registry, children, heartbeats)
-	if err != nil {
-		result.Detail = err.Error()
+	if s.Registry == nil {
+		result.Detail = errors.Errorf(ctx, "session registry is required").Error()
 		return result, nil
 	}
+	// One registry read per request serves both the verdicts and the entry:
+	// LivenessVerdicts reads the registry itself, and asking it plus
+	// registryEntry ran the pid-checked read twice on every single-row poll.
+	live, liveErr := s.Registry.Live(ctx)
+	if liveErr != nil {
+		result.Detail = errors.Wrapf(ctx, liveErr, "read live registry entries failed").Error()
+		return result, nil
+	}
+	verdicts := LivenessVerdictsFromEntries(live, children, heartbeats)
 	facts := RowStateFacts{
-		SessionID:    page.SessionID,
-		WantsClosed:  s.wantsClosed(page),
-		LaunchState:  s.launchState(ctx, page.SessionID),
-		Verdict:      verdictForID(verdicts, page.SessionID),
-		Child:        childForID(children, page.SessionID),
-		RegistryEntry: s.registryEntry(ctx, page.SessionID),
+		SessionID:     page.SessionID,
+		WantsClosed:   s.wantsClosed(page),
+		LaunchState:   s.launchState(ctx, page.SessionID),
+		Verdict:       verdictForID(verdicts, page.SessionID),
+		Child:         childForID(children, page.SessionID),
+		RegistryEntry: registryEntryFromEntries(live, page.SessionID),
+		Mode:          page.Mode,
 	}
 	state, sessionType := DeriveRowSessionState(facts)
 	result.State = state
@@ -138,56 +150,53 @@ func (s *RowStateSurface) Serve(
 	if state == RowSessionStateLive || state == RowSessionStateClosing ||
 		state == RowSessionStateStarting {
 		result.Pane = s.paneFor(ctx, sessionType, facts.RegistryEntry)
+		result.Dtach = s.dtachFor(ctx, sessionType, facts.RegistryEntry)
 	}
 	return result, nil
 }
 
-// readPage reads the page's frontmatter fields through vault-cli, which reads
-// the file itself. `status` runs first and is the page-existence check.
+// readPage reads the page's frontmatter fields from the vault index through
+// Rows. A page absent from the vault list is the page-existence error.
 func (s *RowStateSurface) readPage(
 	ctx context.Context, vault, kind, name string,
 ) (reconcilePage, error) {
-	get := func(key string) (string, error) {
-		if s.VaultCLI == nil {
-			return "", errors.Errorf(ctx, "vault-cli runner is not configured")
-		}
-		out, err := s.VaultCLI.Run(ctx, "vault-cli", "--vault", vault, kind, "get", "--", name, key)
-		if err != nil {
-			return "", errors.Wrapf(ctx, err, "read %s %q field %s", kind, name, key)
-		}
-		return strings.TrimSpace(string(out)), nil
+	if s.Rows == nil {
+		return reconcilePage{}, errors.Errorf(ctx, "no row source is configured")
 	}
-	status, err := get("status")
+	rows, err := s.Rows.ListRows(ctx, kind, vault)
 	if err != nil {
-		return reconcilePage{}, err
+		return reconcilePage{}, errors.Wrapf(ctx, err, "list %s rows of vault %s", kind, vault)
 	}
-	page := reconcilePage{Status: status}
-	for _, field := range []struct {
-		key  string
-		dest *string
-	}{
-		{"claude_session_id", &page.SessionID},
-		{"defer_date", &page.DeferDate},
-	} {
-		got, getErr := get(field.key)
-		if getErr != nil {
-			return reconcilePage{}, getErr
-		}
-		*field.dest = got
+	row, ok := rowByTitle(rows, name)
+	if !ok {
+		return reconcilePage{}, errors.Errorf(ctx, "page %s not found in vault %s", name, vault)
 	}
-	running, err := get("running")
-	if err != nil {
-		return reconcilePage{}, err
-	}
-	page.Running = running == "true"
-	page.RunningSet = running == "true" || running == "false"
-	return page, nil
+	return reconcilePage{
+		Status:     row.Status,
+		SessionID:  row.SessionID,
+		DeferDate:  row.DeferDate,
+		Running:    row.Running,
+		RunningSet: row.RunningSet,
+		Flag:       rowFlag(row),
+		FlagSetBy:  row.FlagSetBy,
+		Mode:       row.Mode,
+	}, nil
 }
 
-// wantsClosed reports a page that asks its session to stop: `running: false`,
+// rowFlag maps the index row's parsed flag boolean to the text form the
+// reconcile rule reads (`flag: true`).
+func rowFlag(row VaultAPIRow) string {
+	if row.Flag {
+		return "true"
+	}
+	return "false"
+}
+
+// wantsClosed reports a page that asks its session to stop: `running: false`
+// without the operator's flag,
 // `status: hold`, or a defer beyond the auto-close floor.
 func (s *RowStateSurface) wantsClosed(page reconcilePage) bool {
-	if page.RunningSet && !page.Running {
+	if page.RunningSet && !page.Running && !page.operatorFlagged() {
 		return true
 	}
 	if page.Status == "hold" {
@@ -237,17 +246,9 @@ func (s *RowStateSurface) launchState(ctx context.Context, id string) LaunchStat
 	return s.LaunchState(ctx, id)
 }
 
-// registryEntry returns the session's live registry entry, nil when absent or
-// unreadable. An unreadable registry is reported by LivenessVerdicts, which
-// runs first and turns the whole row unknown.
-func (s *RowStateSurface) registryEntry(ctx context.Context, id string) *RegistryEntry {
-	if s.Registry == nil {
-		return nil
-	}
-	entries, err := s.Registry.Live(ctx)
-	if err != nil {
-		return nil
-	}
+// registryEntryFromEntries returns the session's registry entry from entries
+// the caller already read, nil when absent.
+func registryEntryFromEntries(entries []RegistryEntry, id string) *RegistryEntry {
 	for i := range entries {
 		if entries[i].SessionID == id {
 			return &entries[i]
@@ -270,6 +271,16 @@ func (s *RowStateSurface) paneFor(
 		return ""
 	}
 	return panes[entry.PID]
+}
+
+// dtachFor reports whether dtach holds an interactive live session.
+func (s *RowStateSurface) dtachFor(
+	ctx context.Context, sessionType RowSessionType, entry *RegistryEntry,
+) bool {
+	if sessionType != RowSessionTypeInteractive || entry == nil {
+		return false
+	}
+	return dtachHeld(ctx, s.Joiner, []int{entry.PID})[entry.PID]
 }
 
 // vaultByName resolves the configured vault the request names.

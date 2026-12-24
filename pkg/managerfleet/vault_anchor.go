@@ -60,8 +60,11 @@ type anchorRow struct {
 	status     string
 	running    bool
 	runningSet bool
-	deferDate  string
-	cardID     string
+	// operatorFlagged is the operator's own flag, which counts as running
+	// whatever `running` says.
+	operatorFlagged bool
+	deferDate       string
+	cardID          string
 	// legacy reports that the row came from the fallback projection, which does
 	// not serve `card_id` (any kind) and `running_set` (task). Open and
 	// GateUncarded then read those two signals from the record endpoint's typed
@@ -80,9 +83,9 @@ type anchorRow struct {
 // anchorFieldsLegacyByKind and keeps working until the build is upgraded. Only
 // that refusal retries: any other error is a fault and stays a failed read.
 var anchorFieldsByKind = map[string][]string{
-	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
-	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
-	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id"},
+	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
 }
 
 // anchorFieldsLegacyByKind is the fallback projection for a vault-api that
@@ -95,9 +98,9 @@ var anchorFieldsByKind = map[string][]string{
 // projection carried those fields instead of refusing closes it previously
 // allowed.
 var anchorFieldsLegacyByKind = map[string][]string{
-	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running"},
-	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
-	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set"},
+	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "flag", "flag_set_by"},
+	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
+	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
 }
 
 // VaultAnchor answers the close path's anchor questions from the vault API.
@@ -172,8 +175,8 @@ func (a *VaultAnchor) Open(ctx context.Context, sessionID string) bool {
 			running, runningSet = *page.Running, true
 		}
 	}
-	if runningSet && !running {
-		// The operator's own stand-down.
+	if runningSet && !running && !row.operatorFlagged {
+		// The operator's own stand-down. The operator's flag outranks it.
 		return false
 	}
 	if state, _, err := pkg.DeferState(ctx, row.deferDate, a.now()); err == nil &&
@@ -254,15 +257,16 @@ func (a *VaultAnchor) load(ctx context.Context) {
 					continue
 				}
 				a.rows[row.SessionID] = anchorRow{
-					id:         row.ID,
-					kind:       kind,
-					vault:      row.Vault,
-					status:     row.Status,
-					running:    row.Running,
-					runningSet: row.RunningSet,
-					deferDate:  row.DeferDate,
-					cardID:     row.CardID,
-					legacy:     legacy,
+					id:              row.ID,
+					kind:            kind,
+					vault:           row.Vault,
+					status:          row.Status,
+					running:         row.Running,
+					runningSet:      row.RunningSet,
+					operatorFlagged: pkg.FlagKeepsRunning(row.Status, row.Flag, row.FlagSetBy),
+					deferDate:       row.DeferDate,
+					cardID:          row.CardID,
+					legacy:          legacy,
 				}
 			}
 		}

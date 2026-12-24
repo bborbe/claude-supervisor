@@ -24,6 +24,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/a2a"
 	"github.com/bborbe/claude-supervisor/pkg/askedledger"
 	"github.com/bborbe/claude-supervisor/pkg/check"
+	"github.com/bborbe/claude-supervisor/pkg/fleetboard"
 	"github.com/bborbe/claude-supervisor/pkg/fleetsessions"
 	"github.com/bborbe/claude-supervisor/pkg/handler"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
@@ -777,6 +778,7 @@ func installParkWaker(
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
 	taskIndexCache *fleetsessions.TaskIndexCache,
+	vaultIndexCache *fleetboard.VaultIndexCache,
 ) {
 	waker, ok := supervisor.(interface{ SetParkWaker(pkg.ParkWaker) })
 	if !ok {
@@ -804,7 +806,7 @@ func installParkWaker(
 		// Wake the manager that MUST answer, not the spawner: the answer path
 		// refuses a non-tier caller, so the spawner's wake would leave the expected
 		// tier unwoken and strand the worker on the 15-minute deny.
-		ExpectedTier: answerTierResolver{cache: taskIndexCache},
+		ExpectedTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
 	})
 }
 
@@ -1151,6 +1153,12 @@ func newMux(
 		Transcripts: pkg.NewTranscriptReader(now),
 		Joiner:      pkg.NewWeztermPaneJoiner(""),
 		Tabs:        pkg.NewTabClient(""),
+		SessionTabs: pkg.NewSessionTabs(
+			registry,
+			pkg.NewWeztermPaneDriver(""),
+			pkg.NewWeztermSessionTabTerminal(""),
+			pkg.ReadDtachSnapshot,
+		),
 		// The resume evidence on the batched activity route: the process table
 		// for holders and the spawn ledger for the session's origin. Both
 		// degrade to unknown on a read failure rather than to absent.
@@ -1324,6 +1332,12 @@ func startFleetFaces(
 ) {
 	now, registry := libtime.NewCurrentDateTime(), pkg.NewSessionRegistry("")
 	heartbeats := pkg.NewHeartbeatClient(attentionURL, nil)
+	// The row-state surfaces read the heartbeat store per single-row request;
+	// a short TTL collapses the board's per-row polls into one read per TTL.
+	// The reconcile surface and the liveness decisions keep the raw reader.
+	heartbeatRows := pkg.NewHeartbeatRowsCache(
+		pkg.DefaultHeartbeatRowsCacheTTL, nil, heartbeats.Rows,
+	)
 	// The ledger is read by eleven call sites and several are hot — the board
 	// endpoint and the roster both read it per request, so the same megabyte body
 	// was decoded hundreds of times in one 150 s window. This snapshot serves the
@@ -1335,11 +1349,15 @@ func startFleetFaces(
 	// ParkWake, the roster server and board delivery resolve the same vault
 	// pages, so they read one index instead of building one each.
 	taskIndexCache := fleetsessions.NewTaskIndexCache()
+	// One shared vault-index cache for the same answer-tier callers: the index
+	// answers "which goal/topic owns this task" and moves only when a page changes,
+	// so a short TTL serves a burst of question registrations from one build.
+	vaultIndexCache := fleetboard.NewVaultIndexCache(fleetboard.DefaultVaultIndexCacheTTL, nil)
 	// The answer-tier resolver answers a worker's own page from the flagged
 	// tick's shared index snapshot when it is fresh and the page is unchanged,
 	// instead of walking every vault page directory per question.
 	taskIndexCache.Shared = shared
-	startBoardDelivery(supervisor, decider, attentionURL, sessions, taskIndexCache)
+	startBoardDelivery(supervisor, decider, attentionURL, sessions, taskIndexCache, vaultIndexCache)
 	a2aManager := newA2AManager(ctx)
 	// Answer parked A2A worker gates through the same guard the answer surfaces use.
 	go startA2AGatePoll(ctx, a2aManager)
@@ -1374,7 +1392,7 @@ func startFleetFaces(
 	)
 	// The manager wake is installed after the roster because it resolves a parked
 	// session's spawner from it.
-	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now, taskIndexCache)
+	installParkWaker(supervisor, roster, registry, heartbeats, stateDir, now, taskIndexCache, vaultIndexCache)
 	// One holder, two ends: the flagged tick publishes the session-id index from
 	// the task rows it already reads, and the roster server answers the resume
 	// guard from it. Created here because this is the only scope that constructs
@@ -1388,6 +1406,7 @@ func startFleetFaces(
 		vaults, ownVault, tabs, now, caps, registry, locks, openPaths, taskIndex,
 		pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 		taskIndexCache,
+		vaultIndexCache,
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
 		caps, ledger, now, openPaths, families, tabSpawnDirectory, ownerResolver)
@@ -1423,24 +1442,48 @@ func startFleetFaces(
 		Pages:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
 	}))
 
+	rowStateRows := pkg.NewRowStateRowsCache(
+		pkg.DefaultRowStateRowsCacheTTL, nil,
+		pkg.VaultAPIRowStateSource{Client: pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)},
+	)
+
+	// The row-state surfaces answer the board's per-row polls back to back, so
+	// their launch-state check shares one sessionholds snapshot for a short TTL
+	// instead of re-reading the hold store, role map, pane list and registry
+	// names on every poll. The resume guard and reconcile decisions keep the
+	// uncached NewResumeHold.
+	rowStateLaunch := pkg.NewCachedLaunchState(
+		supervisor, sessionholds.DefaultDeps(), pkg.DefaultRowStateLaunchStateTTL,
+		func() time.Time { return now.Now().Time() },
+	)
+
 	// The per-row session-state read: one row's recorded session against the
 	// wrapper's own liveness sources, launch state and pane, reported as the five
 	// RowSessionState values. vault-ui renders the answer as-is and derives no
 	// state of its own. Contract: docs/row-state-endpoint.md.
 	mux.Handle("/api/1.0/row-state", handler.RowState(&pkg.RowStateSurface{
-		Vaults:     vaults,
-		OwnVault:   ownVault,
-		VaultCLI:   pkg.ExecCommandRunner{},
-		Registry:   registry,
-		Children:   supervisor.List,
-		Heartbeats: heartbeats.Rows,
-		LaunchState: func(ctx context.Context, id string) pkg.LaunchState {
-			if inspector, ok := supervisor.(pkg.LaunchStateInspector); ok {
-				return inspector.LaunchState(ctx, id)
-			}
-			return pkg.LaunchStateIdle
-		},
-		Joiner: pkg.NewWeztermPaneJoiner(""),
+		Vaults:      vaults,
+		OwnVault:    ownVault,
+		Rows:        rowStateRows,
+		Registry:    registry,
+		Children:    supervisor.List,
+		Heartbeats:  heartbeatRows.Rows,
+		LaunchState: rowStateLaunch.LaunchState,
+		Joiner:      pkg.NewWeztermPaneJoiner(""),
+	}))
+
+	// The batch session-state read: many rows' actual session state in one call,
+	// reading each vault's rows once through the vault index and the liveness
+	// sources once for the whole batch. Contract: docs/row-state-endpoint.md.
+	mux.Handle("/api/1.0/row-states", handler.RowStates(&pkg.RowStateBatchSurface{
+		Vaults:      vaults,
+		OwnVault:    ownVault,
+		Rows:        rowStateRows,
+		Registry:    registry,
+		Children:    supervisor.List,
+		Heartbeats:  heartbeatRows.Rows,
+		LaunchState: rowStateLaunch.LaunchState,
+		Joiner:      pkg.NewWeztermPaneJoiner(""),
 	}))
 
 	// One flagged tick per vault family. Each carries its own vault, its own row
@@ -1464,7 +1507,7 @@ func startFleetFaces(
 			family.Vault,
 			family.StateDir,
 			family.Interval,
-			attentionURL, stalls.For(family.Vault.Name), stopper, taskIndex, shared,
+			attentionURL, stalls.For(family.Vault.Name), stopper, rosterServer, taskIndex, shared,
 		)
 	}, ledgerSnapshot, registry, now)
 
@@ -1617,6 +1660,7 @@ func newRosterServer(
 	taskIndex *pkg.TaskIndexHolder,
 	vaultAPI pkg.VaultTaskRows,
 	taskIndexCache *fleetsessions.TaskIndexCache,
+	vaultIndexCache *fleetboard.VaultIndexCache,
 ) *pkg.RosterToolServer {
 	board := boardStoreFromURL(attentionURL)
 	return &pkg.RosterToolServer{
@@ -1673,7 +1717,7 @@ func newRosterServer(
 		// The expected manager tier for a worker's park: answer_permission records
 		// which tier must answer and whether the caller is it (observation, not a
 		// gate — see RosterToolServer.AnswerTier).
-		AnswerTier: answerTierResolver{cache: taskIndexCache},
+		AnswerTier: answerTierResolver{cache: taskIndexCache, vaultIndexes: vaultIndexCache},
 		// The vault-cli bind of a spawned session to its task: spawn_agent writes the
 		// spawned id onto the task it was given, honouring vault-cli's ownership rule.
 		Runner: pkg.ExecCommandRunner{},

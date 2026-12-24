@@ -96,6 +96,17 @@ var _ = ginkgo.Describe("wrapper-owned PTY spawn helpers", func() {
 			gomega.Expect(env).NotTo(gomega.ContainElement(gomega.HavePrefix("CLAUDE_CODE_SESSION_ID=")))
 			gomega.Expect(env).NotTo(gomega.ContainElement(gomega.HavePrefix("CLAUDE_CODE_MESSAGING_SOCKET=")))
 		})
+
+		ginkgo.It("drops the daemon's own worker credentials from the tab environment", func() {
+			env := ptyEnv([]string{
+				"PATH=/usr/bin",
+				"GATEWAY_SECRET=invented-gateway-value",
+				"ATTENTION_SPAWNER_TOKEN=invented-spawner-value",
+			}, SpawnOptions{Launcher: "/scripts/cc-x"})
+			gomega.Expect(env).To(gomega.ContainElement("PATH=/usr/bin"))
+			gomega.Expect(env).NotTo(gomega.ContainElement(gomega.HavePrefix("GATEWAY_SECRET=")))
+			gomega.Expect(env).NotTo(gomega.ContainElement(gomega.HavePrefix("ATTENTION_SPAWNER_TOKEN=")))
+		})
 	})
 
 	ginkgo.Describe("validatePTYOptions", func() {

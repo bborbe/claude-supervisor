@@ -311,6 +311,30 @@ var _ = ginkgo.Describe("flagged tick: caps during a controller outage", func() 
 		gomega.Expect(result.LiveCountSource).To(gomega.Equal("registry"))
 		gomega.Expect(result.Line()).To(gomega.ContainSubstring("live_count_source=registry"))
 	})
+
+	ginkgo.It("reports ledger from the tick's own ledger read, reading the ledger once", func() {
+		ctx := context.Background()
+		ledger := &ledgerReadCounter{rosterLedger: rosterLedger{rows: []LedgerRow{{
+			SessionID: "s1", Status: "completed",
+		}}}}
+		caps := testCaps(
+			ledger,
+			&heartbeatReadCounter{stubHeartbeats: stubHeartbeats{}},
+			"",
+			ginkgo.GinkgoT().TempDir(),
+		)
+		caps.registry = &registryReadCounter{capsRegistry: capsRegistry{live: []RegistryEntry{{SessionID: "s1"}}}}
+		row := rowWith("agent", SpawnModeHeadless, "flagged-row")
+		tick := newTick(staticSource{rows: []FlaggedRow{row}}, &recordingReopener{}, caps)
+		tick.Ledger = ledger
+
+		result := tick.tickFromRows(ctx, []FlaggedRow{row})
+
+		gomega.Expect(result.LiveCountSource).To(gomega.Equal("ledger"))
+		// Two reads: the tick's own and the admission census's fresh read for the
+		// opened row. The old LiveCountSource added a third full census read.
+		gomega.Expect(ledger.rowsCalls).To(gomega.Equal(2))
+	})
 })
 
 // The tick path must leave the endpoint's bind in its own line. A criterion that
@@ -440,7 +464,7 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 
 		ginkgo.DescribeTable("each guard",
 			func(row FlaggedRow, wantOpened bool, wantReason string) {
-				reason, refused, skipped := decision(row, recent, livenessLive, now, neverOpened(row), false, false, nil)
+				reason, refused, skipped := decision(row, recent, livenessLive, now, neverOpened(row), false, false, nil, RowModeUnknown)
 				ginkgo.GinkgoWriter.Printf(
 					"case=%s reason=%s opened=%t\n", row.Name, reason, !refused && !skipped,
 				)
@@ -767,39 +791,6 @@ var _ = ginkgo.Describe("flagged reopen tick", func() {
 			go func() { _ = tick.Run(ctx) }()
 			gomega.Eventually(source.count, time.Second).Should(gomega.BeNumerically(">=", 2))
 			cancel()
-		})
-	})
-
-	ginkgo.Describe("reads the predicate", func() {
-		ginkgo.It("runs the documented argv and decodes every consumed field", func() {
-			runner := &recordingRunner{out: []byte(`{"rows":[{
-				"kind":"task","vault":"v","name":"n","role":"human","mode":"headless",
-				"session_id":"s","liveness":"ABSENT","branch":"resume",
-				"blocked_by":["[[B]]"],"refused":["agent-set-flag"]}]}`)}
-			source := ExecFlaggedRowsSource{Script: "/tmp/fr.py", Runner: runner}
-			rows, err := source.Rows(context.Background())
-			gomega.Expect(err).To(gomega.BeNil())
-			ginkgo.GinkgoWriter.Printf("argv=%v rows=%d\n", runner.argv, len(rows))
-			gomega.Expect(runner.argv).To(gomega.Equal([]string{"python3", "/tmp/fr.py", "--json", "--no-pane"}))
-			gomega.Expect(rows).To(gomega.HaveLen(1))
-			gomega.Expect(rows[0].Kind).To(gomega.Equal("task"))
-			gomega.Expect(rows[0].Vault).To(gomega.Equal("v"))
-			gomega.Expect(rows[0].Name).To(gomega.Equal("n"))
-			gomega.Expect(rows[0].Role).To(gomega.Equal("human"))
-			gomega.Expect(rows[0].Mode).To(gomega.Equal("headless"))
-			gomega.Expect(rows[0].SessionID).To(gomega.Equal("s"))
-			gomega.Expect(rows[0].Liveness).To(gomega.Equal("ABSENT"))
-			gomega.Expect(rows[0].Branch).To(gomega.Equal("resume"))
-			gomega.Expect(rows[0].BlockedBy).To(gomega.HaveLen(1))
-			gomega.Expect(rows[0].Refused).To(gomega.HaveLen(1))
-		})
-
-		ginkgo.It("returns an error on a truncated payload", func() {
-			runner := &recordingRunner{out: []byte(`{"rows":[{"kind":`)}
-			source := ExecFlaggedRowsSource{Script: "/tmp/fr.py", Runner: runner}
-			rows, err := source.Rows(context.Background())
-			gomega.Expect(err).NotTo(gomega.BeNil())
-			gomega.Expect(rows).To(gomega.BeNil())
 		})
 	})
 

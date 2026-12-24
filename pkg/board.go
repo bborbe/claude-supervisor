@@ -55,7 +55,10 @@ type BoardItem struct {
 	ItemID          string `json:"item_id"`
 	State           string `json:"state"`
 	AnswerMechanism string `json:"answer_mechanism"`
-	ProducerID      string `json:"producer_id"`
+	// InterruptClass is what the card asks of the operator: `approve` and `pick`
+	// ask for a decision, `ack` only informs.
+	InterruptClass string `json:"interrupt_class"`
+	ProducerID     string `json:"producer_id"`
 	// LivenessRef names the session this card's answer belongs to — its subject.
 	// A manager that relays a worker's question posts with `owner:<worker>`, so
 	// the answer must go to the worker, not the relaying manager. It is read in
@@ -108,6 +111,11 @@ type BoardItem struct {
 	// exclusive with `resolved_by` — the store refuses a body carrying both unless
 	// they name the same binding.
 	InvocationID string `json:"invocation_id"`
+	// Target is the tier currently responsible for answering the card: `operator`,
+	// `fleet`, `topic:<title>` or `goal:<title>`. The store's escalation job moves
+	// it one rung per deadline, so the answer path reads it to accept the
+	// escalated tier once a card has been re-targeted.
+	Target string `json:"target"`
 }
 
 // BoardAnswer is one answer unit inside an item.
@@ -437,8 +445,10 @@ type BoardDelivery struct {
 	// close another daemon's card — the defect this close exists to remove.
 	SessionDir func(id string) string
 	// CardCloser withdraws a card whose worker exited with the park unanswered.
+	// It can name the close reason so a permission card closes with
+	// `worker_exited`; other card classes keep the empty close.
 	// Nil disables the exited-worker close.
-	CardCloser AttentionCloser
+	CardCloser AttentionReasonCloser
 	// mu guards refusals and terminal. tick runs on one goroutine, but the
 	// question-park path reaches deliver through runAsync, so the maps are shared.
 	mu sync.Mutex
@@ -536,9 +546,9 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 		log.Printf("board delivery: the store is unreadable, parks keep their own timeout: %v", err)
 		return
 	}
-	// A park whose worker exited with no answer leaves a card nobody can settle:
-	// close it here, on the same tick, so the store stops serving a gate whose
-	// session is gone.
+	// A permission park whose worker exited with no answer leaves a card nobody
+	// can settle: close it here, on the same tick, so the store stops serving a
+	// gate whose session is gone. A decision card outlives its worker and stays.
 	d.closeExitedWorkerCards(ctx, items)
 	for _, item := range items {
 		if item.AnswerMechanism == "permission" || item.AnswerMechanism == "message" {
@@ -578,8 +588,19 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 	}
 }
 
+// WorkerExitedCloseReason names the close path for a permission card whose
+// worker exited with the park unanswered. The store accepts it only on an open,
+// unanswered permission card whose session reads not live, and lets it through
+// the manager-tier close guard's reason exemption.
+const WorkerExitedCloseReason = "worker_exited"
+
 // closeExitedWorkerCards closes a card whose subject session this daemon spawned
 // and which has since exited, leaving the park unanswered.
+//
+// A decision card (see decisionCard) is left open: its answer does not depend on
+// the exited process, and the store expires it on its own deadline. Measured
+// 2026-12-23: 45 of 101 cards closed here in 24 h were unanswered decisions the
+// operator could then no longer answer, and none was a permission card.
 //
 // ⚠️ Only a session with a record under THIS daemon's own session root may be
 // closed. A card's subject absent from Supervisor.List is either exited (ours)
@@ -605,7 +626,7 @@ func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []Boar
 	}
 	for _, item := range items {
 		subject := subjectSessionID(item)
-		if subject == "" || answeredCard(item) {
+		if subject == "" || answeredCard(item) || decisionCard(item) {
 			continue
 		}
 		if isLive, known := live[subject]; known && isLive {
@@ -618,12 +639,33 @@ func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []Boar
 				continue
 			}
 		}
-		if err := d.CardCloser.Close(ctx, item.ItemID); err != nil {
-			log.Printf("board delivery: item %s left open — close after worker exit failed: %v", item.ItemID, err)
+		var closeErr error
+		if item.AnswerMechanism == "permission" {
+			// The named reason is what lets the close through the tier-manager
+			// guard; a permission card is the only class the store accepts it on.
+			closeErr = d.CardCloser.CloseWithReason(ctx, item.ItemID, WorkerExitedCloseReason)
+		} else {
+			closeErr = d.CardCloser.Close(ctx, item.ItemID)
+		}
+		if closeErr != nil {
+			log.Printf("board delivery: item %s left open — close after worker exit failed: %v", item.ItemID, closeErr)
 			continue
 		}
 		log.Printf("board delivery: item %s closed — worker %s exited with the park open", item.ItemID, subject)
 	}
+}
+
+// decisionCard reports whether the card asks for a decision that outlives the
+// worker that posted it: a `message` card that is not a bare notice.
+//
+// A `permission` card is bound to a tool call that died with its worker, and an
+// `ack` notice (`park:`, `compact`) describes a session that is gone. An
+// approve/pick card is neither: its answer reaches the session when it is
+// resumed. ⚠️ An absent class is not a decision, so an unknown card keeps the
+// close-on-exit behaviour.
+func decisionCard(item BoardItem) bool {
+	return item.AnswerMechanism == "message" &&
+		item.InterruptClass != "" && item.InterruptClass != "ack"
 }
 
 // answeredCard reports whether the store holds an answer for this card, in
@@ -685,6 +727,12 @@ func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism s
 		// to come back to — that is the terminal park-gone this record exists
 		// for.
 		if session.State != StateExited {
+			return nil
+		}
+		// ⚠️ A decision card's answer is not lost with its exited worker: the
+		// attention-controller resumes the session to deliver it. A terminal
+		// `expired` here would report that pending answer as lost.
+		if decisionCard(item) && !settledByWrapper(item) {
 			return nil
 		}
 		// This process owns the session and it holds no park, so the park the

@@ -1598,6 +1598,16 @@ type child struct {
 	// cardRetryDelayValue overrides the re-check interval. Zero uses the package
 	// default; a test sets it so the stop-after-budget path runs without waiting.
 	cardRetryDelayValue time.Duration
+	// backgroundTasks is the CLI's latest snapshot of its outstanding background
+	// tasks (`system/background_tasks_changed`), keyed by task id, with each
+	// task's type and start time. Non-empty while the CLI still has work running
+	// in the background after the turn closed — the keep reason that stops a
+	// delegating worker from being killed with its background agents' work.
+	backgroundTasks map[string]backgroundTask
+	// backgroundBoundTimer is the armed bound re-evaluation, or nil. Kept so
+	// `reap` can cancel it: an uncancelled timer fires against a pid that may
+	// already be reused, and the path it triggers ends in a SIGKILL.
+	backgroundBoundTimer *time.Timer
 	// exitRecorder is the daemon's exit store; nil means the record is disabled.
 	exitRecorder SessionExitRecorder
 	// inbox holds what was recorded for this child and not yet written to it.
@@ -1636,6 +1646,14 @@ type child struct {
 	// question that closed" alongside "the question open now", and a single slot
 	// could hold only one of them.
 	closed *ObservedClosed
+	// lastRecord is the newest record published (queued) for this child.
+	//
+	// The tailer publishes after EVERY event line, and a streaming turn emits one
+	// line per delta while its state stays `busy` — the same record hundreds of
+	// times a minute. publishRecord compares against this so only a real state
+	// change is posted at once; unchanged events are not posted at all, and the
+	// periodic re-post keeps the record fresh. Guarded by c.mutex.
+	lastRecord *ObservedRecord
 }
 
 func (c *child) snapshot() *Session {
@@ -2112,6 +2130,9 @@ func (c *child) reap(exitCode *int) {
 	// Cancel any armed attention-store re-check: the child is gone, and the
 	// retry's kill would land on a pid that may already be reused.
 	c.stopCardRetryLocked()
+	// The background-task bound re-evaluation ends in the same kill path.
+	c.stopBackgroundBoundLocked()
+	c.backgroundTasks = nil
 	// A child that leaves mid-turn closes nothing, so its turn's verdict has to be
 	// written here or it is never written at all. Read BEFORE the counter is
 	// cleared, and only for a turn that was actually open: a worker that finished
@@ -2202,9 +2223,11 @@ func (c *child) applySized(seq int, event map[string]any, size int, replayed boo
 		case "init":
 			c.applyInit(event)
 		case "task_notification":
-			if !replayed {
-				c.applyResumeNotification(event)
-			}
+			c.applyTaskNotification(event, replayed)
+		case "background_tasks_changed":
+			c.applyBackgroundTasksChanged(event)
+		case "task_updated":
+			c.applyTaskUpdated(event)
 		}
 	case "assistant":
 		c.applyAssistant(event, replayed)

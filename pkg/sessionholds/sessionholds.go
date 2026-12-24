@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
@@ -590,6 +591,14 @@ type Snapshot struct {
 	names       map[string]string
 	namesErr    error
 	namesLoaded bool
+
+	// paneBySession maps a session id to its pane id, built once from panes and
+	// names on the first sessionPane call. Building it runs the glyph strip once
+	// per pane; without it every sessionPane call re-scanned every pane and ran
+	// the glyph regexp per pane, which cost 12.86 s (17.3 % of one core) on the
+	// v0.587.3 300 s profile for the batch row-state surface.
+	paneBySession       map[string]string
+	paneBySessionLoaded bool
 }
 
 // NewSnapshot starts a hold-state snapshot over deps.
@@ -758,16 +767,29 @@ func (s *Snapshot) sessionPane(ctx context.Context, sessionID string) (string, b
 	if s.namesErr != nil {
 		return "", false
 	}
-	for _, pane := range s.panes {
-		name := pane.Title
-		if _, present := s.names[name]; !present {
-			name = glyph.ReplaceAllString(name, "")
+	if !s.paneBySessionLoaded {
+		s.paneBySession = make(map[string]string, len(s.panes))
+		for _, pane := range s.panes {
+			name := pane.Title
+			if _, present := s.names[name]; !present {
+				name = glyph.ReplaceAllString(name, "")
+			}
+			sid := s.names[name]
+			if sid == "" {
+				continue
+			}
+			// The first pane naming the session wins, as the scan did.
+			if _, exists := s.paneBySession[sid]; !exists {
+				s.paneBySession[sid] = pane.PaneID
+			}
 		}
-		if s.names[name] == sessionID && sessionID != "" {
-			return pane.PaneID, true
-		}
+		s.paneBySessionLoaded = true
 	}
-	return "", false
+	if sessionID == "" {
+		return "", false
+	}
+	paneID, ok := s.paneBySession[sessionID]
+	return paneID, ok
 }
 
 // paneWindow is the WezTerm window id owning this pane.
@@ -1066,23 +1088,73 @@ func registryFiles(ctx context.Context, dir string) ([]string, error) {
 	return paths, nil
 }
 
+// registryFileCached is one registry file's parsed entry and the stamp it was
+// parsed at.
+type registryFileCached struct {
+	size    int64
+	modTime time.Time
+	entry   registryEntry
+	ok      bool
+}
+
+// registryDirCache holds the parsed registry files of one directory. The file
+// listing is re-read on every call, and only a file whose size or mtime moved is
+// read and parsed again, so a name lookup does not read every session file on
+// every call while still seeing a new, changed or removed entry immediately.
+type registryDirCache struct {
+	mu    sync.Mutex
+	files map[string]registryFileCached
+}
+
+var registryDirCaches sync.Map // dir string -> *registryDirCache
+
 // readRegistry parses every registry file, skipping the unreadable ones.
 func readRegistry(ctx context.Context, dir string) ([]registryEntry, error) {
 	paths, err := registryFiles(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
+	cacheAny, _ := registryDirCaches.LoadOrStore(dir, &registryDirCache{
+		files: map[string]registryFileCached{},
+	})
+	cache := cacheAny.(*registryDirCache)
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	present := make(map[string]bool, len(paths))
 	entries := make([]registryEntry, 0, len(paths))
 	for _, path := range paths {
-		raw, err := os.ReadFile(path)
-		if err != nil {
+		present[path] = true
+		info, statErr := os.Stat(path)
+		if statErr != nil {
+			delete(cache.files, path)
+			continue
+		}
+		if cached, ok := cache.files[path]; ok &&
+			cached.size == info.Size() && cached.modTime.Equal(info.ModTime()) {
+			if cached.ok {
+				entries = append(entries, cached.entry)
+			}
+			continue
+		}
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			delete(cache.files, path)
 			continue
 		}
 		var entry registryEntry
-		if err := json.Unmarshal(raw, &entry); err != nil {
+		if unmarshalErr := json.Unmarshal(raw, &entry); unmarshalErr != nil {
+			cache.files[path] = registryFileCached{size: info.Size(), modTime: info.ModTime()}
 			continue
 		}
+		cache.files[path] = registryFileCached{
+			size: info.Size(), modTime: info.ModTime(), entry: entry, ok: true,
+		}
 		entries = append(entries, entry)
+	}
+	for path := range cache.files {
+		if !present[path] {
+			delete(cache.files, path)
+		}
 	}
 	return entries, nil
 }

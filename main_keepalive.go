@@ -238,6 +238,13 @@ var parkEventRunner = func() pkg.KeepaliveScriptRunner {
 			return "", parkevent.ExitUsage, err
 		}
 	}
+	// The daemon answers the due-watch liveness check in-process (the same
+	// liveness-oracle CLI the binary runs) instead of spawning claude-wrapper
+	// once per due watch; the test overrides keep the exec path.
+	if strings.TrimSpace(os.Getenv("PARK_EVENT_LIVENESS")) == "" &&
+		strings.TrimSpace(os.Getenv("CLAUDE_WRAPPER_BIN")) == "" {
+		deps.Liveness = inProcessParkEventLiveness
+	}
 	return parkevent.ScriptRunner(deps)
 }
 
@@ -947,6 +954,30 @@ func newWorkerDecisions(
 		topicOf := make(map[string]map[string]string, len(vaults))
 		topicErr := make(map[string]error, len(vaults))
 		probe := newKeepaliveDecisionProbe()
+		// One ownership probe set per tick: every decision's owner walk shares one
+		// manager-liveness transcript index and state cache instead of building a
+		// fresh one per decision, and a subject's page ownership is answered once
+		// per tick even when several tasks name the same goal or topic.
+		ownerProbes := pkg.DefaultOwnershipProbes()
+		ownerCache := map[string]pkg.Ownership{}
+		ownerContextFor := func(
+			vaultPath string, topicOf map[string]string, topicErr error,
+		) pkg.OwnerContext {
+			ownerCtx := pkg.NewWorkerOwnerContextWithProbes(
+				ctx, vaultPath, topicOf, topicErr, ownerProbes,
+			)
+			inner := ownerCtx.SubjectOwnership
+			ownerCtx.SubjectOwnership = func(kind, name string) pkg.Ownership {
+				key := vaultPath + "\x00" + kind + "\x00" + name
+				if own, ok := ownerCache[key]; ok {
+					return own
+				}
+				own := inner(kind, name)
+				ownerCache[key] = own
+				return own
+			}
+			return ownerCtx
+		}
 		// ⚠️ Resolve each vault's tasks folder ONCE per tick, not once per page:
 		// `resolve-folders.py` shells out to `vault-cli`, and the answer cannot change
 		// within one tick.
@@ -980,7 +1011,7 @@ func newWorkerDecisions(
 			logDecideLine(logf, "worker-decide", ref.Vault, ref.Name, tasksDir)
 			decider := newWorkerDecide(
 				vaultPath, ref.Name, tasksDir, probe,
-				pkg.NewWorkerOwnerContext(ctx, vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
+				ownerContextFor(vaultPath, topicOf[ref.Vault], topicErr[ref.Vault]),
 			)
 			if decider.Page != nil {
 				rows, rowsErr := workerRowsFor(ref.Vault)
@@ -1177,7 +1208,7 @@ func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver, now 
 	opts := parknudge.Options{
 		LimitSeconds:  parkevent.ThresholdSeconds,
 		ParkEventPath: "park-event",
-		ExitScript:    parkNudgeSelfExitPath(),
+		ExitCommand:   "claude-wrapper self-exit",
 	}
 	store, storeErr := parkevent.NewStore(ctx)
 	if storeErr != nil {
@@ -1253,19 +1284,6 @@ func parkNudgeTier(ctx context.Context) *parknudge.Tier {
 		return view.State, view.Detail, true
 	}
 	return tier
-}
-
-// parkNudgeSelfExitPath is the `session-self-exit.py` path handed to the
-// recipient: $VAULT_CLI_SCRIPTS when it holds the file, else the vault-cli
-// marketplace clone — never a cache-version directory.
-func parkNudgeSelfExitPath() string {
-	if dir := os.Getenv("VAULT_CLI_SCRIPTS"); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, "session-self-exit.py")); err == nil {
-			return filepath.Join(dir, "session-self-exit.py")
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "plugins", "marketplaces", "vault-cli", "scripts", "session-self-exit.py")
 }
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its

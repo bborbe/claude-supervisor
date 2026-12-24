@@ -212,6 +212,15 @@ const (
 	reasonIndeterminate   = "indeterminate"
 	reasonAlreadyLive     = "already-live"
 	reasonRecentlySpawned = "recently-spawned"
+	// reasonModeSwitch marks a live row whose page wants a different mode than
+	// the one its session runs in. The tick performs the switch through the same
+	// restart primitive the reconcile nudge uses, so a switch whose nudge was
+	// dropped — or refused busy-target mid-turn — lands on a later tick.
+	reasonModeSwitch = "mode-switch"
+	// reasonModeSwitchRefused marks a mode switch the restart primitive refused
+	// (for example `busy-target` while the session is mid-turn). The next tick
+	// runs the same decision and retries; nothing is retried inside one tick.
+	reasonModeSwitchRefused = "mode-switch-refused"
 	// reasonSpawnNotLanded marks a spawn whose child exited inside the 10-min
 	// window without writing the row's claude_session_id. It is retried once.
 	reasonSpawnNotLanded = "spawn-not-landed"
@@ -233,6 +242,9 @@ const (
 	// is still accounted for: the alternative is dropping it, which makes the
 	// counts under-report the fleet and leaves a row with no trace at all.
 	reasonUnconsidered = "unconsidered"
+	// reasonPageChanged marks a row the list admitted but whose fresh page no
+	// longer asks for a session.
+	reasonPageChanged = "page-changed"
 	// reasonForeignVault marks a row from a vault family this daemon does not
 	// serve. It is a SELECTION-level skip, not the open endpoint's
 	// `vault-mismatch` refusal: the row is never admitted to the open batch, so
@@ -382,6 +394,12 @@ type FlaggedTickResult struct {
 // not report one simply leaves the field off the line.
 type liveCountSourceReporter interface {
 	LiveCountSource(ctx context.Context) string
+}
+
+// liveCountSourceWithLedgerReporter is the reporter that reuses the tick's own
+// ledger read instead of paying a second one inside the census.
+type liveCountSourceWithLedgerReporter interface {
+	LiveCountSourceWithLedger(ctx context.Context, ledgerOK bool) string
 }
 
 // Line renders the summary line a tick writes.
@@ -604,6 +622,24 @@ type FlaggedTick struct {
 	// through the Stop endpoint's own guards. Nil disables the pass, which is what
 	// a test that predates it gets and what a daemon with no Stop surface gets.
 	AutoClose AutoCloser
+	// StoppedRows re-reads a `running: false` row's page before AutoClose closes
+	// it, so a stale list row never closes a session. Nil refuses that close.
+	StoppedRows StoppedRowConfirmer
+	// DetachedSessions names the sessions no terminal shows; only those are closed
+	// for a finished row. Nil closes none of them.
+	DetachedSessions DetachedSessionReader
+	// WantedRows re-reads an admitted row's page before it is opened, so a stale
+	// list row never undoes the operator's stop. Nil skips the re-read.
+	WantedRows WantedRowConfirmer
+	// Restarter runs a mode switch through the restart primitive — the same
+	// guarded kill+resume the reconcile endpoint uses — so a switch whose nudge
+	// was dropped, or was refused busy-target while the session was mid-turn,
+	// lands on a later tick. Nil disables the switch (no mode-switch decision).
+	Restarter Restarter
+	// ModeLiveness answers a live session's actual mode, so the tick can compare
+	// it with the page's wanted `mode`. Nil leaves the actual mode unknown and no
+	// switch is decided.
+	ModeLiveness ReconcileModeLiveness
 	// OwnVault is the vault family this daemon serves. A row from another family
 	// is skipped at SELECTION (`foreign-vault`) and never reaches the open batch,
 	// so this daemon does not spend an open attempt — or a ledger write — on a row
@@ -698,12 +734,12 @@ type FlaggedTick struct {
 	parkedCloserOnce sync.Once
 	// transcriptIndexMu guards the project transcript index shared across ticks
 	// (see flagged_state_cache.go).
-	transcriptIndexMu        sync.Mutex
-	transcriptIndexDir       string
-	transcriptIndexRoot      time.Time
-	transcriptIndexDirs      map[string]time.Time
-	transcriptIndex          projectTranscriptIndex
-	transcriptIndexScannedAt time.Time
+	transcriptIndexMu            sync.Mutex
+	transcriptIndexDir           string
+	transcriptIndexRoot          time.Time
+	transcriptIndexRootScannedAt time.Time
+	transcriptIndexDirs          map[string]transcriptDirState
+	transcriptIndex              projectTranscriptIndex
 	// abstained names why this process published no classification, and when that
 	// tick ran. It is empty on a healthy tick, so a later tick clears a restart's
 	// abstention rather than leaving it to be read forever.
@@ -1502,6 +1538,18 @@ func (t *FlaggedTick) classify(
 		t.logf("flagged-tick: %s row=%s — retrying once", reasonSpawnNotLanded, row.Name)
 	}
 	verdict := t.classifyLiveness(ctx, row, dead, childLive, childErr, now)
+	// The actual mode is measured only when the page names a wanted mode and the
+	// session is live: any other row cannot be switched, so the read is skipped.
+	actualMode := RowModeUnknown
+	if verdict == livenessLive && t.ModeLiveness != nil &&
+		(row.Mode == SpawnModeHeadless || row.Mode == SpawnModeInteractive) {
+		measured, err := t.ModeLiveness.ActualMode(ctx, row.Kind, row.Name, row.SessionID)
+		if err != nil {
+			t.logf("flagged-tick: mode read failed row=%s: %v", row.Key(), err)
+		} else {
+			actualMode = measured
+		}
+	}
 	// The `.sleeping` marker is the other half of the same park the by-name open
 	// reads. It is handed to `decision` rather than evaluated here so the
 	// precedence matches `Park` exactly: sleeping, then defer.
@@ -1516,9 +1564,16 @@ func (t *FlaggedTick) classify(
 		}
 		sleepUntil = sleep
 	}
-	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, sleepUntil); refused || skipped {
+	if reason, refused, skipped := decision(row, recent, verdict, now, fresh, retryNotLanded, admitStaleSpawn, sleepUntil, actualMode); refused || skipped {
 		if refused {
 			return reason, rowRefused, false
+		}
+		if reason == reasonModeSwitch {
+			if readOnly {
+				// A read-only caller never switches: report the decision it would act on.
+				return reason, rowSkipped, false
+			}
+			return t.switchModeRow(ctx, row, actualMode), rowSkipped, false
 		}
 		skipReason, skipAction := t.classifySkip(ctx, row, reason, now, readOnly)
 		return skipReason, skipAction, false
@@ -1616,6 +1671,12 @@ func (t *FlaggedTick) nudgeRow(
 		return
 	}
 	t.rememberNudged(row.SessionID, now)
+	// A nudge is also the turn a released park earned, so the gate commits the
+	// movement here as it does for a reopen. Without it the old baseline stays and
+	// an unchanged park reads as moved on every later tick.
+	if t.Parked != nil {
+		t.Parked.Opened(ctx, row)
+	}
 	// A nudge is the same kind of fresh turn as a resume, so it clears the clock
 	// for the same reason: the row must be judged on what the nudged turn does,
 	// not on the clock it carried into it.
@@ -1711,17 +1772,21 @@ func (t *FlaggedTick) tickFromRowsWith(
 	// reader must be able to tell an operator-set row (opened, no marker of its own)
 	// from an agent-set or unattributed one (refused) in the same line.
 	countProvenance(&result, ordered)
-	// Named once per tick, before any refusal: a `caps refused` row is
-	// undiagnosable without it.
-	if reporter, ok := t.Caps.(liveCountSourceReporter); ok {
-		result.LiveCountSource = reporter.LiveCountSource(ctx)
-	}
 	result.RowsSource = t.RowsSource
 	result.Family = t.familyLabel()
-	// One ledger read serves both the recently-spawned guard and the resume-delay
-	// measurement: two reads of the same store in one tick could disagree, and the
-	// measurement would then describe a fleet state the decision never saw.
-	ledger := t.ledgerRows(ctx)
+	// One ledger read serves the recently-spawned guard, the resume-delay
+	// measurement and the `live_count_source=` diagnostic: two reads of the same
+	// store in one tick could disagree, the measurement would describe a fleet
+	// state the decision never saw, and the census's own ledger read was the
+	// expensive half of that diagnostic.
+	ledger, ledgerOK := t.ledgerRowsOK(ctx)
+	// Named once per tick, before any refusal: a `caps refused` row is
+	// undiagnosable without it.
+	if reporter, ok := t.Caps.(liveCountSourceWithLedgerReporter); ok {
+		result.LiveCountSource = reporter.LiveCountSourceWithLedger(ctx, ledgerOK)
+	} else if reporter, ok := t.Caps.(liveCountSourceReporter); ok {
+		result.LiveCountSource = reporter.LiveCountSource(ctx)
+	}
 	recent := recentlySpawned(ledger)
 	// The child table answers when the ledger cannot, so a controller outage does
 	// not empty the double-open guard.
@@ -1826,6 +1891,9 @@ func (t *FlaggedTick) tickFromRowsWith(
 		// the read still reaches the open refusals.
 		pageFresh := !snap.ReadAt.IsZero() &&
 			now.Sub(snap.ReadAt) <= servedSetMaxAge(t.intervalOrDefault())
+		// Before the verdicts are published: a row dropped here is neither eligible
+		// nor in flight.
+		pending, pendingRetry = t.confirmWanted(ctx, pending, pendingRetry, gates, &result)
 		t.openPending(ctx, pending, pendingRetry, ended, now, pageFresh, &result)
 	}
 	// Publish the per-row verdicts now that the whole pass has run, so the
@@ -1901,6 +1969,51 @@ func (t *FlaggedTick) openPending(
 		}
 		t.recordOpenVerdict(ctx, row, retry[i], verdicts[j], ended, now, result)
 	}
+}
+
+// confirmWanted drops every admitted row whose page no longer asks for a session:
+// the admitting list is cached, and the operator may have stopped the row since.
+// A page that cannot be read is logged and kept, as before the re-read existed.
+func (t *FlaggedTick) confirmWanted(
+	ctx context.Context,
+	pending []FlaggedRow,
+	retry []bool,
+	gates map[string]openableGate,
+	result *FlaggedTickResult,
+) ([]FlaggedRow, []bool) {
+	if t.WantedRows == nil {
+		return pending, retry
+	}
+	rows := make([]FlaggedRow, 0, len(pending))
+	kept := make([]bool, 0, len(pending))
+	dropped := make([]bool, len(pending))
+	for i, row := range pending {
+		if ctx.Err() != nil {
+			break
+		}
+		wanted, err := t.WantedRows.ConfirmWanted(ctx, row)
+		if err != nil {
+			t.logf("flagged-tick: confirm wanted failed row=%s: %v", row.Key(), err)
+		} else if !wanted {
+			result.Skipped = append(result.Skipped, row.Key()+": "+reasonPageChanged)
+			gates[row.Key()] = openableGate{Reason: reasonPageChanged, Action: rowSkipped}
+			dropped[i] = true
+			continue
+		}
+		rows = append(rows, row)
+		kept = append(kept, retry[i])
+	}
+	if ctx.Err() != nil {
+		// The budget expired during the re-reads: name it on each row still admitted
+		// and open none on a page nobody re-read.
+		for i, row := range pending {
+			if !dropped[i] {
+				result.Refused = append(result.Refused, row.Key()+": "+reasonBodyBudgetExpired)
+			}
+		}
+		return nil, nil
+	}
+	return rows, kept
 }
 
 // ensureRunning sets `running: true` on an operator-flagged row that lacks it.
@@ -2064,7 +2177,7 @@ func (t *FlaggedTick) commitOpened(
 		t.rememberOpened(row, now)
 	}
 	// The reopen succeeded, so the park gate may commit the baseline a movement
-	// produced. This is the only place it is committed — a row refused by caps or
+	// produced. Only here and in nudgeRow is it committed — a row refused by caps or
 	// rate above never reaches here and keeps its old fingerprint, so it retries.
 	if t.Parked != nil {
 		t.Parked.Opened(ctx, row)
@@ -2150,6 +2263,7 @@ func decision(
 	retryNotLanded bool,
 	admitStaleSpawn bool,
 	sleepUntil *time.Time,
+	actualMode RowMode,
 ) (reason string, refused bool, skipped bool) {
 	if len(row.Refused) > 0 {
 		return row.Refused[0], true, false
@@ -2199,7 +2313,15 @@ func decision(
 	// "for each ABSENT row"; anything the predicate could not prove absent is
 	// left alone. `none` is what `--no-liveness` reports for every row, so the
 	// permissive form would have reopened the entire fleet.
-	if DecideReconcile(reconcileFactsForDecision(row, verdict, fresh)) != ReconcileOpen {
+	switch DecideReconcile(reconcileFactsForDecision(row, verdict, fresh, actualMode)) {
+	case ReconcileOpen:
+		// eligible below
+	case ReconcileSwitch:
+		// A live session whose actual mode differs from the page's wanted mode:
+		// the tick performs the switch through the same restart guards the
+		// reconcile nudge uses, so a dropped or busy-refused nudge lands here.
+		return reasonModeSwitch, false, true
+	default:
 		if reason, skip := skipNotAbsent(verdict); skip {
 			return reason, false, true
 		}
@@ -2227,6 +2349,24 @@ func decision(
 	return "", false, false
 }
 
+// switchModeRow performs one mode switch through the restart primitive — the
+// same guarded kill+resume the reconcile nudge uses — so a switch whose nudge
+// was dropped, or was refused busy-target while the session was mid-turn, lands
+// on a later tick. A refusal is logged and retried on the next tick by the same
+// decision; nothing is retried inside one tick.
+func (t *FlaggedTick) switchModeRow(ctx context.Context, row FlaggedRow, actualMode RowMode) string {
+	result, detail := switchSessionMode(ctx, t.Restarter, row.Kind, row.Name, row.SessionID, row.Mode)
+	t.logf(
+		"flagged-tick mode-switch vault=%s kind=%s name=%s session=%s mode=%s actual_mode=%s result=%s detail=%q",
+		row.Vault, row.Kind, strconvQuote(row.Name), row.SessionID, row.Mode, actualMode,
+		result, truncateRunes(detail, maxAutoCloseLogDetail),
+	)
+	if strings.HasPrefix(result, "refused:") {
+		return reasonModeSwitchRefused + ":" + strings.TrimPrefix(result, "refused:")
+	}
+	return reasonModeSwitch
+}
+
 // reconcileFactsForDecision projects one tick row onto the shared reconcile
 // decision's facts.
 //
@@ -2236,7 +2376,7 @@ func decision(
 // The decision's liveness half then decides open vs leave alone. `fresh` (a
 // never-opened row proven to have no session) is an absent actual state.
 func reconcileFactsForDecision(
-	row FlaggedRow, verdict livenessVerdict, fresh bool,
+	row FlaggedRow, verdict livenessVerdict, fresh bool, actualMode RowMode,
 ) ReconcileFacts {
 	actual := RowActualUnknown
 	switch {
@@ -2253,6 +2393,8 @@ func reconcileFactsForDecision(
 		RunningSet:     true,
 		Actual:         actual,
 		HoldOrDeferred: row.Deferred,
+		Mode:           row.Mode,
+		ActualMode:     actualMode,
 	}
 }
 
