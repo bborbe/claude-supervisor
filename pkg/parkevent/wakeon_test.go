@@ -249,6 +249,22 @@ var _ = ginkgo.Describe("SC7 register --wake-on", func() {
 		gomega.Expect(only().WakeOn.Number).To(gomega.Equal(8))
 	})
 
+	ginkgo.It("keeps the subject while a peer still parks the same task", func() {
+		register("Task", "s1", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+		code, out := register("Task", "s2", "the merge", "--wake-on", "pr:bborbe/repo#7:merged")
+		gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+		slug := only().Slug
+
+		code, out = run("release", "--event", slug, "--session", "s1")
+		gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+		gomega.Expect(only().Subject).To(gomega.Equal("task:Task"))
+
+		code, out = register("Task", "s2", "the next merge", "--repark", "--wake-on", "pr:bborbe/repo#8:merged")
+		gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+		gomega.Expect(only().Slug).To(gomega.Equal(slug))
+		gomega.Expect(only().WakeOn.Number).To(gomega.Equal(8))
+	})
+
 	ginkgo.Context("a peer that joins with an earlier re-check", func() {
 		const earlier = "2026-12-23T18:00:00+01:00"
 

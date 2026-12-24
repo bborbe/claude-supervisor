@@ -20,10 +20,15 @@ const pageRestoreTimeout = 30 * time.Second
 
 // TaskPage is the part of a task page the event wake decides on.
 type TaskPage struct {
-	Name      string `json:"name"`
-	Vault     string `json:"vault"`
-	Status    string `json:"status"`
+	// Name is the task title vault-cli resolved.
+	Name string `json:"name"`
+	// Vault is the vault the page lives in; filled by the caller, not by vault-cli.
+	Vault string `json:"vault"`
+	// Status is the page's task status, e.g. in_progress, hold, completed.
+	Status string `json:"status"`
+	// DeferDate is the page's `defer_date` as stored.
 	DeferDate string `json:"defer_date"`
+	// SessionID is the session recorded on the page, empty when none.
 	SessionID string `json:"claude_session_id"`
 }
 
@@ -95,7 +100,7 @@ func Fire(ctx context.Context, deps *Deps, request FireRequest) ([]TaskPage, err
 		}
 		pages, err = wakeablePages(ctx, deps, record, request)
 		if err != nil {
-			return err
+			return errors.Wrapf(ctx, err, "fire watch %s", slug)
 		}
 		previous := record.RecheckAt
 		fired := Iso(now)
