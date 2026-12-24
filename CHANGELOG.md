@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`manager-recommend` credits a task that names the item in its Success Criteria or Definition of Done, not only in its Tasks.** A task whose DoD names the goal item (e.g. "the proof for its SC5") was missed, so the decision offered `file-task` for an item that already had a task; the item label is now matched anywhere in the task body except its `# Progress` section. Tests: `pkg/managerrecommend/more_test.go`. Task: 9d112f79-79ea-45e1-9cd9-e06e2ad6e2ec
+
 ## v0.591.1
 
 - fix: **a resume that names no role runs — and posts its record — under the role the session was spawned with.** `supervisor.Spawn` now resolves an empty `SpawnOptions.Role` on a resume from the session's spawn-ledger row (`resumeRole` in `pkg/supervisor.go`), falling back to `RoleOrDefault` when the row is absent, unreadable or carries an unknown role. The attention controller's headless answer delivery resumes via `POST /api/1.0/sessions` with only `resume` and `cwd`, which the handler decodes straight into `SpawnOptions`, so the child's `Session.Role` was empty and its record posted no role while the ledger row read `agent` — the session-record comparison counted `ledger.role` on every pass the record stayed live. Tests: `pkg/resume_role_test.go`. Change set: `pkg/supervisor.go`, `pkg/resume_role_test.go`, `CHANGELOG.md`. Task: eb608dc9-9bd8-483d-ad9d-798cfc7c0434

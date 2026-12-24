@@ -240,7 +240,20 @@ var _ = ginkgo.Describe("ManagerRecommend blocker, checkbox and parser edge case
 		gomega.Expect(decision.OpenItems).To(gomega.HaveLen(1))
 		gomega.Expect(decision.OpenItems[0]).NotTo(gomega.ContainSubstring("closed continuation"))
 	})
-	ginkgo.It("does not credit a task whose label appears outside its Tasks section", func() {
+	ginkgo.It("credits a task whose Definition of Done names the item", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		work := managerrecommend.Page{
+			Title: "Work", Status: "in_progress", Phase: "execution",
+			Goals: []string{"Subject"},
+			Body:  "# Tasks\n\n- [ ] unrelated\n\n# Definition of Done\n\n- [ ] DoD1: the answer is linked as the proof for its SC1\n",
+		}
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateRecommend))
+		gomega.Expect(decision.Recommend[0].Action).To(gomega.Equal("open-task"))
+		gomega.Expect(decision.Recommend[0].Task).To(gomega.Equal("Work"))
+	})
+	ginkgo.It("does not credit a task whose label appears only in Progress", func() {
 		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
 		work := managerrecommend.Page{
 			Title: "Work", Status: "in_progress", Phase: "execution",

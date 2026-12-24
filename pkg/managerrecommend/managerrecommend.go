@@ -393,27 +393,30 @@ func memberTasks(tier Tier, subject string, page Page, tasks []Page) []Page {
 	return result
 }
 
-// covers reports whether a task names the item, by its label (SC1, DoD1, G1) in the task's
-// `# Tasks` section, or by the item's full text anywhere in the body.
+// covers reports whether a task names the item, by its label (SC1, DoD1, G1) in any
+// section except Progress, or by the item's full text anywhere in the body. A label
+// mentioned only in Progress does not credit the task with closing the item; a label in
+// its Tasks, Success Criteria or Definition of Done does.
 func covers(task Page, item box) bool {
-	if label := item.label(); label != "" && labelWord(label).MatchString(tasksSection(task.Body)) {
+	if label := item.label(); label != "" && labelWord(label).MatchString(nonProgress(task.Body)) {
 		return true
 	}
 	key := normalise(item.text)
 	return len(key) > 12 && strings.Contains(normalise(task.Body), key)
 }
 
-// tasksSection returns a task page's `# Tasks` section body, or "" when absent. A label
-// mentioned in Progress or another section does not credit the task with closing the item.
-func tasksSection(body string) string {
+// nonProgress returns a task page's body without its `# Progress` section.
+func nonProgress(body string) string {
 	var lines []string
-	inside := false
+	skip := false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		if strings.HasPrefix(line, "# ") {
-			inside = strings.TrimRight(line, " \t") == "# Tasks"
-			continue
+			skip = strings.TrimRight(line, " \t") == "# Progress"
+			if skip {
+				continue
+			}
 		}
-		if inside {
+		if !skip {
 			lines = append(lines, line)
 		}
 	}
