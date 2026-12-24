@@ -166,13 +166,24 @@ func loadTranscriptTail(transcriptPath string) *transcriptTailData {
 	if len(data) == 0 {
 		return tail
 	}
-	raw := bytes.Split(data, []byte("\n"))
-	for i := len(raw) - 1; i >= 0; i-- {
-		entry, ok := transcriptUserEntryFromLine(raw[i])
-		if !ok {
-			continue
+	// Walk the tail backwards without splitting it into a slice of every line:
+	// an 8 MiB transcript is mostly assistant and tool lines that are not user
+	// prompts, and the old split allocated a slice entry per line before the
+	// decoder could reject them.
+	for end := len(data); end > 0; {
+		newline := bytes.LastIndexByte(data[:end], '\n')
+		start := 0
+		if newline >= 0 {
+			start = newline + 1
 		}
-		tail.entries = append(tail.entries, entry)
+		entry, ok := transcriptUserEntryFromLine(data[start:end])
+		if ok {
+			tail.entries = append(tail.entries, entry)
+		}
+		if newline < 0 {
+			break
+		}
+		end = newline
 	}
 	tail.ok = true
 	return tail
@@ -394,6 +405,12 @@ func tabTranscriptPathForCwd(cwd, sessionID string) string {
 func transcriptUserEntryFromLine(line []byte) (transcriptUserEntry, bool) {
 	line = bytes.TrimSpace(line)
 	if len(line) == 0 || line[0] != '{' {
+		return transcriptUserEntry{}, false
+	}
+	// Only `user` and `attachment` lines can carry a prompt. Checking the raw
+	// bytes first skips the JSON decode for the assistant, progress and system
+	// lines that make up most of an 8 MiB transcript tail.
+	if !bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"attachment"`)) {
 		return transcriptUserEntry{}, false
 	}
 	var record struct {
