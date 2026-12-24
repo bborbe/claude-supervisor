@@ -254,7 +254,8 @@ func (s *RosterToolServer) recordAnswerReach(ctx context.Context, sessionID stri
 }
 
 // logTierProbeFailure records a tier probe that could not run. A probe that
-// cannot run is cannot-tell, so it never refuses the answer.
+// cannot run is cannot-tell: the answer is accepted only from a live registered
+// manager session (refuseUnconfirmedAnswer), never from the parked worker.
 func logTierProbeFailure(sessionID string, failure string) {
 	// %q on both operands: the failure text can carry caller-derived detail, so
 	// escaping it is what stops a forged log line. gosec's taint analysis flags
