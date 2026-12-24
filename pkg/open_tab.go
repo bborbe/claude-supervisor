@@ -539,7 +539,7 @@ func (o *openTabOpener) recordSpawn(
 	}
 	owner := tabSpawnOwner(
 		ctx, request.Role, request.Kind, request.Subject, request.SpawnerSessionID,
-		o.ownerResolver,
+		request.Vault.Path, o.ownerResolver,
 	)
 	o.spawnDirectory.Record(sessionID, request.Role, owner)
 }

@@ -65,6 +65,19 @@ type OwnerResolver interface {
 	ManagerOwner(ctx context.Context, sessionID string) (owner string, ok bool, err error)
 }
 
+// SpawnOwnerResolver is the optional extension of OwnerResolver that resolves the
+// owner a spawned session inherits from its spawner WITHIN one vault.
+//
+// ⚠️ A spawner in another vault is not the session's owner: the spawn edge
+// confers ownership only within one vault, the same rule the owner walk applies
+// (`sameVaultCwd`). Calling `ResolveOwner` on the spawner id directly would
+// bypass that check.
+type SpawnOwnerResolver interface {
+	// SpawnOwner returns the owner for a session spawned by spawnerSessionID in
+	// cwd, or "" when a ledger read error prevented resolving.
+	SpawnOwner(ctx context.Context, spawnerSessionID, cwd string) string
+}
+
 // ownerTierMaxDepth bounds the spawn-ancestor walk, the same bound the routing
 // chain uses: a cycle or a corrupt ledger must not turn one resolution into an
 // unbounded loop.
@@ -277,6 +290,30 @@ func (r *SessionOwnerResolver) taskGoalOwner(
 	return "", nil
 }
 
+// SpawnOwner implements SpawnOwnerResolver.
+func (r *SessionOwnerResolver) SpawnOwner(
+	ctx context.Context,
+	spawnerSessionID, cwd string,
+) string {
+	if r == nil {
+		return ObservedOwnerFleet
+	}
+	if r.ledger != nil {
+		row, err := r.ledger.Lookup(ctx, strings.TrimSpace(spawnerSessionID))
+		if err != nil {
+			// A ledger read error is "cannot tell": let the caller retry rather
+			// than store fleet for the session's whole life.
+			return ""
+		}
+		if row != nil && !sameVaultCwd(cwd, row.Cwd) {
+			// The spawner is registered in another vault: it is not this
+			// session's owner, so the session is unowned work — the fleet's.
+			return ObservedOwnerFleet
+		}
+	}
+	return r.ResolveOwner(ctx, spawnerSessionID)
+}
+
 // resolveSpawnOwner fills a spawn's record owner when the caller left it empty.
 //
 // A resume keeps the resumed session's own owner — resolved from its page stamp
@@ -291,16 +328,20 @@ func (s *supervisor) resolveSpawnOwner(ctx context.Context, options SpawnOptions
 	if s.ownerResolver == nil {
 		return ObservedOwnerFleet
 	}
-	id := strings.TrimSpace(options.Resume)
-	if id == "" {
-		id = strings.TrimSpace(options.SpawnerSessionID)
+	if resume := strings.TrimSpace(options.Resume); resume != "" {
+		return s.ownerResolver.ResolveOwner(ctx, resume)
 	}
-	if id == "" {
+	spawner := strings.TrimSpace(options.SpawnerSessionID)
+	if spawner == "" {
 		return ObservedOwnerFleet
+	}
+	// A fresh spawn inherits its spawner's owner only within one vault.
+	if aware, ok := s.ownerResolver.(SpawnOwnerResolver); ok {
+		return aware.SpawnOwner(ctx, spawner, options.Cwd)
 	}
 	// "" means the resolver could not tell (a ledger read error); the poster
 	// retries before posting, so a transient failure is never stored as fleet.
-	return s.ownerResolver.ResolveOwner(ctx, id)
+	return s.ownerResolver.ResolveOwner(ctx, spawner)
 }
 
 // ownerSourceID is the session id a spawn's owner retry resolves from: the

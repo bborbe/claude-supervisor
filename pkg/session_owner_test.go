@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -46,12 +47,15 @@ func (f *fakeOwnerLedger) Lookup(_ context.Context, sessionID string) (*LedgerRo
 
 // fakeOwnerResolver answers ResolveOwner and ManagerOwner from fixed maps.
 type fakeOwnerResolver struct {
+	mu         sync.Mutex
 	owners     map[string]string
 	managers   map[string]string
 	managerErr error
 }
 
 func (f *fakeOwnerResolver) ResolveOwner(_ context.Context, sessionID string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if owner, ok := f.owners[sessionID]; ok {
 		return owner
 	}
@@ -59,11 +63,24 @@ func (f *fakeOwnerResolver) ResolveOwner(_ context.Context, sessionID string) st
 }
 
 func (f *fakeOwnerResolver) ManagerOwner(_ context.Context, sessionID string) (string, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.managerErr != nil {
 		return "", false, f.managerErr
 	}
 	owner, ok := f.managers[sessionID]
 	return owner, ok, nil
+}
+
+// setManager records sessionID as a manager with owner, safe to call while the
+// writer goroutine reads the resolver.
+func (f *fakeOwnerResolver) setManager(sessionID, owner string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.managers == nil {
+		f.managers = map[string]string{}
+	}
+	f.managers[sessionID] = owner
 }
 
 var _ = ginkgo.Describe("SessionOwnerResolver", func() {
@@ -177,6 +194,30 @@ var _ = ginkgo.Describe("SessionOwnerResolver", func() {
 		_, ok, err := resolver.ManagerOwner(context.Background(), "mgr-1")
 		gomega.Expect(err).To(gomega.HaveOccurred())
 		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("confers a spawner's owner only within one vault", func() {
+		resolver := NewSessionOwnerResolver(
+			&fakeOwnerPages{rows: map[string][]VaultAPIRow{
+				"goal": {{Title: "Goal One", SessionID: "mgr-1"}},
+			}},
+			&fakeOwnerLedger{rows: map[string]*LedgerRow{
+				"mgr-1": {SessionID: "mgr-1", Cwd: "/Users/x/vaults/private-personal/24 Goals"},
+			}},
+		)
+		gomega.Expect(resolver.SpawnOwner(
+			context.Background(), "mgr-1", "/Users/x/vaults/private-personal/25 Tasks",
+		)).To(gomega.Equal("goal:Goal One"))
+		gomega.Expect(resolver.SpawnOwner(
+			context.Background(), "mgr-1", "/Users/x/vaults/seibert-personal/25 Tasks",
+		)).To(gomega.Equal("fleet"))
+	})
+
+	ginkgo.It("returns empty from SpawnOwner on a ledger read error", func() {
+		resolver := NewSessionOwnerResolver(&fakeOwnerPages{}, &fakeOwnerLedger{err: os.ErrClosed})
+		gomega.Expect(resolver.SpawnOwner(
+			context.Background(), "mgr-1", "/vaults/v/25 Tasks",
+		)).To(gomega.BeEmpty())
 	})
 })
 
@@ -315,6 +356,40 @@ var _ = ginkgo.Describe("TabRecordWriter identity", func() {
 		first := writer.snapshot()[0].record
 		gomega.Expect(first.Role).To(gomega.Equal("manager"))
 		gomega.Expect(first.Owner).To(gomega.Equal("goal:Goal One"))
+	})
+
+	ginkgo.It("re-resolves a cached idle tab's identity when it becomes a manager", func() {
+		resolver := &fakeOwnerResolver{}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 64)}
+		_, cancel, done := newTabWriter(
+			writer,
+			WithTabRecordLedger(&fakeTabLedgerLookup{rows: map[string]*LedgerRow{}}),
+			WithTabRecordOwnerResolver(resolver),
+		)
+		defer func() {
+			cancel()
+			gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+		}()
+
+		gomega.Eventually(func() string {
+			for _, post := range writer.snapshot() {
+				if post.record.Role != "" {
+					return post.record.Role + "/" + post.record.Owner
+				}
+			}
+			return ""
+		}, time.Second, 5*time.Millisecond).Should(gomega.Equal("worker/operator"))
+
+		resolver.setManager("tab-1", "goal:Goal One")
+
+		gomega.Eventually(func() string {
+			snapshot := writer.snapshot()
+			if len(snapshot) == 0 {
+				return ""
+			}
+			last := snapshot[len(snapshot)-1].record
+			return last.Role + "/" + last.Owner
+		}, time.Second, 5*time.Millisecond).Should(gomega.Equal("manager/goal:Goal One"))
 	})
 
 	ginkgo.It("omits role and owner while the manager lookup fails instead of posting worker/operator", func() {

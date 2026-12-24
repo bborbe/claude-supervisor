@@ -332,6 +332,7 @@ func (c *child) publishRecordIfChanged(force bool) {
 func sameObservedRecord(a, b ObservedRecord) bool {
 	if a.SessionID != b.SessionID ||
 		a.Role != b.Role ||
+		a.Owner != b.Owner ||
 		a.Task != b.Task ||
 		a.Vault != b.Vault ||
 		a.SessionType != b.SessionType ||

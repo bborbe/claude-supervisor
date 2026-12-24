@@ -282,7 +282,7 @@ func (s *tabSpawner) recordSpawn(
 		return
 	}
 	owner := tabSpawnOwner(
-		ctx, result.Role, "", "", request.SpawnerSessionID, s.ownerResolver,
+		ctx, result.Role, "", "", request.SpawnerSessionID, result.Cwd, s.ownerResolver,
 	)
 	s.spawnDirectory.Record(result.SessionID, result.Role, owner)
 }

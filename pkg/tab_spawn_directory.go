@@ -80,7 +80,7 @@ func (d *TabSpawnDirectoryMemory) Lookup(sessionID string) (string, string, bool
 // spawner's owner chain with `fleet` as the fallback.
 func tabSpawnOwner(
 	ctx context.Context,
-	role, kind, subject, spawnerSessionID string,
+	role, kind, subject, spawnerSessionID, cwd string,
 	resolver OwnerResolver,
 ) string {
 	if strings.TrimSpace(role) == RoleHuman {
@@ -90,6 +90,9 @@ func tabSpawnOwner(
 		return owner
 	}
 	if resolver != nil && strings.TrimSpace(spawnerSessionID) != "" {
+		if aware, ok := resolver.(SpawnOwnerResolver); ok {
+			return aware.SpawnOwner(ctx, spawnerSessionID, cwd)
+		}
 		return resolver.ResolveOwner(ctx, spawnerSessionID)
 	}
 	return ObservedOwnerFleet

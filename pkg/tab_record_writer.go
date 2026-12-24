@@ -405,11 +405,13 @@ func (w *TabRecordWriter) repost(ctx context.Context) {
 // repostOne re-posts one live tab's record.
 //
 // When the hook files have not changed since the last refresh (the signature
-// still matches the record built under it) the cached record is re-posted as
-// is: the store stamps observed_at on every accepted write, so re-reading the
-// three hook files — including the 256 KB events tail — would only rebuild the
-// identical record. A moved signature, a missing record or an unresolved ledger
-// role still goes through refresh.
+// still matches the record built under it) the cached record is re-posted: the
+// store stamps observed_at on every accepted write, so re-reading the three hook
+// files — including the 256 KB events tail — would only rebuild the identical
+// record. The identity is still re-resolved on that path: a manager promotion or
+// a late owner resolution is not a hook-file change. A moved signature, a
+// missing record, an unresolved ledger role or an unresolved owner still goes
+// through refresh.
 func (w *TabRecordWriter) repostOne(ctx context.Context, sessionID string) {
 	signature := w.signature(sessionID)
 	w.mutex.Lock()
@@ -418,16 +420,29 @@ func (w *TabRecordWriter) repostOne(ctx context.Context, sessionID string) {
 		tracked.token != "" &&
 		tracked.recordSignature == signature &&
 		tracked.record.SessionID == sessionID &&
-		(tracked.roleResolved || w.ledger == nil)
+		(tracked.roleResolved || w.ledger == nil) &&
+		(tracked.owner != "" || w.ledger == nil)
 	var token string
 	var record ObservedRecord
+	var role, owner string
+	var roleResolved bool
 	if cached {
 		token, record = tracked.token, tracked.record
+		role, owner, roleResolved = tracked.role, tracked.owner, tracked.roleResolved
 	}
 	w.mutex.Unlock()
 	if !cached {
 		w.refresh(ctx, sessionID)
 		return
+	}
+	role, owner = w.resolveTabIdentity(ctx, sessionID, tracked, role, owner, roleResolved)
+	if ObservedRoleFor(role) != record.Role || owner != record.Owner {
+		record.Role = ObservedRoleFor(role)
+		record.Owner = owner
+		w.mutex.Lock()
+		tracked.record = record
+		tracked.owner = owner
+		w.mutex.Unlock()
 	}
 	if err := w.writer.Post(ctx, token, record); err != nil {
 		if stderrors.Is(err, ErrNotSessionWriter) {
