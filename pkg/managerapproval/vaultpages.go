@@ -84,8 +84,8 @@ func (v *VaultPages) Page(ctx context.Context, kind, title string) (Page, bool, 
 var closedStatus = map[string]bool{"completed": true, "aborted": true}
 
 // Started returns the open pages below a subject that have left the approval inbox: tasks
-// of a goal, and goals and direct tasks of a topic. members are the goals the topic page
-// itself declares.
+// of a goal, and goals and direct tasks of a topic. members are the rows the topic
+// page itself declares.
 func (v *VaultPages) Started(
 	ctx context.Context, subjectKind, subject string, members []string,
 ) ([]Page, error) {
@@ -105,7 +105,7 @@ func (v *VaultPages) Started(
 				parents = row.Topics
 			}
 			below := slices.Contains(linkNames(parents), subject) ||
-				(kind == "goal" && slices.Contains(members, row.Title))
+				slices.Contains(members, row.Title)
 			if !below || !row.PhaseSet || row.Phase == "todo" || closedStatus[row.Status] {
 				continue
 			}

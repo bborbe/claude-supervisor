@@ -27,6 +27,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -99,10 +100,6 @@ func ValidateTopic(topic string) string {
 	return ""
 }
 
-// tracedRe is a card entry's ` — closes SC1` suffix. A row is looked up by its page title,
-// so an entry's whole text would record a card nobody finds.
-var tracedRe = regexp.MustCompile(` — (?:closes|supports) (?:SC|DoD|G)\s*\d`)
-
 // pyRepr renders a string the way the Python's `%r` did, so the refusal text is the one
 // callers already grep for: single quotes, switching to double only when the value itself
 // carries a single quote and no double one.
@@ -122,9 +119,6 @@ func ValidateRows(rows []string) string {
 	for _, row := range rows {
 		if strings.TrimSpace(row) == "" {
 			return "a --row is empty; the row set must name rows"
-		}
-		if tracedRe.MatchString(row) {
-			return fmt.Sprintf("--row %s carries its criterion; pass the bare page title", pyRepr(row))
 		}
 		if _, dup := seen[row]; dup {
 			return "the row set repeats a row; membership is a set"
@@ -329,6 +323,9 @@ func cmdLog(ctx context.Context, cfg Config, argv []string, out, errOut io.Write
 	if parseErr != "" {
 		return refuse(errOut, parseErr)
 	}
+	// Two pages of different vaults can share a title, and one batch can name both.
+	sort.Strings(rows)
+	rows = slices.Compact(rows)
 	if err := ValidateRows(rows); err != "" {
 		return refuse(errOut, err)
 	}

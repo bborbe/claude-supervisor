@@ -4,8 +4,8 @@
 
 // Package askedrows remembers which rows an approval card asked the operator about.
 //
-// The two approval cards (`waiting-approval-state`, `under-target-state`) each keep one
-// state file per topic, replaced by the next card. That is enough to find the last card and
+// The approval cards (`waiting-approval-state`, `under-target-state`, `propose-managers`)
+// each keep one state file per topic or goal, replaced by the next card. That is enough to find the last card and
 // not enough to know what the operator ever answered: a declined card is forgotten when the
 // next one is posted. Each `write` therefore also appends to a log here, and a reader finds
 // every card that named a row. The flagged round's per-row cards are found in the files it
@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -40,18 +41,34 @@ const (
 	itemEnding = ".item"
 )
 
-// producers are the state directories of the two approval cards.
-var producers = []string{"manager-waiting-approval", "manager-under-target"}
+// producers are the state directories of the approval cards.
+var producers = []string{"manager-waiting-approval", "manager-under-target", "manager-propose"}
 
 // flaggedDir is the flagged round's state directory. It is kept by a shell step, below
 // `$XDG_STATE_HOME`, else below `~/.claude/state`.
 const flaggedDir = "flagged-drive"
 
-// card is one posted card. A per-topic state file carries the same two fields.
+// card is one posted card. A state file carries the same fields.
 type card struct {
 	ItemID string   `json:"card_item_id"`
 	Rows   []string `json:"row_set"`
+	// Goal is what a manager proposal asks about; its rows are only the reason.
+	Goal string `json:"goal,omitempty"`
 }
+
+// names reports whether the card asked about the row.
+func (c card) names(row string) bool {
+	if c.Goal != "" {
+		return c.Goal == row
+	}
+	return slices.ContainsFunc(c.Rows, func(entry string) bool { return title(entry) == row })
+}
+
+// traced is the ` — closes SC1` a card entry can carry behind the page title.
+var traced = regexp.MustCompile(` — (?:closes|supports) (?:SC|DoD|G)\s*\d.*$`)
+
+// title is the page title of a card entry.
+func title(entry string) string { return strings.TrimSpace(traced.ReplaceAllString(entry, "")) }
 
 // Record appends one posted card to the log of a state directory.
 func Record(ctx context.Context, stateDir, itemID string, rows []string) error {
@@ -178,7 +195,7 @@ func decode(ctx context.Context, record []byte, row string) (string, error) {
 	if err := json.Unmarshal(record, &posted); err != nil {
 		return "", damaged(ctx, err, record, row)
 	}
-	if !slices.Contains(posted.Rows, row) {
+	if !posted.names(row) {
 		return "", nil
 	}
 	if posted.ItemID == "" {

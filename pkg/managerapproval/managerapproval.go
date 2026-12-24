@@ -125,7 +125,7 @@ type Page struct {
 	OperatorFlagged bool
 	Goals           []string
 	Topics          []string
-	// Members is a topic's declared goals, from its `## Goals` section.
+	// Members is a topic's declared goals and direct tasks, from its `## Goals` section.
 	Members         []string
 	ApprovedAt      string
 	ApprovedBy      string
@@ -327,8 +327,8 @@ func (d Decider) resolveOwner(
 		}
 		name, kind = candidate.Owner, "goal"
 	}
-	if kind == "topic" && candidate.Kind == "goal" {
-		if !d.goalInTopic(ctx, row, candidate.Name, request.Subject, owners) {
+	if kind == "topic" {
+		if !d.inTopic(ctx, row, candidate.Name, request.Subject, owners) {
 			return nil, ReasonOtherSubject
 		}
 	} else if !row.belongsTo(kind, name) {
@@ -342,7 +342,7 @@ func (d Decider) resolveOwner(
 	if subject == nil {
 		return nil, ReasonUnreadable
 	}
-	if nested && !d.goalInTopic(ctx, subject.page, name, request.Subject, owners) {
+	if nested && !d.inTopic(ctx, subject.page, name, request.Subject, owners) {
 		return nil, ReasonOtherSubject
 	}
 	if nested && !d.active(ctx, "topic", request.Subject) {
@@ -354,13 +354,13 @@ func (d Decider) resolveOwner(
 	return subject, ""
 }
 
-// goalInTopic reports whether a topic declares a goal: in the goal's own `topics:`
+// inTopic reports whether a topic declares a goal or a task: in the row's own `topics:`
 // frontmatter, or in the topic's `## Goals` section, which is where most topics declare
 // their members.
-func (d Decider) goalInTopic(
-	ctx context.Context, goal Page, goalName, topicName string, owners map[string]*owner,
+func (d Decider) inTopic(
+	ctx context.Context, row Page, rowName, topicName string, owners map[string]*owner,
 ) bool {
-	if goal.belongsTo("topic", topicName) {
+	if row.belongsTo("topic", topicName) {
 		return true
 	}
 	// Loaded like any other owner: a topic cached here is later reused as the subject
@@ -374,7 +374,7 @@ func (d Decider) goalInTopic(
 		return false
 	}
 	for _, member := range subject.page.Members {
-		if member == goalName {
+		if member == rowName {
 			return true
 		}
 	}
@@ -402,10 +402,10 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 		if before, after, err := d.History.TextsAround(ctx, subject.Path, since); err == nil {
 			earlier := map[string]bool{}
 			for _, item := range boxes(kind, before) {
-				earlier[item.key] = true
+				earlier[item.key] = !item.dropped
 			}
 			for _, item := range boxes(kind, after) {
-				approved[item.key] = earlier[item.key]
+				approved[item.key] = earlier[item.key] && !item.dropped
 			}
 		}
 	}
@@ -440,8 +440,10 @@ func (d Decider) readPage(ctx context.Context, kind, name string) (Page, bool) {
 // box is one checkbox of a closing section.
 type box struct {
 	open bool
-	text string
-	key  string
+	// dropped is an item taken out with a mark of its own, as `[-]`: neither open nor done.
+	dropped bool
+	text    string
+	key     string
 	// card is the answered approval card a refusal names.
 	card string
 }
@@ -519,7 +521,11 @@ func boxes(kind, body string) []box {
 			inside = false
 		}
 		if match := boxLine.FindStringSubmatch(line); inside && match != nil && !fenced {
-			result = append(result, box{open: match[1] == " " || match[1] == "/", text: match[2]})
+			result = append(result, box{
+				open:    match[1] == " " || match[1] == "/",
+				dropped: !strings.Contains(" /xX", match[1]),
+				text:    match[2],
+			})
 			current, blank = true, false
 			continue
 		}

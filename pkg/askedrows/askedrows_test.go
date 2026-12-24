@@ -141,17 +141,35 @@ var _ = ginkgo.Describe("rows an approval card asked about", func() {
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 
-	ginkgo.It("refuses to record a card entry in place of the page title", func() {
+	ginkgo.It("finds a row logged with the criterion it closes", func() {
+		cards[id("a")] = `{"state":"answered","answer":{"kind":"skip"},` + answered + `}`
+		gomega.Expect(askedrows.Record(ctx, dir, id("a"), []string{"Row A — closes SC1"})).To(gomega.Succeed())
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(id("a")))
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("reads a manager proposal as a question about its goal, not its tasks", func() {
+		cards[id("a")] = `{"state":"answered","answer":{"kind":"option","value":"not now"},` + answered + `}`
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "goal.json"), []byte(
+			`{"goal":"Goal A","card_item_id":"`+id("a")+`","row_set":["Row A"]}`), 0o600)).To(gomega.Succeed())
+		gomega.Expect(asked.OperatorAnswered(ctx, "Goal A")).To(gomega.Equal(id("a")))
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("logs a batch that names one title twice", func() {
+		cards[id("a")] = `{"state":"answered","answer":{"kind":"skip"},` + answered + `}`
 		gomega.Expect(waitingapproval.Run(ctx, waitingapproval.Config{StateDir: dir},
-			[]string{"write", "--topic", "t", "--item-id", id("a"), "--row", "Row A — closes SC1"},
-			io.Discard, io.Discard)).To(gomega.Equal(waitingapproval.ExitRefused))
+			[]string{"log", "--item-id", id("a"), "--row", "Row A", "--row", "Row B", "--row", "Row A"},
+			io.Discard, io.Discard)).To(gomega.Equal(0))
+		gomega.Expect(asked.OperatorAnswered(ctx, "Row A")).To(gomega.Equal(id("a")))
 	})
 
 	ginkgo.It("looks where every step keeps its cards", func() {
 		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", "/xdg")
 		gomega.Expect(askedrows.DefaultDirs(ctx)).To(gomega.ContainElements(
 			"/xdg/claude-supervisor/manager-waiting-approval",
-			"/xdg/claude-supervisor/manager-under-target", "/xdg/flagged-drive"))
+			"/xdg/claude-supervisor/manager-under-target",
+			"/xdg/claude-supervisor/manager-propose", "/xdg/flagged-drive"))
 		ginkgo.GinkgoT().Setenv("XDG_STATE_HOME", "")
 		ginkgo.GinkgoT().Setenv("HOME", "/home/x")
 		gomega.Expect(askedrows.DefaultDirs(ctx)).To(gomega.ContainElements(

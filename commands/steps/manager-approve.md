@@ -26,7 +26,7 @@ PAYLOAD
 - **`cap`** — `live` is `claude-wrapper worker-sessions --count` plus the approved rows still waiting to be opened, `soft` is `claude-wrapper worker-target`.
 - **`candidates`** — ranked, most important first; an item approved for one row counts as covered for the next.
   - goal tier: the goal's unflagged `phase: todo` tasks, whoever filed them.
-  - topic tier: declared goals at `phase: todo`, topic-direct tasks, and tasks of a declared goal this tier keeps (`claude-wrapper takeover-leg` answers `act`). Name that goal in `owner`. A goal with a live manager of its own approves its own tasks.
+  - topic tier: declared goals at `phase: todo`, topic-direct tasks, and tasks of a declared goal this tier keeps (`claude-wrapper takeover-leg --vault "<vault root>" --tier topic --goal "<goal>"` answers `act`). Name that goal in `owner`. A goal with a live manager of its own approves its own tasks.
   - **`item`** — the closing item the row closes, copied verbatim from the owner's page, with the lines that belong to it below joined by spaces (a raw line break is not valid JSON): `# Success Criteria` or `# Definition of Done` on a goal, `# Success Criteria` or `# Completion Gate` on a topic. Take it from the row's own `— closes SC<n>` trace or its body; a row you cannot tie to an item gets `""` and is refused. Never pick the nearest-sounding one.
   - **`door`**, **`door_reason`** — classified as in `commands/steps/goal-plan-undriven.md` § 1, over everything the row will do. A production, irreversible or credential step makes the whole row one-way.
   - **`covered_by`** — the open task or goal, approved or running, that already covers the item, whoever approved it; or `""` after you looked. Leaving it out refuses the row.

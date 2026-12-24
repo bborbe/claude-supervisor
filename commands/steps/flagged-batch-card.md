@@ -128,7 +128,7 @@ an older daemon.
    ```
 
    ⚠️ **The `log` line is what keeps a "no" standing**: `manager-approval decide` refuses a row
-   on any answered card it finds there, and this card's item file names no rows.
+   on any answered card it finds there, and this card's item file names no rows. When it fails, print its error in the round.
 
    ⚠️ **Record the item id** — it is what the next round polls in step 5. Without it the batch has
    no answer to consume and re-posts every round.

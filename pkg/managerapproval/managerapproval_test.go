@@ -494,6 +494,28 @@ var _ = ginkgo.Describe("manager approval", func() {
 		})).Approve).To(gomega.HaveLen(1))
 	})
 
+	ginkgo.It("does not count an item cancelled at the approval as approved", func() {
+		v := newVault()
+		page := func(mark string) string {
+			return approvedPage() + strings.Replace(goalBody, "- [ ] SC1", "- ["+mark+"] SC1", 1)
+		}
+		v.write("24 Goals/Fast Board.md", page("-"))
+		v.write("25 Tasks/Cache It.md", todoTask(underGoal))
+		v.settle()
+		v.write("24 Goals/Fast Board.md", page(" "))
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonItemChanged)
+	})
+
+	ginkgo.It("accepts a task only the topic page declares", func() {
+		v := newVault()
+		v.write("23 Topics/Speed.md", approvedPage()+topicBody+"\n## Goals\n\n- [[Cache It]]\n")
+		v.write("25 Tasks/Cache It.md", todoTask("priority: 1"))
+		v.settle()
+		gomega.Expect(asTopic(v, candidate(func(c *managerapproval.Candidate) {
+			c.Item = "SC1: The fleet is quick."
+		})).Approve).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("approves one row once, whatever items it names", func() {
 		decision := asGoal(standard(), candidate(nil),
 			candidate(func(c *managerapproval.Candidate) { c.Item = "DoD1: Released." }))
