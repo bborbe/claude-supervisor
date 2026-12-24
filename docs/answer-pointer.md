@@ -15,12 +15,12 @@ The session reads the answer itself with `attention-ask poll <item id>`; the sto
 ## What it lists
 
 - `GET /api/1.0/attention/history?producer_id=<session>&limit=1000`, keeping `state == "open"` with `answered_at` and `answer_id` — a held answer.
-- **Capability gate:** only an item carrying `pointer_ready: true` — the attention controller's flag that this held answer is deliverable by the pointer route (the controller keeps the card open, settles it when the transcript shows the item id after the click, and its typed route skips a claimed answer). A controller that does not report it leaves every item false, so the hook is **inert** until the controller half is live — an install order alone would let the pointer and the idle typed route both deliver one answer.
+- **Capability gate:** only an item carrying `pointer_ready: true` — the attention controller's flag that this held answer is deliverable by the pointer route (the controller keeps the card open, settles it only when the transcript shows the `attention-ask poll <id>` tool result after the click carrying ANSWERED for this answer generation — the item id alone is NOT proof, because the pointer text itself and a closer line can carry it — and its typed route skips a claimed answer). A controller that does not report it leaves every item false, so the hook is **inert** until the controller half is live — an install order alone would let the pointer and the idle typed route both deliver one answer.
 - Skipped: `answer_mechanism: permission` cards, command-approval cards (`dedup_key` prefix `command-approval:` + `interrupt_class: approve`), `hidden` answers, and headless sessions (the session record's `session_type: headless`). An unreadable session record yields no pointer.
 
 ## One pointer per answer id
 
-Each candidate is claimed with `POST /api/1.0/attention/<id>/claim-answer`. `ClaimAnswer` returns an existing live lease for the same session unchanged, so a `claimed_at` older than this invocation means the answer was already pointed at — no second pointer. A claim another route holds is refused (409) and skipped. The claim is released by the controller when the transcript does not show the item id, or expires after its 2-minute lease, so a later turn end may point again — a retry, not a loop.
+Each candidate is claimed with `POST /api/1.0/attention/<id>/claim-answer`. `ClaimAnswer` returns an existing live lease for the same session unchanged, so a `claimed_at` older than this invocation means the answer was already pointed at — no second pointer. A claim another route holds is refused (409) and skipped. The claim is released by the controller when the transcript does not show the poll's ANSWERED result for this answer generation, or expires after its 2-minute lease, so a later turn end may point again — a retry, not a loop.
 
 ## Exit codes
 

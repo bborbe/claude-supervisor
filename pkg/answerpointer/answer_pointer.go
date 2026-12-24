@@ -63,9 +63,11 @@ type Item struct {
 	// PointerReady is the attention controller's capability flag on a held
 	// answer this route may point at. ⚠️ A controller that does not report it
 	// leaves every item false, so the hook is inert until the controller half
-	// (keep the card deliverable, settle it on the transcript's item id, skip a
-	// claimed answer on the typed route) is live — an install order alone would
-	// let the pointer and the idle typed route both deliver one answer.
+	// (keep the card deliverable, settle it only on the poll's ANSWERED result
+	// for this answer generation — never on the item id alone, which the
+	// pointer text itself carries — and skip a claimed answer on the typed
+	// route) is live — an install order alone would let the pointer and the idle
+	// typed route both deliver one answer.
 	PointerReady bool `json:"pointer_ready,omitempty"`
 }
 
