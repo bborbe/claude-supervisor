@@ -12,7 +12,7 @@ All 160 carry a pane: `recurring-gates.py:440` keeps an `in-pane` attribution on
 
 A card the manager answers does not reach a worker sitting on a rendered modal. `PreToolUse` is the only hook event that fires **before** the modal draws, and its deny text is handed to the model as the tool result — the same channel the global rules already read (`Supervisor Deny Is Operator Answer`, `Supervisor Manager Answer Prefix`).
 
-`PermissionRequest` cannot do it: it is a permission event and does not fire for `AskUserQuestion`.
+`PermissionRequest` does fire for `AskUserQuestion` on the harness this repo runs (measured on 2.1.357), but its allow/deny decision cannot route a worker's question to its manager, so the worker-routing path below stays on `PreToolUse`. On `PermissionRequest`, `AskUserQuestion` is owned by `attention-controller-menu-answer-hook` (the unscoped `attention-controller-permission-answer-hook` skips `AskUserQuestion`); see `docs/permission-allowlist.md` § *A tab worker's permission gate*.
 
 ## The path
 
