@@ -393,40 +393,74 @@ func memberTasks(tier Tier, subject string, page Page, tasks []Page) []Page {
 	return result
 }
 
-// covers reports whether a task names the item, by its label (SC1, DoD1, G1) in any
-// section except Progress, or by the item's full text anywhere in the body. A label
-// mentioned only in Progress does not credit the task with closing the item; a label in
-// its Tasks, Success Criteria or Definition of Done does.
+// covers reports whether a task names the item, by its label (SC1, DoD1, G1) in the task's
+// `# Tasks` section, or in a line that refers to the goal's item (e.g. "the proof for its
+// SC5"), or by the item's full text anywhere in the body. A task's own SC1/DoD1 labels do
+// not credit it with closing the subject's same-numbered item; a label mentioned only in
+// Progress does not either.
 func covers(task Page, item box) bool {
-	if label := item.label(); label != "" && labelWord(label).MatchString(nonProgress(task.Body)) {
-		return true
+	if label := item.label(); label != "" {
+		re := labelWord(label)
+		if re.MatchString(sectionBody(task.Body, "# Tasks")) {
+			return true
+		}
+		for _, line := range bodyLines(task.Body, "# Progress") {
+			if re.MatchString(line) && goalRef.MatchString(line) {
+				return true
+			}
+		}
 	}
 	key := normalise(item.text)
 	return len(key) > 12 && strings.Contains(normalise(task.Body), key)
 }
 
-// nonProgress returns a task page's body without its `# Progress` section.
-func nonProgress(body string) string {
+// sectionBody returns the body of one `# ` section, skipping fenced code.
+func sectionBody(body, section string) string {
 	var lines []string
-	skip := false
+	inside, fenced := false, false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-		if strings.HasPrefix(line, "# ") {
-			skip = strings.TrimRight(line, " \t") == "# Progress"
-			if skip {
-				continue
-			}
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
+			continue
 		}
-		if !skip {
+		if !fenced && strings.HasPrefix(line, "# ") {
+			inside = strings.TrimRight(line, " \t") == section
+			continue
+		}
+		if inside && !fenced {
 			lines = append(lines, line)
 		}
 	}
 	return strings.Join(lines, "\n")
 }
 
+// bodyLines returns a task page's lines outside one `# ` section and outside fenced code.
+func bodyLines(body, excluded string) []string {
+	var lines []string
+	skip, fenced := false, false
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		if !fenced && strings.HasPrefix(line, "# ") {
+			skip = strings.TrimRight(line, " \t") == excluded
+			continue
+		}
+		if !skip && !fenced {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
 var (
 	boxLine  = regexp.MustCompile(`^[ \t]*[-*+] \[(.)\]\s+(.*)$`)
 	boxLabel = regexp.MustCompile(`^\W*((?:SC|DoD|G)\s*\d+[a-z]?)\b`)
 	wikilink = regexp.MustCompile(`\[\[([^\]|#]+)`)
+	goalRef  = regexp.MustCompile(`(?i)\bgoal\b`)
 )
 
 // labelWord matches an item label as a whole word. Compiling per call keeps the package

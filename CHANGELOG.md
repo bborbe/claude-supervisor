@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- fix: **`manager-recommend` credits a task that names the item in its Success Criteria or Definition of Done, not only in its Tasks.** A task whose DoD names the goal item (e.g. "the proof for its SC5") was missed, so the decision offered `file-task` for an item that already had a task; the item label is now matched anywhere in the task body except its `# Progress` section. Tests: `pkg/managerrecommend/more_test.go`. Task: 9d112f79-79ea-45e1-9cd9-e06e2ad6e2ec
+- fix: **`manager-recommend` credits a task that names the goal item in its Tasks section or in a line that refers to the goal, not only in its Tasks.** A task whose DoD names the goal item (e.g. "the proof for its SC5") was missed, so the decision offered `file-task` for an item that already had a task; the label is now matched in the task's `# Tasks` section or in any line outside `# Progress` and fenced code that also mentions the goal (a task's own SC1/DoD1 labels do not credit the subject's item). Tests: `pkg/managerrecommend/more_test.go`. Task: 9d112f79-79ea-45e1-9cd9-e06e2ad6e2ec
 
 ## v0.591.1
 

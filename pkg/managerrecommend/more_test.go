@@ -245,13 +245,25 @@ var _ = ginkgo.Describe("ManagerRecommend blocker, checkbox and parser edge case
 		work := managerrecommend.Page{
 			Title: "Work", Status: "in_progress", Phase: "execution",
 			Goals: []string{"Subject"},
-			Body:  "# Tasks\n\n- [ ] unrelated\n\n# Definition of Done\n\n- [ ] DoD1: the answer is linked as the proof for its SC1\n",
+			Body:  "# Tasks\n\n- [ ] unrelated\n\n# Definition of Done\n\n- [ ] DoD1: the answer is linked from the goal page, as the proof for its SC1\n",
 		}
 		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
 		decision := decide(managerrecommend.TierGoal, "Subject", pages)
 		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateRecommend))
 		gomega.Expect(decision.Recommend[0].Action).To(gomega.Equal("open-task"))
 		gomega.Expect(decision.Recommend[0].Task).To(gomega.Equal("Work"))
+	})
+	ginkgo.It("does not credit a task whose own SC1 or DoD1 label matches the subject's", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		work := managerrecommend.Page{
+			Title: "Work", Status: "in_progress", Phase: "execution",
+			Goals: []string{"Subject"},
+			Body:  "# Success Criteria\n\n- [ ] SC1: its own criterion\n\n# Definition of Done\n\n- [ ] DoD1: its own definition\n\n# Tasks\n\n- [ ] unrelated\n",
+		}
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateRecommend))
+		gomega.Expect(decision.Recommend[0].Action).To(gomega.Equal("file-task"))
 	})
 	ginkgo.It("does not credit a task whose label appears only in Progress", func() {
 		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
