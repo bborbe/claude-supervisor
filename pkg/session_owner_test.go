@@ -162,6 +162,16 @@ var _ = ginkgo.Describe("SessionOwnerResolver", func() {
 		gomega.Expect(owner).To(gomega.Equal("fleet"))
 	})
 
+	ginkgo.It("reads a manager's owner from a goal page stamp", func() {
+		resolver := NewSessionOwnerResolver(&fakeOwnerPages{rows: map[string][]VaultAPIRow{
+			"goal": {{Title: "Goal One", SessionID: "mgr-1"}},
+		}}, nil)
+		owner, ok, err := resolver.ManagerOwner(context.Background(), "mgr-1")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(owner).To(gomega.Equal("goal:Goal One"))
+	})
+
 	ginkgo.It("returns an error on a vault read error rather than not-a-manager", func() {
 		resolver := NewSessionOwnerResolver(&fakeOwnerPages{err: os.ErrClosed}, nil)
 		_, ok, err := resolver.ManagerOwner(context.Background(), "mgr-1")
