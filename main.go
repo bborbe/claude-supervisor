@@ -1146,6 +1146,10 @@ func newMux(
 		Transcripts: pkg.NewTranscriptReader(now),
 		Joiner:      pkg.NewWeztermPaneJoiner(""),
 		Tabs:        pkg.NewTabClient(""),
+		OtherTerminal: pkg.NewOtherTerminal(
+			pkg.ReadDtachSnapshot,
+			pkg.RunOsascript,
+		),
 		SessionTabs: pkg.NewSessionTabs(
 			registry,
 			pkg.NewWeztermPaneDriver(""),
