@@ -318,6 +318,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 - [Pane reads](docs/pane-reads.md) — reading a worker's pane
 - [Restart a worker](docs/restart-worker.md) — the kill-and-resume procedure
 - [Orphan recovery](docs/orphan-recovery.md) — stop + recreate a remote worker whose container or pod is gone (canonical)
+- [Answer pointer](docs/answer-pointer.md) — the Stop hook that points at a held board answer without carrying it
 
 Architecture, the spawn ledger and the known gaps are documented in [CLAUDE.md](CLAUDE.md) — that file is for agents working in the tree, not for using the plugin.
 
