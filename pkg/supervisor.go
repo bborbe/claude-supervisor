@@ -469,6 +469,23 @@ func (s *supervisor) List(ctx context.Context) ([]Session, error) {
 	return result, nil
 }
 
+// HasParkedSessions reports whether any child holds an open park. It answers
+// the board arm's several-times-a-second parked check without List's per-child
+// Session snapshot allocation.
+func (s *supervisor) HasParkedSessions(ctx context.Context) bool {
+	s.mutex.RLock()
+	defer s.mutex.RUnlock()
+	for _, c := range s.sessions {
+		c.mutex.RLock()
+		parked := c.session.Question != nil
+		c.mutex.RUnlock()
+		if parked {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *supervisor) Get(ctx context.Context, id string) (*Session, error) {
 	s.mutex.RLock()
 	defer s.mutex.RUnlock()

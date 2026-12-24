@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"io"
 	"log"
@@ -521,7 +522,7 @@ func (d *BoardDelivery) Run(ctx context.Context) error {
 	lastRead := time.Time{}
 	watching := map[string]string{}
 	for {
-		parked := len(d.parkedSessions(ctx)) > 0
+		parked := d.hasParkedSessions(ctx)
 		due := lastRead.IsZero() || time.Since(lastRead) >= idleInterval
 		if parked || due {
 			lastRead = time.Now()
@@ -546,6 +547,14 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 		log.Printf("board delivery: the store is unreadable, parks keep their own timeout: %v", err)
 		return
 	}
+	// The open list already carries every open card in full. Reading the watched
+	// ids from it instead of a per-item Get avoids one JSON decode per watched
+	// card per tick; a card absent from the list (closed) still takes the Get so
+	// a closed card carrying an undelivered answer is not dropped.
+	openItems := make(map[string]BoardItem, len(items))
+	for _, item := range items {
+		openItems[item.ItemID] = item
+	}
 	// A permission park whose worker exited with no answer leaves a card nobody
 	// can settle: close it here, on the same tick, so the store stops serving a
 	// gate whose session is gone. A decision card outlives its worker and stays.
@@ -562,13 +571,17 @@ func (d *BoardDelivery) tick(ctx context.Context, watching map[string]string) {
 		}
 	}
 	for itemID, mechanism := range watching {
-		item, readErr := d.Store.Get(ctx, itemID)
-		if readErr != nil {
-			// Guarded per item: one pruned item must not wedge delivery for every
-			// later item, and a dropped id must not be re-read forever.
-			delete(watching, itemID)
-			log.Printf("board delivery: item %s could not be read (%v) — dropped", itemID, readErr)
-			continue
+		item, found := openItems[itemID]
+		if !found {
+			var readErr error
+			item, readErr = d.Store.Get(ctx, itemID)
+			if readErr != nil {
+				// Guarded per item: one pruned item must not wedge delivery for every
+				// later item, and a dropped id must not be re-read forever.
+				delete(watching, itemID)
+				log.Printf("board delivery: item %s could not be read (%v) — dropped", itemID, readErr)
+				continue
+			}
 		}
 		if !answeredCard(item) {
 			if item.State != "open" {
@@ -613,31 +626,27 @@ func (d *BoardDelivery) closeExitedWorkerCards(ctx context.Context, items []Boar
 	}
 	// ⚠️ The supervisor keeps exited records in its map — "exited records are
 	// never removed from s.sessions" (pkg/supervisor.go) — so an exited worker is
-	// still returned by List, with ExitCode set. Absence from the list is NOT the
-	// test; ExitCode is. A nil ExitCode is a live child.
-	sessions, err := d.Supervisor.List(ctx)
-	if err != nil {
-		// An unreadable session list is "cannot tell", never "everyone exited".
-		return
-	}
-	live := make(map[string]bool, len(sessions))
-	for _, session := range sessions {
-		live[session.ID] = session.ExitCode == nil
-	}
+	// still returned by Get, with ExitCode set. Absence from the daemon is NOT the
+	// test; ExitCode is. A nil ExitCode is a live child. Per-subject Get avoids
+	// snapshotting every session on every tick.
 	for _, item := range items {
 		subject := subjectSessionID(item)
 		if subject == "" || answeredCard(item) || decisionCard(item) {
 			continue
 		}
-		if isLive, known := live[subject]; known && isLive {
-			continue
-		}
-		if _, known := live[subject]; !known {
-			// Not in this daemon's list: another daemon's park, or a session it no
-			// longer holds. Only a record written at spawn here proves it is ours.
-			if _, err := os.Stat(filepath.Join(d.SessionDir(subject), "record.json")); err != nil {
+		session, err := d.Supervisor.Get(ctx, subject)
+		if err != nil {
+			if !stderrors.Is(err, ErrSessionNotFound) {
+				// An unreadable session is "cannot tell", never "exited".
 				continue
 			}
+			// Not in this daemon's list: another daemon's park, or a session it no
+			// longer holds. Only a record written at spawn here proves it is ours.
+			if _, statErr := os.Stat(filepath.Join(d.SessionDir(subject), "record.json")); statErr != nil {
+				continue
+			}
+		} else if session.ExitCode == nil {
+			continue
 		}
 		var closeErr error
 		if item.AnswerMechanism == "permission" {
@@ -709,15 +718,14 @@ func answeredCard(item BoardItem) bool {
 // card that can never settle anything reports nil, so it is dropped rather than
 // re-read forever.
 func (d *BoardDelivery) deliver(ctx context.Context, item BoardItem, mechanism string) error {
-	sessions, err := d.Supervisor.List(ctx)
+	session, err := d.Supervisor.Get(ctx, subjectSessionID(item))
 	if err != nil {
-		return errors.Wrapf(ctx, err, "list sessions for %s", item.ItemID)
-	}
-	session := findSession(sessions, subjectSessionID(item))
-	if session == nil {
-		// Not this process's session: stay silent so ~N non-owners cannot
-		// outvote the owner's real outcome.
-		return nil
+		if stderrors.Is(err, ErrSessionNotFound) {
+			// Not this process's session: stay silent so ~N non-owners cannot
+			// outvote the owner's real outcome.
+			return nil
+		}
+		return errors.Wrapf(ctx, err, "get session for %s", item.ItemID)
 	}
 	if session.Question == nil {
 		// ⚠️ A LIVE session that holds no park right now is not a gone park: it
@@ -1143,6 +1151,18 @@ func (d *BoardDelivery) parkedSessions(ctx context.Context) []Session {
 		}
 	}
 	return parked
+}
+
+// hasParkedSessions reports whether any session holds an open park. It prefers
+// a supervisor's cheap park check over List, which allocates a Session snapshot
+// per child on a poll that runs several times a second.
+func (d *BoardDelivery) hasParkedSessions(ctx context.Context) bool {
+	if checker, ok := d.Supervisor.(interface {
+		HasParkedSessions(context.Context) bool
+	}); ok {
+		return checker.HasParkedSessions(ctx)
+	}
+	return len(d.parkedSessions(ctx)) > 0
 }
 
 // findSession returns the session whose id equals the given id.
