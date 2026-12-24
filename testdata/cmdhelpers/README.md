@@ -46,7 +46,7 @@ deliberately — never to make a failing Go test pass.
   `MISS`, `STALE`, and the `measured` / `unmeasured` counts.
 - `undriven_plan.json` — one payload per branch (no change, open below cap, held at
   cap, talk-through, re-scope, dedup, card, card already open, one file per round,
-  pending approval, and malformed payloads). The `manager_ticks`,
+  and malformed payloads). The `pending_never_approved`, `manager_ticks`,
   `closing_restatement*` and `manager_measurable_no_proof` cases were added after
   the Python was deleted, so no Python oracle exists for them: their expected
   output is written by hand from the `pkg/undrivenplan.go` rule, not captured.

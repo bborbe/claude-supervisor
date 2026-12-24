@@ -182,6 +182,23 @@ func (c *child) acceptInbox(
 			}
 		}
 	}
+	// ⚠️ An attention answer is idempotent by its answer id, whatever its text:
+	// a repeated message carrying the same answer generation is the same decision,
+	// not two messages — the session must receive it once. An item that EXPIRED
+	// undelivered (or whose session ended before it settled) does not hold the
+	// answer id: the answer never reached the session, so a redelivery may land.
+	if item.AnswerID != "" {
+		for _, existing := range c.inbox.items {
+			if existing.AnswerID != item.AnswerID {
+				continue
+			}
+			if existing.State == ExpiredInboxItemState ||
+				existing.State == SessionEndedInboxItemState {
+				continue
+			}
+			return existing, true, false, nil
+		}
+	}
 	if pending := c.pendingInboxCountLocked(); pending >= InboxMaxPending {
 		return InboxItem{}, false, false, errors.Wrapf(ctx, ErrInboxFull,
 			"session %q already holds %d unsettled inbox items", c.id, pending)

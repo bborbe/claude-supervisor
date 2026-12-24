@@ -53,7 +53,6 @@ type world struct {
 	openCards   []map[string]any
 	openErr     error
 	holds       map[string]string
-	holdErr     error
 }
 
 func (w *world) deps() flaggedtriage.Deps {
@@ -92,7 +91,7 @@ func (w *world) deps() flaggedtriage.Deps {
 		OpenCards: func(context.Context) ([]map[string]any, error) { return w.openCards, w.openErr },
 		Held: func(_ context.Context, id string) (string, bool, error) {
 			reason, held := w.holds[id]
-			return reason, held, w.holdErr
+			return reason, held, nil
 		},
 	}
 }
@@ -207,7 +206,8 @@ var _ = ginkgo.Describe("Triage sessions", func() {
 		got := report.Rows[0]
 		gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.NeedsOperator))
 		gomega.Expect(got.Question).To(gomega.Equal("Deploy v2 to prod?"))
-		gomega.Expect(got.CardOpen).To(gomega.BeTrue())
+		gomega.Expect(got.CardOpen && got.SessionLive).To(gomega.BeTrue())
+		gomega.Expect(got.SessionStatus).To(gomega.Equal("idle"))
 		gomega.Expect(report.Green).To(gomega.BeTrue())
 	})
 	ginkgo.It("names the pending call of a prompt that has no card, and is not green", func() {

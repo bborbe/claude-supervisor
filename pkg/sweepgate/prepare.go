@@ -53,6 +53,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	now := cfg.Now.Now().Time()
 	if shared != nil {
 		cfg.transcripts = shared.transcriptIndex(cfg.TranscriptDir)
+		cfg.inFlight = shared.inFlightCache()
 		if cfg.Source == nil {
 			cfg.Source = &sharedSnapshotter{shared: shared, vault: cfg.Vault, subjects: cfg.SubjectPages}
 		}

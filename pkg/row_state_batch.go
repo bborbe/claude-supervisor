@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
@@ -44,7 +45,7 @@ type VaultAPIRowStateSource struct {
 // derivation uses, so the list payload stays small.
 var rowStateListFields = []string{
 	"id", "title", "status", "claude_session_id", "running", "running_set", "defer_date",
-	"flag", "flag_set_by",
+	"flag", "flag_set_by", "mode",
 }
 
 // ListRows lists the rows of one kind in one vault. A vault-api that does not
@@ -81,6 +82,58 @@ type RowStateBatchSurface struct {
 	Joiner PaneJoiner
 	// Now supplies the clock the defer check reads. Nil means wall clock.
 	Now libtime.CurrentDateTimeGetter
+
+	// titleIndexes keeps the title index of each vault+kind group while the row
+	// list is the same slice. The row source serves one cached slice for its
+	// TTL, and the board's batches arrive inside that TTL, so rebuilding the
+	// index per batch re-walked thousands of rows for the same answer: 4.42 s
+	// (5.93 % of one core) on the v0.587.3 300 s profile.
+	titleIndexes rowStateTitleIndexCache
+}
+
+// rowStateTitleIndexCache holds one title index per vault+kind group, keyed by
+// the row list it was built from. A slice returned again by the row source is
+// the same list, so the index is reused; a new slice rebuilds it.
+type rowStateTitleIndexCache struct {
+	mu      sync.Mutex
+	byGroup map[rowStateGroup]rowStateTitleIndex
+}
+
+// rowStateTitleIndex pairs an index with the row list it indexes. Holding the
+// list keeps its backing array alive, so a later slice at the same address
+// cannot be a different list.
+type rowStateTitleIndex struct {
+	rows  []VaultAPIRow
+	index map[string]int
+}
+
+// indexFor returns the title index of rows for group, reusing the cached index
+// when rows is the same list.
+func (c *rowStateTitleIndexCache) indexFor(
+	group rowStateGroup, rows []VaultAPIRow,
+) map[string]int {
+	c.mu.Lock()
+	entry, cached := c.byGroup[group]
+	c.mu.Unlock()
+	if cached && sameRowList(entry.rows, rows) {
+		return entry.index
+	}
+	index := indexRowsByTitle(rows)
+	c.mu.Lock()
+	if c.byGroup == nil {
+		c.byGroup = map[rowStateGroup]rowStateTitleIndex{}
+	}
+	c.byGroup[group] = rowStateTitleIndex{rows: rows, index: index}
+	c.mu.Unlock()
+	return index
+}
+
+// sameRowList reports whether a and b are the same row list.
+func sameRowList(a, b []VaultAPIRow) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	return len(a) == 0 || &a[0] == &b[0]
 }
 
 // ServeBatch answers every requested row in request order. A malformed request
@@ -93,6 +146,7 @@ func (s *RowStateBatchSurface) ServeBatch(
 		return RowStateBatchResult{}, errors.Wrapf(ctx, ErrInvalidRowStateRequest,
 			"batch has %d rows, over %d", len(request.Rows), MaxRowStateBatchRows)
 	}
+	groupCounts := map[rowStateGroup]int{}
 	for i := range request.Rows {
 		request.Rows[i].Vault = strings.TrimSpace(request.Rows[i].Vault)
 		request.Rows[i].Kind = strings.TrimSpace(request.Rows[i].Kind)
@@ -100,6 +154,7 @@ func (s *RowStateBatchSurface) ServeBatch(
 		if err := validateRowStateRequest(ctx, request.Rows[i]); err != nil {
 			return RowStateBatchResult{}, err
 		}
+		groupCounts[rowStateGroup{vault: request.Rows[i].Vault, kind: request.Rows[i].Kind}]++
 	}
 	result := RowStateBatchResult{Rows: make([]RowStateResult, 0, len(request.Rows))}
 	if len(request.Rows) == 0 {
@@ -111,14 +166,36 @@ func (s *RowStateBatchSurface) ServeBatch(
 	groupErr := map[rowStateGroup]error{}
 	children, childrenErr := s.listChildren(ctx)
 	heartbeats, heartbeatErr := s.listHeartbeats(ctx)
+	// One pid-checked registry read per batch serves both the verdicts and the
+	// per-row entry: LivenessVerdicts reads the registry itself, and calling it
+	// plus registryEntries ran the read twice on every batch.
+	var live []RegistryEntry
+	var liveErr error
+	if s.Registry != nil {
+		live, liveErr = s.Registry.Live(ctx)
+	}
 	var verdicts []LivenessVerdict
 	var verdictErr error
 	if childrenErr == nil && heartbeatErr == nil {
-		verdicts, verdictErr = LivenessVerdicts(ctx, s.Registry, children, heartbeats)
+		if s.Registry == nil {
+			verdictErr = errors.Errorf(ctx, "session registry is required")
+		} else if liveErr != nil {
+			verdictErr = errors.Wrapf(ctx, liveErr, "read live registry entries failed")
+		} else {
+			verdicts = LivenessVerdictsFromEntries(live, children, heartbeats)
+		}
 	}
-	entriesByID := s.registryEntries(ctx)
+	entriesByID := registryEntryPointersByID(live)
 
 	pendingPanes := make([]rowStatePaneCandidate, 0)
+	// Every row of the same vault resolves the same vault and runs the same
+	// foreign-vault check, which resolves symlinks on disk (EvalSymlinks). One
+	// check per vault per batch replaces one filesystem walk per row.
+	vaultChecks := map[string]rowStateVaultCheck{}
+	// One title index per (vault, kind) group replaces a linear row scan per
+	// row. It maps title to the row's index so the 872-byte row is not copied
+	// into the map, and a group asked for one row keeps the plain scan rather
+	// than building an index over the whole list.
 	for i := range request.Rows {
 		req := request.Rows[i]
 		res := RowStateResult{
@@ -130,14 +207,22 @@ func (s *RowStateBatchSurface) ServeBatch(
 			result.Rows = append(result.Rows, res)
 			continue
 		}
-		vault, found := openVaultByName(vaults, req.Vault)
-		if !found {
+		check, checked := vaultChecks[req.Vault]
+		if !checked {
+			vault, found := openVaultByName(vaults, req.Vault)
+			check = rowStateVaultCheck{found: found}
+			if found {
+				check.refusal = RefuseForeignVault(ctx, s.OwnVault, req.Vault, vault.Path)
+			}
+			vaultChecks[req.Vault] = check
+		}
+		if !check.found {
 			res.Detail = "vault " + req.Vault + " is not configured"
 			result.Rows = append(result.Rows, res)
 			continue
 		}
-		if err := RefuseForeignVault(ctx, s.OwnVault, req.Vault, vault.Path); err != nil {
-			res.Detail = err.Error()
+		if check.refusal != nil {
+			res.Detail = check.refusal.Error()
 			result.Rows = append(result.Rows, res)
 			continue
 		}
@@ -154,7 +239,16 @@ func (s *RowStateBatchSurface) ServeBatch(
 			result.Rows = append(result.Rows, res)
 			continue
 		}
-		row, ok := rowByTitle(rows, req.Name)
+		var row VaultAPIRow
+		var ok bool
+		if groupCounts[group] > 1 {
+			index := s.titleIndexes.indexFor(group, rows)
+			if at, found := index[req.Name]; found {
+				row, ok = rows[at], true
+			}
+		} else {
+			row, ok = rowByTitle(rows, req.Name)
+		}
 		if !ok {
 			res.Detail = "page " + req.Name + " not found in vault " + req.Vault
 			result.Rows = append(result.Rows, res)
@@ -184,6 +278,7 @@ func (s *RowStateBatchSurface) ServeBatch(
 			Verdict:       verdictForID(verdicts, row.SessionID),
 			Child:         childForID(children, row.SessionID),
 			RegistryEntry: entry,
+			Mode:          row.Mode,
 		}
 		state, sessionType := DeriveRowSessionState(facts)
 		res.State = state
@@ -202,6 +297,27 @@ func (s *RowStateBatchSurface) ServeBatch(
 type rowStateGroup struct {
 	vault string
 	kind  string
+}
+
+// rowStateVaultCheck is one batch's resolved-vault answer and foreign-vault
+// verdict for a requested vault name.
+type rowStateVaultCheck struct {
+	found   bool
+	refusal error
+}
+
+// indexRowsByTitle maps a group's rows by title to the row's index, keeping
+// the FIRST row a title carries — the same answer rowByTitle gives, without a
+// linear scan per row.
+func indexRowsByTitle(rows []VaultAPIRow) map[string]int {
+	index := make(map[string]int, len(rows))
+	for i := range rows {
+		if _, exists := index[rows[i].Title]; exists {
+			continue
+		}
+		index[rows[i].Title] = i
+	}
+	return index
 }
 
 // rowStatePaneCandidate is one result row whose pane is resolved after the
@@ -326,16 +442,10 @@ func (s *RowStateBatchSurface) launchState(ctx context.Context, id string) Launc
 	return s.LaunchState(ctx, id)
 }
 
-// registryEntries reads the live registry once for the batch.
-func (s *RowStateBatchSurface) registryEntries(ctx context.Context) map[string]*RegistryEntry {
+// registryEntryPointersByID maps live registry entries by session id, from a
+// read the batch already made.
+func registryEntryPointersByID(live []RegistryEntry) map[string]*RegistryEntry {
 	entries := map[string]*RegistryEntry{}
-	if s.Registry == nil {
-		return entries
-	}
-	live, err := s.Registry.Live(ctx)
-	if err != nil {
-		return entries
-	}
 	for i := range live {
 		entry := live[i]
 		entries[entry.SessionID] = &entry

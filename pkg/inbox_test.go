@@ -545,6 +545,51 @@ var _ = ginkgo.Describe("supervisor inbox", func() {
 			Should(gomega.Equal(DeliveredInboxItemState), "the accepted item is delivered by the normal trigger")
 		gomega.Expect(adopted.state(ctx, "del")).To(gomega.Equal(DeliveredInboxItemState))
 	})
+
+	ginkgo.It("delivers a message carrying an answer id once, however often it is sent", func() {
+		f.startTurn(ctx)
+		first, deduplicated, err := f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{
+			Text:     "attention answer: the board",
+			AnswerID: "answer-1",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(deduplicated).To(gomega.BeFalse())
+		gomega.Expect(first.AnswerID).To(gomega.Equal("answer-1"))
+
+		// A redelivery of the same answer generation is the same decision, not a
+		// second message: the inbox returns the existing item and writes nothing.
+		second, deduplicated, err := f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{
+			Text:     "attention answer: the board",
+			AnswerID: "answer-1",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(deduplicated).To(gomega.BeTrue())
+		gomega.Expect(second.ID).To(gomega.Equal(first.ID))
+		gomega.Expect(f.written()).To(gomega.HaveLen(1), "only the running turn was written")
+
+		f.closeTurn()
+		gomega.Eventually(func() InboxItemState { return f.state(ctx, first.ID) }, "2s").
+			Should(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.written()).To(gomega.HaveLen(2))
+
+		// After delivery it is still the same answer id: a late redelivery must not
+		// write it again.
+		third, deduplicated, err := f.sup.Enqueue(ctx, inboxSessionID, InboxRequest{
+			Text:     "attention answer: the board",
+			AnswerID: "answer-1",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(deduplicated).To(gomega.BeTrue())
+		gomega.Expect(third.ID).To(gomega.Equal(first.ID))
+		gomega.Consistently(f.writer.count, "50ms").Should(gomega.Equal(2))
+	})
+
+	ginkgo.It("still treats a second message with no answer id as a second message", func() {
+		f.startTurn(ctx)
+		first := f.enqueue(ctx, "same text")
+		second := f.enqueue(ctx, "same text")
+		gomega.Expect(second.ID).NotTo(gomega.Equal(first.ID))
+	})
 })
 
 var _ = ginkgo.Describe("inbox and the zero-turn retry", func() {

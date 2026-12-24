@@ -31,7 +31,8 @@ type VaultWaitPage struct {
 	Body      string
 }
 
-// WaitPage reads one task, goal or topic page by title.
+// WaitPage reads one task, goal or topic page by title, which the task
+// route takes as well as the index id TaskRecord passes.
 //
 // found is false for a 404 — this vault has no such page of this kind — which a
 // caller resolving a blocker needs apart from an outage. Every other failure is
