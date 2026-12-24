@@ -226,6 +226,32 @@ func Poll(ctx context.Context, cfg Config, itemID string, answeredAt, target boo
 	}
 }
 
+// Answered reports whether the operator acted on a card: answered it, declined it or closed
+// it as handled elsewhere. Every other state is "not answered" as Poll prints it, and an id
+// or a card that cannot be read is an error.
+func Answered(ctx context.Context, cfg Config, itemID string) (bool, error) {
+	if !isStoreItemID(itemID) {
+		return false, fmt.Errorf("%s is not a store item id", pyRepr(itemID))
+	}
+	status, body, err := newPoller(cfg).get(ctx, "/api/1.0/attention/"+itemID)
+	if err != nil {
+		return false, err
+	}
+	if status < 200 || status >= 300 {
+		return false, fmt.Errorf("store returned %d for %s", status, itemID)
+	}
+	var item map[string]any
+	if err := json.Unmarshal(body, &item); err != nil {
+		return false, fmt.Errorf("store returned an unparseable item for %s: %w", itemID, err)
+	}
+	switch answeredattribution.Classify(item).Verdict {
+	case answeredattribution.Attributed, answeredattribution.Declined, answeredattribution.Hidden:
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 // isStoreItemID reports whether candidate has the shape the store mints for an item id.
 func isStoreItemID(candidate string) bool {
 	if utf8.RuneCountInString(candidate) != storeItemIDLen {

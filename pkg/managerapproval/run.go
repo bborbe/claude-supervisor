@@ -84,6 +84,7 @@ func Run(
 	ctx context.Context,
 	args []string,
 	reader VaultReader,
+	answers Answers,
 	stdin io.Reader,
 	out, errOut io.Writer,
 ) int {
@@ -124,6 +125,7 @@ func Run(
 	decision := Decider{
 		Pages:   &VaultPages{Reader: reader, Vault: *vault},
 		History: GitHistory{Root: *root},
+		Answers: answers,
 	}.Decide(ctx, request)
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)

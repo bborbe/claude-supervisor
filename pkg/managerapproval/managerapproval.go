@@ -47,6 +47,11 @@ const (
 	ReasonSubjectNotActive = "subject-not-in-execution"
 	ReasonCovered          = "item-already-covered"
 	ReasonCoverageUnknown  = "coverage-not-stated"
+	// ReasonNoApproval is a subject without a recorded approval to compare its items with.
+	ReasonNoApproval = "subject-approval-not-recorded"
+	// ReasonOperatorAnswered is a row the operator already answered a card about.
+	ReasonOperatorAnswered = "operator-answered"
+	ReasonAnswerUnreadable = "operator-answer-unreadable"
 	ReasonItemChanged      = "item-changed-since-approval"
 	ReasonNoCapacity       = "no-free-capacity"
 	ReasonNotTodo          = "not-in-approval-inbox"
@@ -69,8 +74,8 @@ type Candidate struct {
 	Item       string `json:"item"`
 	Door       string `json:"door"`
 	DoorReason string `json:"door_reason"`
-	// CoveredBy names the running task that already covers the item, or is empty for
-	// none. Absent is not "none": it refuses the row.
+	// CoveredBy names the open row, approved or running, that already covers the item,
+	// or is empty for none. Absent is not "none": it refuses the row.
 	CoveredBy *string `json:"covered_by"`
 }
 
@@ -140,10 +145,16 @@ type History interface {
 	TextsAround(ctx context.Context, path string, at time.Time) (before, after string, err error)
 }
 
+// Answers tells whether the operator already answered an approval card that named a row.
+type Answers interface {
+	OperatorAnswered(ctx context.Context, row string) (bool, error)
+}
+
 // Decider answers approval requests for one vault.
 type Decider struct {
 	Pages   Pages
 	History History
+	Answers Answers
 }
 
 // owner is a subject whose closing items can carry an approval.
@@ -230,7 +241,11 @@ func (d Decider) judge(
 	if reason != "" {
 		return nil, box{}, reason
 	}
-	key := normalise(candidate.Item)
+	named := candidate.Item
+	if match := boxLine.FindStringSubmatch(strings.TrimSpace(strings.ReplaceAll(named, "\n", " "))); match != nil {
+		named = match[2] // copied with its checkbox
+	}
+	key := normalise(named)
 	if key == "" {
 		return subject, box{}, ReasonNoItem
 	}
@@ -249,6 +264,9 @@ func (d Decider) judge(
 	if strings.TrimSpace(*candidate.CoveredBy) != "" {
 		return subject, item, ReasonCovered
 	}
+	if _, recorded := subject.page.baseline(); !recorded {
+		return subject, item, ReasonNoApproval
+	}
 	if subject.changed[item.key] {
 		return subject, item, ReasonItemChanged
 	}
@@ -258,6 +276,13 @@ func (d Decider) judge(
 	}
 	if covered[normalise(item.label())] {
 		return subject, item, ReasonCovered
+	}
+	answered, err := d.Answers.OperatorAnswered(ctx, candidate.Name)
+	if err != nil {
+		return subject, item, ReasonAnswerUnreadable
+	}
+	if answered {
+		return subject, item, ReasonOperatorAnswered
 	}
 	return subject, item, ""
 }
@@ -437,8 +462,7 @@ func (b box) label() string {
 }
 
 // boxes returns the checkboxes of a page's closing sections, from its body or its full
-// text: Success Criteria plus
-// Definition of Done on a goal, plus Completion Gate on a topic. The lines below a box
+// text: Success Criteria, plus Definition of Done on a goal or Completion Gate on a topic. The lines below a box
 // belong to it (indented, or directly following), so a change there counts as a change of
 // the item.
 func boxes(kind, body string) []box {
@@ -563,10 +587,10 @@ func (f fence) next(line string, inItem bool) fence {
 }
 
 // nestedBox is a checkbox below an item, once the item's lines are joined.
-var nestedBox = regexp.MustCompile(` ([-*+]) \[.\] `)
+var nestedBox = regexp.MustCompile(` ([-*+]) \[[ xX/]\] `)
 
 // normalise folds whitespace and the marks of nested checkboxes, because ticking a
-// sub-step is progress. Any wording change is a change.
+// sub-step is progress. Cancelling one is not, and any other mark stays. Any wording change is a change.
 func normalise(value string) string {
 	return nestedBox.ReplaceAllString(strings.Join(strings.Fields(value), " "), " $1 [ ] ")
 }

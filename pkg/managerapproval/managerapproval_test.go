@@ -32,7 +32,18 @@ const (
 )
 
 // vault is a throwaway vault in its own git repository.
-type vault struct{ root string }
+type vault struct {
+	root    string
+	answers answers
+}
+
+// answers holds what the operator did with the cards that named a row.
+type answers map[string]error
+
+func (a answers) OperatorAnswered(_ context.Context, row string) (bool, error) {
+	err, asked := a[row]
+	return asked && err == nil, err
+}
 
 func newVault() vault {
 	v := vault{root: ginkgo.GinkgoT().TempDir()}
@@ -237,6 +248,7 @@ func decideAs(
 	return managerapproval.Decider{
 		Pages:   &managerapproval.VaultPages{Reader: v, Vault: "test"},
 		History: managerapproval.GitHistory{Root: v.root},
+		Answers: v.answers,
 	}.Decide(context.Background(), managerapproval.Request{
 		Tier: tier, Subject: subject, Candidates: rows,
 		Capacity: managerapproval.Capacity{Live: &live, Soft: &soft},
@@ -357,7 +369,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		v.write("24 Goals/Fast Board.md", byManager+goalBody)
 		gomega.Expect(asGoal(v, candidate(nil)).Approve).To(gomega.HaveLen(1))
 		v.write("24 Goals/Fast Board.md", strings.Replace(byManager, "\napproved_for_item: G1", "", 1)+goalBody)
-		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonItemChanged)
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonNoApproval)
 	})
 
 	ginkgo.It("refuses a second task for the item it just approved", func() {
@@ -445,6 +457,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 			decision := managerapproval.Decider{
 				Pages:   &managerapproval.VaultPages{Reader: unreadable{v, "25 Tasks/Second.md"}, Vault: "test"},
 				History: managerapproval.GitHistory{Root: v.root},
+				Answers: v.answers,
 			}
 			live, soft := 1, 10
 			expectRefused(decision.Decide(context.Background(), managerapproval.Request{
@@ -453,6 +466,27 @@ var _ = ginkgo.Describe("manager approval", func() {
 				Capacity:   managerapproval.Capacity{Live: &live, Soft: &soft},
 			}), managerapproval.ReasonCoverageUnknown)
 		})
+	})
+
+	ginkgo.It("leaves a row the operator already answered a card about", func() {
+		v := standard()
+		v.answers = answers{"Cache It": nil}
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonOperatorAnswered)
+		gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
+			c.Name = "Second"
+		})).Approve).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("refuses when the operator's answer cannot be read", func() {
+		v := standard()
+		v.answers = answers{"Cache It": errors.New("store is down")}
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonAnswerUnreadable)
+	})
+
+	ginkgo.It("accepts an item copied with its checkbox", func() {
+		gomega.Expect(asGoal(standard(), candidate(func(c *managerapproval.Candidate) {
+			c.Item = "- [ ] " + sc1
+		})).Approve).To(gomega.HaveLen(1))
 	})
 
 	ginkgo.It("approves one row once, whatever items it names", func() {
@@ -600,6 +634,19 @@ var _ = ginkgo.Describe("manager approval", func() {
 				c.Item = sc1 + "\n  - [x] desktop"
 			})).Approve).To(gomega.HaveLen(1))
 		})
+		ginkgo.It("counts cancelling a sub-step", func() {
+			v := newVault()
+			page := func(mark string) string {
+				return approvedPage() + strings.Replace(goalBody, sc1, sc1+"\n  - ["+mark+"] desktop", 1)
+			}
+			v.write("24 Goals/Fast Board.md", page(" "))
+			v.write("25 Tasks/Cache It.md", todoTask(underGoal))
+			v.settle()
+			v.write("24 Goals/Fast Board.md", page("-"))
+			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) {
+				c.Item = sc1 + "\n  - [-] desktop"
+			})), managerapproval.ReasonItemChanged)
+		})
 		ginkgo.It("counts a change in an item's indented lines", func() {
 			v := standard()
 			v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(goalBody, sc1, sc1+"\n  Also phones.", 1))
@@ -610,7 +657,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 			v := standard()
 			v.write("24 Goals/Fast Board.md", frontmatter("status: in_progress", "phase: execution")+goalBody)
 			decision := asGoal(v, candidate(nil))
-			expectRefused(decision, managerapproval.ReasonItemChanged)
+			expectRefused(decision, managerapproval.ReasonNoApproval)
 		})
 		ginkgo.It("follows a rename, so a move does not hide an earlier change", func() {
 			v := standard()
@@ -630,7 +677,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		run := func(v vault, input string, args ...string) (string, string, int) {
 			var out, errOut bytes.Buffer
 			code := managerapproval.Run(
-				context.Background(), args, v, strings.NewReader(input), &out, &errOut)
+				context.Background(), args, v, v.answers, strings.NewReader(input), &out, &errOut)
 			return out.String(), errOut.String(), code
 		}
 		ginkgo.It("prints the decision as JSON", func() {

@@ -1299,8 +1299,9 @@ its own topic, a topic-direct task, or a task of a goal of its own topic that it
 round offers those goals only when `claude-wrapper takeover-leg` answers `act`; a goal with
 its own live manager approves its own tasks), each closing a named, still-open closing item of
 that subject. Refused, and left on the operator's approve card: a one-way step, no named open
-item, another subject, a subject not in execution, an item an open approved or running row covers, no
-free capacity, and an item whose text changed since the operator approved the subject. The approved row carries `approved_for` and `approved_for_item`, so the operator can
+item, another subject, a subject not in execution, an item an open approved or running row covers, a row
+named on an approval card the operator already answered (every posted card is logged by
+`pkg/askedrows`), no free capacity, and an item whose text changed since the operator approved the subject. The approved row carries `approved_for` and `approved_for_item`, so the operator can
 review and reverse it. It then opens through the ordinary `To open` path — this table's rows
 are unchanged, because that path reads `phase`, never `approved_by`. The round step is
 `commands/steps/manager-approve.md`; the decision and its refusal tests are

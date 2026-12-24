@@ -8,7 +8,7 @@ user-invocable: false
 
 When: an unflagged `phase: todo` row, before row 5
 
-A goal manager approves tasks, a topic manager goals and tasks, when the row closes a named open closing item of its own subject (operator, 2026-12-24). A row that is refused stays at `phase: todo` and rides the round's waiting-approval card as before.
+A goal manager approves tasks, a topic manager goals and tasks, when the row closes a named open closing item of its own subject (operator, 2026-12-24). A row that is refused stays at `phase: todo` and waits for the operator as before.
 
 **The decision has ONE home — `claude-wrapper manager-approval decide`.** It reads phase, flag, membership, the open items and the approval baseline from the vault. Never re-derive its verdict, never approve a row it did not return, and never run `vault-cli … approve --by manager` anywhere else.
 
@@ -27,8 +27,7 @@ PAYLOAD
 - **`candidates`** — ranked, most important first; an item approved for one row counts as covered for the next.
   - goal tier: the goal's unflagged `phase: todo` tasks, whoever filed them.
   - topic tier: declared goals at `phase: todo`, topic-direct tasks, and tasks of a declared goal this tier keeps (`claude-wrapper takeover-leg` answers `act`). Name that goal in `owner`. A goal with a live manager of its own approves its own tasks.
-  - **Leave out a row the operator already answered without approving it**: `attention-ask poll` on the waiting-approval card (`claude-wrapper waiting-approval-state read --topic "$SUBJECT"`, `card_item_id`) prints `DECLINED:`, `HIDDEN`, or an `ANSWERED:` that does not name the row. Report it as `<name> — declined by the operator`; the decision cannot see it. A row on a still-open card stays a candidate, and once approved it is off the next card.
-  - **`item`** — the closing item the row closes, copied verbatim from the owner's page, with the lines that belong to it below: `# Success Criteria` or `# Definition of Done` on a goal, `# Success Criteria` or `# Completion Gate` on a topic. Take it from the row's own `— closes SC<n>` trace or its body; a row you cannot tie to an item gets `""` and is refused. Never pick the nearest-sounding one.
+  - **`item`** — the closing item the row closes, copied verbatim from the owner's page, with the lines that belong to it below joined by spaces (a raw line break is not valid JSON): `# Success Criteria` or `# Definition of Done` on a goal, `# Success Criteria` or `# Completion Gate` on a topic. Take it from the row's own `— closes SC<n>` trace or its body; a row you cannot tie to an item gets `""` and is refused. Never pick the nearest-sounding one.
   - **`door`**, **`door_reason`** — classified as in `commands/steps/goal-plan-undriven.md` § 1, over everything the row will do. A production, irreversible or credential step makes the whole row one-way.
   - **`covered_by`** — the open task or goal, approved or running, that already covers the item, whoever approved it; or `""` after you looked. Leaving it out refuses the row.
 
@@ -42,7 +41,7 @@ PAYLOAD
   vault-cli --vault "<vault>" <type> approve "$NAME" --by manager
   ```
 
-  A failed command stops that row; report it and go on with the next. Do not spawn here: the row reaches the drive leg like any approved row, and its readiness audit still applies.
-- **`refused[]`** — print `<name> — <reason>` in the round's table. `item-changed-since-approval` means the item was reworded since the operator approved the subject, or the subject has no approval on record: its rows stay on the operator's card, whatever the new wording says.
+  A failed command stops that row: set both fields back to `""`, report it and go on with the next. Do not spawn here: the row reaches the drive leg like any approved row, and its readiness audit still applies.
+- **`refused[]`** — print `<name> — <reason>` in the round's table. Every one stays the operator's. `item-changed-since-approval`: the item was reworded since the subject was approved. `subject-approval-not-recorded`: the subject has no approval to compare with. `operator-answered`: the operator already answered a card naming the row; when that answer approved it, the gate-relay row acts on it, otherwise it was turned down.
 
 ⚠️ **Exit 2 means no decision.** Print the stderr line and approve nothing this tick.

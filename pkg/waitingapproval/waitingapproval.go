@@ -33,6 +33,7 @@ import (
 
 	"github.com/bborbe/errors"
 
+	"github.com/bborbe/claude-supervisor/pkg/askedrows"
 	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
@@ -300,6 +301,9 @@ func cmdWrite(ctx context.Context, cfg Config, argv []string, out, errOut io.Wri
 	}
 	if strings.TrimSpace(opts.itemID) == "" {
 		return refuse(errOut, "--item-id is empty; the state records which card was posted")
+	}
+	if err := askedrows.Record(ctx, cfg.StateDir, opts.itemID, rows); err != nil {
+		return refuse(errOut, fmt.Sprintf("could not log the card: %v", err))
 	}
 	path, err := WriteState(ctx, cfg, topic, opts.itemID, rows, opts.now)
 	if err != nil {

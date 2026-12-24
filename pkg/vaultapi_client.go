@@ -415,9 +415,8 @@ type VaultAPIPage struct {
 	// WikilinkTargets returns an empty list rather than parsing the untyped
 	// Frontmatter map itself.
 	WikilinkLinks []string `json:"wikilink_targets"`
-	// Approval is the record's approval fields: who approved the page and when, what a
-	// manager approved it for, and the operator's confirmation of changed criteria. It is
-	// the typed read for the manager-approval decision, so that caller does not reach into
+	// Approval is the record's approval fields: who approved the page and when, and
+	// what a manager approved it for. It is the typed read for the manager-approval decision, so that caller does not reach into
 	// the untyped Frontmatter map. A field the page does not carry is empty.
 	Approval VaultAPIApproval `json:"-"`
 }
