@@ -24,14 +24,14 @@ type fakePages struct {
 func (f fakePages) Page(
 	_ context.Context, kind, title string,
 ) (managerrecommend.Page, bool, error) {
-	page, ok := f.pages[kind+"/"+title]
-	if ok && kind == "task" {
+	if kind == "task" {
 		for _, task := range f.tasks {
 			if task.Title == title {
 				return task, true, nil
 			}
 		}
 	}
+	page, ok := f.pages[kind+"/"+title]
 	return page, ok, nil
 }
 

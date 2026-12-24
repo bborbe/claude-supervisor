@@ -159,10 +159,16 @@ func (d Decider) Decide(ctx context.Context, tier Tier, subject, today string) (
 	}
 	member := memberTasks(tier, subject, page, tasks)
 	for index := range member {
-		// The body names the item; a task whose page cannot be read covers nothing.
-		if full, ok, pageErr := d.Pages.Page(ctx, "task", member[index].Title); pageErr == nil && ok {
-			member[index] = full
+		// The body names the item. An unreadable task page is an error, never "covers
+		// nothing": treating it as missing would recommend filing a task that exists.
+		full, ok, pageErr := d.Pages.Page(ctx, "task", member[index].Title)
+		if pageErr != nil {
+			return decision, pageErr
 		}
+		if !ok {
+			return decision, errors.Errorf(ctx, "task page %q not found", member[index].Title)
+		}
+		member[index] = full
 	}
 	rows := map[string]Page{}
 	for _, task := range tasks {
@@ -342,6 +348,11 @@ func openBlockers(task Page, rows map[string]Page) (open []Page, unknown bool) {
 				names = append(names, name)
 			}
 		}
+		if len(names) == 0 {
+			if name := strings.TrimSpace(task.BlockedByRaw); name != "" {
+				names = append(names, name)
+			}
+		}
 	}
 	for _, name := range names {
 		blocker, ok := rows[name]
@@ -377,13 +388,31 @@ func memberTasks(tier Tier, subject string, page Page, tasks []Page) []Page {
 	return result
 }
 
-// covers reports whether a task names the item, by its label (SC1, DoD1, G1) or its text.
+// covers reports whether a task names the item, by its label (SC1, DoD1, G1) in the task's
+// `# Tasks` section, or by the item's full text anywhere in the body.
 func covers(task Page, item box) bool {
-	if label := item.label(); label != "" && labelWord(label).MatchString(task.Body) {
+	if label := item.label(); label != "" && labelWord(label).MatchString(tasksSection(task.Body)) {
 		return true
 	}
 	key := normalise(item.text)
 	return len(key) > 12 && strings.Contains(normalise(task.Body), key)
+}
+
+// tasksSection returns a task page's `# Tasks` section body, or "" when absent. A label
+// mentioned in Progress or another section does not credit the task with closing the item.
+func tasksSection(body string) string {
+	var lines []string
+	inside := false
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		if strings.HasPrefix(line, "# ") {
+			inside = strings.TrimRight(line, " \t") == "# Tasks"
+			continue
+		}
+		if inside {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 var (
@@ -464,7 +493,7 @@ func openBoxes(kind, body string) []box {
 			if open {
 				result = append(result, box{open: open, text: match[2]})
 			}
-			current = true
+			current = open
 			continue
 		}
 		if current && trimmed != "" && (line[0] == ' ' || line[0] == '\t' || fenced) {
@@ -519,15 +548,14 @@ func linkName(raw string) string {
 	return strings.TrimSpace(name)
 }
 
-// ParseDay reads a YYYY-MM-DD date. An empty value is not a day.
+// ParseDay reads a YYYY-MM-DD date or an RFC3339 timestamp. Anything else is not a day.
 func ParseDay(value string) (time.Time, bool) {
 	value = strings.TrimSpace(value)
-	if len(value) > 10 {
-		value = value[:10]
+	if day, err := time.Parse("2006-01-02", value); err == nil {
+		return day, true
 	}
-	day, err := time.Parse("2006-01-02", value)
-	if err != nil {
-		return time.Time{}, false
+	if at, err := time.Parse(time.RFC3339, value); err == nil {
+		return at, true
 	}
-	return day, true
+	return time.Time{}, false
 }

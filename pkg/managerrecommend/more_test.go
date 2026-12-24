@@ -139,6 +139,82 @@ var _ = ginkgo.Describe("ManagerRecommend review fixes", func() {
 	})
 })
 
+var _ = ginkgo.Describe("ManagerRecommend round-2 review fixes", func() {
+	ginkgo.It("rejects a defer date with trailing junk and accepts RFC3339", func() {
+		_, ok := managerrecommend.ParseDay("2026-12-24xyz")
+		gomega.Expect(ok).To(gomega.BeFalse())
+		_, ok = managerrecommend.ParseDay("2026-12-24T10:00:00+01:00")
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+	ginkgo.It("blocks on a plain scalar blocker name with no wikilink", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		work := managerrecommend.Page{
+			Title: "Work", Status: "in_progress", Phase: "execution",
+			Goals: []string{"Subject"}, Body: "# Tasks\n\n- [ ] work — SC1\n",
+			BlockedByScalar: true, BlockedByRaw: "Missing Blocker",
+		}
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateWaitBlocked))
+		gomega.Expect(decision.Defer).To(gomega.BeNil())
+	})
+	ginkgo.It("does not append a closed item's continuation to an open item", func() {
+		body := "# Success Criteria\n\n- [ ] SC1: first\n  open continuation\n- [x] SC2: closed\n  closed continuation\n\n# Definition of Done\n\n- [x] DoD1: done\n"
+		pages := fakePages{pages: map[string]managerrecommend.Page{
+			"goal/Subject": {Title: "Subject", Body: body},
+		}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.OpenItems).To(gomega.HaveLen(1))
+		gomega.Expect(decision.OpenItems[0]).NotTo(gomega.ContainSubstring("closed continuation"))
+	})
+	ginkgo.It("does not credit a task whose label appears outside its Tasks section", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		work := managerrecommend.Page{
+			Title: "Work", Status: "in_progress", Phase: "execution",
+			Goals: []string{"Subject"},
+			Body:  "# Tasks\n\n- [ ] unrelated\n\n# Progress\n\nMentioned SC1 once.\n",
+		}
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateRecommend))
+		gomega.Expect(decision.Recommend[0].Action).To(gomega.Equal("file-task"))
+	})
+	ginkgo.It("errors when a member task page cannot be read", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		work := managerrecommend.Page{
+			Title: "Work", Status: "in_progress", Phase: "execution",
+			Goals: []string{"Subject"},
+		}
+		pages := failingPages{fakePages: fakePages{
+			pages: map[string]managerrecommend.Page{"goal/Subject": subject},
+			tasks: []managerrecommend.Page{work},
+		}}
+		_, err := managerrecommend.Decider{Pages: pages}.
+			Decide(context.Background(), managerrecommend.TierGoal, "Subject", today)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+	ginkgo.It("errors on two pages with one title", func() {
+		reader := rowReader{rows: []pkg.VaultAPIRow{
+			{ID: "1", Title: "Dup"}, {ID: "2", Title: "Dup"},
+		}}
+		pages := &managerrecommend.VaultPages{Reader: reader, Vault: "v"}
+		_, _, err := pages.Page(context.Background(), "task", "Dup")
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
+
+// failingPages fails every task page read.
+type failingPages struct{ fakePages }
+
+func (f failingPages) Page(
+	ctx context.Context, kind, title string,
+) (managerrecommend.Page, bool, error) {
+	if kind == "task" {
+		return managerrecommend.Page{}, false, context.DeadlineExceeded
+	}
+	return f.fakePages.Page(ctx, kind, title)
+}
+
 type emptyReader struct{}
 
 func (emptyReader) ListVaultFields(

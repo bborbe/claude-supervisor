@@ -6,12 +6,23 @@ package managerrecommend
 
 import (
 	"context"
+	stderrors "errors"
+	"net"
 	"strings"
 
 	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// isTimeout reports whether err is a timeout: a net.Error timeout or a deadline.
+func isTimeout(err error) bool {
+	if stderrors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return stderrors.As(err, &netErr) && netErr.Timeout()
+}
 
 // VaultReader is the part of the vault-api client this package reads.
 type VaultReader interface {
@@ -23,7 +34,7 @@ type VaultReader interface {
 
 // rowFields are the row fields a decision needs; the task list is large, so it is narrowed.
 var rowFields = []string{
-	"id", "title", "path", "vault", "status", "phase", "phase_set",
+	"id", "title", "path", "vault", "status", "phase", "phase_raw", "phase_set",
 	"flag", "flag_set_by", "approved_at", "goals", "topics",
 	"defer_date", "defer_date_raw", "defer_date_invalid",
 	"blocked_by", "blocked_by_scalar", "blocked_by_raw",
@@ -87,9 +98,10 @@ func (v *VaultPages) list(ctx context.Context, kind string) ([]pkg.VaultAPIRow, 
 		return rows, nil
 	}
 	rows, err := v.Reader.ListVaultFields(ctx, kind, v.Vault, rowFields)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && isTimeout(err) {
 		// The first read of a cold task list can outlast the client's timeout; the
-		// second is answered from the service's warm index.
+		// second is answered from the service's warm index. Any other error (400, 5xx,
+		// transport) is returned at once rather than doubling the load.
 		rows, err = v.Reader.ListVaultFields(ctx, kind, v.Vault, rowFields)
 	}
 	if err != nil {
