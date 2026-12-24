@@ -16,6 +16,8 @@ import (
 	"sync"
 
 	"github.com/golang/glog"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 const tasksDirname = "25 Tasks"
@@ -135,13 +137,13 @@ func fmWikilinks(fm, key string) []string {
 }
 
 func taskIndex(tasksDir string) map[string]string {
-	entries, err := os.ReadDir(tasksDir)
-	if err != nil {
-		return map[string]string{}
-	}
 	out := map[string]string{}
-	for _, entry := range entries {
-		out[strings.ToLower(entry.Name())] = entry.Name()
+	for _, entry := range pkg.TaskPageEntries(tasksDir) {
+		key := strings.ToLower(entry.Base)
+		if _, exists := out[key]; exists {
+			continue
+		}
+		out[key] = entry.RelPath
 	}
 	return out
 }
@@ -164,8 +166,12 @@ func tasksIndexForWrite(ctx context.Context, tasksDir string, stderr io.Writer) 
 		fmt.Fprintf(stderr, "note: %s is empty — every verdict name is stored as sent, unnormalised\n", tasksDir)
 	}
 	out := map[string]string{}
-	for _, entry := range entries {
-		out[strings.ToLower(entry.Name())] = entry.Name()
+	for _, entry := range pkg.TaskPageEntries(tasksDir) {
+		key := strings.ToLower(entry.Base)
+		if _, exists := out[key]; exists {
+			continue
+		}
+		out[key] = entry.RelPath
 	}
 	return out
 }
