@@ -110,6 +110,10 @@ var _ = ginkgo.Describe("closing a detached dtach-held session", func() {
 		ginkgo.Entry("/exit then a question after a dash", "👤 You: you run: `/exit` — or should I wait?", "", managerfleet.TokenGateHeld),
 		ginkgo.Entry("/exit then an instruction after a period", "👤 You: you run: `/exit`. Also run make deploy", "", managerfleet.TokenGateHeld),
 		ginkgo.Entry("/exit then an instruction in parentheses", "👤 You: you run: `/exit` (then restart the daemon)", "", managerfleet.TokenGateHeld),
+		ginkgo.Entry("/exit with a reason and a second sentence", "👤 You: you run: `/exit` — the pane cannot close itself. Also run make deploy", "", managerfleet.TokenGateHeld),
+		ginkgo.Entry("/exit with a reason and a semicolon question", "👤 You: you run: `/exit` — the pane cannot close itself; should I wait", "", managerfleet.TokenGateHeld),
+		ginkgo.Entry("/exit with a reason and a comma instruction", "👤 You: you run: `/exit` — the pane is gone, restart the daemon", "", managerfleet.TokenGateHeld),
+		ginkgo.Entry("/exit with a reason joined by and", "👤 You: you run: `/exit` — the pane cannot close itself and the tab is gone", "", managerfleet.TokenGateHeld),
 		ginkgo.Entry("a question", "👤 You: pick — 1. ship · 2. wait", "", managerfleet.TokenGateHeld),
 	)
 
