@@ -5,7 +5,7 @@
 package pkg
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -889,6 +889,104 @@ func NewTranscriptReaderInDir(
 type transcriptReader struct {
 	now         libtime.CurrentDateTimeGetter
 	projectsDir string
+
+	// stateCache remembers the last State result per transcript path together
+	// with the file size and mtime it was computed from. A roster sweep reads
+	// every session's tail on every tick, while most transcripts do not change
+	// between ticks; a size+mtime match skips the read and JSON decode.
+	stateMu    sync.Mutex
+	stateCache map[string]transcriptStateCacheEntry
+}
+
+// transcriptStateCacheEntry is one cached State result and the file identity
+// it was computed from.
+type transcriptStateCacheEntry struct {
+	size    int64
+	modTime time.Time
+	state   *TranscriptState
+}
+
+// cloneTranscriptState returns a copy the caller may hold independently of the
+// cache.
+func cloneTranscriptState(state *TranscriptState) *TranscriptState {
+	if state == nil {
+		return nil
+	}
+	clone := *state
+	if state.LastMessage != nil {
+		message := *state.LastMessage
+		clone.LastMessage = &message
+	}
+	if state.CurrentToolCall != nil {
+		call := *state.CurrentToolCall
+		if call.StartedAt != nil {
+			started := *call.StartedAt
+			call.StartedAt = &started
+		}
+		if call.HeldSeconds != nil {
+			held := *call.HeldSeconds
+			call.HeldSeconds = &held
+		}
+		clone.CurrentToolCall = &call
+	}
+	return &clone
+}
+
+// cachedState returns the cached State for path when the file identity matches.
+func (t *transcriptReader) cachedState(
+	path string,
+	size int64,
+	modTime time.Time,
+) (*TranscriptState, bool) {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	entry, ok := t.stateCache[path]
+	if !ok || entry.size != size || !entry.modTime.Equal(modTime) {
+		return nil, false
+	}
+	state := cloneTranscriptState(entry.state)
+	refreshHeldSeconds(state, t.now.Now().Time())
+	return state, true
+}
+
+// refreshHeldSeconds recomputes a cached in-flight call's duration from the
+// record's own started_at, so a cached transcript whose tool call is still
+// running reports the elapsed hold on every poll instead of the first reading.
+func refreshHeldSeconds(state *TranscriptState, now time.Time) {
+	if state == nil || state.CurrentToolCall == nil || state.CurrentToolCall.StartedAt == nil {
+		return
+	}
+	started, err := time.Parse(time.RFC3339Nano, *state.CurrentToolCall.StartedAt)
+	if err != nil {
+		return
+	}
+	held := int(now.Sub(started).Seconds())
+	if held < 0 {
+		held = 0
+	}
+	state.CurrentToolCall.HeldSeconds = &held
+}
+
+// storeState remembers one State result for path.
+func (t *transcriptReader) storeState(
+	path string,
+	size int64,
+	modTime time.Time,
+	state *TranscriptState,
+) {
+	t.stateMu.Lock()
+	defer t.stateMu.Unlock()
+	if t.stateCache == nil {
+		t.stateCache = map[string]transcriptStateCacheEntry{}
+	}
+	if len(t.stateCache) >= 512 {
+		t.stateCache = map[string]transcriptStateCacheEntry{}
+	}
+	t.stateCache[path] = transcriptStateCacheEntry{
+		size:    size,
+		modTime: modTime,
+		state:   cloneTranscriptState(state),
+	}
 }
 
 // transcriptTailBytes bounds one transcript read.
@@ -978,30 +1076,57 @@ func (t *transcriptReader) tailLines(
 	if info.Size() > transcriptTailBytes {
 		offset = info.Size() - transcriptTailBytes
 	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil, errors.Wrapf(ctx, err, "seek transcript failed")
+	size := info.Size() - offset
+	if size < 0 {
+		size = 0
 	}
-	reader := bufio.NewReader(file)
+	bufPtr := transcriptTailPool.Get().(*[]byte)
+	defer transcriptTailPool.Put(bufPtr)
+	buf := *bufPtr
+	read, readErr := file.ReadAt(buf[:size], offset)
+	if readErr != nil && readErr != io.EOF {
+		return nil, errors.Wrapf(ctx, readErr, "read transcript failed")
+	}
+	data := buf[:read]
 	if offset > 0 {
-		// Discard the partial first line.
-		if _, err := reader.ReadString('\n'); err != nil && err != io.EOF {
-			return nil, errors.Wrapf(ctx, err, "skip partial transcript line failed")
+		// Discard the partial first line: the window cut it.
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
+			data = data[newline+1:]
+		} else {
+			data = nil
 		}
 	}
 	records := make([]transcriptRecord, 0, 64)
-	for {
-		line, err := reader.ReadString('\n')
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			var record transcriptRecord
-			if json.Unmarshal([]byte(trimmed), &record) == nil {
-				records = append(records, record)
-			}
+	for len(data) > 0 {
+		var line []byte
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
+			line, data = data[:newline], data[newline+1:]
+		} else {
+			line, data = data, nil
 		}
-		if err != nil {
-			break
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		var record transcriptRecord
+		if json.Unmarshal(trimmed, &record) == nil {
+			records = append(records, record)
 		}
 	}
 	return records, nil
+}
+
+// transcriptTailPool reuses the 256 KiB tail buffer across transcript reads.
+//
+// One roster sweep reads every row's tail; allocating a fresh 256 KiB buffer per
+// read was 152 MB of a 30 s allocation profile on v0.589.1. The buffer is only
+// held while the lines are parsed — each record copies its own strings and
+// RawMessage out of it — so it returns to the pool before tailLines returns.
+var transcriptTailPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, transcriptTailBytes)
+		return &buf
+	},
 }
 
 // transcriptRecord is the part of one transcript line this package reads.
@@ -1047,6 +1172,19 @@ func (t *transcriptReader) State(
 	sessionID string,
 	cwd *string,
 ) (*TranscriptState, error) {
+	path, pathErr := t.transcriptPath(ctx, sessionID, cwd)
+	if pathErr != nil {
+		return nil, pathErr
+	}
+	if path == "" {
+		return &TranscriptState{}, nil
+	}
+	info, statErr := os.Stat(path)
+	if statErr == nil {
+		if cached, ok := t.cachedState(path, info.Size(), info.ModTime()); ok {
+			return cached, nil
+		}
+	}
 	records, err := t.tailLines(ctx, sessionID, cwd)
 	if err != nil {
 		return nil, err
@@ -1069,6 +1207,9 @@ func (t *transcriptReader) State(
 		if state.CurrentToolCall != nil && state.LastMessage != nil {
 			break
 		}
+	}
+	if statErr == nil {
+		t.storeState(path, info.Size(), info.ModTime(), state)
 	}
 	return state, nil
 }

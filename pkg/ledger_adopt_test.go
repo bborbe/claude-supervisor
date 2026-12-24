@@ -75,16 +75,28 @@ var _ = ginkgo.Describe("the streaming adopt decode", func() {
 		// heartbeat round need beside the large `result` payload neither reads.
 		body := []byte(`[
 			{"session_id":"m1","role":"manager","spawner_session_id":"","result":{"big":"payload"},"label":"manager"},
-			{"session_id":"w1","role":"agent","spawner_session_id":"m1","result":"a very long terminal result","mode":"headless","status":"done"},
+			{"session_id":"w1","role":"agent","spawner_session_id":"m1","result":"a very long terminal result","mode":"headless","status":"done","agent_id":"a1","label":"worker","cwd":"/work","spawned_at":"2026-12-24T00:00:00Z"},
 			{"session_id":"w2","role":"human","spawner_session_id":"m1"}
 		]`)
 
 		rows, err := decodeAdopt(body)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{
-			{SessionID: "m1", Role: "manager"},
-			{SessionID: "w1", Role: "agent", SpawnerSessionID: "m1", Mode: "headless", Status: "done"},
+			{SessionID: "m1", Role: "manager", Label: "manager"},
+			{SessionID: "w1", AgentID: "a1", Label: "worker", Cwd: "/work", SpawnedAt: "2026-12-24T00:00:00Z", Role: "agent", SpawnerSessionID: "m1", Mode: "headless", Status: "done"},
 			{SessionID: "w2", Role: "human", SpawnerSessionID: "m1"},
+		}))
+	})
+
+	ginkgo.It("skips nested and escaped payloads and reads null fields as empty", func() {
+		body := []byte(`[
+			{"session_id":"w1","result":{"nested":["x",{"b":"y"}]},"parent_session":"m1","status":null,"mode":"headless","label":"a \"quoted\" label"}
+		]`)
+
+		rows, err := decodeAdopt(body)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.Equal([]LedgerAdoptRow{
+			{SessionID: "w1", ParentSessionID: "m1", Mode: "headless", Label: `a "quoted" label`},
 		}))
 	})
 

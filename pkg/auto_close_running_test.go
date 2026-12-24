@@ -92,6 +92,30 @@ var _ = ginkgo.Describe("ClosableRows: a row the page says should stop", func() 
 		ginkgo.Entry("defer beats the flag", "task", "operator", "in_progress", "2999-01-01", "deferred"),
 	)
 
+	ginkgo.DescribeTable("a live session on a finished row",
+		func(status, otherKind, otherStatus string, want int) {
+			all := map[string][]VaultAPIRow{"task": {
+				{ID: "t1", Title: "Done", Status: status, Vault: "private-personal", SessionID: "s1"},
+			}}
+			if otherKind != "" {
+				all[otherKind] = append(all[otherKind], VaultAPIRow{ID: "o1", Title: "Other",
+					Status: otherStatus, Vault: "private-personal", SessionID: "s1", Running: true, RunningSet: true})
+			}
+			rows, err := source(fakeVaultAPI{all: all}, Session{ID: "s1", State: StateIdle}).ClosableRows(ctx)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(rows).To(gomega.HaveLen(want))
+			for _, row := range rows {
+				gomega.Expect(row.Reason).To(gomega.Equal("finished"))
+			}
+		},
+		ginkgo.Entry("completed", "completed", "", "", 1),
+		ginkgo.Entry("aborted", "aborted", "", "", 1),
+		ginkgo.Entry("not started again", "next", "", "", 0),
+		ginkgo.Entry("the session also holds a live task", "completed", "task", "in_progress", 0),
+		ginkgo.Entry("the session also holds a live goal", "completed", "goal", "in_progress", 0),
+		ginkgo.Entry("its goal is finished too", "completed", "goal", "completed", 2),
+	)
+
 	ginkgo.It("leaves a live row with no running key alone", func() {
 		client := fakeVaultAPI{all: map[string][]VaultAPIRow{"task": {
 			{ID: "t1", Title: "Unset", Status: "in_progress", Vault: "private-personal",

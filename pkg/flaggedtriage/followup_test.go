@@ -6,6 +6,8 @@ package flaggedtriage_test
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -156,19 +158,6 @@ var _ = ginkgo.Describe("Triage census waiting_on", func() {
 	})
 })
 
-var _ = ginkgo.Describe("Triage session fields", func() {
-	ginkgo.It("reports liveness and status on every row", func() {
-		w := one(pkg.VaultWaitPage{})
-		got := only(w)
-		gomega.Expect(got.SessionLive).To(gomega.BeFalse())
-		gomega.Expect(got.SessionStatus).To(gomega.BeEmpty())
-		w.sessions = live("idle", time.Minute)
-		got = only(w)
-		gomega.Expect(got.SessionLive).To(gomega.BeTrue())
-		gomega.Expect(got.SessionStatus).To(gomega.Equal("idle"))
-	})
-})
-
 var _ = ginkgo.Describe("Triage session holds", func() {
 	ginkgo.It("takes the operator's hold as the reason", func() {
 		w := one(pkg.VaultWaitPage{DeferDate: past})
@@ -195,11 +184,6 @@ var _ = ginkgo.Describe("Triage session holds", func() {
 		w.holds = map[string]string{sid: "x"}
 		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.ReasonVerified))
 	})
-	ginkgo.It("does not restart on an unreadable hold store", func() {
-		w := one(pkg.VaultWaitPage{DeferDate: past})
-		w.holdErr = errDown
-		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
-	})
 	ginkgo.It("reads the operator's store, and refuses a corrupt one", func() {
 		store := writeStore(`{"version":1,"holds":{"` + sid + `":{"reason":"mine"}}}`)
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_SESSION_HOLDS", store)
@@ -209,6 +193,35 @@ var _ = ginkgo.Describe("Triage session holds", func() {
 		gomega.Expect(productionHold(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
 	})
 })
+
+var _ = ginkgo.DescribeTable("the production readers", func(cards string, want flaggedtriage.Verdict) {
+	server := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+		body := []byte(cards)
+		if req.URL.Path == "/api/1.0/openable" {
+			body, _ = one(pkg.VaultWaitPage{}).deps().Census(req.Context())
+		}
+		_, _ = resp.Write(body)
+	}))
+	defer server.Close()
+	ginkgo.GinkgoT().Setenv("SUPERVISOR_WRAPPER_URL", server.URL)
+	ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", server.URL)
+	deps := one(pkg.VaultWaitPage{DeferDate: past}).deps()
+	deps.Census, deps.OpenCards = nil, nil
+	report, err := flaggedtriage.Triage(context.Background(), deps)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	gomega.Expect(report.Rows[0].Verdict).To(gomega.Equal(want))
+},
+	ginkgo.Entry("no card", `[]`, flaggedtriage.ShouldRun),
+	ginkgo.Entry("session", card("session:"+sid, "m"), flaggedtriage.NeedsOperator),
+	ginkgo.Entry("heartbeat", card("heartbeat:/x/"+sid, "m"), flaggedtriage.NeedsOperator),
+	ginkgo.Entry("producer", card("", "session:"+sid), flaggedtriage.NeedsOperator),
+	ginkgo.Entry("no list", `null`, flaggedtriage.CouldNotVerify),
+	ginkgo.Entry("oversized", strings.Repeat(" ", 17<<20)+`[]`, flaggedtriage.CouldNotVerify),
+)
+
+func card(ref, producer string) string {
+	return `[{"state":"open","payload":"?","liveness_ref":"` + ref + `","producer_id":"` + producer + `"}]`
+}
 
 var _ = ginkgo.Describe("Triage briefs", func() {
 	body := func(progress string) string {

@@ -6,6 +6,9 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 
@@ -14,11 +17,21 @@ import (
 )
 
 type boardCloseRecorder struct {
-	closed []string
+	closed  []string
+	reasons map[string]string
 }
 
 func (r *boardCloseRecorder) Close(_ context.Context, itemID string) error {
 	r.closed = append(r.closed, itemID)
+	return nil
+}
+
+func (r *boardCloseRecorder) CloseWithReason(_ context.Context, itemID, reason string) error {
+	r.closed = append(r.closed, itemID)
+	if r.reasons == nil {
+		r.reasons = map[string]string{}
+	}
+	r.reasons[itemID] = reason
 	return nil
 }
 
@@ -58,6 +71,9 @@ var _ = ginkgo.Describe("BoardDelivery.closeExitedWorkerCards", func() {
 		delivery.closeExitedWorkerCards(context.Background(), items)
 
 		gomega.Expect(closer.closed).To(gomega.Equal([]string{"own-card"}))
+		gomega.Expect(closer.reasons).To(gomega.Equal(map[string]string{
+			"own-card": WorkerExitedCloseReason,
+		}))
 	})
 
 	ginkgo.It("resolves a relayed card's subject through LivenessRef, not ProducerID", func() {
@@ -92,6 +108,102 @@ var _ = ginkgo.Describe("BoardDelivery.closeExitedWorkerCards", func() {
 		delivery.closeExitedWorkerCards(context.Background(), items)
 
 		gomega.Expect(closer.closed).To(gomega.Equal([]string{"relayed-card"}))
+		gomega.Expect(closer.reasons).To(gomega.Equal(map[string]string{
+			"relayed-card": WorkerExitedCloseReason,
+		}))
+	})
+
+	ginkgo.It("leaves an exited worker's decision cards open and closes its permission card and notices", func() {
+		worker := "66666666-6666-4666-8666-666666666666"
+		exitZero := 0
+		closer := &boardCloseRecorder{}
+		delivery := &BoardDelivery{
+			Supervisor: &rosterSupervisor{sessions: []Session{{ID: worker, ExitCode: &exitZero}}},
+			SessionDir: func(id string) string { return id },
+			CardCloser: closer,
+		}
+		card := func(id, mechanism, class string) BoardItem {
+			return BoardItem{
+				ItemID: id, State: "open", ProducerID: worker,
+				AnswerMechanism: mechanism, InterruptClass: class,
+			}
+		}
+		items := []BoardItem{
+			card("approve", "message", "approve"),
+			card("pick", "message", "pick"),
+			card("permission", "permission", "approve"),
+			card("park-notice", "message", "ack"),
+			card("compact-notice", "ack", "ack"),
+			card("unknown-class", "message", ""),
+		}
+
+		delivery.closeExitedWorkerCards(context.Background(), items)
+
+		gomega.Expect(closer.closed).To(gomega.Equal([]string{
+			"permission", "park-notice", "compact-notice", "unknown-class",
+		}))
+		// Only the permission card carries the new reason; every other card
+		// class keeps the empty close.
+		gomega.Expect(closer.reasons).To(gomega.Equal(map[string]string{
+			"permission": WorkerExitedCloseReason,
+		}))
+	})
+
+	ginkgo.It("does not touch an already answered card", func() {
+		worker := "77777777-7777-4777-8777-777777777777"
+		exitZero := 0
+		closer := &boardCloseRecorder{}
+		delivery := &BoardDelivery{
+			Supervisor: &rosterSupervisor{sessions: []Session{{ID: worker, ExitCode: &exitZero}}},
+			SessionDir: func(id string) string { return id },
+			CardCloser: closer,
+		}
+		items := []BoardItem{
+			{
+				ItemID: "answered-held", State: "open", ProducerID: worker,
+				AnswerMechanism: "permission", AnsweredAt: "2026-12-23T12:00:00Z",
+			},
+			{
+				ItemID: "answered-state", State: "answered", ProducerID: worker,
+				AnswerMechanism: "permission",
+			},
+		}
+
+		delivery.closeExitedWorkerCards(context.Background(), items)
+
+		gomega.Expect(closer.closed).To(gomega.BeEmpty())
+		gomega.Expect(closer.reasons).To(gomega.BeEmpty())
+	})
+
+	// New wrapper + old store: the old store ignores the unknown `reason` field
+	// and runs its arm-less Close, which answers 409 for a tier-manager held
+	// permission card. The wrapper fails safely — no panic, card stays open.
+	ginkgo.It("fails safely when an old store answers 409 to the reason-bearing close", func() {
+		worker := "88888888-8888-4888-8888-888888888888"
+		exitZero := 0
+		var bodies []map[string]any
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			bodies = append(bodies, body)
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"error":{"code":"VALIDATION_ERROR","message":"manager-tier gate closed before dispatch"}}`))
+		}))
+		defer server.Close()
+		delivery := &BoardDelivery{
+			Supervisor: &rosterSupervisor{sessions: []Session{{ID: worker, ExitCode: &exitZero}}},
+			SessionDir: func(id string) string { return id },
+			CardCloser: NewAttentionReasonCloser(server.URL, nil),
+		}
+		items := []BoardItem{{
+			ItemID: "card-1", State: "open", ProducerID: worker,
+			AnswerMechanism: "permission", InterruptClass: "approve",
+		}}
+
+		delivery.closeExitedWorkerCards(context.Background(), items)
+
+		gomega.Expect(bodies).To(gomega.HaveLen(1))
+		gomega.Expect(bodies[0]["reason"]).To(gomega.Equal(WorkerExitedCloseReason))
 	})
 })
 

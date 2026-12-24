@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -339,6 +340,17 @@ func TestDefaultOwnershipProbesResolveInProcess(t *testing.T) {
 	// Python instrument; an error here would mean the in-process path is not wired.
 	if _, err := probe(context.Background(), "3e8680ff-28b7-4a5d-a26c-58a0badfe598"); err != nil {
 		t.Fatalf("default probe errored: %v", err)
+	}
+}
+
+func TestDefaultOwnershipProbesShared(t *testing.T) {
+	first := DefaultOwnershipProbes()
+	second := DefaultOwnershipProbes()
+	if reflect.ValueOf(first.SessionVerdict).Pointer() != reflect.ValueOf(second.SessionVerdict).Pointer() {
+		t.Fatal("DefaultOwnershipProbes rebuilt SessionVerdict — the probe caches would be discarded per call")
+	}
+	if reflect.ValueOf(first.LoopState).Pointer() != reflect.ValueOf(second.LoopState).Pointer() {
+		t.Fatal("DefaultOwnershipProbes rebuilt LoopState — the manager-liveness caches would be discarded per call")
 	}
 }
 

@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"slices"
 
 	"github.com/bborbe/errors"
 	libtime "github.com/bborbe/time"
@@ -25,17 +26,62 @@ const DeferredAutoCloseFloor = DefaultFlaggedTickInterval
 const maxAutoCloseLogDetail = 200
 
 // ClosableRow is a task, goal or topic row whose page says its session should
-// not be running: it is at `status: hold`, or deferred beyond
-// DeferredAutoCloseFloor. It is the input to the tick's auto-close pass.
+// not be running: it is at `status: hold`, deferred beyond DeferredAutoCloseFloor,
+// stopped, or finished. It is the input to the tick's auto-close pass.
 type ClosableRow struct {
 	Kind      string
 	Vault     string
 	Name      string
 	SessionID string
-	// Reason is `hold` or `deferred` — why the row is closable.
+	// Reason is `hold`, `deferred`, `stopped` or `finished` — why the row is closable.
 	Reason string
 	// Detail is the status or the defer_date, for the log line.
 	Detail string
+}
+
+// closableFinished is the reason of a completed or aborted row. Such a session
+// normally ends itself; this is the close for one that did not.
+const closableFinished = "finished"
+
+// DetachedSessionReader reports which sessions run with no terminal attached.
+type DetachedSessionReader interface {
+	// Detached returns the session ids held by a dtach server that no terminal
+	// shows. An error means the question could not be answered.
+	Detached(ctx context.Context) (map[string]bool, error)
+}
+
+// DtachDetachedSessions answers DetachedSessionReader from the session registry and
+// one process snapshot.
+type DtachDetachedSessions struct {
+	Registry interface {
+		Entries(ctx context.Context) ([]RegistryEntry, error)
+	}
+	// Processes reads the process table. Nil means ReadDtachSnapshot.
+	Processes func(ctx context.Context) (DtachSnapshot, error)
+}
+
+// Detached implements DetachedSessionReader.
+func (d DtachDetachedSessions) Detached(ctx context.Context) (map[string]bool, error) {
+	entries, err := d.Registry.Entries(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "read session registry failed")
+	}
+	read := d.Processes
+	if read == nil {
+		read = ReadDtachSnapshot
+	}
+	procs, err := read(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "read process table failed")
+	}
+	detached := map[string]bool{}
+	for _, entry := range entries {
+		socket := procs.OwnSocketForPID(entry.PID)
+		if socket != "" && len(procs.ClientTTYs(socket)) == 0 {
+			detached[entry.SessionID] = true
+		}
+	}
+	return detached, nil
 }
 
 // ClosableRowSource answers the held and beyond-floor deferred rows.
@@ -180,6 +226,7 @@ func (t *FlaggedTick) closeHeldAndDeferredWith(ctx context.Context, snap Flagged
 		t.logf("flagged-tick auto-close read failed: %v", err)
 		return
 	}
+	rows = t.withoutAttachedFinished(ctx, rows)
 	for _, row := range rows {
 		if err := ctx.Err(); err != nil {
 			return
@@ -194,6 +241,23 @@ func (t *FlaggedTick) closeHeldAndDeferredWith(ctx context.Context, snap Flagged
 			result, truncateRunes(detail, maxAutoCloseLogDetail),
 		)
 	}
+}
+
+// withoutAttachedFinished drops every finished row whose session a terminal shows:
+// someone may still be reading it, and closing it is theirs. An unanswerable
+// question keeps every finished session.
+func (t *FlaggedTick) withoutAttachedFinished(ctx context.Context, rows []ClosableRow) []ClosableRow {
+	isFinished := func(row ClosableRow) bool { return row.Reason == closableFinished }
+	if t.DetachedSessions == nil || !slices.ContainsFunc(rows, isFinished) {
+		return slices.DeleteFunc(slices.Clone(rows), isFinished)
+	}
+	detached, err := t.DetachedSessions.Detached(ctx)
+	if err != nil {
+		t.logf("flagged-tick auto-close kept finished sessions: %v", err)
+	}
+	return slices.DeleteFunc(slices.Clone(rows), func(row ClosableRow) bool {
+		return isFinished(row) && !detached[row.SessionID]
+	})
 }
 
 // closeClosableRow closes one closable row's session through the guards its

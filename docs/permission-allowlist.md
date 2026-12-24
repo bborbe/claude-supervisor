@@ -516,4 +516,6 @@ Three facts follow, and each is quoted from source rather than assumed:
 
 **What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `claude-wrapper attention-answer answer <item_id> --decision allow|deny`, not through a board button.
 
+**`AskUserQuestion` is owned by the menu-answer hook, not this one.** `hooks/hooks.json` also declares an `AskUserQuestion`-matched `PermissionRequest` group running `attention-controller-menu-answer-hook`; the unscoped group above still matches the event, but `attention-controller-permission-answer-hook` returns immediately when `tool_name == AskUserQuestion` (`attention-controller` `cmd/permission-answer-hook/main.go:1095-1100`, shipped in v0.179.1), so it never waits on or answers a menu card. The menu hook alone owns `AskUserQuestion`: a detached dtach session gets its board answer as `updatedInput`, an attached session's menu stays in the terminal, and every other tool keeps the permission hook's path.
+
 Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.

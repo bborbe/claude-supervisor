@@ -47,8 +47,18 @@ type SharedReads struct {
 	holds        map[string]Hold
 	holdsRead    bool
 	transcripts  transcriptIndex
+	inFlight     *inFlightCache
 
 	taskScans int
+}
+
+// inFlightCache returns the pass's cache of the in-flight filesystem facts,
+// building it on first use.
+func (s *SharedReads) inFlightCache() *inFlightCache {
+	if s.inFlight == nil {
+		s.inFlight = newInFlightCache()
+	}
+	return s.inFlight
 }
 
 // transcriptIndex is one listing of the transcript directory's project folders:
@@ -338,7 +348,20 @@ func (s *SharedReads) readFeedRecords(
 		return ReadFeedRecords(ctx, cfg, now)
 	}
 	if !s.feedRead {
-		feed, records, err := ReadFeedRecords(ctx, cfg, now)
+		var (
+			feed    map[string]FeedRecord
+			records []FeedRecord
+			err     error
+		)
+		if cfg.events == nil {
+			// A shared read with no tick snapshot (the manager census, a
+			// one-shot caller) folds through the process-wide incremental feed
+			// cache instead of re-reading every event log from byte zero on each
+			// call. The tick keeps its own pass snapshot.
+			feed, records, err = SharedFeedCache().ReadFeedRecords(ctx, cfg, now)
+		} else {
+			feed, records, err = ReadFeedRecords(ctx, cfg, now)
+		}
 		if err != nil {
 			return nil, nil, errors.Wrapf(ctx, err, "read feed %s", cfg.FeedDir)
 		}

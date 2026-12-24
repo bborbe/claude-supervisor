@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -390,7 +391,9 @@ func setAttentionAskBin(stub string) func() {
 	}
 }
 
-func runFixtureCases(doc fixtureDoc) {
+// runFixtureCases replays the cases and returns how many posted cards the log held.
+func runFixtureCases(doc fixtureDoc) int {
+	logged := 0
 	for _, test := range doc.Cases {
 		root := ginkgo.GinkgoT().TempDir()
 		resolved, err := filepath.EvalSymlinks(root)
@@ -431,6 +434,29 @@ func runFixtureCases(doc fixtureDoc) {
 		gomega.Expect(normalize(stderr.String(), root)).To(gomega.Equal(normalize(test.Stderr, root)), test.Name+": stderr")
 
 		actual := readTree(root)
+		// The card log is newer than the captured Python, so it is checked on its own: it
+		// names the goal and the card of every state file this run wrote.
+		cards := ""
+		for rel, body := range actual {
+			if filepath.Base(rel) == "cards.jsonl" {
+				cards += body
+				delete(actual, rel)
+			}
+		}
+		for rel, body := range actual {
+			if !strings.HasPrefix(filepath.Base(rel), "fleet-") || rel == "fleet-board.json" ||
+				test.Before[rel].Content == body {
+				continue
+			}
+			var posted struct {
+				Goal string `json:"goal"`
+				Card string `json:"card_item_id"`
+			}
+			gomega.Expect(json.Unmarshal([]byte(body), &posted)).To(gomega.Succeed(), test.Name)
+			gomega.Expect(cards).To(gomega.ContainSubstring(
+				fmt.Sprintf(`{"card_item_id":%q,"row_set":[%q]}`, posted.Card, posted.Goal)), test.Name+": card log")
+			logged++
+		}
 		expected := map[string]string{}
 		for rel, file := range test.After {
 			expected[rel] = file.Content
@@ -450,11 +476,12 @@ func runFixtureCases(doc fixtureDoc) {
 			gomega.Expect(normalize(actual[rel], root)).To(gomega.Equal(expected[rel]), test.Name+": file "+rel)
 		}
 	}
+	return logged
 }
 
 var _ = ginkgo.Describe("propose-managers parity", func() {
 	ginkgo.It("matches the captured Python output", func() {
-		runFixtureCases(loadFixture())
+		gomega.Expect(runFixtureCases(loadFixture())).To(gomega.BeNumerically(">", 0), "no case posted a card")
 	})
 
 	ginkgo.It("matches the held-out Python golden", func() {

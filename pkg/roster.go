@@ -331,6 +331,16 @@ func (r *roster) ledgerRows(ctx context.Context) ([]LedgerRow, error) {
 	if r.ledger == nil {
 		return nil, nil
 	}
+	if narrow, ok := r.ledger.(LedgerAdoptReader); ok {
+		rows, err := narrow.AdoptRows(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if rows == nil {
+			return nil, errors.Errorf(ctx, "ledger returned no rows")
+		}
+		return ledgerRowsFromAdopt(rows), nil
+	}
 	records, err := r.ledger.Rows(ctx)
 	if err != nil {
 		return nil, err
@@ -339,6 +349,29 @@ func (r *roster) ledgerRows(ctx context.Context) ([]LedgerRow, error) {
 		return nil, errors.Errorf(ctx, "ledger returned no rows")
 	}
 	return records, nil
+}
+
+// ledgerRowsFromAdopt widens the narrow ledger read into the row shape the
+// roster joins on. The fields the roster never reads — `result`, which is most
+// of the wire body — stay zero; the roster only uses identity, spawn edge and
+// cwd.
+func ledgerRowsFromAdopt(rows []LedgerAdoptRow) []LedgerRow {
+	out := make([]LedgerRow, len(rows))
+	for index, row := range rows {
+		out[index] = LedgerRow{
+			SessionID:        row.SessionID,
+			AgentID:          row.AgentID,
+			Label:            row.Label,
+			Cwd:              row.Cwd,
+			SpawnerSessionID: row.SpawnerSessionID,
+			ParentSessionID:  row.ParentSessionID,
+			SpawnedAt:        row.SpawnedAt,
+			Role:             row.Role,
+			Status:           row.Status,
+			Mode:             row.Mode,
+		}
+	}
+	return out
 }
 
 // unlistedRows returns one row per session the liveness union reports live that
