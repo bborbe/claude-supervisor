@@ -394,30 +394,73 @@ func memberTasks(tier Tier, subject string, page Page, tasks []Page) []Page {
 }
 
 // covers reports whether a task names the item, by its label (SC1, DoD1, G1) in the task's
-// `# Tasks` section, or by the item's full text anywhere in the body.
+// `# Tasks` section, or in a cross-reference to the subject's item (e.g. "the proof for its
+// SC5", "the goal's SC5", "closes SC5"), or by the item's full text anywhere in the body.
+// A task's own SC1/DoD1 line does not credit it with closing the subject's same-numbered
+// item; a label mentioned only in Progress does not either.
 func covers(task Page, item box) bool {
-	if label := item.label(); label != "" && labelWord(label).MatchString(tasksSection(task.Body)) {
-		return true
+	if label := item.label(); label != "" {
+		if labelWord(label).MatchString(sectionBody(task.Body, "# Tasks")) {
+			return true
+		}
+		cross := crossRef(label)
+		for _, line := range bodyLines(task.Body, "# Progress") {
+			if cross.MatchString(line) {
+				return true
+			}
+		}
 	}
 	key := normalise(item.text)
 	return len(key) > 12 && strings.Contains(normalise(task.Body), key)
 }
 
-// tasksSection returns a task page's `# Tasks` section body, or "" when absent. A label
-// mentioned in Progress or another section does not credit the task with closing the item.
-func tasksSection(body string) string {
+// crossRef matches a line that refers to the subject's item by label: "its SC5", "the
+// goal's SC5", "closes SC5", "proof for SC5" / "proof for its SC5".
+func crossRef(label string) *regexp.Regexp {
+	return regexp.MustCompile(
+		`(?i)\b(?:its|goal'?s|closes|proof\s+for(?:\s+its)?)\s+` + regexp.QuoteMeta(label) + `\b`)
+}
+
+// sectionBody returns the body of one `# ` section, skipping fenced code.
+func sectionBody(body, section string) string {
 	var lines []string
-	inside := false
+	inside, fenced := false, false
 	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-		if strings.HasPrefix(line, "# ") {
-			inside = strings.TrimRight(line, " \t") == "# Tasks"
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
 			continue
 		}
-		if inside {
+		if !fenced && strings.HasPrefix(line, "# ") {
+			inside = strings.TrimRight(line, " \t") == section
+			continue
+		}
+		if inside && !fenced {
 			lines = append(lines, line)
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// bodyLines returns a task page's lines outside one `# ` section and outside fenced code.
+func bodyLines(body, excluded string) []string {
+	var lines []string
+	skip, fenced := false, false
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			fenced = !fenced
+			continue
+		}
+		if !fenced && strings.HasPrefix(line, "# ") {
+			skip = strings.TrimRight(line, " \t") == excluded
+			continue
+		}
+		if !skip && !fenced {
+			lines = append(lines, line)
+		}
+	}
+	return lines
 }
 
 var (
