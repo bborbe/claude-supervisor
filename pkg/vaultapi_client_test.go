@@ -499,6 +499,23 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(requests).To(gomega.Equal([]string{"/api/v1/goals/some-goal/content?"}))
 	})
 
+	ginkgo.It("serves a record's approval fields typed, with missing ones empty", func() {
+		serve(http.StatusOK, `{"frontmatter":{"approved_at":"2026-12-24T00:05:51+01:00",`+
+			`"approved_by":"manager","approved_for":"Fast Board","approved_for_item":"SC1"},`+
+			`"body":"Body\n"}`)
+
+		page, err := client.Page(ctx, "goal", "some-goal", "")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Approval).To(gomega.Equal(VaultAPIApproval{
+			At: "2026-12-24T00:05:51+01:00", By: "manager", For: "Fast Board", ForItem: "SC1",
+		}))
+
+		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Body\n"}`)
+		page, err = client.Page(ctx, "goal", "some-goal", "")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.Approval).To(gomega.Equal(VaultAPIApproval{}))
+	})
+
 	ginkgo.It("sends the vault qualifier on a goal content read", func() {
 		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"Body\n"}`)
 
