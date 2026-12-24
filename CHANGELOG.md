@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a resume that names no role runs — and posts its record — under the role the session was spawned with.** `supervisor.Spawn` now resolves an empty `SpawnOptions.Role` on a resume from the session's spawn-ledger row (`resumeRole` in `pkg/supervisor.go`), falling back to `RoleOrDefault` when the row is absent, unreadable or carries an unknown role. The attention controller's headless answer delivery resumes via `POST /api/1.0/sessions` with only `resume` and `cwd`, which the handler decodes straight into `SpawnOptions`, so the child's `Session.Role` was empty and its record posted no role while the ledger row read `agent` — the session-record comparison counted `ledger.role` on every pass the record stayed live. Tests: `pkg/resume_role_test.go`. Change set: `pkg/supervisor.go`, `pkg/resume_role_test.go`, `CHANGELOG.md`. Task: eb608dc9-9bd8-483d-ad9d-798cfc7c0434
+
 ## v0.590.0
 
 - feat: **the flagged tick closes a finished session that no terminal shows.** A `completed` or `aborted` page's live session is now an auto-close candidate (`reason=finished`), through the same guards as a held row, when a dtach server holds it with no client attached (`DtachDetachedSessions`) and no other page records it as unfinished. A finished session in an open tab is left alone. Before, only the daemon's own children were closed on a finished page, so a tab session whose self-exit did not happen ran on until someone noticed.

@@ -394,6 +394,7 @@ func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session,
 	id := newID()
 	if options.Resume != "" {
 		id = options.Resume
+		options.Role = s.resumeRole(ctx, id, options.Role)
 		if err := s.reserve(ctx, id); err != nil {
 			return nil, err
 		}
@@ -410,6 +411,41 @@ func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session,
 	s.sessions[id] = c
 	s.mutex.Unlock()
 	return c.snapshot(), nil
+}
+
+// resumeRole resolves the role a resumed child runs under.
+//
+// An explicit role always wins. An empty one is read from the spawn ledger row
+// of the resumed session — the row the original spawn filed — so a resume
+// through a caller that names no role still runs, and posts its record, under
+// the role the session was spawned with. The attention controller's headless
+// answer delivery resumes this way: `POST /api/1.0/sessions` with only `resume`
+// and `cwd` (pkg/handler/handler.go decodes the body straight into SpawnOptions),
+// so the child's Session.Role was empty, its record posted no role, and the
+// comparison counted `ledger.role` on every pass the record stayed live
+// (measured 2026-12-23/24: five counts on two headless sessions, each right
+// after an answer-delivery resume).
+//
+// A row that is absent, unreadable, or carries an unknown role falls back to
+// RoleOrDefault, the same default every other spawn path applies.
+func (s *supervisor) resumeRole(ctx context.Context, sessionID, role string) string {
+	if strings.TrimSpace(role) != "" {
+		return role
+	}
+	if s.ledger != nil {
+		if rows, err := s.ledger.Rows(ctx); err == nil {
+			for index := range rows {
+				if rows[index].SessionID != sessionID {
+					continue
+				}
+				switch rowRole := strings.TrimSpace(rows[index].Role); rowRole {
+				case RoleManager, RoleAgent, RoleHuman:
+					return rowRole
+				}
+			}
+		}
+	}
+	return RoleOrDefault(role)
 }
 
 func (s *supervisor) List(ctx context.Context) ([]Session, error) {
