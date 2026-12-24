@@ -52,6 +52,8 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient.WaitPage", func() {
 		ginkgo.Entry("task true", "task", `,"flag":true`, true),
 		ginkgo.Entry("task quoted", "task", `,"flag":"true"`, false),
 		ginkgo.Entry("task absent", "task", ``, false),
+		ginkgo.Entry("task yes", "task", `,"flag":"yes"`, true),
+		ginkgo.Entry("task on", "task", `,"flag":"on"`, true),
 		ginkgo.Entry("goal quoted", "goal", `,"flag":"true"`, true),
 		ginkgo.Entry("goal false", "goal", `,"flag":false`, false),
 	)
