@@ -6,6 +6,7 @@ package fleetboard
 
 import (
 	"context"
+	stderrors "errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -108,14 +109,37 @@ func VaultIndexFromVaultAPI(
 			sort.Strings(names)
 			if scoped, ok := reader.(scopedFieldsVaultReader); ok {
 				var out []pkg.VaultAPIRow
+				fallback := false
 				for _, name := range names {
 					rows, listErr := scoped.ListVaultFields(ctx, kind, name, vaultIndexRowFields)
 					if listErr != nil {
+						// A vault-api that predates one of the projected fields (e.g.
+						// managed_by on TaskItem) refuses the whole projection with
+						// ErrVaultAPIUnknownField. Fall back to the prior per-vault full
+						// list rather than turning a readable index into nil.
+						if stderrors.Is(listErr, pkg.ErrVaultAPIUnknownField) {
+							fallback = true
+							break
+						}
 						return nil, listErr
 					}
 					out = append(out, rows...)
 				}
-				return out, nil
+				if !fallback {
+					return out, nil
+				}
+				if scopedFull, ok := reader.(scopedVaultReader); ok {
+					var out []pkg.VaultAPIRow
+					for _, name := range names {
+						rows, listErr := scopedFull.ListVault(ctx, kind, name)
+						if listErr != nil {
+							return nil, listErr
+						}
+						out = append(out, rows...)
+					}
+					return out, nil
+				}
+				return reader.ListAll(ctx, kind)
 			}
 			if scoped, ok := reader.(scopedVaultReader); ok {
 				var out []pkg.VaultAPIRow

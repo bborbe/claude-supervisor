@@ -157,6 +157,21 @@ var _ = ginkgo.Describe("VaultIndexFromVaultAPI", func() {
 		gomega.Expect(index.GoalsOf("Task One")).To(gomega.Equal([]string{"Goal A"}))
 	})
 
+	ginkgo.It("falls back to the per-vault full list when the projection is refused as unknown_field", func() {
+		fields := &fieldsIndexReader{
+			scopedIndexReader: scopedIndexReader{indexReader: reader},
+			fieldsErr:         pkg.ErrVaultAPIUnknownField,
+		}
+
+		index := fleetboard.VaultIndexFromVaultAPI(ctx, fields, lister, []string{"/vault"})
+
+		gomega.Expect(index).NotTo(gomega.BeNil(),
+			"an older vault-api must not turn a readable index into nil")
+		gomega.Expect(fields.fieldsCalls).NotTo(gomega.BeEmpty())
+		gomega.Expect(fields.calls).NotTo(gomega.BeEmpty(), "the full per-vault list is the fallback")
+		gomega.Expect(index.GoalsOf("Task One")).To(gomega.Equal([]string{"Goal A"}))
+	})
+
 	ginkgo.It("resolves a duplicate title deterministically by vault then path", func() {
 		dup := reader
 		dup.rows = map[string][]pkg.VaultAPIRow{
@@ -192,6 +207,7 @@ type fieldsIndexReader struct {
 	scopedIndexReader
 	fieldsCalls []string
 	fieldSets   [][]string
+	fieldsErr   error
 }
 
 func (r *fieldsIndexReader) ListVaultFields(
@@ -199,5 +215,8 @@ func (r *fieldsIndexReader) ListVaultFields(
 ) ([]pkg.VaultAPIRow, error) {
 	r.fieldsCalls = append(r.fieldsCalls, vault)
 	r.fieldSets = append(r.fieldSets, fields)
+	if r.fieldsErr != nil {
+		return nil, r.fieldsErr
+	}
 	return r.rows[kind], nil
 }
