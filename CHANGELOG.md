@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - fix: **`manager-recommend` returns `close` for a subject whose status is `completed` or `aborted`.** A completed goal with a leftover open box on its page was reported as `recommend` (live run on 2026-12-24); a closed subject now recommends nothing and lists its open boxes. Tests: `pkg/managerrecommend/more_test.go`. Task: 9d112f79-79ea-45e1-9cd9-e06e2ad6e2ec
 
+## v0.594.1
+
+- **fix** — ef7a10f manager-recommend credits items named in a task's criteria, not only its Tasks, 601fc71 credit a goal-referencing task line without matching a task's own criteria labels, 088eb92 match cross-references to the goal item instead of any goal-mentioning line
+
 ## v0.594.0
 
 - **fix** — 16f7a79 move allocation-cut bullet under Unreleased above v0.592.0
