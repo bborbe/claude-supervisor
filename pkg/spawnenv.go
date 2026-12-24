@@ -25,11 +25,45 @@ var compactionDefaults = map[string]string{
 	"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "900000",
 }
 
+// strippedEnvNames are the environment keys a spawned child must never carry,
+// even when the daemon's own environment (or an override) supplies them.
+//
+// The daemon resolves SUPERVISOR_A2A_TOKEN_<CLUSTER> from TeamVault at start (via
+// the launchd wrapper) and needs them for its own calls to the A2A controllers. A
+// child session never calls those controllers, and every child inherits the
+// daemon's full environment, so without this list the tokens reach every worker,
+// every tab and every helper they start. Only the names are listed — the values
+// stay in the daemon's own environment.
+//
+// The sibling task "claude-wrapper Starts Workers Without Its Own Secrets in
+// Their Environment" adds GATEWAY_SECRET and ATTENTION_SPAWNER_TOKEN to this
+// same list; keep the two changes disjoint.
+var strippedEnvNames = map[string]struct{}{
+	"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV": {},
+	"SUPERVISOR_A2A_TOKEN_DOCKER":      {},
+}
+
 // spawnEnv is the environment a child is started with: the compaction defaults
-// filled in where nothing upstream supplies them, then merged over the inherited
-// environment.
+// filled in where nothing upstream supplies them, merged over the inherited
+// environment, then stripped of the names a child must never carry.
 func spawnEnv(inherited []string, overrides map[string]string) []string {
-	return childEnv(inherited, withDefaults(inherited, overrides, compactionDefaults))
+	env := childEnv(inherited, withDefaults(inherited, overrides, compactionDefaults))
+	return withoutEnv(env, strippedEnvNames)
+}
+
+// withoutEnv returns env with every KEY=VALUE entry whose key is in drop removed.
+// An entry without "=" carries no key and is kept, as childEnv keeps it.
+func withoutEnv(env []string, drop map[string]struct{}) []string {
+	kept := make([]string, 0, len(env))
+	for _, entry := range env {
+		if key, _, ok := strings.Cut(entry, "="); ok {
+			if _, dropped := drop[key]; dropped {
+				continue
+			}
+		}
+		kept = append(kept, entry)
+	}
+	return kept
 }
 
 // withDefaults returns overrides plus every key of defaults that neither the
