@@ -25,6 +25,7 @@ import (
 )
 
 const (
+	filedAt    = "2026-12-01T09:00:00+01:00"
 	approvedAt = "2026-12-01T10:00:00+01:00"
 	commitAt   = "2026-12-01T10:01:00+01:00"
 	laterAt    = "2026-12-05T10:00:00+01:00"
@@ -53,6 +54,26 @@ func (v vault) git(at string, args ...string) {
 func (v vault) commit(at string) {
 	v.git(at, "add", "-A")
 	v.git(at, "commit", "-q", "--allow-empty", "-m", "sync")
+}
+
+// settle commits the pages as a sync around the approval does: once as they were filed,
+// without the approval fields, and once with them.
+func (v vault) settle() {
+	pages, err := filepath.Glob(filepath.Join(v.root, "2*", "*.md"))
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	approved := map[string][]byte{}
+	for _, page := range pages {
+		content, err := os.ReadFile(page)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		approved[page] = content
+		filed := regexp.MustCompile(`(?m)^approved_.*\n`).ReplaceAll(content, nil)
+		gomega.Expect(os.WriteFile(page, filed, 0o600)).To(gomega.Succeed())
+	}
+	v.commit(filedAt)
+	for page, content := range approved {
+		gomega.Expect(os.WriteFile(page, content, 0o600)).To(gomega.Succeed())
+	}
+	v.commit(commitAt)
 }
 
 func (v vault) write(path, content string) {
@@ -193,7 +214,7 @@ func standard() vault {
 	v.write("25 Tasks/Cache It.md", todoTask(underGoal))
 	v.write("25 Tasks/Second.md", todoTask(underGoal))
 	v.write("25 Tasks/Direct.md", todoTask("topics:\n    - '[[Speed]]'"))
-	v.commit(commitAt)
+	v.settle()
 	return v
 }
 
@@ -356,6 +377,60 @@ var _ = ginkgo.Describe("manager approval", func() {
 		})), managerapproval.ReasonKind)
 	})
 
+	ginkgo.DescribeTable("refuses a row whose status is not waiting", func(status string) {
+		v := standard()
+		v.write("25 Tasks/Cache It.md",
+			strings.Replace(todoTask(underGoal), "status: next", "status: "+status, 1))
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonNotTodo)
+	},
+		ginkgo.Entry("held", "hold"), ginkgo.Entry("aborted", "aborted"),
+		ginkgo.Entry("completed", "completed"), ginkgo.Entry("backlog", "backlog"),
+		ginkgo.Entry("unknown", "someday"),
+	)
+
+	ginkgo.DescribeTable("refuses an item the operator took out", func(from, to string) {
+		v := standard()
+		v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(goalBody, from, to, 1))
+		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonItemNotOpen)
+	},
+		ginkgo.Entry("cancelled", "- [ ] SC1", "- [-] SC1"),
+		ginkgo.Entry("moved on", "- [ ] SC1", "- [>] SC1"),
+		ginkgo.Entry("in an HTML comment", "- [ ] "+sc1, "<!--\n- [ ] "+sc1+"\n-->"),
+		ginkgo.Entry("in an Obsidian comment", "- [ ] "+sc1, "%%\n- [ ] "+sc1+"\n%%"),
+	)
+
+	ginkgo.It("keeps an item approved when the next one is commented out, and when it is in progress", func() {
+		v := standard()
+		v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(strings.Replace(goalBody,
+			"- [x] SC2: Already done.", "<!--\n- [x] SC2: Already done.\n-->", 1), "- [ ] SC1", "- [/] SC1", 1))
+		gomega.Expect(asGoal(v, candidate(nil)).Approve).To(gomega.HaveLen(1))
+		gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
+			c.Item = "DoD1: Released."
+		})).Approve).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("approves one row once, whatever items it names", func() {
+		decision := asGoal(standard(), candidate(nil),
+			candidate(func(c *managerapproval.Candidate) { c.Item = "DoD1: Released." }))
+		gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
+		gomega.Expect(decision.Refused).To(gomega.Equal([]managerapproval.Refusal{
+			{Name: "Cache It", Reason: managerapproval.ReasonNotTodo}}))
+	})
+
+	ginkgo.It("reads the history of the page itself when its title holds a glob", func() {
+		v := newVault()
+		v.write("24 Goals/Board v*.md", approvedPage()+"# Success Criteria\n\n- [ ] SC7: New.\n")
+		v.write("24 Goals/Board v2.md", approvedPage()+goalBody)
+		v.write("25 Tasks/Cache It.md", todoTask("goals:\n    - '[[Board v*]]'"))
+		v.settle()
+		v.write("24 Goals/Board v*.md", approvedPage()+goalBody)
+		v.commit(laterAt)
+		v.write("24 Goals/Board v2.md", approvedPage("priority: 1")+goalBody)
+		v.commit(laterAt)
+		expectRefused(decideAs(v, managerapproval.TierGoal, "Board v*", 1, candidate(nil)),
+			managerapproval.ReasonUnconfirmed)
+	})
+
 	ginkgo.It("refuses when no capacity is free", func() {
 		row := candidate(func(c *managerapproval.Candidate) {
 			c.Name, c.Kind, c.Item = "Next Goal", "goal", "G1 — Every goal is closed."
@@ -377,7 +452,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		v.write("24 Goals/Next Goal.md", frontmatter("status: next", "phase: todo")+goalBody)
 		v.write("24 Goals/Fast Board.md", approvedPage()+goalBody)
 		v.write("25 Tasks/Cache It.md", todoTask(underGoal))
-		v.commit(commitAt)
+		v.settle()
 		decision := asTopic(v,
 			candidate(func(c *managerapproval.Candidate) {
 				c.Name, c.Kind, c.Item = "Next Goal", "goal", "G1 — Every goal is closed."
@@ -391,7 +466,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 		v := newVault()
 		v.write("23 Topics/Speed.md", approvedPage()+"# Success Criteria\n\n- [ ] SC1: The fleet is quick.\n\n## Goals\n\n- [[Next Goal]] — SC1\n\n# Completion Gate\n\n- [ ] G1 — Every goal is closed.\n")
 		v.write("24 Goals/Next Goal.md", frontmatter("status: next", "phase: todo")+goalBody)
-		v.commit(commitAt)
+		v.settle()
 		v.write("23 Topics/Speed.md", approvedPage()+"# Success Criteria\n\n- [ ] SC1: The fleet is quick everywhere.\n\n## Goals\n\n- [[Next Goal]] — SC1\n\n# Completion Gate\n\n- [ ] G1 — Every goal is closed.\n")
 		v.commit(laterAt)
 		decision := asTopic(v, candidate(func(c *managerapproval.Candidate) {
@@ -427,6 +502,17 @@ var _ = ginkgo.Describe("manager approval", func() {
 			return candidate(func(c *managerapproval.Candidate) { c.Item = reworded })
 		}
 
+		ginkgo.It("asks for an edit made between the approval and the next sync commit", func() {
+			v := newVault()
+			v.write("24 Goals/Fast Board.md", frontmatter("status: in_progress", "phase: planning")+goalBody)
+			v.write("25 Tasks/Cache It.md", todoTask(underGoal))
+			v.commit(filedAt)
+			change(v)
+			expectRefused(asGoal(v, rewordedRow()), managerapproval.ReasonUnconfirmed)
+			gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
+				c.Item = "DoD1: Released."
+			})).Approve).To(gomega.HaveLen(1))
+		})
 		ginkgo.It("asks once per subject and lists only the changed items", func() {
 			v := standard()
 			change(v)
@@ -449,6 +535,11 @@ var _ = ginkgo.Describe("manager approval", func() {
 			first := asGoal(v, rewordedRow()).Confirm[0]
 			again := asGoal(v, rewordedRow()).Confirm[0]
 			gomega.Expect(again.Hashes).To(gomega.Equal(first.Hashes))
+			gomega.Expect(again.Key).To(gomega.Equal(first.Key))
+			gomega.Expect(first.Key).To(gomega.MatchRegexp(`^[0-9a-f]{12}$`))
+			v.write("24 Goals/Fast Board.md", approvedPage()+strings.Replace(
+				strings.Replace(goalBody, sc1, reworded, 1), "DoD1: Released.", "DoD1: Live.", 1))
+			gomega.Expect(asGoal(v, rewordedRow()).Confirm[0].Key).NotTo(gomega.Equal(first.Key))
 			gomega.Expect(first.Hashes[0]).NotTo(gomega.Equal("000000000000"))
 		})
 		ginkgo.It("still approves for the unchanged items of the same goal", func() {
@@ -495,7 +586,7 @@ var _ = ginkgo.Describe("manager approval", func() {
 				v.write("24 Goals/Fast Board.md", approvedPage()+"# Success Criteria\n\n- [ ] "+sc1+"\n"+code+
 					"\n# Tasks\n\n"+tasks)
 				v.write("25 Tasks/Cache It.md", todoTask(underGoal))
-				v.commit(commitAt)
+				v.settle()
 				expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = "Tidy up." })),
 					managerapproval.ReasonItemNotOpen)
 			},
@@ -585,6 +676,8 @@ var _ = ginkgo.Describe("manager approval", func() {
 		},
 			ginkgo.Entry("no verb", ""),
 			ginkgo.Entry("unknown tier", "{}", "decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "fleet"),
+			ginkgo.Entry("text after the request", `{"cap":{"live":1,"soft":2},"candidates":[]} more`,
+				"decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
 			ginkgo.Entry("not JSON", "nope", "decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),
 			ginkgo.Entry("no capacity", `{"candidates":[]}`,
 				"decide", "--vault", "t", "--vault-root", "/x", "--subject", "A", "--tier", "goal"),

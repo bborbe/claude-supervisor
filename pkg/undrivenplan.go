@@ -38,7 +38,7 @@ import (
 //	                                            that only restates closing is the manager's
 //	                                            own tick, never a filed task)
 //
-// Three invariants the routes encode:
+// The invariants the routes encode:
 //
 //   - A wide-reach row's card carries no approve option.
 //   - `open` requires `live < soft` on the row's mode axis.

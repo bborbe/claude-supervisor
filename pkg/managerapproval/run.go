@@ -25,17 +25,19 @@ type GitHistory struct {
 	Root string
 }
 
-// TextSince returns the page at the first commit at or after `since`. The sync daemon
-// commits a write shortly after it happens, so that commit is the one holding the page as
-// it was approved. Renames are followed: without that, a page moved after its approval
-// would read as first written on the day of the move. No such commit is an error, which
-// the caller treats as "no baseline".
-func (g GitHistory) TextSince(ctx context.Context, path string, since time.Time) (string, error) {
+// TextsAround returns the page at the last commit before `at` and at the first commit at
+// or after it. The sync daemon commits a write shortly after it happens, so the page as it
+// was approved lies between the two. Renames are followed: without that, a page moved
+// after its approval would read as first written on the day of the move. A missing side is
+// an error, which the caller treats as "no baseline".
+func (g GitHistory) TextsAround(
+	ctx context.Context, path string, at time.Time,
+) (before, after string, err error) {
 	log, err := g.git(ctx, "log", "--follow", "--format=%x01%H %ct", "--name-only", "--", path)
 	if err != nil {
-		return "", errors.Wrapf(ctx, err, "read history of %s", path)
+		return "", "", errors.Wrapf(ctx, err, "read history of %s", path)
 	}
-	revision := ""
+	older, newer := "", ""
 	for _, entry := range strings.Split(log, "\x01") {
 		lines := strings.Split(strings.TrimSpace(entry), "\n")
 		var hash string
@@ -43,29 +45,32 @@ func (g GitHistory) TextSince(ctx context.Context, path string, since time.Time)
 		if _, err := fmt.Sscanf(lines[0], "%s %d", &hash, &seconds); err != nil {
 			continue
 		}
-		if seconds < since.Unix() {
-			break
-		}
 		name := path
 		if last := strings.TrimSpace(lines[len(lines)-1]); len(lines) > 1 && last != "" {
 			name = last
 		}
-		revision = hash + ":" + name
+		if seconds < at.Unix() {
+			older = hash + ":" + name
+			break
+		}
+		newer = hash + ":" + name
 	}
-	if revision == "" {
-		return "", errors.Errorf(ctx, "no revision of %s since %s", path, since.Format(time.RFC3339))
+	if older == "" || newer == "" {
+		return "", "", errors.Errorf(ctx, "no revisions of %s around %s", path, at.Format(time.RFC3339))
 	}
-	content, err := g.git(ctx, "show", revision)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "read %s", revision)
+	if before, err = g.git(ctx, "show", older); err != nil {
+		return "", "", errors.Wrapf(ctx, err, "read %s", older)
 	}
-	return content, nil
+	if after, err = g.git(ctx, "show", newer); err != nil {
+		return "", "", errors.Wrapf(ctx, err, "read %s", newer)
+	}
+	return before, after, nil
 }
 
 func (g GitHistory) git(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
-	full := append([]string{"-C", g.Root, "-c", "core.quotepath=false"}, args...)
+	full := append([]string{"-C", g.Root, "--literal-pathspecs", "-c", "core.quotepath=false"}, args...)
 	out, err := exec.CommandContext(ctx, "git", full...).Output() // #nosec G204 -- fixed binary, no shell
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "git %s", args[0])
@@ -105,6 +110,10 @@ func Run(
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&request); err != nil {
 		_, _ = fmt.Fprintf(errOut, "manager-approval: malformed request: %v\n", err)
+		return 2
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		_, _ = fmt.Fprintln(errOut, "manager-approval: malformed request: text after the JSON object")
 		return 2
 	}
 	if request.Capacity.Live == nil || request.Capacity.Soft == nil {

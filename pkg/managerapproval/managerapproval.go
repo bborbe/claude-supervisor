@@ -109,6 +109,8 @@ type Confirmation struct {
 	Kind    string   `json:"kind"`
 	Items   []string `json:"items"`
 	Hashes  []string `json:"hashes"`
+	// Key names this exact list of items: the card is posted and found again under it.
+	Key string `json:"key"`
 	// Record is the complete criteria_confirmed_items value to write once the operator
 	// confirmed: the earlier confirmations that still match an item, plus Hashes.
 	Record string `json:"record"`
@@ -148,9 +150,10 @@ type Pages interface {
 	Page(ctx context.Context, kind, title string) (page Page, found bool, err error)
 }
 
-// History returns a page's text at the first revision committed at or after a time.
+// History returns a page's text on both sides of a time: at the last revision committed
+// before it, and at the first one committed at or after it.
 type History interface {
-	TextSince(ctx context.Context, path string, since time.Time) (string, error)
+	TextsAround(ctx context.Context, path string, at time.Time) (before, after string, err error)
 }
 
 // Decider answers approval requests for one vault.
@@ -173,6 +176,7 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 	decision := Decision{Approve: []Approval{}, Refused: []Refusal{}, Confirm: []Confirmation{}}
 	owners := map[string]*owner{}
 	taken := map[string]bool{}
+	approved := map[string]bool{}
 	room := 0
 	if request.Capacity.Live != nil && request.Capacity.Soft != nil {
 		room = *request.Capacity.Soft - *request.Capacity.Live
@@ -180,6 +184,9 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 	confirm := map[string]int{}
 	for _, candidate := range request.Candidates {
 		subject, item, reason := d.judge(ctx, request, candidate, owners)
+		if reason == "" && approved[candidate.Kind+"/"+candidate.Name] {
+			reason = ReasonNotTodo // approved above, so it has left the inbox
+		}
 		if reason == "" && taken[subject.name+"\x00"+item.key] {
 			reason = ReasonCovered
 		}
@@ -189,10 +196,11 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 		if reason == ReasonUnconfirmed {
 			if _, seen := confirm[subject.name]; !seen {
 				confirm[subject.name] = len(decision.Confirm)
+				hashes := subject.changedHashes()
 				decision.Confirm = append(decision.Confirm, Confirmation{
 					Subject: subject.name, Kind: subject.kind,
-					Items: subject.changedItems(), Hashes: subject.changedHashes(),
-					Record: subject.confirmationRecord(),
+					Items: subject.changedItems(), Hashes: hashes,
+					Key: itemHash(strings.Join(hashes, ",")), Record: subject.confirmationRecord(),
 				})
 			}
 		}
@@ -201,6 +209,7 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 			continue
 		}
 		room--
+		approved[candidate.Kind+"/"+candidate.Name] = true
 		taken[subject.name+"\x00"+item.key] = true
 		decision.Approve = append(decision.Approve, Approval{
 			Name: candidate.Name, Kind: candidate.Kind,
@@ -209,6 +218,10 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 	}
 	return decision
 }
+
+// inboxStatus are the statuses a row can wait for approval in. A held, aborted, completed
+// or backlog row keeps its phase, so the phase alone does not put it in the inbox.
+var inboxStatus = map[string]bool{"next": true, "todo": true, "in_progress": true}
 
 // judge applies every rule that does not depend on the other candidates.
 func (d Decider) judge(
@@ -227,7 +240,7 @@ func (d Decider) judge(
 	if !ok {
 		return nil, box{}, ReasonUnreadable
 	}
-	if row.Phase != "todo" {
+	if row.Phase != "todo" || !inboxStatus[row.Status] {
 		return nil, box{}, ReasonNotTodo
 	}
 	if row.OperatorFlagged {
@@ -359,9 +372,15 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 	}
 	approved := map[string]bool{}
 	if since, found := subject.baseline(); found {
-		if old, err := d.History.TextSince(ctx, subject.Path, since); err == nil {
-			for _, item := range boxes(kind, old) {
-				approved[item.key] = true
+		// Approved is what both revisions hold. The later one alone would also hold an edit
+		// made after the approval and before the next sync commit.
+		if before, after, err := d.History.TextsAround(ctx, subject.Path, since); err == nil {
+			earlier := map[string]bool{}
+			for _, item := range boxes(kind, before) {
+				earlier[item.key] = true
+			}
+			for _, item := range boxes(kind, after) {
+				approved[item.key] = earlier[item.key]
 			}
 		}
 	}
@@ -472,6 +491,7 @@ func boxes(kind, body string) []box {
 	}
 	var result []box
 	var code fence
+	comment := ""
 	inside, current, blank := false, false, false
 	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -480,12 +500,27 @@ func boxes(kind, body string) []box {
 			continue
 		}
 		indented := line[0] == ' ' || line[0] == '\t'
+		if comment != "" {
+			// Hidden text holds no item. A heading in it, or one an unclosed comment
+			// swallowed, ends the section as in a fence.
+			comment = openComment(line, comment)
+			inside = inside && !strings.HasPrefix(line, "# ")
+			current = current && indented
+			if current {
+				result[len(result)-1].text += " " + trimmed
+			}
+			blank = false
+			continue
+		}
 		if code.inItem && !indented {
 			code = fence{} // the list item ended, and an unclosed fence ends with it
 		}
 		wasFenced := code.marker != ""
 		code = code.next(line, current && indented)
 		fenced := wasFenced || code.marker != ""
+		if !fenced {
+			comment = openComment(line, "")
+		}
 		if strings.HasPrefix(line, "# ") {
 			if !fenced {
 				inside, current, blank = sections[strings.TrimRight(line, " \t")], false, false
@@ -496,7 +531,7 @@ func boxes(kind, body string) []box {
 			inside = false
 		}
 		if match := boxLine.FindStringSubmatch(line); inside && match != nil && !fenced {
-			result = append(result, box{open: match[1] != "x" && match[1] != "X", text: match[2]})
+			result = append(result, box{open: match[1] == " " || match[1] == "/", text: match[2]})
 			current, blank = true, false
 			continue
 		}
@@ -515,7 +550,30 @@ func boxes(kind, body string) []box {
 }
 
 // blockStart is a line that starts a block of its own, never the rest of a paragraph.
-var blockStart = regexp.MustCompile(`^(?:[-*+]|\d+[.)]|#{1,6})\s`)
+var blockStart = regexp.MustCompile(`^(?:(?:[-*+]|\d+[.)]|#{1,6})\s|<!--|%%)`)
+
+// openComment returns the closing marker of the comment still open at the end of the
+// line, or "" when none is. closing is the one open at its start.
+func openComment(line, closing string) string {
+	for {
+		if closing != "" {
+			_, rest, found := strings.Cut(line, closing)
+			if !found {
+				return closing
+			}
+			line, closing = rest, ""
+		}
+		html, note := strings.Index(line, "<!--"), strings.Index(line, "%%")
+		switch {
+		case html < 0 && note < 0:
+			return ""
+		case note < 0 || (html >= 0 && html < note):
+			line, closing = line[html+len("<!--"):], "-->"
+		default:
+			line, closing = line[note+len("%%"):], "%%"
+		}
+	}
+}
 
 // fenceLine is a code fence: its marker run, and what follows it.
 var fenceLine = regexp.MustCompile("^\\s*(`{3,}|~{3,})(.*)$")
