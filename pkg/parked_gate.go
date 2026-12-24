@@ -178,8 +178,14 @@ func (g *parkedGate) takePending(key string) (pendingBaseline, bool) {
 
 // Opened commits the advanced baseline a movement produced.
 //
-// A row with no pending baseline — one that was not moved this tick — is a no-op.
+// A row with no pending baseline — one that was not moved this tick — keeps its
+// baseline. Every open spends the session's release, whatever freed the row.
 func (g *parkedGate) Opened(ctx context.Context, row FlaggedRow) {
+	if row.SessionID != "" {
+		if err := g.Store.Delete(ctx, releaseKey(row.SessionID)); err != nil {
+			g.Logf("parked gate: clear release for %s failed: %v", row.Key(), err)
+		}
+	}
 	pending, ok := g.takePending(row.Key())
 	if !ok {
 		return

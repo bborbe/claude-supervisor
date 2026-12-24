@@ -29,6 +29,17 @@ func (r *guardedReopener) Reopen(ctx context.Context, row FlaggedRow) error {
 	return r.recordingReopener.Reopen(ctx, row)
 }
 
+// saveHookStore runs before between the gate's read of the baseline and its write.
+type saveHookStore struct {
+	ParkedStore
+	before func()
+}
+
+func (s *saveHookStore) Save(ctx context.Context, key string, baseline ParkedBaseline) error {
+	s.before()
+	return s.ParkedStore.Save(ctx, key, baseline)
+}
+
 var _ = ginkgo.Describe("a released park", func() {
 	const futureCloser = "🟡 WAITING\n⏰ Ends: 2026-12-28T09:00:00Z — the soak window closes"
 	var (
@@ -98,6 +109,7 @@ var _ = ginkgo.Describe("a released park", func() {
 		release()
 		gomega.Expect(run()).To(gomega.HaveLen(1))
 		gomega.Expect(NewParkedStore(parkedDir).Load(ctx, row.Key())).To(gomega.BeNil())
+		gomega.Expect(NewParkedStore(parkedDir).Load(ctx, releaseKey(row.SessionID))).To(gomega.BeNil())
 		gomega.Expect(run()).To(gomega.BeEmpty())
 		gomega.Expect(defers.calls).To(gomega.HaveLen(1))
 	})
@@ -124,6 +136,25 @@ var _ = ginkgo.Describe("a released park", func() {
 		gomega.Expect(held).To(gomega.BeFalse())
 		gomega.Expect(defers.calls).To(gomega.BeEmpty())
 	})
+	ginkgo.DescribeTable("survives the tick's own write of the baseline",
+		func(closer, phase string) {
+			row.Phase = phase
+			closes(closer)
+			gate := deferGate(sessionsDir, parkedDir, clock, nil)
+			gate.Store = &saveHookStore{ParkedStore: gate.Store, before: release}
+			_, held := gate.Hold(ctx, row)
+			gomega.Expect(held).To(gomega.BeTrue(), "the tick decided before the release")
+			gomega.Expect(run()).To(gomega.Equal([]string{row.Key()}))
+		},
+		ginkgo.Entry("declared park", futureCloser, "execution"),
+		ginkgo.Entry("no declaration", "all good", "planning"),
+	)
+	ginkgo.It("is spent by an open that something else freed", func() {
+		closes(futureCloser)
+		release()
+		deferGate(sessionsDir, parkedDir, clock, defers).Opened(ctx, row)
+		gomega.Expect(run()).To(gomega.BeEmpty())
+	})
 	ginkgo.It("does not cover a different closer", func() {
 		closes(futureCloser)
 		release()
@@ -134,9 +165,9 @@ var _ = ginkgo.Describe("a released park", func() {
 		closes(futureCloser)
 		release()
 		store := NewParkedStore(parkedDir)
-		baseline := store.Load(ctx, row.Key())
-		baseline.SessionID = "other"
-		gomega.Expect(store.Save(ctx, row.Key(), *baseline)).To(gomega.Succeed())
+		record := store.Load(ctx, releaseKey(row.SessionID))
+		record.SessionID = "other"
+		gomega.Expect(store.Save(ctx, releaseKey(row.SessionID), *record)).To(gomega.Succeed())
 		gomega.Expect(run()).To(gomega.BeEmpty())
 	})
 	ginkgo.DescribeTable("covers every park but a card",
@@ -179,7 +210,7 @@ var _ = ginkgo.Describe("a released park", func() {
 	})
 	ginkgo.It("writes nothing for a session that has no closer", func() {
 		release()
-		gomega.Expect(NewParkedStore(parkedDir).Load(ctx, row.Key())).To(gomega.BeNil())
+		gomega.Expect(NewParkedStore(parkedDir).Load(ctx, releaseKey(row.SessionID))).To(gomega.BeNil())
 	})
 	ginkgo.It("reports a store it cannot write", func() {
 		closes(futureCloser)

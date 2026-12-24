@@ -48,28 +48,20 @@ func ReleasePark(
 	if closer == "" {
 		return nil
 	}
-	declaration, parked := ClassifyParked(closer)
-	class := ParkedNoDeclaration
-	if parked {
-		class = declaration.Class
-	}
-	if class == ParkedOnCard {
+	declaration, _ := ClassifyParked(closer)
+	if declaration.Class == ParkedOnCard {
 		return nil
 	}
-	store := NewParkedStore(parkedDir)
-	key := FlaggedRow{SessionID: sessionID}.Key()
-	hash := sha256hex(closer)
-	baseline := store.Load(ctx, key)
-	// A held-no-park baseline carries no closer hash; the session is its identity.
-	if baseline == nil || baseline.SessionID != sessionID || baseline.Class != class ||
-		(baseline.CloserHash != "" && baseline.CloserHash != hash) {
-		baseline = &ParkedBaseline{
-			Class: class, Fingerprint: unreadFingerprint, FirstSeen: now, SessionID: sessionID,
-		}
-	}
-	baseline.CloserHash = hash
-	baseline.Released = now
-	return errors.Wrapf(ctx, store.Save(ctx, key, *baseline), "release park of session %s", sessionID)
+	return errors.Wrapf(ctx, NewParkedStore(parkedDir).Save(ctx, releaseKey(sessionID), ParkedBaseline{
+		Class: declaration.Class, FirstSeen: now, SessionID: sessionID, CloserHash: sha256hex(closer), Released: now,
+	}), "release park of session %s", sessionID)
+}
+
+// releaseKey names a session's release record. It is a record of its own, beside the
+// row's baseline: the tick replaces the baseline from its own process, and a release
+// written between the tick's read and its write would be lost with it.
+func releaseKey(sessionID string) string {
+	return "release:" + sessionID
 }
 
 // released reports whether the row's current closer was released and the release
@@ -84,7 +76,7 @@ func (g *parkedGate) released(
 	if declaration.Class == ParkedOnCard {
 		return false
 	}
-	baseline := g.Store.Load(ctx, row.Key())
+	baseline := g.Store.Load(ctx, releaseKey(row.SessionID))
 	if baseline == nil || baseline.Released.IsZero() || baseline.SessionID != row.SessionID ||
 		baseline.CloserHash != sha256hex(closer) {
 		return false
