@@ -7,6 +7,7 @@ package pkg
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -207,5 +208,119 @@ var _ = ginkgo.Describe("ReadTabHeartbeat", func() {
 	ginkgo.It("reports an absent file", func() {
 		_, ok := ReadTabHeartbeat(ginkgo.GinkgoT().TempDir(), "sid-1")
 		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("BuildTabObservedRecord machine-message closes", func() {
+	closerOpenLine := `{"type":"open","item_id":"hash-1","kind":"question","event":"Stop","detail":"pick — 1. X · 2. Y","ts":1765500000}`
+
+	ginkgo.DescribeTable("keeps the question open across a machine-message close",
+		func(events []string, open *TabOpenItem, turnIsMachine bool) {
+			dir := ginkgo.GinkgoT().TempDir()
+			writeTabFile(dir, "sid-1.events.jsonl", strings.Join(events, "\n")+"\n")
+			closeLine, ok := ReadTabLastClose(dir, "sid-1")
+			gomega.Expect(ok).To(gomega.BeTrue())
+			record := BuildTabObservedRecord("sid-1", TabRecordInputs{
+				Heartbeat:            &TabHeartbeat{State: "idle"},
+				Open:                 open,
+				Close:                closeLine,
+				TurnIsMachineMessage: turnIsMachine,
+			})
+			gomega.Expect(record.Question).NotTo(gomega.BeNil())
+			gomega.Expect(record.Question.ID).To(gomega.Equal("sid-1:closer:1765500000.000000"))
+			gomega.Expect(record.Closed).To(gomega.BeNil())
+		},
+		ginkgo.Entry("envelope close (task notification, system reminder, slash-command envelope, hook text)",
+			[]string{
+				closerOpenLine,
+				`{"item_id":"hash-1","closed_by":"UserPromptSubmit","forward":false,"ts":1765500002}`,
+			},
+			nil,
+			false,
+		),
+		ginkgo.Entry("machine-message turn superseded by an idle row (peer-session message, wake text, hook text)",
+			[]string{
+				closerOpenLine,
+				`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
+				`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+			},
+			&TabOpenItem{ItemID: "idle-1", Kind: "idle", Event: "Stop", TS: 1765500002},
+			true,
+		),
+	)
+
+	ginkgo.DescribeTable("legitimate endings still end the question",
+		func(events []string, open *TabOpenItem, turnIsMachine bool, wantBy string) {
+			dir := ginkgo.GinkgoT().TempDir()
+			writeTabFile(dir, "sid-1.events.jsonl", strings.Join(events, "\n")+"\n")
+			closeLine, ok := ReadTabLastClose(dir, "sid-1")
+			gomega.Expect(ok).To(gomega.BeTrue())
+			record := BuildTabObservedRecord("sid-1", TabRecordInputs{
+				Heartbeat:            &TabHeartbeat{State: "idle"},
+				Open:                 open,
+				Close:                closeLine,
+				TurnIsMachineMessage: turnIsMachine,
+			})
+			gomega.Expect(record.Question).To(gomega.BeNil())
+			gomega.Expect(record.Closed).NotTo(gomega.BeNil())
+			gomega.Expect(record.Closed.By).To(gomega.Equal(wantBy))
+		},
+		ginkgo.Entry("a real operator prompt that moves on",
+			[]string{
+				closerOpenLine,
+				`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
+				`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+			},
+			&TabOpenItem{ItemID: "idle-1", Kind: "idle", Event: "Stop", TS: 1765500002},
+			false,
+			"replaced",
+		),
+		ginkgo.Entry("an answer typed into the pane",
+			[]string{
+				closerOpenLine,
+				`{"item_id":"hash-1","closed_by":"PostToolUse","ts":1765500002}`,
+			},
+			nil,
+			false,
+			"pane",
+		),
+		ginkgo.Entry("a refused or cancelled menu",
+			[]string{
+				`{"type":"open","item_id":"hash-1","kind":"question","tool_use_id":"toolu_1","event":"PermissionRequest","tool_name":"AskUserQuestion","ts":1765500000}`,
+				`{"item_id":"hash-1","closed_by":"PostToolUseFailure","ts":1765500002}`,
+			},
+			nil,
+			false,
+			"pane",
+		),
+		ginkgo.Entry("the session's end",
+			[]string{
+				closerOpenLine,
+				`{"item_id":"hash-1","closed_by":"SessionEnd","ts":1765500002}`,
+			},
+			nil,
+			false,
+			"exit",
+		),
+	)
+
+	ginkgo.It("carries a newer question replacing it as the open question", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(dir, "sid-1.events.jsonl", strings.Join([]string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"q-2","ts":1765500002}`,
+			`{"type":"open","item_id":"q-2","kind":"question","event":"Stop","detail":"new ask","ts":1765500002}`,
+		}, "\n")+"\n")
+		closeLine, ok := ReadTabLastClose(dir, "sid-1")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
+			Heartbeat:            &TabHeartbeat{State: "idle"},
+			Open:                 &TabOpenItem{ItemID: "q-2", Kind: "question", Event: "Stop", Detail: "new ask", TS: 1765500002},
+			Close:                closeLine,
+			TurnIsMachineMessage: true,
+		})
+		gomega.Expect(record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(record.Question.ID).To(gomega.Equal("sid-1:closer:1765500002.000000"))
+		gomega.Expect(record.Closed).To(gomega.BeNil())
 	})
 })

@@ -110,15 +110,16 @@ type TabQuestionUnit struct {
 
 // TabOpenItem is the open question as `<sid>.open.json` carries it.
 type TabOpenItem struct {
-	ItemID    string            `json:"item_id"`
-	Kind      string            `json:"kind"`
-	Detail    string            `json:"detail"`
-	ToolName  string            `json:"tool_name"`
-	ToolUseID string            `json:"tool_use_id"`
-	Event     string            `json:"event"`
-	Options   []TabOption       `json:"options"`
-	Questions []TabQuestionUnit `json:"questions"`
-	TS        float64           `json:"ts"`
+	ItemID     string            `json:"item_id"`
+	Kind       string            `json:"kind"`
+	Detail     string            `json:"detail"`
+	ToolName   string            `json:"tool_name"`
+	ToolUseID  string            `json:"tool_use_id"`
+	Event      string            `json:"event"`
+	Options    []TabOption       `json:"options"`
+	Questions  []TabQuestionUnit `json:"questions"`
+	TS         float64           `json:"ts"`
+	Transcript string            `json:"transcript"`
 }
 
 // TabCloseLine is the last close line in `<sid>.events.jsonl`, with the id of
@@ -131,17 +132,42 @@ type TabCloseLine struct {
 	// QuestionID is the record's stable question id for the closed item: the
 	// open line's `tool_use_id`, a closer's synthesised id, or the item id.
 	QuestionID string
+	// TS is the close line's own epoch timestamp, used to bound the transcript
+	// read to the turn that produced the close.
+	TS float64
+	// Forward is the close line's `forward` field, nil when absent. A
+	// `UserPromptSubmit` close with `forward: false` is the hook's local-only
+	// close for a system envelope: the local feed clears while the board item
+	// stays open, so it is not a record-level close.
+	Forward *bool
+	// SupersededBy is the item that superseded this one, when ClosedBy is
+	// `SupersededByNewItem`.
+	SupersededBy string
+	// SupersededKind is the superseding item's kind (`idle`, `question`, ...).
+	SupersededKind string
+	// Open is the open line this close closed, rebuilt so a machine-message
+	// close can carry the question it closed as still open.
+	Open *TabOpenItem
+	// Transcript is the transcript path the open line recorded.
+	Transcript string
 }
 
 // tabEventLine is the subset of one event-log line this reader needs.
 type tabEventLine struct {
-	ItemID    string  `json:"item_id"`
-	Type      string  `json:"type"`
-	Kind      string  `json:"kind"`
-	Event     string  `json:"event"`
-	ToolUseID string  `json:"tool_use_id"`
-	ClosedBy  string  `json:"closed_by"`
-	TS        float64 `json:"ts"`
+	ItemID       string            `json:"item_id"`
+	Type         string            `json:"type"`
+	Kind         string            `json:"kind"`
+	Event        string            `json:"event"`
+	ToolName     string            `json:"tool_name"`
+	ToolUseID    string            `json:"tool_use_id"`
+	Detail       string            `json:"detail"`
+	Options      []TabOption       `json:"options"`
+	Questions    []TabQuestionUnit `json:"questions"`
+	Transcript   string            `json:"transcript"`
+	ClosedBy     string            `json:"closed_by"`
+	SupersededBy string            `json:"superseded_by"`
+	Forward      *bool             `json:"forward"`
+	TS           float64           `json:"ts"`
 }
 
 // ReadTabHeartbeat reads `<sid>.json`, returning nil when it is absent.
@@ -207,15 +233,80 @@ func ReadTabLastClose(dir, sessionID string) (*TabCloseLine, bool) {
 	if !ok {
 		return nil, false
 	}
-	open, _ := lastTabEventLine(data, func(event tabEventLine) bool {
+	open, hasOpen := lastTabEventLine(data, func(event tabEventLine) bool {
 		return event.Type == "open" && event.ItemID == last.ItemID
 	})
-	closeLine := &TabCloseLine{ItemID: last.ItemID, ClosedBy: last.ClosedBy}
+	closeLine := &TabCloseLine{
+		ItemID:       last.ItemID,
+		ClosedBy:     last.ClosedBy,
+		TS:           last.TS,
+		Forward:      last.Forward,
+		SupersededBy: last.SupersededBy,
+	}
 	closeLine.QuestionID = tabQuestionIDForOpen(sessionID, open)
 	if closeLine.QuestionID == "" {
 		closeLine.QuestionID = last.ItemID
 	}
+	if hasOpen {
+		closeLine.Open = tabOpenItemFromLine(open)
+		closeLine.Transcript = open.Transcript
+	}
+	if last.SupersededBy != "" {
+		if superseded, ok := lastTabEventLine(data, func(event tabEventLine) bool {
+			return event.Type == "open" && event.ItemID == last.SupersededBy
+		}); ok {
+			closeLine.SupersededKind = superseded.Kind
+		}
+	}
 	return closeLine, true
+}
+
+// tabOpenItemFromLine rebuilds an open item from its event-log open line, so a
+// machine-message close can carry the question it closed as still open after
+// the hook has already removed or replaced `<sid>.open.json`.
+func tabOpenItemFromLine(line tabEventLine) *TabOpenItem {
+	if line.ItemID == "" {
+		return nil
+	}
+	return &TabOpenItem{
+		ItemID:     line.ItemID,
+		Kind:       line.Kind,
+		Detail:     line.Detail,
+		ToolName:   line.ToolName,
+		ToolUseID:  line.ToolUseID,
+		Event:      line.Event,
+		Options:    line.Options,
+		Questions:  line.Questions,
+		TS:         line.TS,
+		Transcript: line.Transcript,
+	}
+}
+
+// MachineMessage reports whether this close was caused by a machine message
+// rather than an operator action, so the question it closed stays open.
+//
+// Two shapes reach here:
+//   - a `UserPromptSubmit` close with `forward: false` — the hook's local-only
+//     close for a system envelope. `forward: false` already means the local feed
+//     clears while the board item stays open, so it must not become a
+//     record-level close.
+//   - a `SupersededByNewItem` close whose superseding item is an `idle` row and
+//     whose turn was started by a machine message (`turnIsMachineMessage`).
+//
+// A supersede by a newer `question` (a newer question replacing it), a
+// tool-event close (a refused or cancelled menu), `SessionEnd`, and a
+// supersede-by-idle whose turn the operator started are legitimate endings and
+// return false.
+func (c *TabCloseLine) MachineMessage(turnIsMachineMessage bool) bool {
+	if c == nil {
+		return false
+	}
+	if c.ClosedBy == "UserPromptSubmit" && c.Forward != nil && !*c.Forward {
+		return true
+	}
+	return c.ClosedBy == "SupersededByNewItem" &&
+		c.SupersededKind == "idle" &&
+		turnIsMachineMessage
 }
 
 // lastTabEventLine scans data's lines from the end and returns the newest line
@@ -281,6 +372,11 @@ type TabRecordInputs struct {
 	// `ObservedRoleFor`, the same mapping the headless writer uses, so the
 	// record carries one role vocabulary for both session types.
 	Role string
+	// TurnIsMachineMessage reports whether the turn that produced the last close
+	// was started by a machine message rather than an operator prompt. It is
+	// consulted only for a supersede-by-idle close; the envelope close carries
+	// its own `forward: false` marker.
+	TurnIsMachineMessage bool
 }
 
 // BuildTabObservedRecord derives a tab's record from the hook files.
@@ -289,7 +385,17 @@ type TabRecordInputs struct {
 // the record without a store, a clock or a network — the same property
 // `buildObservedRecord` has for a headless child.
 func BuildTabObservedRecord(sessionID string, in TabRecordInputs) ObservedRecord {
-	question := tabQuestionFor(sessionID, in.Open)
+	open := in.Open
+	// A machine-message close does not end the question: the record keeps the
+	// question the close closed open until a legitimate ending arrives. The hook
+	// has already removed or replaced `<sid>.open.json` by the time the close
+	// line is read, so the question is rebuilt from the open line the close line
+	// refers to.
+	if in.Close != nil && in.Close.MachineMessage(in.TurnIsMachineMessage) &&
+		!tabOpenItemIsQuestion(open) {
+		open = in.Close.Open
+	}
+	question := tabQuestionFor(sessionID, open)
 	record := ObservedRecord{
 		SessionID:   sessionID,
 		Role:        ObservedRoleFor(in.Role),
@@ -383,6 +489,16 @@ func tabQuestionFor(sessionID string, open *TabOpenItem) *ObservedQuestion {
 		question.OpenedAt = &openedAt
 	}
 	return question
+}
+
+// tabOpenItemIsQuestion reports whether the open item is a question a record can
+// carry (`permission`, `choice` or `closer`) rather than an `idle` row.
+func tabOpenItemIsQuestion(open *TabOpenItem) bool {
+	if open == nil {
+		return false
+	}
+	_, ok := tabQuestionKind(open)
+	return ok
 }
 
 // tabQuestionKind maps the open item onto the record's question kind.

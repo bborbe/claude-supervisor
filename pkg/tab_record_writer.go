@@ -480,11 +480,12 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	}
 
 	record := BuildTabObservedRecord(sessionID, TabRecordInputs{
-		Heartbeat:  state.heartbeat,
-		Open:       state.open,
-		Close:      state.close,
-		WasTracked: wasTracked,
-		Role:       role,
+		Heartbeat:            state.heartbeat,
+		Open:                 state.open,
+		Close:                state.close,
+		WasTracked:           wasTracked,
+		Role:                 role,
+		TurnIsMachineMessage: w.turnIsMachineMessage(ctx, sessionID, state.close),
 	})
 	w.mutex.Lock()
 	tracked.record = record

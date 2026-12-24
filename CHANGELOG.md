@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a machine message no longer ends a tab session's open board question in the session record.** The session record writer (`pkg/tab_record.go`) read every close line in `<sid>.events.jsonl` as a record-level close, so a system envelope's local-only close (`closed_by: UserPromptSubmit`, `forward: false`) and the next `Stop`'s supersede (`closed_by: SupersededByNewItem` over an `idle` row) turned the open question into `closed: moved-on`/`replaced`; `question-reconcile` then closed the board card before the operator's answer arrived and the answer ended `failed_closed`. `TabCloseLine.MachineMessage` now recognises the two machine-message close shapes: a `UserPromptSubmit` close with `forward: false` (task notification, system reminder, slash-command envelope, hook text) and a supersede-by-idle whose turn was started by a machine message (peer-session message, wake text, hook text) — the turn-starting prompt is read from the transcript by `promptId` group (`pkg/tab_record_turn.go` `TabTurnIsMachineMessage`, `IsMachineMessagePrompt`). A machine-message close keeps the question open by rebuilding it from the open line the close refers to; legitimate endings (a real operator prompt, a newer question, a tool-event close, `SessionEnd`) close as before. Tests: `pkg/tab_record_test.go`, `pkg/tab_record_turn_test.go`. Change set: `pkg/tab_record.go`, `pkg/tab_record_turn.go`, `pkg/tab_record_writer.go`, `pkg/tab_record_test.go`, `pkg/tab_record_turn_test.go`, `pkg/tab_record_tail_scan_test.go`, `CHANGELOG.md`. Task: 3d1563a1-5a9e-4609-859d-19e1dbf63b6b
+
 ## v0.594.0
 
 - **fix** — 16f7a79 move allocation-cut bullet under Unreleased above v0.592.0
