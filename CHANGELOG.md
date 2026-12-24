@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a Stop hook points at a held board answer at the turn end without carrying the answer.** `claude-wrapper answer-pointer` (`pkg/answerpointer`, Stop hook in `hooks/hooks.json`, timeout 10 s, kill switch `SUPERVISOR_ANSWER_POINTER=off`) lists the session's held board answers (`history?producer_id=<session>`, state open with `answered_at` and `answer_id`) carrying the controller's `pointer_ready` capability (inert against a controller that does not report it), claims each answer generation and prints a pointer naming only the card id, a shortened single-line question and the click time — never the answer label, because the harness frames Stop-hook output as data carrying no message, answer or approval from the user. The session reads the answer with `attention-ask poll <item id>`. Permission and command-approval cards, hidden answers and headless sessions are skipped; a pre-existing live claim is skipped so one answer id is pointed at once; `stop_hook_active` exits 0. Tests: `pkg/answerpointer/answer_pointer_test.go`, `pkg/hooks_manifest_test.go`. Change set: `pkg/answerpointer/`, `main_subcmd_answer_pointer.go`, `hooks/hooks.json`, `pkg/hooks_manifest_test.go`, `docs/answer-pointer.md`, `README.md`, `CHANGELOG.md`. Task: bc52fbb6-0af0-4367-95a9-c972ac4191fc
+
 ## v0.594.7
 
 - **fix** — 56b92e4 move perf bullet into v0.594.6 section
