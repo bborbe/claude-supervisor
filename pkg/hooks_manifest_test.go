@@ -210,4 +210,32 @@ var _ = ginkgo.Describe("hooks/hooks.json manifest contract", func() {
 		gomega.Expect(hook.Args).To(gomega.Equal([]string{"answer-drain"}),
 			"the SessionStart hook must run `claude-wrapper answer-drain`, got %v", hook.Args)
 	})
+
+	ginkgo.It("runs the answer-pointer hook as an unscoped Stop group", func() {
+		groups := manifest.Hooks["Stop"]
+		found := false
+		for _, group := range groups {
+			gomega.Expect(group.Matcher).To(gomega.BeEmpty(),
+				"every Stop hook group is unscoped — it runs for every turn end")
+			for _, hook := range group.Hooks {
+				if len(hook.Args) == 0 || hook.Args[0] != "answer-pointer" {
+					continue
+				}
+				found = true
+				gomega.Expect(hook.Command).To(gomega.Equal("claude-wrapper"),
+					"the answer pointer runs the claude-wrapper subcommand, got %q", hook.Command)
+				gomega.Expect(hook.Args).To(gomega.Equal([]string{"answer-pointer"}),
+					"the Stop hook must run `claude-wrapper answer-pointer`, got %v", hook.Args)
+				var timeout any
+				gomega.Expect(json.Unmarshal(hook.Timeout, &timeout)).To(gomega.Succeed())
+				seconds, ok := timeout.(float64)
+				gomega.Expect(ok).To(gomega.BeTrue(), "the answer-pointer timeout is not a number")
+				gomega.Expect(seconds).To(gomega.BeNumerically(">", 0))
+				gomega.Expect(seconds).To(gomega.BeNumerically("<=", 30),
+					"the answer-pointer timeout is too long")
+			}
+		}
+		gomega.Expect(found).To(gomega.BeTrue(),
+			"expected a Stop hook group running `claude-wrapper answer-pointer`, got %v", groups)
+	})
 })
