@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -266,6 +267,9 @@ func RunClose(
 	branch, closer := Classify(transcriptPath, entry.Entrypoint, sessionID, deps.Store)
 	switch branch {
 	case CloseGateHeld:
+		if exitHandoverIsMoot(ctx, deps, entry.PID, closer) {
+			break
+		}
 		return CloseVerdict{Token: TokenGateHeld,
 			Detail: fmt.Sprintf("session %s holds an unanswered operator gate (%s)", sessionID, closer), ExitCode: 1}
 	case CloseGateUnanswerable:
@@ -506,6 +510,48 @@ func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, 
 		return "", "", nil
 	}
 	return verdict.Token, verdict.Detail, nil
+}
+
+// exitHandover matches the head of a closer that asks the operator to type `/exit`:
+// `you run: /exit`, with an optional trailing period and an optional tail.
+var exitHandover = regexp.MustCompile("(?i)^you run\\s*[:—–-]*\\s*`?/exit`?\\s*[.!]?\\s*(.*)$")
+
+// exitHandoverReason is the only tail a `/exit` closer may carry: a dash and one
+// explanatory clause that starts like a statement ("the pane cannot close itself").
+// It may not cross a sentence boundary, semicolon, question or exclamation mark.
+var exitHandoverReason = regexp.MustCompile(
+	"(?i)^[—–-]\\s*(?:the|this|that|because|since|it|its|there|no|nobody|nothing)\\b[^`/?.;!]*$",
+)
+
+// exitHandoverSecondAction catches a clause that continues with another request —
+// a question or a second instruction — which is a different closer and keeps the
+// gate held.
+var exitHandoverSecondAction = regexp.MustCompile(
+	`(?i)\b(then|and|or|also|should|please|after|before|first|next|run|restart|execute|deploy|reboot|kill|delete|send|call|wait|make)\b`,
+)
+
+// exitHandoverOnly matches a closer that asks for nothing but `/exit`.
+func exitHandoverOnly(closer string) bool {
+	match := exitHandover.FindStringSubmatch(strings.TrimSpace(closer))
+	if match == nil {
+		return false
+	}
+	tail := strings.TrimSpace(match[1])
+	if tail == "" {
+		return true
+	}
+	return exitHandoverReason.MatchString(tail) && !exitHandoverSecondAction.MatchString(tail)
+}
+
+// exitHandoverIsMoot reports a gate nobody can release: the closer asks for `/exit`
+// and the session has no pane to type it into. Holding the close on it would keep
+// the session alive for a request this close fulfils.
+func exitHandoverIsMoot(ctx context.Context, deps CloseDeps, pid int, closer string) bool {
+	if deps.Pane == nil || !exitHandoverOnly(closer) {
+		return false
+	}
+	paneID, err := deps.Pane.PaneFor(ctx, pid)
+	return err == nil && paneID == ""
 }
 
 // closeDtachSession closes a dtach-wrapped session that has no pane (a detached

@@ -7,6 +7,7 @@ package fleetboard
 import (
 	"sort"
 	"strings"
+	"sync"
 )
 
 // VaultIndex is topic and goal titles, and the links between them — read once per
@@ -16,10 +17,12 @@ type VaultIndex struct {
 	topics        map[string]string
 	goals         map[string]string
 	taskTitles    map[string]string
+	taskPaths     map[string]string
 	taskGoals     map[string][]string
 	goalTopics    map[string][]string
 	taskManagedBy map[string]string
 	taskTopics    map[string][]string
+	normOnce      sync.Once
 	normTitles    map[string]string
 	loaded        map[string]bool
 	// loadTask reads one task's `goals` / `managed_by` on first ask. nil means the
@@ -32,7 +35,12 @@ type VaultIndexInput struct {
 	Topics     []string
 	Goals      []string
 	TaskTitles []string
-	TaskGoals  map[string][]string
+	// TaskPaths maps a lowered task title to its path relative to the vault root
+	// (the vault-api row's `path`), so a caller can tell which task directory the
+	// page sits in.
+	TaskPaths map[string]string
+	TaskGoals map[string][]string
+	// GoalTopics is keyed by lowered goal title.
 	GoalTopics map[string][]string
 	// TaskManagedBy and TaskTopics are keyed by lowered task title.
 	TaskManagedBy map[string]string
@@ -48,6 +56,7 @@ func NewVaultIndex(in VaultIndexInput) *VaultIndex {
 		topics:        lowerMap(in.Topics),
 		goals:         lowerMap(in.Goals),
 		taskTitles:    lowerMap(in.TaskTitles),
+		taskPaths:     in.TaskPaths,
 		taskGoals:     in.TaskGoals,
 		goalTopics:    in.GoalTopics,
 		taskManagedBy: in.TaskManagedBy,
@@ -151,13 +160,19 @@ func sortedCopy(in []string) []string {
 
 // normalizedTitles is `{normalized title: title}`, built once — the index is
 // read-only after construction.
+//
+// ⚠️ It runs on an index the VaultIndexCache shares across concurrent answer-tier
+// probes, so the lazy build is guarded by sync.Once: an unsynchronized
+// `if v.normTitles == nil` is a data race (and a concurrent map write) the first
+// time two probes ask for a title at the same moment.
 func (v *VaultIndex) normalizedTitles() map[string]string {
-	if v.normTitles == nil {
-		v.normTitles = make(map[string]string, len(v.taskTitles))
+	v.normOnce.Do(func() {
+		titles := make(map[string]string, len(v.taskTitles))
 		for _, t := range v.taskTitles {
-			v.normTitles[NormSessionName(t)] = t
+			titles[NormSessionName(t)] = t
 		}
-	}
+		v.normTitles = titles
+	})
 	return v.normTitles
 }
 
@@ -171,4 +186,24 @@ func (v *VaultIndex) HasTaskFile(name string) bool {
 		return false
 	}
 	return MatchesOneTitle(key, v.normalizedTitles())
+}
+
+// TaskTitleFor returns the task page title this session's registry name matches,
+// its path relative to the vault root ("" when the index was built without task
+// paths), and whether a page matched — the same exact-then-unique-prefix rule
+// HasTaskFile applies.
+func (v *VaultIndex) TaskTitleFor(name string) (title, relPath string, ok bool) {
+	key := NormSessionName(name)
+	if key == "" {
+		return "", "", false
+	}
+	titles := v.normalizedTitles()
+	if matched, found := titles[key]; found {
+		return matched, v.taskPaths[strings.ToLower(matched)], true
+	}
+	matched, found := PrefixTitle(key, titles)
+	if !found {
+		return "", "", false
+	}
+	return matched, v.taskPaths[strings.ToLower(matched)], true
 }

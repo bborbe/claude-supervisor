@@ -27,7 +27,7 @@ Give it a task, a goal or a topic; it detects which, defers that item and every 
 - **vault-cli is the low level.** `/vault-cli:defer-task` and `/vault-cli:defer-goal` park **one page** and never reach downward. That is correct at that layer; parking "the whole Echo Sky Run subject until 18:00" by hand is N+1 calls and a hand-kept list, and a missed task stays live and gets worked during the day the operator asked for silence.
 - **This verb is the fleet side.** It defers the subject **and every goal and task beneath it**, records the sleep, and registers the park watch.
 
-Why the stand-down half matters: a deferred subject with a ticking loop burns model turns on a tree that cannot change, and a worker parked on it holds a slot for the whole wait. And a session that parks its own subject without a registered park watch is refused by `session-self-exit` (`SELF-EXIT: stay — … parked until … but no registered park watch names session …`).
+Why the stand-down half matters: a deferred subject with a ticking loop burns model turns on a tree that cannot change, and a worker parked on it holds a slot for the whole wait. And a session that parks its own subject without a registered park watch is refused by `claude-wrapper self-exit` (`SELF-EXIT: stay — … parked until … but no registered park watch names session …`).
 
 **Then it stands the tree down.** After the defer it closes every live session under the subject bottom-up — workers, then goal managers, then the subject's manager — through `close-worker`, clears a `gate-held` refusal through the session itself, and finally closes the caller. Two forms, one instruction:
 
@@ -217,7 +217,7 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
     For `busy-target`: wait for the idle notice (same 600 s bound), retry once. Any other refusal is not retried. After the retries, re-run step 11 so the tiers above a now-closed row get their turn. A row still refusing is reported with its jump link (`/supervisor:jump <pane>` from the `claude-wrapper jump-link` output) as **blocking** — never forced.
 
-13. **Close the caller last.** Skip under `--dry-run`. When the caller is the subject's own manager (or the subject is its own task) **and** step 11's final run reports `all closed`, end with `Skill: vault-cli:session-close` — the park watch from step 9 is registered, so `session-self-exit` does not refuse. When any row is still blocking, the caller stays open, names the blocking session, and closes on `🔴 BLOCKED` with that jump link.
+13. **Close the caller last.** Skip under `--dry-run`. When the caller is the subject's own manager (or the subject is its own task) **and** step 11's final run reports `all closed`, end with `Skill: vault-cli:session-close` — the park watch from step 9 satisfies `claude-wrapper self-exit`'s park check. It still refuses on an open attention card of this session or an unreadable store, and in the real run when the session's own process does not run the command: print its `SELF-EXIT: stay — <reason>` line, never claim the session closed. When any row is still blocking, the caller stays open, names the blocking session, and closes on `🔴 BLOCKED` with that jump link.
 </process>
 
 <report>

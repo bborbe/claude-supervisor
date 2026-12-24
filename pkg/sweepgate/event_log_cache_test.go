@@ -129,6 +129,18 @@ var _ = ginkgo.Describe("eventLogCache", func() {
 			gomega.Equal(map[string]string{"i1": "answered", "i2": "open"}))
 	})
 
+	ginkgo.It("never serves one feed directory's cached listing to another", func() {
+		other := ginkgo.GinkgoT().TempDir()
+		otherPath := filepath.Join(other, "s2.events.jsonl")
+		appendTo(path, openI1+"\n", &tick)
+		appendTo(otherPath, openI2+"\n", &tick)
+		fixed := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+		cache.now = func() time.Time { return fixed }
+
+		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
+		gomega.Expect(statesByID(cache.items(ctx, other))).To(gomega.Equal(map[string]string{"i2": "open"}))
+	})
+
 	ginkgo.It("folds an appended close line on top, so the item is answered", func() {
 		appendTo(path, openI1+"\n", &tick)
 		gomega.Expect(statesByID(cache.items(ctx, dir))).To(gomega.Equal(map[string]string{"i1": "open"}))
@@ -437,6 +449,11 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 			runner.tickSubject(context.Background(), cfg, nil)
 		}
 		gomega.Expect(listings).To(gomega.Equal(1), "subjects of one pass share the listing")
+
+		// A pass longer than the old 10 s bound still shares the one listing.
+		clock = clock.Add(30 * time.Second)
+		runner.tickSubject(context.Background(), cfg, nil)
+		gomega.Expect(listings).To(gomega.Equal(1), "a 30 s pass keeps the same listing")
 
 		clock = clock.Add(eventScanTTL)
 		runner.tickSubject(context.Background(), cfg, nil)

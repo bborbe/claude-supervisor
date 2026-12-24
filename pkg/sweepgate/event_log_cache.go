@@ -56,6 +56,14 @@ type eventLogCache struct {
 	// scanEntries is the feed directory listing reused for eventScanTTL, so a
 	// pass over many subjects lists the directory once instead of per subject.
 	scanEntries []bulkdir.Entry
+	// scanFeedDir is the directory scanEntries was listed from; a different
+	// directory is never served the cached listing.
+	scanFeedDir string
+	// itemsComplete is true after an items call processed every entry of the
+	// current listing and published merged. A cached listing carries the same
+	// sizes and mtimes the last complete call already refreshed, so a later call
+	// inside the TTL can return merged without walking every entry again.
+	itemsComplete bool
 	// merged is every file's records concatenated in item-id order — the answer
 	// items returns. It is rebuilt only when some file's fold or the entry set
 	// changed, so the subjects of one pass materialise the fold once between them
@@ -76,12 +84,15 @@ type eventLogCache struct {
 // entries) does not need to be repeated per subject. The listing carries each
 // file's size and mtime, so a log appended or created inside the window is
 // folded on the first tick after the TTL expires — a feed at most
-// eventScanTTL old, never a pass-length-old one — while each subject's refresh
-// still re-reads every log whose size or mtime moved since the listing.
+// eventScanTTL old — while each subject's refresh still re-reads every log
+// whose size or mtime moved since the listing.
 //
-// Measured 2026-12-21 on v0.571.3: bulkdir.ScanDir 2.68 s of a 240 s profile
-// across 19 subjects in one pass.
-const eventScanTTL = 10 * time.Second
+// A pass over ~20 subjects runs for ~20–40 s, so the earlier 10 s bound
+// re-listed the directory 2–4 times per pass: bulkdir.ScanDir 0.50 s of a 300 s
+// profile on v0.588.0 and 0.97 s on v0.587.3. 60 s covers a whole pass with one
+// listing while still bounding the listing's age to well under the pass
+// cadence.
+const eventScanTTL = 60 * time.Second
 
 // eventSnapshot is one read of the event logs, handed to every consumer of one
 // subject's tick so they fold the directory once between them.
@@ -169,10 +180,16 @@ func newEventLogCache() *eventLogCache {
 // The returned slice is the cache's own and a caller must not write to it. It is
 // safe to keep: a rebuild swaps in a new slice rather than overwriting this one.
 func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord {
-	entries, err := c.scan(ctx, feedDir)
+	entries, listed, err := c.scan(ctx, feedDir)
 	if err != nil {
 		return []FeedRecord{}
 	}
+	if !listed && c.itemsComplete && c.merged != nil && !c.dirty {
+		// The listing is the same one the last complete call refreshed, so every
+		// entry's size and mtime are unchanged: nothing to refresh or rebuild.
+		return c.merged
+	}
+	c.itemsComplete = false
 	seen := make(map[string]bool, len(entries))
 	for _, entry := range entries {
 		if ctx.Err() != nil {
@@ -194,26 +211,28 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 	if c.dirty || c.merged == nil {
 		c.rebuild(ctx)
 	}
+	c.itemsComplete = true
 	return c.merged
 }
 
 // scan returns the feed directory listing, reusing one taken less than
 // eventScanTTL ago so a pass over many subjects lists the directory once.
-func (c *eventLogCache) scan(ctx context.Context, feedDir string) ([]bulkdir.Entry, error) {
+func (c *eventLogCache) scan(ctx context.Context, feedDir string) ([]bulkdir.Entry, bool, error) {
 	now := time.Now
 	if c.now != nil {
 		now = c.now
 	}
-	if !c.scanAt.IsZero() && now().Sub(c.scanAt) < eventScanTTL {
-		return c.scanEntries, nil
+	if !c.scanAt.IsZero() && c.scanFeedDir == feedDir && now().Sub(c.scanAt) < eventScanTTL {
+		return c.scanEntries, false, nil
 	}
 	entries, err := c.scanDir(ctx, feedDir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	c.scanEntries = entries
+	c.scanFeedDir = feedDir
 	c.scanAt = now()
-	return entries, nil
+	return entries, true, nil
 }
 
 // snapshot is the last complete answer, for a read abandoned part-way.

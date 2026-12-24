@@ -125,6 +125,10 @@ type Config struct {
 	// so OpenCards and ReadFeedRecords share the map and sorted slice they both
 	// build from the same records. Nil means "build it now".
 	eventIdx *eventIndexMemo
+	// inFlight is one pass's cache of the tool-marker, transcript and heartbeat
+	// facts SessionInFlight and EnrichLiveness read, set by PrepareShared when a
+	// SharedReads is in hand. Nil means "read the filesystem now".
+	inFlight *inFlightCache
 	// Source overrides the vault snapshotter. Nil means "build the real vault
 	// snapshotter from this config"; a test sets it to drive every mode without
 	// a vault.

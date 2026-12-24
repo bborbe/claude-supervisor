@@ -34,22 +34,20 @@ func runPermissionTier(argv []string, stdin io.Reader, out, errOut io.Writer) in
 	flags.SetOutput(errOut)
 	tool := flags.String("tool", "", "")
 	input := flags.String("input", "", "Bash command text, or a JSON object for other tools")
-	payload := flags.String("payload", "", "an attention-card payload, `Tool: text`")
+	payload := flags.String("payload", "", "an attention-card payload, `Tool: text`; `-` reads it from stdin")
+	payloadFull := flags.Bool("payload-full", false,
+		"the --payload value is the full text, not cut at the store cap; requires --payload - (stdin)")
 	runnerConfigClean := flags.Bool("runner-config-clean", false,
 		"the caller checked the runner config is unmodified (confined test entries)")
 	if err := flags.Parse(argv); err != nil {
 		return 2
 	}
-
-	command := *input
-	if command == "-" {
-		// The wrapper sends large inputs on stdin, where argv would hit E2BIG.
-		raw, err := io.ReadAll(stdin)
-		if err != nil {
-			fmt.Fprintln(errOut, err)
-			return 1
-		}
-		command = string(raw)
+	if *payloadFull && (!flagWasSet(flags, "payload") || *payload != "-") {
+		// A full payload can be up to the producer's 4,000-rune detail; only the stdin
+		// form is accepted so it never appears in argv or the process list.
+		fmt.Fprintln(errOut, "permission-tier: --payload-full requires --payload - (stdin)")
+		flags.Usage()
+		return 2
 	}
 
 	context := permissiontier.Context{RunnerConfigClean: *runnerConfigClean}
@@ -57,8 +55,27 @@ func runPermissionTier(argv []string, stdin io.Reader, out, errOut io.Writer) in
 	var verdict permissiontier.Verdict
 	switch {
 	case flagWasSet(flags, "payload"):
-		verdict = permissiontier.TierForPayload(*payload, entries, true)
+		payloadText := *payload
+		if payloadText == "-" {
+			raw, err := io.ReadAll(stdin)
+			if err != nil {
+				fmt.Fprintln(errOut, err)
+				return 1
+			}
+			payloadText = string(raw)
+		}
+		verdict = permissiontier.TierForPayload(payloadText, entries, !*payloadFull)
 	case *tool != "":
+		command := *input
+		if command == "-" {
+			// The wrapper sends large inputs on stdin, where argv would hit E2BIG.
+			raw, err := io.ReadAll(stdin)
+			if err != nil {
+				fmt.Fprintln(errOut, err)
+				return 1
+			}
+			command = string(raw)
+		}
 		var inputMap map[string]any
 		if *tool == "Bash" {
 			inputMap = map[string]any{"command": command}

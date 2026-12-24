@@ -111,6 +111,14 @@ type tabTracked struct {
 	// signature is the last file signature posted, so the poll re-posts only on
 	// a real change.
 	signature string
+	// record is the last record built from the files under recordSignature. The
+	// re-post sends it unchanged when the signature has not moved: the store
+	// stamps observed_at on every accepted write, so the record's content is the
+	// same and re-reading the hook files (the 256 KB events tail included) would
+	// only rebuild it. recordSignature is set together with record, so the pair
+	// is always consistent even while a refresh is mid-ledger-lookup.
+	record          ObservedRecord
+	recordSignature string
 	// role is the spawn ledger's role word for this session, empty when the
 	// ledger has no row (or the lookup has not run yet).
 	role string
@@ -360,7 +368,43 @@ func (w *TabRecordWriter) repost(ctx context.Context) {
 			w.mutex.Unlock()
 			continue
 		}
+		w.repostOne(ctx, sessionID)
+	}
+}
+
+// repostOne re-posts one live tab's record.
+//
+// When the hook files have not changed since the last refresh (the signature
+// still matches the record built under it) the cached record is re-posted as
+// is: the store stamps observed_at on every accepted write, so re-reading the
+// three hook files — including the 256 KB events tail — would only rebuild the
+// identical record. A moved signature, a missing record or an unresolved ledger
+// role still goes through refresh.
+func (w *TabRecordWriter) repostOne(ctx context.Context, sessionID string) {
+	signature := w.signature(sessionID)
+	w.mutex.Lock()
+	tracked := w.sessions[sessionID]
+	cached := tracked != nil &&
+		tracked.token != "" &&
+		tracked.recordSignature == signature &&
+		tracked.record.SessionID == sessionID &&
+		(tracked.roleResolved || w.ledger == nil)
+	var token string
+	var record ObservedRecord
+	if cached {
+		token, record = tracked.token, tracked.record
+	}
+	w.mutex.Unlock()
+	if !cached {
 		w.refresh(ctx, sessionID)
+		return
+	}
+	if err := w.writer.Post(ctx, token, record); err != nil {
+		if stderrors.Is(err, ErrNotSessionWriter) {
+			w.rebind(ctx, sessionID, err, record)
+			return
+		}
+		log.Printf("WARNING: tab session %s record repost failed: %v", sessionID, err)
 	}
 }
 
@@ -442,6 +486,10 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		WasTracked: wasTracked,
 		Role:       role,
 	})
+	w.mutex.Lock()
+	tracked.record = record
+	tracked.recordSignature = state.signature
+	w.mutex.Unlock()
 	if err := w.writer.Post(ctx, token, record); err != nil {
 		if stderrors.Is(err, ErrNotSessionWriter) {
 			w.rebind(ctx, sessionID, err, record)
