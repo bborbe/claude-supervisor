@@ -213,8 +213,13 @@ var _ = ginkgo.Describe("ReadTabHeartbeat", func() {
 
 var _ = ginkgo.Describe("ReadTabQuestionState", func() {
 	closerOpenLine := `{"type":"open","item_id":"hash-1","kind":"question","event":"Stop","detail":"pick — 1. X · 2. Y","ts":1765500000}`
-	machineBefore := func(cutoff int64) MachinePromptFunc {
-		return func(_ string, ts time.Time) bool { return ts.Unix() < cutoff }
+	machineBefore := func(cutoff int64) PromptKindFunc {
+		return func(_ string, ts time.Time) TabPromptKind {
+			if ts.Unix() < cutoff {
+				return TabPromptMachine
+			}
+			return TabPromptOperator
+		}
 	}
 
 	ginkgo.DescribeTable("keeps the question open across machine messages",
@@ -254,6 +259,20 @@ var _ = ginkgo.Describe("ReadTabQuestionState", func() {
 			`{"type":"open","item_id":"idle-3","kind":"idle","event":"Stop","ts":1765500020}`,
 		}),
 	)
+
+	ginkgo.It("keeps the question open when the prompt is undecidable", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(dir, "sid-1.events.jsonl", strings.Join([]string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+		}, "\n")+"\n")
+		undecidable := func(_ string, _ time.Time) TabPromptKind { return TabPromptUndecidable }
+		state := ReadTabQuestionState(dir, "sid-1", undecidable)
+		gomega.Expect(state.Found).To(gomega.BeTrue())
+		gomega.Expect(state.Open).NotTo(gomega.BeNil())
+		gomega.Expect(state.Closed).To(gomega.BeNil())
+	})
 
 	ginkgo.DescribeTable("ends the question on a legitimate ending",
 		func(events []string, wantBy, wantQuestionID string) {

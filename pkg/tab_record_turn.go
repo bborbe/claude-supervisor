@@ -11,19 +11,40 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // The transcript is read from its tail in windows, bounded by these sizes.
-//
-// A turn's first user entry can sit well before the end of the transcript
-// (tool results and assistant output follow it), so the read walks backwards
-// over windows until the turn's prompt is resolved or the cap is reached — the
-// same shape `pkg/menuguard`'s TurnPrompt uses.
-const (
+var (
+	// tabPromptWindow is how far around a close's timestamp its prompt entry may
+	// lie. The hook writes the close line before the harness writes the user
+	// entry, so the entry can be slightly after the close (measured: 21 % of
+	// closes had their entry only within 2 s AFTER the close).
+	tabPromptWindow = 3 * time.Second
+	// tabTranscriptWindowBytes is one read chunk of the transcript tail.
 	tabTranscriptWindowBytes = 256 * 1024
-	tabTranscriptMaxBytes    = 8 * 1024 * 1024
+	// tabTranscriptMaxBytes bounds how far back the read walks looking for the
+	// window. A close whose prompt entry lies beyond it is undecidable.
+	tabTranscriptMaxBytes = 8 * 1024 * 1024
+)
+
+// tabPromptKindCacheMax bounds the per-close classification cache on the writer.
+const tabPromptKindCacheMax = 1024
+
+// TabPromptKind is what the transcript says about the prompt at a close.
+type TabPromptKind string
+
+const (
+	// TabPromptMachine is a prompt the harness or another program injected.
+	TabPromptMachine TabPromptKind = "machine"
+	// TabPromptOperator is a prompt the operator typed.
+	TabPromptOperator TabPromptKind = "operator"
+	// TabPromptUndecidable is a close whose prompt entry lies outside the
+	// transcript reach: neither a machine message nor an operator prompt is
+	// proven, so the close must not end the question.
+	TabPromptUndecidable TabPromptKind = "undecidable"
 )
 
 // machineMessagePrefixes are the prefixes of a prompt the harness or another
@@ -72,20 +93,21 @@ type transcriptUserEntry struct {
 	text     string
 }
 
-// TabTurnIsMachineMessage reports whether the turn that ended at closeTS was
-// started by a machine message.
+// TabPromptKindAt classifies the prompt at closeTS from the transcript entries
+// within `tabPromptWindow` on either side of it.
 //
 // The transcript groups one turn's user entries under a `promptId`: the FIRST
 // user entry carrying the turn's `promptId` is the prompt that started it (the
 // operator's message, or the machine message the harness injected). A turn that
-// carries no `promptId` falls back to the newest prompt at or before closeTS.
+// carries no `promptId` falls back to the newest entry in the window.
 //
-// An unreadable or missing transcript answers false, which keeps the pre-fix
-// behaviour: the close stands.
-func TabTurnIsMachineMessage(transcriptPath string, closeTS time.Time) bool {
-	entries := readTranscriptUserEntries(transcriptPath, closeTS)
+// A missing or unreadable transcript, or a close whose prompt entry lies beyond
+// the transcript reach, is TabPromptUndecidable — the close must not end the
+// question on a guess.
+func TabPromptKindAt(transcriptPath string, closeTS time.Time) TabPromptKind {
+	entries := readTranscriptEntriesAround(transcriptPath, closeTS)
 	if len(entries) == 0 {
-		return false
+		return TabPromptUndecidable
 	}
 	// entries is newest-first. The first entry carrying a promptId anchors the
 	// turn; the earliest entry of that same promptId is the turn-starting prompt.
@@ -100,10 +122,9 @@ func TabTurnIsMachineMessage(transcriptPath string, closeTS time.Time) bool {
 		}
 	}
 	if anchor == "" {
-		return IsMachineMessagePrompt(entries[0].text)
+		return promptKindOf(entries[0].text)
 	}
-	start := ""
-	found := false
+	start := entries[0].text
 	for _, entry := range entries {
 		if entry.promptID == "" {
 			continue
@@ -112,21 +133,26 @@ func TabTurnIsMachineMessage(transcriptPath string, closeTS time.Time) bool {
 			break
 		}
 		start = entry.text
-		found = true
 	}
-	if !found {
-		return IsMachineMessagePrompt(entries[0].text)
-	}
-	return IsMachineMessagePrompt(start)
+	return promptKindOf(start)
 }
 
-// machinePromptFunc returns the classifier ReadTabQuestionState calls at each
-// close's timestamp. The transcript path comes from the question's open line;
-// when it carried none it is derived from the session's registered cwd. A
-// missing transcript answers false (an operator prompt), which keeps the
-// pre-fix behaviour: the close stands.
-func (w *TabRecordWriter) machinePromptFunc(ctx context.Context, sessionID string) MachinePromptFunc {
-	return func(transcript string, closeTS time.Time) bool {
+// promptKindOf maps a prompt's text onto its kind.
+func promptKindOf(text string) TabPromptKind {
+	if IsMachineMessagePrompt(text) {
+		return TabPromptMachine
+	}
+	return TabPromptOperator
+}
+
+// promptKindFunc returns the classifier ReadTabQuestionState calls at each
+// close's timestamp, with its result cached per close line so a refresh does
+// not re-read the transcript for the same close. The transcript path comes from
+// the question's open line; when it carried none it is derived from the
+// session's registered cwd. A missing transcript answers TabPromptOperator,
+// which keeps the pre-fix behaviour: the close stands.
+func (w *TabRecordWriter) promptKindFunc(ctx context.Context, sessionID string) PromptKindFunc {
+	return func(transcript string, closeTS time.Time) TabPromptKind {
 		path := transcript
 		if path == "" && w.registry != nil {
 			cwd, err := w.registry.Cwd(ctx, sessionID)
@@ -135,9 +161,31 @@ func (w *TabRecordWriter) machinePromptFunc(ctx context.Context, sessionID strin
 			}
 		}
 		if path == "" {
-			return false
+			return TabPromptOperator
 		}
-		return TabTurnIsMachineMessage(path, closeTS)
+		key := path + "|" + strconv.FormatInt(closeTS.UnixNano(), 10)
+		w.mutex.Lock()
+		if kind, ok := w.promptKinds[key]; ok {
+			w.mutex.Unlock()
+			return kind
+		}
+		w.mutex.Unlock()
+		kind := TabPromptKindAt(path, closeTS)
+		if kind == TabPromptUndecidable {
+			// Not cached: the harness may write the prompt entry moments after
+			// the close, and the next refresh must see it.
+			return kind
+		}
+		w.mutex.Lock()
+		if w.promptKinds == nil {
+			w.promptKinds = map[string]TabPromptKind{}
+		}
+		if len(w.promptKinds) >= tabPromptKindCacheMax {
+			w.promptKinds = map[string]TabPromptKind{}
+		}
+		w.promptKinds[key] = kind
+		w.mutex.Unlock()
+		return kind
 	}
 }
 
@@ -153,11 +201,20 @@ func tabProjectsDir() string {
 	return filepath.Join(home, ".claude", "projects")
 }
 
+// tabSafeSessionID reports whether a session id can be used as a filename
+// component and a glob literal.
+func tabSafeSessionID(sessionID string) bool {
+	if sessionID == "" || sessionID == "." || sessionID == ".." {
+		return false
+	}
+	return !strings.ContainsAny(sessionID, `/\*?[]`)
+}
+
 // tabTranscriptPathForCwd derives the transcript path from a session's cwd:
 // `~/.claude/projects/<escaped-cwd>/<sid>.jsonl` (both `/` and `.` munge to `-`),
 // with a `*/<sid>.jsonl` glob fallback.
 func tabTranscriptPathForCwd(cwd, sessionID string) string {
-	if sessionID == "" {
+	if !tabSafeSessionID(sessionID) {
 		return ""
 	}
 	dir := tabProjectsDir()
@@ -178,9 +235,14 @@ func tabTranscriptPathForCwd(cwd, sessionID string) string {
 	return ""
 }
 
-// readTranscriptUserEntries returns the user-role prompts at or before closeTS,
-// newest first, read from the transcript tail.
-func readTranscriptUserEntries(transcriptPath string, closeTS time.Time) []transcriptUserEntry {
+// readTranscriptEntriesAround returns the user-role prompts whose timestamp
+// lies within `tabPromptWindow` of closeTS, newest first, read from the
+// transcript tail. It walks backwards in chunks and stops once it has passed
+// the window or reached the cap.
+func readTranscriptEntriesAround(
+	transcriptPath string,
+	closeTS time.Time,
+) []transcriptUserEntry {
 	if transcriptPath == "" {
 		return nil
 	}
@@ -194,12 +256,14 @@ func readTranscriptUserEntries(transcriptPath string, closeTS time.Time) []trans
 	}
 	defer func() { _ = file.Close() }()
 
+	from := closeTS.Add(-tabPromptWindow)
+	to := closeTS.Add(tabPromptWindow)
 	end := info.Size()
 	var carry []byte
 	var read int64
 	var entries []transcriptUserEntry
-	for end > 0 && read < tabTranscriptMaxBytes {
-		start := end - tabTranscriptWindowBytes
+	for end > 0 && read < int64(tabTranscriptMaxBytes) {
+		start := end - int64(tabTranscriptWindowBytes)
 		if start < 0 {
 			start = 0
 		}
@@ -218,39 +282,27 @@ func readTranscriptUserEntries(transcriptPath string, closeTS time.Time) []trans
 		} else {
 			carry = nil
 		}
+		passed := false
 		for i := len(lines) - 1; i >= 0; i-- {
 			entry, ok := transcriptUserEntryFromLine(lines[i])
-			if !ok || entry.ts.After(closeTS) {
+			if !ok {
+				continue
+			}
+			if entry.ts.After(to) {
+				continue
+			}
+			if entry.ts.Before(from) {
+				passed = true
 				continue
 			}
 			entries = append(entries, entry)
 		}
-		end = start
-		if turnPromptResolved(entries) {
+		if passed || len(entries) > 0 {
 			break
 		}
+		end = start
 	}
 	return entries
-}
-
-// turnPromptResolved reports whether the backwards scan has seen the turn's
-// prompt group end: an anchor promptId and an earlier entry with a different
-// promptId.
-func turnPromptResolved(entries []transcriptUserEntry) bool {
-	anchor := ""
-	for _, entry := range entries {
-		if entry.promptID == "" {
-			continue
-		}
-		if anchor == "" {
-			anchor = entry.promptID
-			continue
-		}
-		if entry.promptID != anchor {
-			return true
-		}
-	}
-	return false
 }
 
 // transcriptUserEntryFromLine decodes one transcript line into a user-role

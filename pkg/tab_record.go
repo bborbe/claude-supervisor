@@ -168,10 +168,9 @@ type TabQuestionState struct {
 	Closed *TabCloseLine
 }
 
-// MachinePromptFunc reports whether the prompt at closeTS was a machine message
-// rather than an operator prompt. A nil func treats every prompt as operator,
-// which keeps the pre-fix behaviour.
-type MachinePromptFunc func(transcript string, closeTS time.Time) bool
+// PromptKindFunc classifies the prompt at a close's timestamp. A nil func
+// treats every prompt as operator, which keeps the pre-fix behaviour.
+type PromptKindFunc func(transcript string, closeTS time.Time) TabPromptKind
 
 // ReadTabHeartbeat reads `<sid>.json`, returning nil when it is absent.
 //
@@ -255,15 +254,16 @@ func ReadTabLastClose(dir, sessionID string) (*TabCloseLine, bool) {
 // `Stop`'s supersede over an `idle` row whose turn a machine message started.
 // Idle rows and further machine messages that follow it change nothing. A
 // legitimate ending ends it: an operator prompt (a `UserPromptSubmit` close
-// whose prompt was not a machine message), a newer question opened over it, a
+// whose prompt was classified operator), a newer question opened over it, a
 // tool-event close, a delivered answer (which arrives as an operator prompt),
-// `SessionEnd`, or an expired item.
+// `SessionEnd`, or an expired item. A close whose prompt is undecidable — no
+// transcript reach to its entry — does not end the question either.
 //
-// `isMachinePrompt` classifies the prompt at a close's timestamp; nil treats
-// every prompt as operator, keeping the pre-fix behaviour.
+// `promptKindAt` classifies the prompt at a close's timestamp; nil treats every
+// prompt as operator, keeping the pre-fix behaviour.
 func ReadTabQuestionState(
 	dir, sessionID string,
-	isMachinePrompt MachinePromptFunc,
+	promptKindAt PromptKindFunc,
 ) TabQuestionState {
 	if dir == "" || sessionID == "" {
 		return TabQuestionState{}
@@ -272,27 +272,22 @@ func ReadTabQuestionState(
 	if err != nil {
 		return TabQuestionState{}
 	}
-	lines := parseTabEventLines(data)
-	newestQuestion := -1
-	for i := len(lines) - 1; i >= 0; i-- {
-		if lines[i].Type == "open" && tabEventIsQuestion(lines[i].Kind) {
-			newestQuestion = i
-			break
-		}
-	}
-	if newestQuestion < 0 {
+	// Walk backwards from the end to the newest question open line, decoding
+	// only the lines after it; the rest of the tail is never decoded.
+	newer, q, ok := tabNewestQuestionOpenLine(data)
+	if !ok {
 		return TabQuestionState{}
 	}
-	q := lines[newestQuestion]
 	state := TabQuestionState{Found: true, Open: tabOpenItemFromLine(q)}
-	kindByItem := make(map[string]string, len(lines))
-	for _, event := range lines {
+	kindByItem := make(map[string]string, len(newer))
+	for _, event := range newer {
 		if event.Type == "open" {
 			kindByItem[event.ItemID] = event.Kind
 		}
 	}
-	for i := newestQuestion + 1; i < len(lines); i++ {
-		event := lines[i]
+	// newer is newest-first; replay it oldest-first to see what happened after q.
+	for i := len(newer) - 1; i >= 0; i-- {
+		event := newer[i]
 		if event.Type == "open" {
 			if tabEventIsQuestion(event.Kind) {
 				// A newer question opened over it: the newer one is the open question.
@@ -306,8 +301,8 @@ func ReadTabQuestionState(
 			continue
 		}
 		if event.ItemID == q.ItemID {
-			if !tabCloseEndsQuestion(event, q, kindByItem, isMachinePrompt) {
-				continue // a machine-message close: the question stays open
+			if !tabCloseEndsQuestion(event, q, kindByItem, promptKindAt) {
+				continue // a machine-message or undecidable close: the question stays open
 			}
 			if event.ClosedBy == "SupersededByNewItem" &&
 				tabEventIsQuestion(kindByItem[event.SupersededBy]) {
@@ -326,7 +321,7 @@ func ReadTabQuestionState(
 			state.Closed = tabEndingCloseFor(sessionID, q, event)
 			return state
 		case event.ClosedBy == "UserPromptSubmit" && !tabCloseIsLocalOnly(event) &&
-			!tabMachinePromptAt(isMachinePrompt, q.Transcript, event.TS):
+			tabPromptKindAt(promptKindAt, q.Transcript, event.TS) == TabPromptOperator:
 			state.Open = nil
 			state.Closed = tabEndingCloseFor(sessionID, q, event)
 			return state
@@ -354,7 +349,7 @@ func tabCloseEndsQuestion(
 	event tabEventLine,
 	q tabEventLine,
 	kindByItem map[string]string,
-	isMachinePrompt MachinePromptFunc,
+	promptKindAt PromptKindFunc,
 ) bool {
 	switch event.ClosedBy {
 	case "SessionEnd", "Expired", "ReapedStale",
@@ -364,29 +359,29 @@ func tabCloseEndsQuestion(
 		if tabCloseIsLocalOnly(event) {
 			return false
 		}
-		return !tabMachinePromptAt(isMachinePrompt, q.Transcript, event.TS)
+		return tabPromptKindAt(promptKindAt, q.Transcript, event.TS) == TabPromptOperator
 	case "SupersededByNewItem":
 		if tabEventIsQuestion(kindByItem[event.SupersededBy]) {
 			return true // a newer question replaces it
 		}
 		// Superseded by an idle row: the turn that ended superseded it.
-		return !tabMachinePromptAt(isMachinePrompt, q.Transcript, event.TS)
+		return tabPromptKindAt(promptKindAt, q.Transcript, event.TS) == TabPromptOperator
 	default:
 		return true
 	}
 }
 
-// tabMachinePromptAt classifies the prompt at a close's timestamp; a nil func
-// or an unknown timestamp reads as an operator prompt (pre-fix behaviour).
-func tabMachinePromptAt(
-	isMachinePrompt MachinePromptFunc,
+// tabPromptKindAt classifies the prompt at a close's timestamp; a nil func or
+// an unknown timestamp reads as an operator prompt (pre-fix behaviour).
+func tabPromptKindAt(
+	promptKindAt PromptKindFunc,
 	transcript string,
 	ts float64,
-) bool {
-	if isMachinePrompt == nil || ts == 0 {
-		return false
+) TabPromptKind {
+	if promptKindAt == nil || ts == 0 {
+		return TabPromptOperator
 	}
-	return isMachinePrompt(transcript, time.Unix(0, int64(ts*float64(time.Second))).UTC())
+	return promptKindAt(transcript, time.Unix(0, int64(ts*float64(time.Second))).UTC())
 }
 
 // tabEndingCloseFor names the close that ended q, with q's question id so the
@@ -424,13 +419,16 @@ func tabOpenItemFromLine(line tabEventLine) *TabOpenItem {
 	}
 }
 
-// parseTabEventLines decodes the tail's lines, oldest first, skipping any line
-// that does not decode.
-func parseTabEventLines(data []byte) []tabEventLine {
-	raw := bytes.Split(data, []byte("\n"))
-	lines := make([]tabEventLine, 0, len(raw))
-	for _, line := range raw {
-		line = bytes.TrimSpace(line)
+// tabNewestQuestionOpenLine walks the tail backwards from the end, decoding
+// lines until it reaches the newest question open line. It returns the decoded
+// lines newer than it (newest first) and the open line itself.
+func tabNewestQuestionOpenLine(data []byte) ([]tabEventLine, tabEventLine, bool) {
+	pos := len(data)
+	var newer []tabEventLine
+	for pos > 0 {
+		start := bytes.LastIndexByte(data[:pos], '\n')
+		line := bytes.TrimSpace(data[start+1 : pos])
+		pos = start
 		if len(line) == 0 {
 			continue
 		}
@@ -438,9 +436,12 @@ func parseTabEventLines(data []byte) []tabEventLine {
 		if err := json.Unmarshal(line, &event); err != nil {
 			continue
 		}
-		lines = append(lines, event)
+		if event.Type == "open" && tabEventIsQuestion(event.Kind) {
+			return newer, event, true
+		}
+		newer = append(newer, event)
 	}
-	return lines
+	return nil, tabEventLine{}, false
 }
 
 // lastTabEventLine scans data's lines from the end and returns the newest line
