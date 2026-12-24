@@ -71,6 +71,17 @@ var _ = ginkgo.Describe("manager answer latency", func() {
 			// The tier guard runs on the answer path; `ls` classifies manager, which
 			// lets the latency write proceed — what this spec measures.
 			PermissionTierEntries: nil,
+			// The answer path refuses a park whose owner tier cannot be read; this spec
+			// measures the latency write, so the owner tier resolves to the caller.
+			AnswerTier: fakeAnswerTier{
+				tier: AnswerTier{
+					Allowed:  true,
+					Expected: "own-session",
+					Tier:     "goal",
+					Answerer: "own-session",
+					Reason:   "the goal manager owns it",
+				},
+			},
 		}
 
 		recorder := postRPC(
