@@ -416,6 +416,18 @@ type VaultAPIPage struct {
 	// WikilinkTargets returns an empty list rather than parsing the untyped
 	// Frontmatter map itself.
 	WikilinkLinks []string `json:"wikilink_targets"`
+	// Approval is the record's approval fields: who approved the page and when, and
+	// what a manager approved it for. It is the typed read for the manager-approval decision, so that caller does not reach into
+	// the untyped Frontmatter map. A field the page does not carry is empty.
+	Approval VaultAPIApproval `json:"-"`
+}
+
+// VaultAPIApproval is the approval part of one record's frontmatter.
+type VaultAPIApproval struct {
+	At      string
+	By      string
+	For     string
+	ForItem string
 }
 
 // WikilinkTargets returns every `[[target]]` name the page's frontmatter values
@@ -1139,6 +1151,12 @@ func (c HTTPVaultAPIClient) Page(
 		Created:          pageScalarString(payload.Fm["created"]),
 		ManagerSessionID: pageScalarString(payload.Fm["manager_session_id"]),
 		WikilinkLinks:    payload.WikilinkTargets,
+		Approval: VaultAPIApproval{
+			At:      pageScalarString(payload.Fm["approved_at"]),
+			By:      pageScalarString(payload.Fm["approved_by"]),
+			For:     pageScalarString(payload.Fm["approved_for"]),
+			ForItem: pageScalarString(payload.Fm["approved_for_item"]),
+		},
 	}, nil
 }
 
