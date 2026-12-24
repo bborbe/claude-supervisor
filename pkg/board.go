@@ -1191,19 +1191,19 @@ func findSession(sessions []Session, id string) *Session {
 // this resolves it for delivery, so a disagreement would send the answer and the
 // operator to different sessions.
 func subjectSessionID(item BoardItem) string {
-	if id := sessionFromLivenessRef(strings.TrimSpace(item.LivenessRef)); id != "" {
+	if id := SessionFromLivenessRef(strings.TrimSpace(item.LivenessRef)); id != "" {
 		return id
 	}
 	return strings.TrimPrefix(strings.TrimSpace(item.ProducerID), "session:")
 }
 
-// sessionFromLivenessRef returns the session id a `liveness_ref` names, or "".
+// SessionFromLivenessRef returns the session id a `liveness_ref` names, or "".
 //
 // The three legal markers are handled here rather than nested inside
 // subjectSessionID so the fallback stays one line: an unparseable ref, an empty
 // id after the marker, or no ref at all all yield "", which the caller reads as
 // "fall back to the producer".
-func sessionFromLivenessRef(ref string) string {
+func SessionFromLivenessRef(ref string) string {
 	if id, ok := strings.CutPrefix(ref, "session:"); ok {
 		return strings.TrimSpace(id)
 	}

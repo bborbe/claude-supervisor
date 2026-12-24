@@ -102,7 +102,7 @@ func httpGet(ctx context.Context, url, token string) (int, []byte, error) {
 		return 0, nil, errors.Wrapf(ctx, err, "read %s", url)
 	}
 	defer func() { _ = response.Body.Close() }()
-	body, err := io.ReadAll(response.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(nil, response.Body, 16<<20)) // the largest seen is 150 KB
 	if err != nil {
 		return 0, nil, errors.Wrapf(ctx, err, "read body of %s", url)
 	}

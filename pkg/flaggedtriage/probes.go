@@ -132,13 +132,10 @@ func (p *probes) openCardFor(ctx context.Context, sessionID string) (map[string]
 // cardSession is the session a card asks for. A manager relays a worker's question
 // under the worker's liveness_ref, so that wins over the producer.
 func cardSession(card map[string]any) string {
-	ref := stringField(card, "liveness_ref")
-	for _, prefix := range []string{"session:", "owner:"} {
-		if id, ok := strings.CutPrefix(ref, prefix); ok {
-			return id
-		}
+	if id := pkg.SessionFromLivenessRef(stringField(card, "liveness_ref")); id != "" {
+		return id
 	}
-	return stringField(card, "producer_id")
+	return strings.TrimPrefix(stringField(card, "producer_id"), "session:")
 }
 
 // cardIsOpen is true for a card still waiting on its answer. An answer that is

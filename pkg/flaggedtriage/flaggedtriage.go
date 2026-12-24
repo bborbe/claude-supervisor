@@ -25,10 +25,10 @@ import (
 	"io"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
@@ -248,17 +248,18 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 	eval := newEvaluator(ctx, deps, start, entries)
 	results := make([]result, len(entries))
 	slots := make(chan struct{}, deps.Concurrency)
-	var wg sync.WaitGroup
+	reads := make([]run.Func, len(entries))
 	for i, entry := range entries {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		reads[i] = run.CatchPanic(func(ctx context.Context) error {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 			results[i] = eval.row(ctx, entry)
-		}()
+			return nil
+		})
 	}
-	wg.Wait()
+	if err := run.All(ctx, reads...); err != nil {
+		return nil, errors.Wrap(ctx, err, "read flagged rows")
+	}
 
 	rows := make([]Row, 0, len(results))
 	census.FlagOff = []FlagOff{}
