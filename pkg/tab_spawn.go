@@ -258,8 +258,10 @@ func (s *tabSpawner) Spawn(
 
 	result.SessionID = s.awaitRegistration(tailCtx, tabName, preexisting)
 	result.AgentID = result.SessionID
-	s.recordSpawn(tailCtx, request, result)
+	// The ledger row lands BEFORE the owner lookup: a slow vault-api read must
+	// not delay the row past the tab writer's 404-retry window.
 	s.postLedger(tailCtx, request.SpawnerSessionID, result, request.Resume)
+	s.recordSpawn(tailCtx, request, result)
 	return result, nil
 }
 
@@ -281,8 +283,10 @@ func (s *tabSpawner) recordSpawn(
 	if strings.TrimSpace(request.Resume) != "" {
 		return
 	}
+	ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+	defer cancel()
 	owner := tabSpawnOwner(
-		ctx, result.Role, "", "", request.SpawnerSessionID, result.Cwd, s.ownerResolver,
+		ownerCtx, result.Role, "", "", request.SpawnerSessionID, result.Cwd, s.ownerResolver,
 	)
 	s.spawnDirectory.Record(result.SessionID, result.Role, owner)
 }

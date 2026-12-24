@@ -213,8 +213,10 @@ func (o *openTabOpener) Open(
 	// Bound before the ledger post so the census releases the reservation on the
 	// first pass that sees the session live, rather than counting it twice.
 	bindReservation(o.caps, reservation, result.SessionID)
-	o.recordSpawn(tailCtx, request, result.SessionID)
+	// The ledger row lands BEFORE the owner lookup: a slow vault-api read must
+	// not delay the row past the tab writer's 404-retry window.
 	o.postLedger(tailCtx, request, result)
+	o.recordSpawn(tailCtx, request, result.SessionID)
 	// ⚠️ BEFORE sendStartCommands: by the time the start commands return, the
 	// child's own work-on-goal turn may already have stamped the page, and a bind
 	// read after that legitimately reports `appended` — indistinguishable from the
@@ -537,8 +539,10 @@ func (o *openTabOpener) recordSpawn(
 	if strings.TrimSpace(request.Resume) != "" {
 		return
 	}
+	ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+	defer cancel()
 	owner := tabSpawnOwner(
-		ctx, request.Role, request.Kind, request.Subject, request.SpawnerSessionID,
+		ownerCtx, request.Role, request.Kind, request.Subject, request.SpawnerSessionID,
 		request.Vault.Path, o.ownerResolver,
 	)
 	o.spawnDirectory.Record(sessionID, request.Role, owner)
