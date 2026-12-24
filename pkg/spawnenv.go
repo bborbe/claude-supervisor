@@ -33,11 +33,8 @@ var compactionDefaults = map[string]string{
 // child session never calls those controllers, and every child inherits the
 // daemon's full environment, so without this list the tokens reach every worker,
 // every tab and every helper they start. Only the names are listed — the values
-// stay in the daemon's own environment.
-//
-// The sibling task "claude-wrapper Starts Workers Without Its Own Secrets in
-// Their Environment" adds GATEWAY_SECRET and ATTENTION_SPAWNER_TOKEN to this
-// same list; keep the two changes disjoint.
+// stay in the daemon's own environment. Every other variable, including the
+// other SUPERVISOR_A2A_TOKEN_* names, passes through unchanged.
 var strippedEnvNames = map[string]struct{}{
 	"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV": {},
 	"SUPERVISOR_A2A_TOKEN_DOCKER":      {},
