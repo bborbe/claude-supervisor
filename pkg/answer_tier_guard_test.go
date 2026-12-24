@@ -38,7 +38,21 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 	ginkgo.BeforeEach(func() {
 		ctx = context.Background()
 		supervisor = &toolSupervisor{live: make(chan Event, 64)}
-		server = &RosterToolServer{Supervisor: supervisor}
+		server = &RosterToolServer{
+			Supervisor: supervisor,
+			// The answer path refuses a park whose owner tier cannot be read; these
+			// specs measure the permission-tier guard, so the owner tier resolves to
+			// the caller and the guard is the only gate under test.
+			AnswerTier: fakeAnswerTier{
+				tier: AnswerTier{
+					Allowed:  true,
+					Expected: "mgr-1",
+					Tier:     "goal",
+					Answerer: "mgr-1",
+					Reason:   "the goal manager owns it",
+				},
+			},
+		}
 	})
 
 	ginkgo.Describe("permissionTierRefusal", func() {

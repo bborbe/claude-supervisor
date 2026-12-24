@@ -18,10 +18,16 @@ import (
 // `answerTierResolver.Resolve` 1.75 s, of which `vaultIndexFor` 0.85 s —
 // `fleetboard.VaultIndexFromVaultAPI` (ListVault 0.33 s + Page 0.26 s + build)
 // on every resolve. The index answers "which goal/topic owns this task", which
-// moves only when a page is created, renamed or edited; 5 s keeps the answer
-// fresh enough for a park while collapsing a burst of question registrations
-// and answer-tier probes to one build.
-const DefaultVaultIndexCacheTTL = 5 * time.Second
+// moves only when a page is created, renamed or edited.
+//
+// The rows it builds from are themselves served by the daemon's 45 s
+// VaultReadCache (VaultReadCacheTTL), so a shorter index TTL cannot make the
+// answer fresher than that cache — it only rebuilds the same rows again.
+// Measured 2026-12-24 on the v0.589.1 300 s profile: `vaultIndexFor` 0.94 s
+// over the window (Page 0.24 s, ListVault 0.23 s, build/sort 0.47 s); 15 s
+// collapses the rebuilds inside a row-cache window while keeping the index at
+// most 15 s behind the rows it was built from.
+const DefaultVaultIndexCacheTTL = 15 * time.Second
 
 // VaultIndexCache memoises VaultIndexFromLiveVaultAPI per vault root for a
 // short TTL, collapsing concurrent misses for the same vault to one build.
