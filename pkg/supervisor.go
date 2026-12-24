@@ -1082,6 +1082,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 		openCards:       s.policy.OpenCards,
 		recordWriter:    s.recordWriter,
 		ownerResolver:   s.ownerResolver,
+		ownerSourceID:   ownerSourceID(options),
 		recordQueue:     make(chan ObservedRecord, 1),
 		recordToken:     recordToken,
 		tokenRegistered: tokenRegistered,
@@ -1625,6 +1626,11 @@ type child struct {
 	// (a transient ledger read error), so the poster retries rather than storing
 	// `fleet` for the session's whole life.
 	ownerResolver OwnerResolver
+	// ownerSourceID is the session id the owner retry resolves from: the spawner
+	// (or resumed id) at spawn, the session itself when adopted. Without it the
+	// retry would resolve the new session id, whose ledger row may not exist yet,
+	// and freeze `fleet`.
+	ownerSourceID string
 	// recordQueue holds the newest record awaiting a post.
 	//
 	// ⚠️ It is size ONE and a publish REPLACES rather than blocks. `apply` folds

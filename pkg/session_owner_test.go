@@ -218,12 +218,14 @@ var _ = ginkgo.Describe("TabRecordWriter identity", func() {
 			gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
 		}()
 
-		gomega.Eventually(func() []recordedPost {
-			return writer.snapshot()
-		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
-		first := writer.snapshot()[0].record
-		gomega.Expect(first.Role).To(gomega.Equal("worker"))
-		gomega.Expect(first.Owner).To(gomega.Equal("operator"))
+		gomega.Eventually(func() string {
+			for _, post := range writer.snapshot() {
+				if post.record.Role != "" {
+					return post.record.Role + "/" + post.record.Owner
+				}
+			}
+			return ""
+		}, time.Second, 5*time.Millisecond).Should(gomega.Equal("worker/operator"))
 	})
 
 	ginkgo.It("a spawned tab's first post carries both fields when the ledger answers 404", func() {

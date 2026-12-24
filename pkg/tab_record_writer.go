@@ -531,13 +531,17 @@ func (w *TabRecordWriter) resolveTabIdentity(
 			return spawnRole, spawnOwner
 		}
 	}
+	lookupFailed := false
 	if !roleResolved && w.ledger != nil {
 		lookupCtx, cancel := context.WithTimeout(ctx, tabRoleLookupTimeout)
 		row, err := w.ledger.Lookup(lookupCtx, sessionID)
 		cancel()
 		if err != nil {
 			// Logged and retried on the next refresh: a store outage must not
-			// freeze the session's role for its whole life.
+			// freeze the session's role for its whole life. While the lookup
+			// fails the record omits role and owner rather than mislabelling a
+			// spawned tab as a hand-opened one.
+			lookupFailed = true
 			log.Printf("WARNING: tab session %s ledger role lookup failed: %v", sessionID, err)
 		} else {
 			var resolvedOwner string
@@ -560,14 +564,21 @@ func (w *TabRecordWriter) resolveTabIdentity(
 			}
 			role = tracked.role
 			owner = tracked.owner
+			roleResolved = tracked.roleResolved
 			w.mutex.Unlock()
 		}
 	}
 	if role == "" {
-		// No ledger row (yet): a hand-opened tab — a session no manager spawned
-		// (`docs/session-record.md` § The vocabulary). A spawned tab whose ledger
-		// row is still in flight carried its spawn record above and re-posts when
-		// the row lands.
+		if w.ledger != nil && (lookupFailed || !roleResolved) {
+			// The ledger has not settled yet: an early 404 may be a spawned tab's
+			// row still in flight, and a failed lookup is a store outage. Omit
+			// both fields and retry rather than posting worker/operator for a
+			// spawned tab; the spawn directory above already covers tabs this
+			// daemon spawned.
+			return "", ""
+		}
+		// Settled with no ledger row: a hand-opened tab — a session no manager
+		// spawned (`docs/session-record.md` § The vocabulary).
 		return RoleHuman, ObservedOwnerOperator
 	}
 	if owner == "" {

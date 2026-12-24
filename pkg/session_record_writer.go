@@ -445,7 +445,11 @@ func (c *child) runRecordPoster() {
 func (c *child) postRecord(record ObservedRecord) {
 	if record.Owner == "" && c.ownerResolver != nil {
 		resolveCtx, cancel := context.WithTimeout(c.ctx, ownerResolveTimeout)
-		owner := c.ownerResolver.ResolveOwner(resolveCtx, c.id)
+		sourceID := c.ownerSourceID
+		if sourceID == "" {
+			sourceID = c.id
+		}
+		owner := c.ownerResolver.ResolveOwner(resolveCtx, sourceID)
 		cancel()
 		if owner != "" {
 			record.Owner = owner
@@ -541,7 +545,7 @@ func (s *supervisor) postExitedRecord(ctx context.Context, record SessionRecord)
 	if err := s.recordWriter.Post(ctx, record.RecordToken, ObservedRecord{
 		SessionID:   record.ID,
 		Role:        ObservedRoleFor(RoleOrDefault(record.Options.Role)),
-		Owner:       s.sessionOwner(ctx, record.ID, record.Options.Owner),
+		Owner:       record.Options.Owner,
 		SessionType: exitedSessionType(record),
 		Activity:    ObservedActivityExited,
 	}); err != nil {

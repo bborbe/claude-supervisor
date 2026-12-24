@@ -293,16 +293,13 @@ func (s *supervisor) resolveSpawnOwner(ctx context.Context, options SpawnOptions
 	return s.ownerResolver.ResolveOwner(ctx, id)
 }
 
-// sessionOwner returns the persisted owner, or resolves it for a session whose
-// record predates the owner field.
-func (s *supervisor) sessionOwner(ctx context.Context, sessionID, persisted string) string {
-	if owner := strings.TrimSpace(persisted); owner != "" {
-		return owner
+// ownerSourceID is the session id a spawn's owner retry resolves from: the
+// resumed id, else the spawner session id. Empty for a spawner-less spawn.
+func ownerSourceID(options SpawnOptions) string {
+	if resume := strings.TrimSpace(options.Resume); resume != "" {
+		return resume
 	}
-	if s.ownerResolver == nil || sessionID == "" {
-		return ObservedOwnerFleet
-	}
-	return s.ownerResolver.ResolveOwner(ctx, sessionID)
+	return strings.TrimSpace(options.SpawnerSessionID)
 }
 
 // sameVaultCwd reports whether two cwds resolve to the same vault.

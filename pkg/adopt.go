@@ -212,6 +212,7 @@ func (s *supervisor) adoptedChild(
 		// of the freshness window, and read `unknown` for the rest of its life.
 		recordWriter:  s.recordWriter,
 		ownerResolver: s.ownerResolver,
+		ownerSourceID: record.ID,
 		recordQueue:   make(chan ObservedRecord, 1),
 		recordToken:   record.RecordToken,
 		session: Session{
@@ -227,7 +228,7 @@ func (s *supervisor) adoptedChild(
 			// change exists to make deliverable.
 			Mode:      sessionMode(record.Options.Mode),
 			Role:      RoleOrDefault(record.Options.Role),
-			Owner:     s.sessionOwner(s.ctx, record.ID, record.Options.Owner),
+			Owner:     record.Options.Owner,
 			Launcher:  record.Options.Launcher,
 			StartedAt: record.StartedAt,
 		},
