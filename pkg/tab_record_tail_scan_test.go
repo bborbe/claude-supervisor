@@ -47,26 +47,10 @@ func oldReadTabLastClose(dir, sessionID string) (*TabCloseLine, bool) {
 	if last == nil {
 		return nil, false
 	}
-	open, hasOpen := opens[last.ItemID]
-	closeLine := &TabCloseLine{
-		ItemID:       last.ItemID,
-		ClosedBy:     last.ClosedBy,
-		TS:           last.TS,
-		Forward:      last.Forward,
-		SupersededBy: last.SupersededBy,
-	}
-	closeLine.QuestionID = tabQuestionIDForOpen(sessionID, open)
+	closeLine := &TabCloseLine{ItemID: last.ItemID, ClosedBy: last.ClosedBy}
+	closeLine.QuestionID = tabQuestionIDForOpen(sessionID, opens[last.ItemID])
 	if closeLine.QuestionID == "" {
 		closeLine.QuestionID = last.ItemID
-	}
-	if hasOpen {
-		closeLine.Open = tabOpenItemFromLine(open)
-		closeLine.Transcript = open.Transcript
-	}
-	if last.SupersededBy != "" {
-		if superseded, ok := opens[last.SupersededBy]; ok {
-			closeLine.SupersededKind = superseded.Kind
-		}
 	}
 	return closeLine, true
 }

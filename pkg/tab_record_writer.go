@@ -440,6 +440,7 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		return
 	}
 	state := w.readTabHookState(sessionID)
+	question := ReadTabQuestionState(w.attention, sessionID, w.machinePromptFunc(ctx, sessionID))
 
 	w.mutex.Lock()
 	wasTracked := tracked.heartbeatSeen
@@ -480,12 +481,12 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	}
 
 	record := BuildTabObservedRecord(sessionID, TabRecordInputs{
-		Heartbeat:            state.heartbeat,
-		Open:                 state.open,
-		Close:                state.close,
-		WasTracked:           wasTracked,
-		Role:                 role,
-		TurnIsMachineMessage: w.turnIsMachineMessage(ctx, sessionID, state.close),
+		Heartbeat:  state.heartbeat,
+		Open:       state.open,
+		Close:      state.close,
+		WasTracked: wasTracked,
+		Role:       role,
+		Question:   &question,
 	})
 	w.mutex.Lock()
 	tracked.record = record

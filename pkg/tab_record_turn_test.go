@@ -46,6 +46,9 @@ var _ = ginkgo.Describe("IsMachineMessagePrompt", func() {
 		ginkgo.Entry("operator prompt with leading space", "  maybe take a 10sec sample", false),
 		ginkgo.Entry("slash-command body",
 			"The **hard gate** between planning and execution. Refuses to flip", false),
+		ginkgo.Entry("board-delivered operator answer",
+			"Operator answer, via attention board: yes", false),
+		ginkgo.Entry("operator interrupt", "[Request interrupted by user]", false),
 	)
 })
 
@@ -116,7 +119,7 @@ var _ = ginkgo.Describe("TabTurnIsMachineMessage", func() {
 	})
 })
 
-var _ = ginkgo.Describe("TabRecordWriter.turnIsMachineMessage", func() {
+var _ = ginkgo.Describe("TabRecordWriter.machinePromptFunc", func() {
 	newWriter := func() *TabRecordWriter {
 		return NewTabRecordWriter(nil, nil, nil, nil, "", "")
 	}
@@ -126,29 +129,14 @@ var _ = ginkgo.Describe("TabRecordWriter.turnIsMachineMessage", func() {
 		path := filepath.Join(dir, "sid-1.jsonl")
 		writeTabFile(dir, "sid-1.jsonl",
 			`{"type":"user","timestamp":"2026-12-23T17:39:28.110Z","promptId":"turn-machine","isMeta":true,"message":{"content":"<system-reminder>x</system-reminder>"}}`+"\n")
-		closeLine := &TabCloseLine{
-			ClosedBy:       "SupersededByNewItem",
-			SupersededKind: "idle",
-			TS:             float64(time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC).UnixNano()) / float64(time.Second),
-			Transcript:     path,
-		}
-		gomega.Expect(newWriter().turnIsMachineMessage(context.Background(), "sid-1", closeLine)).
+		classify := newWriter().machinePromptFunc(context.Background(), "sid-1")
+		gomega.Expect(classify(path, time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC))).
 			To(gomega.BeTrue())
 	})
 
-	ginkgo.It("reads no transcript for an envelope close", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		path := filepath.Join(dir, "sid-1.jsonl")
-		writeTabFile(dir, "sid-1.jsonl",
-			`{"type":"user","timestamp":"2026-12-23T17:39:28.110Z","promptId":"turn-machine","message":{"content":"<task-notification>x</task-notification>"}}`+"\n")
-		forward := false
-		closeLine := &TabCloseLine{
-			ClosedBy:   "UserPromptSubmit",
-			Forward:    &forward,
-			TS:         float64(time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC).UnixNano()) / float64(time.Second),
-			Transcript: path,
-		}
-		gomega.Expect(newWriter().turnIsMachineMessage(context.Background(), "sid-1", closeLine)).
+	ginkgo.It("answers false for a missing transcript", func() {
+		classify := newWriter().machinePromptFunc(context.Background(), "sid-1")
+		gomega.Expect(classify("", time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC))).
 			To(gomega.BeFalse())
 	})
 })

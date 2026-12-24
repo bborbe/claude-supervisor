@@ -31,8 +31,10 @@ const (
 //
 // They mirror `pkg/menuguard`'s transparent and round prefix lists (that package
 // imports the root package through fleetboard, so the root package cannot import
-// it) and add the hook-text and board-answer forms the record writer sees in a
-// turn-starting prompt.
+// it) and add the hook-text forms the record writer sees in a turn-starting
+// prompt. A board-delivered operator answer ("Operator answer, via attention
+// board: …") is NOT listed: that prompt IS the operator's answer and must end
+// its question.
 var machineMessagePrefixes = []string{
 	"<task-notification>",
 	"<system-reminder>",
@@ -47,9 +49,7 @@ var machineMessagePrefixes = []string{
 	"Parked gate wake:",
 	"Stop hook feedback:",
 	"(Reload of ",
-	"Operator answer, via attention board",
 	"This session is being continued",
-	"[Request interrupted",
 }
 
 // IsMachineMessagePrompt reports whether a turn-starting prompt was injected by
@@ -120,36 +120,25 @@ func TabTurnIsMachineMessage(transcriptPath string, closeTS time.Time) bool {
 	return IsMachineMessagePrompt(start)
 }
 
-// turnIsMachineMessage reports whether the turn that produced the close was
-// started by a machine message.
-//
-// It reads the transcript only for a supersede-by-idle close: an envelope close
-// carries its own `forward: false` marker and every other close is a legitimate
-// ending. The transcript path comes from the open line; when it carried none it
-// is derived from the session's registered cwd.
-func (w *TabRecordWriter) turnIsMachineMessage(
-	ctx context.Context,
-	sessionID string,
-	close *TabCloseLine,
-) bool {
-	if close == nil || close.TS == 0 {
-		return false
-	}
-	if close.ClosedBy != "SupersededByNewItem" || close.SupersededKind != "idle" {
-		return false
-	}
-	path := close.Transcript
-	if path == "" && w.registry != nil {
-		cwd, err := w.registry.Cwd(ctx, sessionID)
-		if err == nil && cwd != nil && *cwd != "" {
-			path = tabTranscriptPathForCwd(*cwd, sessionID)
+// machinePromptFunc returns the classifier ReadTabQuestionState calls at each
+// close's timestamp. The transcript path comes from the question's open line;
+// when it carried none it is derived from the session's registered cwd. A
+// missing transcript answers false (an operator prompt), which keeps the
+// pre-fix behaviour: the close stands.
+func (w *TabRecordWriter) machinePromptFunc(ctx context.Context, sessionID string) MachinePromptFunc {
+	return func(transcript string, closeTS time.Time) bool {
+		path := transcript
+		if path == "" && w.registry != nil {
+			cwd, err := w.registry.Cwd(ctx, sessionID)
+			if err == nil && cwd != nil && *cwd != "" {
+				path = tabTranscriptPathForCwd(*cwd, sessionID)
+			}
 		}
+		if path == "" {
+			return false
+		}
+		return TabTurnIsMachineMessage(path, closeTS)
 	}
-	if path == "" {
-		return false
-	}
-	closeTS := time.Unix(0, int64(close.TS*float64(time.Second))).UTC()
-	return TabTurnIsMachineMessage(path, closeTS)
 }
 
 // tabProjectsDir is the Claude projects root the transcripts live under.

@@ -211,97 +211,103 @@ var _ = ginkgo.Describe("ReadTabHeartbeat", func() {
 	})
 })
 
-var _ = ginkgo.Describe("BuildTabObservedRecord machine-message closes", func() {
+var _ = ginkgo.Describe("ReadTabQuestionState", func() {
 	closerOpenLine := `{"type":"open","item_id":"hash-1","kind":"question","event":"Stop","detail":"pick — 1. X · 2. Y","ts":1765500000}`
+	machineBefore := func(cutoff int64) MachinePromptFunc {
+		return func(_ string, ts time.Time) bool { return ts.Unix() < cutoff }
+	}
 
-	ginkgo.DescribeTable("keeps the question open across a machine-message close",
-		func(events []string, open *TabOpenItem, turnIsMachine bool) {
+	ginkgo.DescribeTable("keeps the question open across machine messages",
+		func(events []string) {
 			dir := ginkgo.GinkgoT().TempDir()
 			writeTabFile(dir, "sid-1.events.jsonl", strings.Join(events, "\n")+"\n")
-			closeLine, ok := ReadTabLastClose(dir, "sid-1")
-			gomega.Expect(ok).To(gomega.BeTrue())
+			state := ReadTabQuestionState(dir, "sid-1", machineBefore(1765500060))
+			gomega.Expect(state.Found).To(gomega.BeTrue())
+			gomega.Expect(state.Open).NotTo(gomega.BeNil())
+			gomega.Expect(state.Closed).To(gomega.BeNil())
 			record := BuildTabObservedRecord("sid-1", TabRecordInputs{
-				Heartbeat:            &TabHeartbeat{State: "idle"},
-				Open:                 open,
-				Close:                closeLine,
-				TurnIsMachineMessage: turnIsMachine,
+				Heartbeat: &TabHeartbeat{State: "idle"},
+				Question:  &state,
 			})
 			gomega.Expect(record.Question).NotTo(gomega.BeNil())
 			gomega.Expect(record.Question.ID).To(gomega.Equal("sid-1:closer:1765500000.000000"))
 			gomega.Expect(record.Closed).To(gomega.BeNil())
 		},
-		ginkgo.Entry("envelope close (task notification, system reminder, slash-command envelope, hook text)",
-			[]string{
-				closerOpenLine,
-				`{"item_id":"hash-1","closed_by":"UserPromptSubmit","forward":false,"ts":1765500002}`,
-			},
-			nil,
-			false,
-		),
-		ginkgo.Entry("machine-message turn superseded by an idle row (peer-session message, wake text, hook text)",
-			[]string{
-				closerOpenLine,
-				`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
-				`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
-			},
-			&TabOpenItem{ItemID: "idle-1", Kind: "idle", Event: "Stop", TS: 1765500002},
-			true,
-		),
+		ginkgo.Entry("envelope close (task notification, system reminder, slash-command envelope, hook text)", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"UserPromptSubmit","forward":false,"ts":1765500002}`,
+		}),
+		ginkgo.Entry("two machine messages in a row with idle rows between", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+			`{"item_id":"idle-1","closed_by":"UserPromptSubmit","ts":1765500010}`,
+			`{"type":"open","item_id":"idle-2","kind":"idle","event":"Stop","ts":1765500010}`,
+		}),
+		ginkgo.Entry("three machine messages in a row with idle rows between", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"UserPromptSubmit","forward":false,"ts":1765500002}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+			`{"item_id":"idle-1","closed_by":"UserPromptSubmit","ts":1765500010}`,
+			`{"type":"open","item_id":"idle-2","kind":"idle","event":"Stop","ts":1765500010}`,
+			`{"item_id":"idle-2","closed_by":"UserPromptSubmit","ts":1765500020}`,
+			`{"type":"open","item_id":"idle-3","kind":"idle","event":"Stop","ts":1765500020}`,
+		}),
 	)
 
-	ginkgo.DescribeTable("legitimate endings still end the question",
-		func(events []string, open *TabOpenItem, turnIsMachine bool, wantBy string) {
+	ginkgo.DescribeTable("ends the question on a legitimate ending",
+		func(events []string, wantBy, wantQuestionID string) {
 			dir := ginkgo.GinkgoT().TempDir()
 			writeTabFile(dir, "sid-1.events.jsonl", strings.Join(events, "\n")+"\n")
-			closeLine, ok := ReadTabLastClose(dir, "sid-1")
-			gomega.Expect(ok).To(gomega.BeTrue())
+			state := ReadTabQuestionState(dir, "sid-1", machineBefore(1765500060))
+			gomega.Expect(state.Found).To(gomega.BeTrue())
+			gomega.Expect(state.Open).To(gomega.BeNil())
+			gomega.Expect(state.Closed).NotTo(gomega.BeNil())
 			record := BuildTabObservedRecord("sid-1", TabRecordInputs{
-				Heartbeat:            &TabHeartbeat{State: "idle"},
-				Open:                 open,
-				Close:                closeLine,
-				TurnIsMachineMessage: turnIsMachine,
+				Heartbeat: &TabHeartbeat{State: "idle"},
+				Question:  &state,
 			})
 			gomega.Expect(record.Question).To(gomega.BeNil())
 			gomega.Expect(record.Closed).NotTo(gomega.BeNil())
 			gomega.Expect(record.Closed.By).To(gomega.Equal(wantBy))
+			gomega.Expect(record.Closed.QuestionID).To(gomega.Equal(wantQuestionID))
 		},
-		ginkgo.Entry("a real operator prompt that moves on",
-			[]string{
-				closerOpenLine,
-				`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
-				`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
-			},
-			&TabOpenItem{ItemID: "idle-1", Kind: "idle", Event: "Stop", TS: 1765500002},
-			false,
-			"replaced",
-		),
-		ginkgo.Entry("an answer typed into the pane",
-			[]string{
-				closerOpenLine,
-				`{"item_id":"hash-1","closed_by":"PostToolUse","ts":1765500002}`,
-			},
-			nil,
-			false,
-			"pane",
-		),
-		ginkgo.Entry("a refused or cancelled menu",
-			[]string{
-				`{"type":"open","item_id":"hash-1","kind":"question","tool_use_id":"toolu_1","event":"PermissionRequest","tool_name":"AskUserQuestion","ts":1765500000}`,
-				`{"item_id":"hash-1","closed_by":"PostToolUseFailure","ts":1765500002}`,
-			},
-			nil,
-			false,
-			"pane",
-		),
-		ginkgo.Entry("the session's end",
-			[]string{
-				closerOpenLine,
-				`{"item_id":"hash-1","closed_by":"SessionEnd","ts":1765500002}`,
-			},
-			nil,
-			false,
-			"exit",
-		),
+		ginkgo.Entry("a real operator prompt ends it after machine messages", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"UserPromptSubmit","forward":false,"ts":1765500002}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+			`{"item_id":"idle-1","closed_by":"UserPromptSubmit","ts":1765500120}`,
+			`{"type":"open","item_id":"idle-2","kind":"idle","event":"Stop","ts":1765500120}`,
+		}, "moved-on", "sid-1:closer:1765500000.000000"),
+		ginkgo.Entry("a board answer after a machine message ends it", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+			`{"item_id":"idle-1","closed_by":"UserPromptSubmit","ts":1765500120}`,
+		}, "moved-on", "sid-1:closer:1765500000.000000"),
+		ginkgo.Entry("an operator prompt after an idle row ends it", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"UserPromptSubmit","forward":false,"ts":1765500002}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
+			`{"item_id":"idle-1","closed_by":"UserPromptSubmit","ts":1765500120}`,
+		}, "moved-on", "sid-1:closer:1765500000.000000"),
+		ginkgo.Entry("a real operator prompt that moves on (supersede-by-idle)", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500120}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500120}`,
+		}, "replaced", "sid-1:closer:1765500000.000000"),
+		ginkgo.Entry("an answer typed into the pane", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"PostToolUse","ts":1765500002}`,
+		}, "pane", "sid-1:closer:1765500000.000000"),
+		ginkgo.Entry("a refused or cancelled menu", []string{
+			`{"type":"open","item_id":"hash-1","kind":"question","tool_use_id":"toolu_1","event":"PermissionRequest","tool_name":"AskUserQuestion","ts":1765500000}`,
+			`{"item_id":"hash-1","closed_by":"PostToolUseFailure","ts":1765500002}`,
+		}, "pane", "toolu_1"),
+		ginkgo.Entry("the session's end", []string{
+			closerOpenLine,
+			`{"item_id":"hash-1","closed_by":"SessionEnd","ts":1765500002}`,
+		}, "exit", "sid-1:closer:1765500000.000000"),
 	)
 
 	ginkgo.It("carries a newer question replacing it as the open question", func() {
@@ -311,16 +317,32 @@ var _ = ginkgo.Describe("BuildTabObservedRecord machine-message closes", func() 
 			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"q-2","ts":1765500002}`,
 			`{"type":"open","item_id":"q-2","kind":"question","event":"Stop","detail":"new ask","ts":1765500002}`,
 		}, "\n")+"\n")
-		closeLine, ok := ReadTabLastClose(dir, "sid-1")
-		gomega.Expect(ok).To(gomega.BeTrue())
+		state := ReadTabQuestionState(dir, "sid-1", machineBefore(1765500060))
+		gomega.Expect(state.Found).To(gomega.BeTrue())
+		gomega.Expect(state.Open).NotTo(gomega.BeNil())
+		gomega.Expect(state.Open.ItemID).To(gomega.Equal("q-2"))
+		gomega.Expect(state.Closed).To(gomega.BeNil())
 		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
-			Heartbeat:            &TabHeartbeat{State: "idle"},
-			Open:                 &TabOpenItem{ItemID: "q-2", Kind: "question", Event: "Stop", Detail: "new ask", TS: 1765500002},
-			Close:                closeLine,
-			TurnIsMachineMessage: true,
+			Heartbeat: &TabHeartbeat{State: "idle"},
+			Question:  &state,
 		})
 		gomega.Expect(record.Question).NotTo(gomega.BeNil())
 		gomega.Expect(record.Question.ID).To(gomega.Equal("sid-1:closer:1765500002.000000"))
 		gomega.Expect(record.Closed).To(gomega.BeNil())
+	})
+
+	ginkgo.It("falls back to the open item and last close when no question open line exists", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(dir, "sid-1.events.jsonl",
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500000}`+"\n")
+		state := ReadTabQuestionState(dir, "sid-1", machineBefore(1765500060))
+		gomega.Expect(state.Found).To(gomega.BeFalse())
+		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
+			Heartbeat: &TabHeartbeat{State: "busy"},
+			Open:      &TabOpenItem{ItemID: "perm-1", Kind: "permission", ToolUseID: "toolu_9", TS: 1765500000},
+			Question:  &state,
+		})
+		gomega.Expect(record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(record.Question.ID).To(gomega.Equal("toolu_9"))
 	})
 })
