@@ -5,7 +5,7 @@
 package pkg
 
 import (
-	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -978,30 +978,57 @@ func (t *transcriptReader) tailLines(
 	if info.Size() > transcriptTailBytes {
 		offset = info.Size() - transcriptTailBytes
 	}
-	if _, err := file.Seek(offset, io.SeekStart); err != nil {
-		return nil, errors.Wrapf(ctx, err, "seek transcript failed")
+	size := info.Size() - offset
+	if size < 0 {
+		size = 0
 	}
-	reader := bufio.NewReader(file)
+	bufPtr := transcriptTailPool.Get().(*[]byte)
+	defer transcriptTailPool.Put(bufPtr)
+	buf := *bufPtr
+	read, readErr := file.ReadAt(buf[:size], offset)
+	if readErr != nil && readErr != io.EOF {
+		return nil, errors.Wrapf(ctx, readErr, "read transcript failed")
+	}
+	data := buf[:read]
 	if offset > 0 {
-		// Discard the partial first line.
-		if _, err := reader.ReadString('\n'); err != nil && err != io.EOF {
-			return nil, errors.Wrapf(ctx, err, "skip partial transcript line failed")
+		// Discard the partial first line: the window cut it.
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
+			data = data[newline+1:]
+		} else {
+			data = nil
 		}
 	}
 	records := make([]transcriptRecord, 0, 64)
-	for {
-		line, err := reader.ReadString('\n')
-		if trimmed := strings.TrimSpace(line); trimmed != "" {
-			var record transcriptRecord
-			if json.Unmarshal([]byte(trimmed), &record) == nil {
-				records = append(records, record)
-			}
+	for len(data) > 0 {
+		var line []byte
+		if newline := bytes.IndexByte(data, '\n'); newline >= 0 {
+			line, data = data[:newline], data[newline+1:]
+		} else {
+			line, data = data, nil
 		}
-		if err != nil {
-			break
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 {
+			continue
+		}
+		var record transcriptRecord
+		if json.Unmarshal(trimmed, &record) == nil {
+			records = append(records, record)
 		}
 	}
 	return records, nil
+}
+
+// transcriptTailPool reuses the 256 KiB tail buffer across transcript reads.
+//
+// One roster sweep reads every row's tail; allocating a fresh 256 KiB buffer per
+// read was 152 MB of a 30 s allocation profile on v0.589.1. The buffer is only
+// held while the lines are parsed — each record copies its own strings and
+// RawMessage out of it — so it returns to the pool before tailLines returns.
+var transcriptTailPool = sync.Pool{
+	New: func() any {
+		buf := make([]byte, transcriptTailBytes)
+		return &buf
+	},
 }
 
 // transcriptRecord is the part of one transcript line this package reads.

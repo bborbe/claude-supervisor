@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"os"
+	"strings"
 
 	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
@@ -156,6 +157,20 @@ var _ = ginkgo.Describe("TranscriptReader", func() {
 		gomega.Expect(*state.LastMessage).To(gomega.Equal("working"))
 		gomega.Expect(state.CurrentToolCall).NotTo(gomega.BeNil())
 		gomega.Expect(state.CurrentToolCall.Name).To(gomega.Equal("Read"))
+	})
+
+	ginkgo.It("drops the partial first line of a tail window and reads the last line", func() {
+		huge := `{"type":"assistant","message":{"content":[{"type":"text","text":"` +
+			strings.Repeat("x", transcriptTailBytes+1024) + `"}]}}`
+		writeTranscript(projectsDir, "/work/dir", "sess-1", []string{
+			huge,
+			`{"type":"assistant","message":{"content":[{"type":"text","text":"last"}]}}`,
+		})
+
+		state, err := reader.State(ctx, "sess-1", ptrTo("/work/dir"))
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(state.LastMessage).NotTo(gomega.BeNil())
+		gomega.Expect(*state.LastMessage).To(gomega.Equal("last"))
 	})
 
 	ginkgo.It("returns null rather than an error when the session has no transcript", func() {

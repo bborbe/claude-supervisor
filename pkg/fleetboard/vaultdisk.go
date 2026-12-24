@@ -28,6 +28,21 @@ type scopedVaultReader interface {
 	ListVault(ctx context.Context, kind, vault string) ([]pkg.VaultAPIRow, error)
 }
 
+// scopedFieldsVaultReader is the optional projected per-vault list. The index
+// build reads only id, vault, path, title, goals and managed_by; asking for those
+// fields instead of the full row cut the vault-index build's allocation in the
+// v0.589.1 allocation profile (98.98 MB in 30 s, 13.87 %).
+type scopedFieldsVaultReader interface {
+	ListVaultFields(
+		ctx context.Context, kind, vault string, fields []string,
+	) ([]pkg.VaultAPIRow, error)
+}
+
+// vaultIndexRowFields is the projection VaultIndexFromVaultAPI reads. vault-api
+// serves the projection for task rows and falls back to the full list for
+// goal/topic rows, which are small.
+var vaultIndexRowFields = []string{"id", "vault", "path", "title", "goals", "managed_by"}
+
 // sortRows orders rows by vault then path, so a duplicate title resolves the
 // same way every read (the old disk walk sorted paths too).
 //
@@ -86,13 +101,24 @@ func VaultIndexFromVaultAPI(
 	// a single-vault index read does not download the whole fleet's rows.
 	readKind := func(kind string) ([]pkg.VaultAPIRow, error) {
 		if roots != nil {
+			names := make([]string, 0, len(wanted))
+			for name := range wanted {
+				names = append(names, name)
+			}
+			sort.Strings(names)
+			if scoped, ok := reader.(scopedFieldsVaultReader); ok {
+				var out []pkg.VaultAPIRow
+				for _, name := range names {
+					rows, listErr := scoped.ListVaultFields(ctx, kind, name, vaultIndexRowFields)
+					if listErr != nil {
+						return nil, listErr
+					}
+					out = append(out, rows...)
+				}
+				return out, nil
+			}
 			if scoped, ok := reader.(scopedVaultReader); ok {
 				var out []pkg.VaultAPIRow
-				names := make([]string, 0, len(wanted))
-				for name := range wanted {
-					names = append(names, name)
-				}
-				sort.Strings(names)
 				for _, name := range names {
 					rows, listErr := scoped.ListVault(ctx, kind, name)
 					if listErr != nil {

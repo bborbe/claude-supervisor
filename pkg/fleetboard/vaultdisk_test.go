@@ -140,6 +140,23 @@ var _ = ginkgo.Describe("VaultIndexFromVaultAPI", func() {
 		}
 	})
 
+	ginkgo.It("asks for the projected fields on a scoped read when the reader supports it", func() {
+		fields := &fieldsIndexReader{scopedIndexReader: scopedIndexReader{indexReader: reader}}
+
+		index := fleetboard.VaultIndexFromVaultAPI(ctx, fields, lister, []string{"/vault"})
+
+		gomega.Expect(index).NotTo(gomega.BeNil())
+		gomega.Expect(fields.calls).To(gomega.BeEmpty(), "the full per-vault list is not read")
+		gomega.Expect(fields.fieldsCalls).NotTo(gomega.BeEmpty())
+		for _, vault := range fields.fieldsCalls {
+			gomega.Expect(vault).To(gomega.Equal("vault"))
+		}
+		for _, fields := range fields.fieldSets {
+			gomega.Expect(fields).To(gomega.ContainElements("id", "vault", "path", "title", "goals", "managed_by"))
+		}
+		gomega.Expect(index.GoalsOf("Task One")).To(gomega.Equal([]string{"Goal A"}))
+	})
+
 	ginkgo.It("resolves a duplicate title deterministically by vault then path", func() {
 		dup := reader
 		dup.rows = map[string][]pkg.VaultAPIRow{
@@ -166,5 +183,21 @@ type scopedIndexReader struct {
 
 func (r *scopedIndexReader) ListVault(_ context.Context, kind, vault string) ([]pkg.VaultAPIRow, error) {
 	r.calls = append(r.calls, vault)
+	return r.rows[kind], nil
+}
+
+// fieldsIndexReader is a scopedIndexReader that also supports the projected
+// per-vault list, recording the vaults and field sets it is asked for.
+type fieldsIndexReader struct {
+	scopedIndexReader
+	fieldsCalls []string
+	fieldSets   [][]string
+}
+
+func (r *fieldsIndexReader) ListVaultFields(
+	_ context.Context, kind, vault string, fields []string,
+) ([]pkg.VaultAPIRow, error) {
+	r.fieldsCalls = append(r.fieldsCalls, vault)
+	r.fieldSets = append(r.fieldSets, fields)
 	return r.rows[kind], nil
 }
