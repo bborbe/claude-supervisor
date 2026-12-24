@@ -650,6 +650,91 @@ func vaultRelativePath(vault string, path string) string {
 	return filepath.ToSlash(rel)
 }
 
+// PageRecordsNoSession reports whether subject's page exists on disk and has a
+// vault-api row that records no session id, and a non-empty failure reason when
+// that read could not be made (an unreadable folder or vault-api list).
+//
+// It is the PARTIAL owner read the answer-tier resolver must not fold into
+// "no owner": a page whose row carries an empty session id cannot say whether
+// the subject has no manager or the row lost the id, so the rung answers
+// cannot-tell instead of falling through to the fleet.
+//
+// A page with no row at all, and a page missing from disk, are deliberately not
+// this: the first is page-unreadable (cannot-tell through PageOwnership), the
+// second is a known absence.
+func PageRecordsNoSession(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	subject string,
+	branch string,
+	directory string,
+) (noSession bool, failure string) {
+	probes = probes.withDefaults()
+	path, locateWhy := ownership.Locate(vault, subject, branch, directory)
+	if locateWhy != "" {
+		return false, fmt.Sprintf("the %s page %q could not be located: %s", branch, subject, locateWhy)
+	}
+	if path == "" {
+		return false, ""
+	}
+	sid, rowWhy := vaultAPIPageSessionID(ctx, probes, vault, path, branch)
+	if rowWhy != "" {
+		return false, rowWhy
+	}
+	return sid == "", ""
+}
+
+// NoSessionTopicKeeper reports the first TOPIC rung whose page exists in the
+// vault-api index with an empty session id — a partial owner read that must
+// resolve to cannot-tell, never to the fleet. It covers each goal's declaring
+// topic and the task's own topics, in KeeperDetail's order; the goal rungs come
+// from KeeperDetail's fell list, so this walk does not repeat those reads. A
+// read that fails or is cut short by the probe deadline returns a non-empty
+// failure reason, never a silent skip.
+func NoSessionTopicKeeper(
+	ctx context.Context,
+	probes OwnershipProbes,
+	vault string,
+	goals []string,
+	taskTopics []string,
+	topicsDir string,
+) (subject, branch string, ok bool, failure string) {
+	for _, goal := range goals {
+		if ctx.Err() != nil {
+			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
+		}
+		topic, why := ownership.DeclaringTopic(vault, goal, topicsDir)
+		if why != "" {
+			return "", "", false, fmt.Sprintf(
+				"the declaring topic of %q could not be read: %s", goal, why)
+		}
+		if topic == "" {
+			continue
+		}
+		noSession, failure := PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir)
+		if failure != "" {
+			return "", "", false, failure
+		}
+		if noSession {
+			return topic, "topic", true, ""
+		}
+	}
+	for _, topic := range taskTopics {
+		if ctx.Err() != nil {
+			return "", "", false, "the answer-tier probe was cut short by the probe deadline"
+		}
+		noSession, failure := PageRecordsNoSession(ctx, probes, vault, topic, "topic", topicsDir)
+		if failure != "" {
+			return "", "", false, failure
+		}
+		if noSession {
+			return topic, "topic", true, ""
+		}
+	}
+	return "", "", false, ""
+}
+
 // FellThrough records one goal whose own rung did not decide, in declaration
 // order — what a caller needs to NAME the dangling link, stood-down manager or
 // never-armed subject it walked past.

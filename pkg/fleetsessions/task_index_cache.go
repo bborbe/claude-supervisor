@@ -79,12 +79,26 @@ type TaskRef struct {
 // page that moved or changed — falls back to Index, which lists and re-reads
 // the changed pages, so the answer never comes from a stale page.
 func (c *TaskIndexCache) TaskOf(ctx context.Context, sessionID string) (TaskRef, bool) {
+	task, ok, _ := c.TaskOfChecked(ctx, sessionID)
+	return task, ok
+}
+
+// TaskOfChecked is TaskOf with a read-failure report: a non-empty reason means
+// the page listing was incomplete or cut short, so a missing entry must be read
+// as "could not tell", never as "this session has no task page".
+func (c *TaskIndexCache) TaskOfChecked(
+	ctx context.Context,
+	sessionID string,
+) (TaskRef, bool, string) {
 	if task, ok := c.sharedTask(sessionID); ok {
-		return task, true
+		return task, true, ""
 	}
-	index := c.Index(ctx, c.Config)
+	index, failure := c.IndexChecked(ctx, c.Config)
+	if failure != "" {
+		return TaskRef{}, false, failure
+	}
 	meta, ok := index.Meta[sessionID]
-	return TaskRef{Title: meta.Title, Path: meta.Path}, ok
+	return TaskRef{Title: meta.Title, Path: meta.Path}, ok, ""
 }
 
 // sharedTask answers sessionID from the shared snapshot when it can prove the
@@ -138,12 +152,13 @@ func (c *TaskIndexCache) clock() time.Time {
 // page whose bytes change without a stat change keeps its old entry — the same
 // blind spot the previous whole-set fingerprint had.
 type cachedPage struct {
-	name      string
-	size      int64
-	modTime   time.Time
-	sessionID string
-	stamped   bool
-	state     pageState
+	name       string
+	size       int64
+	modTime    time.Time
+	sessionID  string
+	stamped    bool
+	readFailed bool
+	state      pageState
 }
 
 // NewTaskIndexCache builds an empty cache.
@@ -178,32 +193,51 @@ func (c *TaskIndexCache) Rebuilds() int64 {
 // cold forever and every probe timing out. The added or changed pages are read
 // in parallel so the cold rebuild finishes inside the probe deadline.
 func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
+	index, _ := c.IndexChecked(ctx, cfg)
+	return index
+}
+
+// IndexChecked is Index with a read-failure report: a non-empty reason means
+// the page listing was incomplete or cut short, or a page could not be read, so
+// the index it returns must be read as "could not tell", never as "no session
+// has a task page".
+func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, string) {
 	select {
 	case <-ctx.Done():
-		return emptyIndex()
+		return emptyIndex(), "the task index read was cut short by the deadline"
 	case <-c.gate:
 	}
 	defer func() { c.gate <- struct{}{} }()
-	pages := listPageFiles(ctx, cfg)
+	pages, complete := listPageFilesChecked(ctx, cfg)
 	if ctx.Err() != nil {
-		// A partial listing must not be cached as the whole vault set: its
+		// A listing cut short must not be cached as the whole vault set: its
 		// entries would match only themselves, and the next call would trust them.
-		return emptyIndex()
+		return emptyIndex(), "the task page listing could not be read completely"
 	}
-	if c.built && c.matches(pages) {
-		return c.index
+	if c.built && complete && c.matches(pages) {
+		return c.index, ""
 	}
-	entries := c.readEntries(pages)
+	entries, readsOK := c.readEntries(pages)
 	next := make(map[string]cachedPage, len(pages))
-	index := Index{Titles: map[string][]string{}, Meta: map[string]TaskMeta{}}
+	index := Index{
+		Titles:    map[string][]string{},
+		TitleDirs: map[string]map[string]bool{},
+		Meta:      map[string]TaskMeta{},
+	}
 	for i, file := range pages {
 		entry := entries[i]
+		if entry.readFailed {
+			// Do not cache a failed read: the next call re-reads the page instead of
+			// trusting a miss that may be a read error.
+			continue
+		}
 		next[file.path] = entry
 		if !entry.stamped {
 			continue
 		}
 		title := strings.TrimSuffix(file.name, ".md")
 		index.Titles[entry.sessionID] = append(index.Titles[entry.sessionID], title)
+		addTitleDir(index.TitleDirs, title, file.path)
 		if _, seen := index.Meta[entry.sessionID]; seen {
 			continue
 		}
@@ -220,13 +254,26 @@ func (c *TaskIndexCache) Index(ctx context.Context, cfg Config) Index {
 	c.index = index
 	c.built = true
 	c.rebuilds.Add(1)
-	return index
+	if !complete {
+		// The readable vaults are kept for the non-checked callers, and the checked
+		// caller is told the listing was incomplete so it answers cannot-tell
+		// instead of trusting the gap.
+		return index, "the task page listing could not be read completely"
+	}
+	if !readsOK {
+		// A page that could not be read is not "no stamp": the index is published
+		// for the non-checked callers, and the checked caller is told the read was
+		// incomplete so it answers cannot-tell instead of trusting the gap.
+		return index, "a task page could not be read"
+	}
+	return index, ""
 }
 
-// readEntries returns one cached entry per listed page, in page order. Pages
-// already cached under the same (name, size, mtime) are reused; the added or
-// changed pages are read in parallel by up to rebuildWorkers goroutines.
-func (c *TaskIndexCache) readEntries(pages []pageFile) []cachedPage {
+// readEntries returns one cached entry per listed page, in page order, and
+// whether every changed page was read without error. Pages already cached under
+// the same (name, size, mtime) are reused; the added or changed pages are read in
+// parallel by up to rebuildWorkers goroutines.
+func (c *TaskIndexCache) readEntries(pages []pageFile) ([]cachedPage, bool) {
 	entries := make([]cachedPage, len(pages))
 	pending := make([]int, 0, len(pages))
 	for i, file := range pages {
@@ -238,25 +285,30 @@ func (c *TaskIndexCache) readEntries(pages []pageFile) []cachedPage {
 		pending = append(pending, i)
 	}
 	if len(pending) == 0 {
-		return entries
+		return entries, true
 	}
 	workers := min(runtime.GOMAXPROCS(0), rebuildWorkers, len(pending))
 	jobs := make(chan int)
 	var wg sync.WaitGroup
+	var failed atomic.Bool
 	for range workers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for i := range jobs {
 				file := pages[i]
-				sessionID, state, stamped := readStamped(file.path)
+				sessionID, state, stamped, readErr := readStamped(file.path)
 				entries[i] = cachedPage{
-					name:      file.name,
-					size:      file.size,
-					modTime:   file.modTime,
-					sessionID: sessionID,
-					stamped:   stamped,
-					state:     state,
+					name:       file.name,
+					size:       file.size,
+					modTime:    file.modTime,
+					sessionID:  sessionID,
+					stamped:    stamped,
+					readFailed: readErr,
+					state:      state,
+				}
+				if readErr {
+					failed.Store(true)
 				}
 			}
 		}()
@@ -266,7 +318,7 @@ func (c *TaskIndexCache) readEntries(pages []pageFile) []cachedPage {
 	}
 	close(jobs)
 	wg.Wait()
-	return entries
+	return entries, !failed.Load()
 }
 
 // rebuildWorkers caps the parallel page reads of one rebuild.
