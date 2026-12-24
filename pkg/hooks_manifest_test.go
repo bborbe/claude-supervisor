@@ -159,13 +159,16 @@ var _ = ginkgo.Describe("hooks/hooks.json manifest contract", func() {
 
 	ginkgo.It("runs the Go permission-answer hook and not a python poller", func() {
 		groups := manifest.Hooks["PermissionRequest"]
-		gomega.Expect(groups).NotTo(gomega.BeEmpty(), "the PermissionRequest hook group is gone")
+		gomega.Expect(groups).To(gomega.HaveLen(2),
+			"expected exactly two PermissionRequest groups (unscoped permission hook + AskUserQuestion menu hook), got %d: %v",
+			len(groups), groups)
 		var permissionCommand, menuCommand string
-		var menuMatcher string
+		var permissionMatcher, menuMatcher string
 		for _, group := range groups {
 			for _, hook := range group.Hooks {
 				if strings.Contains(hook.Command, "attention-controller-permission-answer-hook") {
 					permissionCommand = hook.Command
+					permissionMatcher = group.Matcher
 				}
 				if strings.Contains(hook.Command, "attention-controller-menu-answer-hook") {
 					menuCommand = hook.Command
@@ -175,6 +178,8 @@ var _ = ginkgo.Describe("hooks/hooks.json manifest contract", func() {
 		}
 		gomega.Expect(permissionCommand).NotTo(gomega.BeEmpty(),
 			"expected a PermissionRequest command running the permission-answer hook, got %v", groups)
+		gomega.Expect(permissionMatcher).To(gomega.BeEmpty(),
+			"the permission-answer hook must stay unscoped, got matcher %q", permissionMatcher)
 		gomega.Expect(permissionCommand).NotTo(gomega.ContainSubstring("python3"),
 			"the permission relay must not be a python poll: %s", permissionCommand)
 		gomega.Expect(permissionCommand).NotTo(gomega.ContainSubstring(".py"),
