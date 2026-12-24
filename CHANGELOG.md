@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.597.3
+
+- **fix** — 544350f move the park gate bullet back under Unreleased after the v0.595.1 cut
+- **perf** — 8dcab62 normalize closer without regex or Fields allocation
+
 ## v0.597.2
 
 - perf: **`wnmsurface.NormalizeCloser` skips the entity regex when the text has no `&` and collapses whitespace without `strings.Fields`' slice.** Measured on the v0.594.7 heap alloc_space profile (`/tmp/h5947-2.pb.gz`, 123.47 GB cumulative): `wnmsurface.NormalizeCloser` 2.06 GB, `wnmsurface.IsOpenGate` 2.2 GB (`openGateRecords` 1.29 GB) — every feed record's detail passes through `NormalizeCloser` on every sweepgate pass, and most carry no HTML entity. The function now runs the entity regex only when the text contains `&`, and collapses whitespace with one `strings.Builder` instead of `strings.Fields`' `[]string` plus `strings.Join`. Tests: `pkg/wnmsurface` suite passes. Change set: `pkg/wnmsurface/closer.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
