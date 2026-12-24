@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.597.6
 
 - perf: **the sweep-gate event-log listing is reused for 180 s instead of 60 s, keeping one directory scan per pass even when a pass runs past a minute.** Measured on the v0.597.4 300 s profile (`/tmp/claude-wrapper-v0.597.4-profile-20261224-2246.pb.gz`, 17.35 s total): `sweepgate.(*TickRunner).Run` 2.93 s, of which `eventLogCache.scan` 0.72 s (`bulkdir.ScanDir` over ~9,700 entries) — the 60 s bound re-listed mid-pass under load. 180 s stays far under the 15-minute sweep interval and the per-file refresh still re-reads every log whose size or mtime moved. Tests: `pkg/sweepgate` suite passes. Change set: `pkg/sweepgate/event_log_cache.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
 
