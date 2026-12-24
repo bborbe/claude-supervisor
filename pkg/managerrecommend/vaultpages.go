@@ -104,6 +104,11 @@ func pageFromRow(row pkg.VaultAPIRow) Page {
 	if !row.PhaseSet {
 		phase = ""
 	}
+	// PhaseRaw carries the page's `phase:` verbatim when vault-api could not normalise
+	// it; the page's own value wins over the projected one.
+	if row.PhaseRaw != "" {
+		phase = row.PhaseRaw
+	}
 	page := Page{
 		Title:  row.Title,
 		Status: row.Status, Phase: phase, PhaseSet: row.PhaseSet,

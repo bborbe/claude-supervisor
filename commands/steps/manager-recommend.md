@@ -24,7 +24,8 @@ claude-wrapper manager-recommend decide --vault "<vault>" --tier <goal|topic> \
 ```
 
 ⚠️ **Read `SUBJECT` into a variable through a quoted heredoc** — it is vault prose. Exit 2
-means no decision: print the stderr line and recommend nothing this tick.
+means no decision — an unknown subject, a page with no closing sections, or an unreadable
+vault all exit 2: print the stderr line and recommend nothing this tick.
 
 ## 2. Act on the state
 
@@ -34,7 +35,9 @@ means no decision: print the stderr line and recommend nothing this tick.
   is complete; suggest closing it".
 - **`recommend`** — list **only** the `recommend[]` rows, each with its item and its task:
   `action: open-task` names the task that moves the item; `action: file-task` means no task
-  covers the item yet (the round's plan-undriven row files it). Items under `waiting[]` are
+  covers the item yet — on the goal tier the round's plan-undriven row files it; on the
+  topic tier the item is reported to the goal's own manager, or filed through the round's
+  task-filing path, never hidden behind a `defer_date`. Items under `waiting[]` are
   reported as waiting, never offered as work.
 - **`wait-operator`** — report the `waiting[]` rows (the operator question or the unapproved
   task). **Never set `defer_date`** — waiting on a decision is never hidden.

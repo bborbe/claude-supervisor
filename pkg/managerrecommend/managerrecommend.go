@@ -24,6 +24,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/bborbe/errors"
 )
 
 // Tier is the tier of the manager asking.
@@ -138,7 +140,10 @@ func (d Decider) Decide(ctx context.Context, tier Tier, subject, today string) (
 		return decision, err
 	}
 	if !found {
-		return decision, nil
+		return decision, errors.Errorf(ctx, "subject %s %q not found", tier, subject)
+	}
+	if !hasClosingSections(string(tier), page.Body) {
+		return decision, errors.Errorf(ctx, "subject %s %q has no closing sections", tier, subject)
 	}
 	items := openBoxes(string(tier), page.Body)
 	for _, item := range items {
@@ -278,16 +283,19 @@ func classifyTask(task Page, rows map[string]Page, today string) (reason, until 
 	if task.Status == "completed" || task.Status == "aborted" {
 		return "", ""
 	}
+	if task.Status == "hold" || task.Status == "backlog" || task.Status == "next" {
+		return ReasonOperator, ""
+	}
 	if task.DeferInvalid {
 		return ReasonUndatedDefer, ""
 	}
 	if task.DeferDate != "" && task.DeferDate > today {
 		return ReasonDeferred, task.DeferDate
 	}
-	blockers := openBlockers(task, rows)
-	if len(blockers) > 0 {
+	blockers, unknown := openBlockers(task, rows)
+	if len(blockers) > 0 || unknown {
 		earliest := ""
-		dated := true
+		dated := !unknown
 		for _, blocker := range blockers {
 			if blocker.DeferDate != "" && blocker.DeferDate > today {
 				if earliest == "" || blocker.DeferDate < earliest {
@@ -308,14 +316,20 @@ func classifyTask(task Page, rows map[string]Page, today string) (reason, until 
 		}
 		return ReasonUnapprovedTask, ""
 	}
+	if task.Phase == "human_review" || task.Phase == "ai_review" {
+		return ReasonOperator, ""
+	}
 	if task.Phase == "" && !task.approved() {
 		return ReasonOperator, ""
 	}
 	return ReasonCanMove, ""
 }
 
-// openBlockers returns the blockers that are still open.
-func openBlockers(task Page, rows map[string]Page) []Page {
+// openBlockers returns the blockers that are still open, and whether any blocker link
+// names no task row. An unresolvable blocker is not cleared: it blocks with no known date.
+// A completed blocker is cleared; an aborted blocker still blocks until the blocked task
+// is re-scoped.
+func openBlockers(task Page, rows map[string]Page) (open []Page, unknown bool) {
 	var names []string
 	for _, raw := range task.BlockedBy {
 		if name := linkName(raw); name != "" {
@@ -329,18 +343,18 @@ func openBlockers(task Page, rows map[string]Page) []Page {
 			}
 		}
 	}
-	var open []Page
 	for _, name := range names {
 		blocker, ok := rows[name]
 		if !ok {
+			unknown = true
 			continue
 		}
-		if blocker.Status == "completed" || blocker.Status == "aborted" {
+		if blocker.Status == "completed" {
 			continue
 		}
 		open = append(open, blocker)
 	}
-	return open
+	return open, unknown
 }
 
 // memberTasks returns the non-terminal tasks that belong to the subject. A goal's members
@@ -373,19 +387,34 @@ func covers(task Page, item box) bool {
 }
 
 var (
-	boxLine    = regexp.MustCompile(`^[-*+] \[(.)\]\s+(.*)$`)
-	boxLabel   = regexp.MustCompile(`^\W*((?:SC|DoD|G)\s*\d+[a-z]?)\b`)
-	labelRegex = map[string]*regexp.Regexp{}
-	wikilink   = regexp.MustCompile(`\[\[([^\]|#]+)`)
+	boxLine  = regexp.MustCompile(`^[ \t]*[-*+] \[(.)\]\s+(.*)$`)
+	boxLabel = regexp.MustCompile(`^\W*((?:SC|DoD|G)\s*\d+[a-z]?)\b`)
+	wikilink = regexp.MustCompile(`\[\[([^\]|#]+)`)
 )
 
+// labelWord matches an item label as a whole word. Compiling per call keeps the package
+// free of shared mutable state.
 func labelWord(label string) *regexp.Regexp {
-	if re, ok := labelRegex[label]; ok {
-		return re
+	return regexp.MustCompile(`\b` + regexp.QuoteMeta(label) + `\b`)
+}
+
+// hasClosingSections reports whether the page carries both closing sections of its kind.
+// A page missing one is not a subject with nothing left — it is unreadable as a subject.
+func hasClosingSections(kind, body string) bool {
+	found := map[string]bool{}
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		heading := strings.TrimRight(line, " \t")
+		if strings.HasPrefix(heading, "# ") {
+			found[heading] = true
+		}
 	}
-	re := regexp.MustCompile(`\b` + regexp.QuoteMeta(label) + `\b`)
-	labelRegex[label] = re
-	return re
+	if !found["# Success Criteria"] {
+		return false
+	}
+	if kind == "topic" {
+		return found["# Completion Gate"]
+	}
+	return found["# Definition of Done"]
 }
 
 // box is one checkbox of a closing section.
@@ -418,7 +447,7 @@ func openBoxes(kind, body string) []box {
 	}
 	var result []box
 	inside, fenced, current := false, false, false
-	for _, line := range strings.Split(body, "\n") {
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
 			fenced = !fenced

@@ -53,4 +53,5 @@ is the earliest date the work can start.
   `commands/goal-drive.md`, topic router `commands/topic-drive.md`).
 - `/goals-triage` is a vault-wide command over every goal with a live session; inside a
   goal or topic manager session its scope is that manager's own subject.
-- What a manager may **approve** is a separate rule: `commands/steps/manager-approve.md`.
+- What a manager may **approve** is a separate rule, owned by its own task and PR — not
+  this one.
