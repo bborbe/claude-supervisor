@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -97,6 +98,34 @@ var _ = ginkgo.Describe("BuildTabInner", func() {
 		gomega.Expect(tabEnvStrip).To(gomega.ContainSubstring("SUPERVISOR_A2A_TOKEN_*"))
 		gomega.Expect(strings.Index(inner, "SUPERVISOR_A2A_TOKEN_")).To(gomega.BeNumerically("<",
 			strings.Index(inner, "cd ")))
+	})
+
+	ginkgo.It("does not export a caller-supplied SUPERVISOR_A2A_TOKEN_* override", func() {
+		inner := BuildTabInner(TabSpawnOptions{
+			Cwd: "/work", Launcher: "/scripts/cc-x", TabName: "⚙ t", Prompt: "hello",
+			Env: map[string]string{
+				"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV": "dummy-octopus-dev",
+				"PERMISSION_MODE":                  "acceptEdits",
+			},
+		})
+		gomega.Expect(inner).NotTo(gomega.ContainSubstring("SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV="))
+		gomega.Expect(inner).To(gomega.ContainSubstring("export PERMISSION_MODE='acceptEdits'; "))
+	})
+
+	ginkgo.It("executes the strip snippet so every SUPERVISOR_A2A_TOKEN_* key is gone", func() {
+		cmd := exec.Command("bash", "-c",
+			tabEnvStrip+`printf '%s|%s|%s' `+
+				`"${SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV:-unset}" `+
+				`"${SUPERVISOR_A2A_TOKEN_DOCKER:-unset}" `+
+				`"${KEEP_ME:-unset}"`)
+		cmd.Env = append(os.Environ(),
+			"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV=dummy-octopus-dev",
+			"SUPERVISOR_A2A_TOKEN_DOCKER=dummy-docker",
+			"KEEP_ME=kept",
+		)
+		out, err := cmd.Output()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(out)).To(gomega.Equal("unset|unset|kept"))
 	})
 
 	ginkgo.It("renders --resume between the launcher and -n", func() {
@@ -370,6 +399,30 @@ var _ = ginkgo.Describe("tabClient.Spawn environment", func() {
 		bin := filepath.Join(ginkgo.GinkgoT().TempDir(), "fake-wezterm")
 		script := "#!/bin/sh\n" +
 			"if [ -n \"${GATEWAY_SECRET:-}\" ] || [ -n \"${ATTENTION_SPAWNER_TOKEN:-}\" ]; then\n" +
+			"  echo LEAK\n" +
+			"else\n" +
+			"  echo 4242\n" +
+			"fi\n"
+		gomega.Expect(os.WriteFile(bin, []byte(script), 0o755)).To(gomega.Succeed())
+		client := newTabClientWithSubmitDelay(bin, time.Millisecond)
+		paneID, err := client.Spawn(context.Background(), TabSpawnOptions{
+			Cwd:      "/work",
+			Launcher: "/scripts/cc-x",
+			TabName:  "t",
+			Prompt:   "hello",
+		})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(paneID).To(gomega.Equal("4242"))
+	})
+
+	ginkgo.It("does not hand a SUPERVISOR_A2A_TOKEN_* key to the wezterm CLI child", func() {
+		gomega.Expect(os.Setenv("SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV", "dummy-octopus-dev")).To(gomega.Succeed())
+		defer func() {
+			_ = os.Unsetenv("SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV")
+		}()
+		bin := filepath.Join(ginkgo.GinkgoT().TempDir(), "fake-wezterm")
+		script := "#!/bin/sh\n" +
+			"if [ -n \"${SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV:-}\" ]; then\n" +
 			"  echo LEAK\n" +
 			"else\n" +
 			"  echo 4242\n" +

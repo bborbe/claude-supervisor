@@ -257,6 +257,11 @@ func BuildTabInner(options TabSpawnOptions) string {
 		builder.WriteString("export CC_SUPERVISOR_RESUME=1; ")
 	}
 	for name, value := range options.Env {
+		// A caller-supplied A2A token name is never exported: the strip above
+		// would otherwise be undone by the export that follows it.
+		if strings.HasPrefix(name, strippedEnvPrefix) {
+			continue
+		}
 		builder.WriteString("export ")
 		builder.WriteString(name)
 		builder.WriteString("=")
@@ -376,6 +381,14 @@ func validateEnvNames(ctx context.Context, env map[string]string, allowed map[st
 		}
 		if allowed[name] {
 			continue
+		}
+		if strings.HasPrefix(name, strippedEnvPrefix) {
+			return errors.Errorf(
+				ctx,
+				"env cannot set %s: the A2A controller tokens belong to the daemon and a "+
+					"session never calls the controllers. Omit it",
+				name,
+			)
 		}
 		if why, reserved := reservedEnvNames[name]; reserved {
 			return errors.Errorf(ctx, "env cannot set %s: %s. Omit it", name, why)
