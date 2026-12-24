@@ -521,12 +521,20 @@ func (o *openTabOpener) resolveSessionID(
 
 // recordSpawn remembers the role and owner this open knows for the tab, so the
 // tab record writer's first post carries both without waiting for the ledger row.
+//
+// ⚠️ A RESUME records nothing: the resumed session already has its own ledger
+// row and page stamps, and this request's role, kind and subject describe the
+// row that was opened, not necessarily the resumed session — recording them
+// would freeze a resumed tab on the wrong owner.
 func (o *openTabOpener) recordSpawn(
 	ctx context.Context,
 	request OpenTabRequest,
 	sessionID string,
 ) {
 	if o.spawnDirectory == nil || sessionID == "" {
+		return
+	}
+	if strings.TrimSpace(request.Resume) != "" {
 		return
 	}
 	owner := tabSpawnOwner(

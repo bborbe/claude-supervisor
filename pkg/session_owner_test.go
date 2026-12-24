@@ -339,6 +339,52 @@ var _ = ginkgo.Describe("TabRecordWriter identity", func() {
 	})
 })
 
+var _ = ginkgo.Describe("spawn directory resume", func() {
+	ginkgo.It("records a fresh tab spawn and records nothing for a resume", func() {
+		spawns := NewTabSpawnDirectory()
+		spawner := &tabSpawner{spawnDirectory: spawns}
+		result := &TabSpawnResult{SessionID: "tab-1", Role: RoleHuman}
+		spawner.recordSpawn(context.Background(), TabSpawnRequest{}, result)
+		role, owner, ok := spawns.Lookup("tab-1")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(role).To(gomega.Equal(RoleHuman))
+		gomega.Expect(owner).To(gomega.Equal(ObservedOwnerOperator))
+
+		resumed := &TabSpawnResult{SessionID: "tab-2", Role: RoleHuman}
+		spawner.recordSpawn(
+			context.Background(),
+			TabSpawnRequest{Resume: "tab-2", SpawnerSessionID: "caller-1"},
+			resumed,
+		)
+		_, _, ok = spawns.Lookup("tab-2")
+		gomega.Expect(ok).To(gomega.BeFalse(), "a resume must not record the restart caller's identity")
+	})
+
+	ginkgo.It("records a fresh open and records nothing for a resume", func() {
+		spawns := NewTabSpawnDirectory()
+		opener := &openTabOpener{spawnDirectory: spawns}
+		opener.recordSpawn(
+			context.Background(),
+			OpenTabRequest{Role: RoleManager, Kind: OpenKindGoal, Subject: "Goal One"},
+			"tab-1",
+		)
+		role, owner, ok := spawns.Lookup("tab-1")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(role).To(gomega.Equal(RoleManager))
+		gomega.Expect(owner).To(gomega.Equal("goal:Goal One"))
+
+		opener.recordSpawn(
+			context.Background(),
+			OpenTabRequest{
+				Role: RoleHuman, Kind: OpenKindTask, Subject: "Some Task", Resume: "tab-2",
+			},
+			"tab-2",
+		)
+		_, _, ok = spawns.Lookup("tab-2")
+		gomega.Expect(ok).To(gomega.BeFalse(), "a resume must not record the open request's identity")
+	})
+})
+
 var _ = ginkgo.Describe("headless spawn record identity", func() {
 	ginkgo.It("posts role and owner in the first record of a wrapper-spawned headless worker", func() {
 		ctx := context.Background()

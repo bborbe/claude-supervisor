@@ -11,14 +11,21 @@ import (
 )
 
 // TabSpawnDirectory remembers the role and owner a spawn call knew for a tab it
-// opened, so the tab record writer's FIRST post carries both fields without
+// opened, so the tab record writer's first post can carry both fields without
 // waiting for the spawn ledger row.
 //
 // ⚠️ The spawn path registers the tab in the registry BEFORE it posts the
 // ledger row (`open_tab.go` `resolveSessionID` then `postLedger`; `tab_spawn.go`
-// `awaitRegistration` then `postLedger`), so the tab writer adopts the session
+// `awaitRegistration` then `postLedger`), so the tab writer may adopt the session
 // in a gap where the ledger answers 404. Without this directory the first post
 // had no role — and no owner at all — for that window.
+//
+// ⚠️ Best effort, not a guarantee: the entry is written after registry
+// registration and the owner resolution, so the writer's first post can race
+// ahead of it (its ledger lookup covers that case). Entries are never cleared; a
+// later goal/topic page stamp or fleet-manager registration still wins in
+// `resolveTabIdentity`. A resume records nothing — the resumed session already
+// has its own ledger row and page stamps.
 type TabSpawnDirectory interface {
 	// Record stores the spawn facts for sessionID.
 	Record(sessionID, role, owner string)
