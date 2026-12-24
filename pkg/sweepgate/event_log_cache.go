@@ -93,10 +93,14 @@ type eventLogCache struct {
 //
 // A pass over ~20 subjects runs for ~20–40 s, so the earlier 10 s bound
 // re-listed the directory 2–4 times per pass: bulkdir.ScanDir 0.50 s of a 300 s
-// profile on v0.588.0 and 0.97 s on v0.587.3. 60 s covers a whole pass with one
-// listing while still bounding the listing's age to well under the pass
-// cadence.
-const eventScanTTL = 60 * time.Second
+// profile on v0.588.0 and 0.97 s on v0.587.3. A 60 s bound still re-listed
+// under load when a pass exceeded a minute: on the v0.597.4 300 s profile
+// (22:46) `eventLogCache.scan` was 0.72 s of the 2.93 s sweepgate root
+// (bulkdir.ScanDir over ~9,700 entries). 180 s keeps one listing per pass even
+// when a pass stretches past a minute, while still bounding the listing's age
+// to three minutes — far under the 15-minute sweep interval, and the per-file
+// refresh still re-reads every log whose size or mtime moved.
+const eventScanTTL = 180 * time.Second
 
 // eventSnapshot is one read of the event logs, handed to every consumer of one
 // subject's tick so they fold the directory once between them.
