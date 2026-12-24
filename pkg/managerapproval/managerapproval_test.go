@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -107,7 +108,7 @@ func (v vault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error
 		}
 		return ""
 	}
-	return pkg.VaultAPIPage{Body: body, Approval: pkg.VaultAPIApproval{
+	return pkg.VaultAPIPage{Body: body, Members: members(body), Approval: pkg.VaultAPIApproval{
 		At: word("approved_at"), By: word("approved_by"),
 		For: word("approved_for"), ForItem: word("approved_for_item"),
 		CriteriaConfirmedAt: word("criteria_confirmed_at"),
@@ -122,6 +123,24 @@ func (v vault) record(path string) (map[string]any, string) {
 	front := map[string]any{}
 	gomega.Expect(yaml.Unmarshal([]byte(parts[1]), &front)).To(gomega.Succeed())
 	return front, parts[2]
+}
+
+// members reads a topic's `## Goals` section the way vault-api serves it.
+func members(body string) []string {
+	var names []string
+	inside := false
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "#") {
+			inside = strings.TrimSpace(line) == "## Goals"
+			continue
+		}
+		if inside {
+			if match := regexp.MustCompile(`\[\[([^\]|#]+)`).FindStringSubmatch(line); match != nil {
+				names = append(names, strings.TrimSpace(match[1]))
+			}
+		}
+	}
+	return names
 }
 
 func frontmatter(lines ...string) string {
@@ -353,6 +372,22 @@ var _ = ginkgo.Describe("manager approval", func() {
 		expectRefused(asGoal(v, candidate(nil)), managerapproval.ReasonSubjectNotActive)
 	})
 
+	ginkgo.It("accepts a goal, and its task, declared only in the topic's Goals section", func() {
+		v := newVault()
+		v.write("23 Topics/Speed.md", approvedPage()+"# Success Criteria\n\n- [ ] SC1: The fleet is quick.\n\n## Goals\n\n- [[Next Goal]] — G1\n- [[Fast Board]] — SC1\n\n# Completion Gate\n\n- [ ] G1 — Every goal is closed.\n")
+		v.write("24 Goals/Next Goal.md", frontmatter("status: next", "phase: todo")+goalBody)
+		v.write("24 Goals/Fast Board.md", approvedPage()+goalBody)
+		v.write("25 Tasks/Cache It.md", todoTask(underGoal))
+		v.commit(commitAt)
+		decision := asTopic(v,
+			candidate(func(c *managerapproval.Candidate) {
+				c.Name, c.Kind, c.Item = "Next Goal", "goal", "G1 — Every goal is closed."
+			}),
+			candidate(func(c *managerapproval.Candidate) { c.Owner = "Fast Board" }))
+		gomega.Expect(decision.Refused).To(gomega.BeEmpty())
+		gomega.Expect(decision.Approve).To(gomega.HaveLen(2))
+	})
+
 	ginkgo.It("refuses a goal that is not under the asking topic", func() {
 		v := standard()
 		v.write("24 Goals/Fast Board.md", approvedPage()+goalBody)
@@ -390,6 +425,18 @@ var _ = ginkgo.Describe("manager approval", func() {
 			gomega.Expect(decision.Refused[0].Reason).To(gomega.Equal(managerapproval.ReasonUnconfirmed))
 			gomega.Expect(decision.Confirm).To(gomega.Equal([]managerapproval.Confirmation{
 				{Subject: "Fast Board", Kind: "goal", Items: []string{reworded}}}))
+		})
+		ginkgo.It("reads a confirmation whose offset has no colon, and one ending in Z", func() {
+			for _, at := range []string{"2026-12-05T10:00:00+0100", "2026-12-05T09:00:00Z"} {
+				v := standard()
+				confirmed := []string{"criteria_confirmed_by: operator", "criteria_confirmed_at: " + at}
+				v.write("24 Goals/Fast Board.md", approvedPage(confirmed...)+
+					strings.Replace(goalBody, sc1, "SC1: Changed.", 1))
+				v.commit(laterAt)
+				gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
+					c.Item = "SC1: Changed."
+				})).Approve).To(gomega.HaveLen(1), at)
+			}
 		})
 		ginkgo.It("still approves for the unchanged items of the same goal", func() {
 			v := standard()

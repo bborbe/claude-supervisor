@@ -124,6 +124,8 @@ type Page struct {
 	OperatorFlagged bool
 	Goals           []string
 	Topics          []string
+	// Members is a topic's declared goals, from its `## Goals` section.
+	Members         []string
 	ApprovedAt      string
 	ApprovedBy      string
 	ApprovedFor     string
@@ -273,7 +275,11 @@ func (d Decider) resolveOwner(
 		}
 		name, kind = candidate.Owner, "goal"
 	}
-	if !row.belongsTo(kind, name) {
+	if kind == "topic" && candidate.Kind == "goal" {
+		if !d.goalInTopic(ctx, row, candidate.Name, request.Subject, owners) {
+			return nil, ReasonOtherSubject
+		}
+	} else if !row.belongsTo(kind, name) {
 		return nil, ReasonOtherSubject
 	}
 	subject, seen := owners[kind+"/"+name]
@@ -284,7 +290,7 @@ func (d Decider) resolveOwner(
 	if subject == nil {
 		return nil, ReasonUnreadable
 	}
-	if nested && !subject.page.belongsTo("topic", request.Subject) {
+	if nested && !d.goalInTopic(ctx, subject.page, name, request.Subject, owners) {
 		return nil, ReasonOtherSubject
 	}
 	if nested && !d.active(ctx, "topic", request.Subject) {
@@ -294,6 +300,34 @@ func (d Decider) resolveOwner(
 		return nil, ReasonSubjectNotActive
 	}
 	return subject, ""
+}
+
+// goalInTopic reports whether a topic declares a goal: in the goal's own `topics:`
+// frontmatter, or in the topic's `## Goals` section, which is where most topics declare
+// their members.
+func (d Decider) goalInTopic(
+	ctx context.Context, goal Page, goalName, topicName string, owners map[string]*owner,
+) bool {
+	if goal.belongsTo("topic", topicName) {
+		return true
+	}
+	subject, seen := owners["topic/"+topicName]
+	if !seen {
+		subject = nil
+		if topicPage, ok := d.readPage(ctx, "topic", topicName); ok {
+			subject = &owner{name: topicName, kind: "topic", page: topicPage}
+		}
+		owners["topic/"+topicName] = subject
+	}
+	if subject == nil {
+		return false
+	}
+	for _, member := range subject.page.Members {
+		if member == goalName {
+			return true
+		}
+	}
+	return false
 }
 
 // active reports whether a page exists and is in execution.
@@ -447,12 +481,30 @@ func (p Page) baseline() (time.Time, bool) {
 	return latest, !latest.IsZero()
 }
 
+// timeLayouts are the spellings a vault page's timestamp arrives in: RFC 3339 as the
+// record endpoint serves it, and the offsets without a colon that a shell `date` writes.
+var timeLayouts = []string{
+	time.RFC3339Nano,
+	"2006-01-02T15:04:05-0700",
+	"2006-01-02 15:04:05.999999999 -0700 MST",
+	"2006-01-02 15:04:05 -0700 MST",
+	"2006-01-02 15:04:05-0700",
+	"2006-01-02T15:04:05Z0700",
+}
+
+// later returns the parsed time when it is after latest, else latest. An unparseable value
+// moves nothing, so a timestamp this cannot read never becomes a baseline.
 func later(latest time.Time, value string) time.Time {
-	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(value))
-	if err != nil || !at.After(latest) {
-		return latest
+	for _, layout := range timeLayouts {
+		at, err := time.Parse(layout, strings.TrimSpace(value))
+		if err == nil {
+			if at.After(latest) {
+				return at
+			}
+			return latest
+		}
 	}
-	return at
+	return latest
 }
 
 func (p Page) inExecution() bool {

@@ -79,7 +79,7 @@ func (v *VaultPages) Page(ctx context.Context, kind, title string) (Page, bool, 
 		Path: match.Path, Status: match.Status, Phase: phase,
 		OperatorFlagged: match.Flag &&
 			(match.FlagSetBy == "operator" || match.FlagSetBy == "legacy"),
-		Goals: linkNames(match.Goals), Topics: linkNames(match.Topics),
+		Goals: linkNames(match.Goals), Topics: linkNames(match.Topics), Members: record.Members,
 		ApprovedAt: record.Approval.At, ApprovedBy: record.Approval.By,
 		ApprovedFor: record.Approval.For, ApprovedForItem: record.Approval.ForItem,
 		ConfirmedAt: record.Approval.CriteriaConfirmedAt,
