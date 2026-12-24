@@ -168,7 +168,10 @@ func deriveVerdictNames(
 		found := index[strings.ToLower(stem+".md")]
 		title := stem
 		if found != "" {
-			title = pythonSplitextBase(found)
+			// The index value is the page path relative to the tasks directory:
+			// "Archived.md" for a live page or "archive/2026/12/01/Archived.md"
+			// for an archived one. The verdict key is always the base title.
+			title = pythonSplitextBase(pythonBasename(found))
 		}
 		if out.has(title) {
 			if !strict {
