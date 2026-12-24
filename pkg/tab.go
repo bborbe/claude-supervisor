@@ -110,10 +110,11 @@ func (t *tabClient) Spawn(ctx context.Context, options TabSpawnOptions) (string,
 	// into the one bash -lc string BuildTabInner renders, so none of them reaches
 	// this argv as a separate word.
 	cmd := exec.CommandContext(ctx, t.bin, args...)
-	// The CLI child inherits this process's environment, and WezTerm forwards it
-	// to the new pane; strip the A2A token names here as spawnEnv does for a
-	// headless child.
-	cmd.Env = withoutEnv(os.Environ(), strippedEnvPrefix)
+	// wezterm's CLI snapshots its own environment into the spawn request
+	// (portable-pty CommandBuilder::from_argv reads the CLI process env), so the
+	// child must not inherit the daemon's worker credentials, and the A2A token
+	// names are stripped here as spawnEnv does for a headless child.
+	cmd.Env = withoutEnv(StripWorkerCredentialEnv(os.Environ(), nil), strippedEnvPrefix)
 	output, err := cmd.Output()
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "could not open a tab")
