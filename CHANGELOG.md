@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.595.1
 
 - fix: **the answer-pointer Stop hook is bounded and sanitized.** The hook runs at every session's turn end, also while inert, and made 2+N sequential requests with a 10 s client timeout inside a 10 s hook limit. It now has one 2 s overall deadline (`OverallDeadline`) and an 800 ms per-request timeout (`DefaultRequestTimeout`), the hook timeout drops to 5 s, and a run that hits the deadline exits 0 (fail open). It reads the arms' open set (`GET /api/1.0/attention`) instead of `history?producer_id=<session>&limit=1000` (measured on this host: ~2 ms / 133 KB for 80 open items vs ~0.9 s warm, up to ~6 s under load for the history read), filters to the session client-side, and skips the session-record read when the session has no held answer. The card id is rendered only when it is 32 lowercase hex and the click time only when it parses as RFC3339 (re-rendered), control characters are stripped from the question, and a claim answering an error, unreadable JSON, no token or no `claimed_at` is skipped. Tests: HTTP error branches, slow store deadline, id/time shape, open-read session filter (`pkg/answerpointer/answer_pointer_test.go`). Change set: `pkg/answerpointer/answer_pointer.go`, `pkg/answerpointer/answer_pointer_test.go`, `main_subcmd_answer_pointer.go`, `hooks/hooks.json`, `docs/answer-pointer.md`, `CHANGELOG.md`. Task: bc52fbb6-0af0-4367-95a9-c972ac4191fc
 
