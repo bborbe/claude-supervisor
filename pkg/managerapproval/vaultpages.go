@@ -82,9 +82,8 @@ func (v *VaultPages) Page(ctx context.Context, kind, title string) (Page, bool, 
 		Goals: linkNames(match.Goals), Topics: linkNames(match.Topics), Members: record.Members,
 		ApprovedAt: record.Approval.At, ApprovedBy: record.Approval.By,
 		ApprovedFor: record.Approval.For, ApprovedForItem: record.Approval.ForItem,
-		ConfirmedAt: record.Approval.CriteriaConfirmedAt,
-		ConfirmedBy: record.Approval.CriteriaConfirmedBy,
-		Body:        record.Body,
+		ConfirmedItems: splitTokens(record.Approval.CriteriaConfirmedItems),
+		Body:           record.Body,
 	}, true, nil
 }
 
@@ -102,4 +101,15 @@ func linkNames(entries []string) []string {
 		}
 	}
 	return names
+}
+
+// splitTokens reads a comma-separated list of item hashes.
+func splitTokens(value string) []string {
+	var tokens []string
+	for _, part := range strings.Split(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			tokens = append(tokens, part)
+		}
+	}
+	return tokens
 }

@@ -20,6 +20,8 @@ package managerapproval
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
 	"strings"
 	"time"
@@ -100,11 +102,13 @@ type Refusal struct {
 	Reason string `json:"reason"`
 }
 
-// Confirmation is the one card a subject with changed items needs.
+// Confirmation is the one card a subject with changed items needs. Hashes is parallel to
+// Items: the token the operator's confirmation records for each item.
 type Confirmation struct {
 	Subject string   `json:"subject"`
 	Kind    string   `json:"kind"`
 	Items   []string `json:"items"`
+	Hashes  []string `json:"hashes"`
 }
 
 // Decision is the answer for one round.
@@ -130,9 +134,10 @@ type Page struct {
 	ApprovedBy      string
 	ApprovedFor     string
 	ApprovedForItem string
-	ConfirmedAt     string
-	ConfirmedBy     string
-	Body            string
+	// ConfirmedItems are the item hashes the operator confirmed for this subject. A
+	// confirmed item stays approved until its text changes, which changes its hash.
+	ConfirmedItems []string
+	Body           string
 }
 
 // Pages reads a page by kind and title. found is false when there is no such page.
@@ -182,7 +187,8 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 			if _, seen := confirm[subject.name]; !seen {
 				confirm[subject.name] = len(decision.Confirm)
 				decision.Confirm = append(decision.Confirm, Confirmation{
-					Subject: subject.name, Kind: subject.kind, Items: subject.changedItems(),
+					Subject: subject.name, Kind: subject.kind,
+					Items: subject.changedItems(), Hashes: subject.changedHashes(),
 				})
 			}
 		}
@@ -343,6 +349,10 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 		return nil
 	}
 	result := &owner{name: name, kind: kind, page: subject, changed: map[string]bool{}}
+	confirmed := map[string]bool{}
+	for _, token := range subject.ConfirmedItems {
+		confirmed[token] = true
+	}
 	approved := map[string]bool{}
 	if since, found := subject.baseline(); found {
 		if old, err := d.History.TextSince(ctx, subject.Path, since); err == nil {
@@ -352,7 +362,7 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 		}
 	}
 	for _, item := range result.openItems() {
-		if !approved[item.key] {
+		if !approved[item.key] && !confirmed[item.hash] {
 			result.changed[item.key] = true
 		}
 	}
@@ -379,6 +389,16 @@ func (o *owner) changedItems() []string {
 	return items
 }
 
+func (o *owner) changedHashes() []string {
+	hashes := []string{}
+	for _, item := range o.openItems() {
+		if o.changed[item.key] {
+			hashes = append(hashes, item.hash)
+		}
+	}
+	return hashes
+}
+
 // readPage reads one page. An unreadable page and a missing one are the same answer here:
 // nothing can be proven about it, so nothing is approved.
 func (d Decider) readPage(ctx context.Context, kind, name string) (Page, bool) {
@@ -394,6 +414,7 @@ type box struct {
 	open bool
 	text string
 	key  string
+	hash string
 }
 
 var (
@@ -456,8 +477,18 @@ func boxes(kind, body string) []box {
 	}
 	for index := range result {
 		result[index].key = normalise(result[index].text)
+		result[index].hash = itemHash(result[index].key)
 	}
 	return result
+}
+
+// itemHash is the token an operator confirmation records for one item: the first 12 hex
+// characters of the SHA-256 of its normalised text. Content, not a timestamp: a commit
+// that batches other edits cannot bless an item the operator never saw, and any wording
+// change produces a new hash that needs a new confirmation.
+func itemHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // normalise folds whitespace only: any wording change is a change.
@@ -465,18 +496,16 @@ func normalise(value string) string {
 	return strings.Join(strings.Fields(value), " ")
 }
 
-// baseline is the later of the approval and the operator's confirmation of changed
-// criteria. An approval counts when the operator gave it, or when a topic manager approved
-// the goal under this package's rule and recorded what for.
+// baseline is the time the subject was approved. An approval counts when the operator gave
+// it, or when a topic manager approved the goal under this package's rule and recorded
+// what for. Changed items the operator later confirmed are matched by content instead
+// (ConfirmedItems), never by a timestamp.
 func (p Page) baseline() (time.Time, bool) {
-	var latest time.Time
 	byManager := p.ApprovedBy == "manager" && p.ApprovedFor != "" && p.ApprovedForItem != ""
-	if p.ApprovedBy == "operator" || byManager {
-		latest = later(latest, p.ApprovedAt)
+	if p.ApprovedBy != "operator" && !byManager {
+		return time.Time{}, false
 	}
-	if p.ConfirmedBy == "operator" {
-		latest = later(latest, p.ConfirmedAt)
-	}
+	latest := later(time.Time{}, p.ApprovedAt)
 	return latest, !latest.IsZero()
 }
 

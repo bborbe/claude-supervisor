@@ -111,8 +111,7 @@ func (v vault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error
 	return pkg.VaultAPIPage{Body: body, Members: members(body), Approval: pkg.VaultAPIApproval{
 		At: word("approved_at"), By: word("approved_by"),
 		For: word("approved_for"), ForItem: word("approved_for_item"),
-		CriteriaConfirmedAt: word("criteria_confirmed_at"),
-		CriteriaConfirmedBy: word("criteria_confirmed_by"),
+		CriteriaConfirmedItems: word("criteria_confirmed_items"),
 	}}, nil
 }
 
@@ -437,20 +436,20 @@ var _ = ginkgo.Describe("manager approval", func() {
 			gomega.Expect(decision.Approve).To(gomega.BeEmpty())
 			gomega.Expect(decision.Refused).To(gomega.HaveLen(2))
 			gomega.Expect(decision.Refused[0].Reason).To(gomega.Equal(managerapproval.ReasonUnconfirmed))
-			gomega.Expect(decision.Confirm).To(gomega.Equal([]managerapproval.Confirmation{
-				{Subject: "Fast Board", Kind: "goal", Items: []string{reworded}}}))
+			gomega.Expect(decision.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(decision.Confirm[0].Subject).To(gomega.Equal("Fast Board"))
+			gomega.Expect(decision.Confirm[0].Kind).To(gomega.Equal("goal"))
+			gomega.Expect(decision.Confirm[0].Items).To(gomega.Equal([]string{reworded}))
+			gomega.Expect(decision.Confirm[0].Hashes).To(gomega.HaveLen(1))
+			gomega.Expect(decision.Confirm[0].Hashes[0]).To(gomega.MatchRegexp(`^[0-9a-f]{12}$`))
 		})
-		ginkgo.It("reads a confirmation whose offset has no colon, and one ending in Z", func() {
-			for _, at := range []string{"2026-12-05T10:00:00+0100", "2026-12-05T09:00:00Z"} {
-				v := standard()
-				confirmed := []string{"criteria_confirmed_by: operator", "criteria_confirmed_at: " + at}
-				v.write("24 Goals/Fast Board.md", approvedPage(confirmed...)+
-					strings.Replace(goalBody, sc1, "SC1: Changed.", 1))
-				v.commit(laterAt)
-				gomega.Expect(asGoal(v, candidate(func(c *managerapproval.Candidate) {
-					c.Item = "SC1: Changed."
-				})).Approve).To(gomega.HaveLen(1), at)
-			}
+		ginkgo.It("gives one hash per changed item, the same hash on every read", func() {
+			v := standard()
+			change(v)
+			first := asGoal(v, rewordedRow()).Confirm[0]
+			again := asGoal(v, rewordedRow()).Confirm[0]
+			gomega.Expect(again.Hashes).To(gomega.Equal(first.Hashes))
+			gomega.Expect(first.Hashes[0]).NotTo(gomega.Equal("000000000000"))
 		})
 		ginkgo.It("still approves for the unchanged items of the same goal", func() {
 			v := standard()
@@ -459,10 +458,13 @@ var _ = ginkgo.Describe("manager approval", func() {
 			gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
 			gomega.Expect(decision.Confirm).To(gomega.BeEmpty())
 		})
-		ginkgo.It("approves after the operator confirmed, until the text changes again", func() {
+		ginkgo.It("approves after the operator confirmed the item's hash, until the text changes again", func() {
 			v := standard()
-			confirmed := []string{"criteria_confirmed_by: operator", "criteria_confirmed_at: " + laterAt}
-			change(v, confirmed...)
+			change(v)
+			hashes := asGoal(v, rewordedRow()).Confirm[0].Hashes
+			confirmed := []string{"criteria_confirmed_items: " + strings.Join(hashes, ",")}
+			v.write("24 Goals/Fast Board.md", approvedPage(confirmed...)+
+				strings.Replace(goalBody, sc1, reworded, 1))
 			gomega.Expect(asGoal(v, rewordedRow()).Approve).To(gomega.HaveLen(1))
 
 			again := strings.Replace(reworded, "every machine", "every phone", 1)
@@ -470,10 +472,22 @@ var _ = ginkgo.Describe("manager approval", func() {
 			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = again })),
 				managerapproval.ReasonUnconfirmed)
 		})
-		ginkgo.It("does not accept a confirmation the operator did not give", func() {
+		ginkgo.It("does not accept a hash that matches no item, nor a bare timestamp", func() {
 			v := standard()
-			change(v, "criteria_confirmed_by: manager", "criteria_confirmed_at: "+laterAt)
+			change(v, "criteria_confirmed_items: 0123456789ab",
+				"criteria_confirmed_by: operator", "criteria_confirmed_at: "+laterAt)
 			expectRefused(asGoal(v, rewordedRow()), managerapproval.ReasonUnconfirmed)
+		})
+		ginkgo.It("does not let a commit that batches an edit with the confirmation bless it", func() {
+			v := standard()
+			change(v)
+			hashes := asGoal(v, rewordedRow()).Confirm[0].Hashes
+			sneaked := reworded + " And nobody reviewed it."
+			v.write("24 Goals/Fast Board.md", approvedPage("criteria_confirmed_items: "+hashes[0])+
+				strings.Replace(goalBody, sc1, sneaked, 1))
+			v.commit(laterAt)
+			expectRefused(asGoal(v, candidate(func(c *managerapproval.Candidate) { c.Item = sneaked })),
+				managerapproval.ReasonUnconfirmed)
 		})
 		ginkgo.It("counts a change in an item's indented lines", func() {
 			v := standard()
