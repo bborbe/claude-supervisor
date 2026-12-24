@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.590.0
 
 - feat: **the flagged tick closes a finished session that no terminal shows.** A `completed` or `aborted` page's live session is now an auto-close candidate (`reason=finished`), through the same guards as a held row, when a dtach server holds it with no client attached (`DtachDetachedSessions`) and no other page records it as unfinished. A finished session in an open tab is left alone. Before, only the daemon's own children were closed on a finished page, so a tab session whose self-exit did not happen ran on until someone noticed.
 - fix: **an old "you run: `/exit`" closer no longer holds the close of a session with no pane.** Nobody can type into such a session, so `gate-held` refused forever on a request the close itself fulfils. Any other unanswered closer still refuses.
