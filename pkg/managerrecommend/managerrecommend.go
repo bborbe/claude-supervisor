@@ -394,24 +394,31 @@ func memberTasks(tier Tier, subject string, page Page, tasks []Page) []Page {
 }
 
 // covers reports whether a task names the item, by its label (SC1, DoD1, G1) in the task's
-// `# Tasks` section, or in a line that refers to the goal's item (e.g. "the proof for its
-// SC5"), or by the item's full text anywhere in the body. A task's own SC1/DoD1 labels do
-// not credit it with closing the subject's same-numbered item; a label mentioned only in
-// Progress does not either.
+// `# Tasks` section, or in a cross-reference to the subject's item (e.g. "the proof for its
+// SC5", "the goal's SC5", "closes SC5"), or by the item's full text anywhere in the body.
+// A task's own SC1/DoD1 line does not credit it with closing the subject's same-numbered
+// item; a label mentioned only in Progress does not either.
 func covers(task Page, item box) bool {
 	if label := item.label(); label != "" {
-		re := labelWord(label)
-		if re.MatchString(sectionBody(task.Body, "# Tasks")) {
+		if labelWord(label).MatchString(sectionBody(task.Body, "# Tasks")) {
 			return true
 		}
+		cross := crossRef(label)
 		for _, line := range bodyLines(task.Body, "# Progress") {
-			if re.MatchString(line) && goalRef.MatchString(line) {
+			if cross.MatchString(line) {
 				return true
 			}
 		}
 	}
 	key := normalise(item.text)
 	return len(key) > 12 && strings.Contains(normalise(task.Body), key)
+}
+
+// crossRef matches a line that refers to the subject's item by label: "its SC5", "the
+// goal's SC5", "closes SC5", "proof for SC5" / "proof for its SC5".
+func crossRef(label string) *regexp.Regexp {
+	return regexp.MustCompile(
+		`(?i)\b(?:its|goal'?s|closes|proof\s+for(?:\s+its)?)\s+` + regexp.QuoteMeta(label) + `\b`)
 }
 
 // sectionBody returns the body of one `# ` section, skipping fenced code.
@@ -460,7 +467,6 @@ var (
 	boxLine  = regexp.MustCompile(`^[ \t]*[-*+] \[(.)\]\s+(.*)$`)
 	boxLabel = regexp.MustCompile(`^\W*((?:SC|DoD|G)\s*\d+[a-z]?)\b`)
 	wikilink = regexp.MustCompile(`\[\[([^\]|#]+)`)
-	goalRef  = regexp.MustCompile(`(?i)\bgoal\b`)
 )
 
 // labelWord matches an item label as a whole word. Compiling per call keeps the package

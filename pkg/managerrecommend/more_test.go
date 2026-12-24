@@ -253,12 +253,37 @@ var _ = ginkgo.Describe("ManagerRecommend blocker, checkbox and parser edge case
 		gomega.Expect(decision.Recommend[0].Action).To(gomega.Equal("open-task"))
 		gomega.Expect(decision.Recommend[0].Task).To(gomega.Equal("Work"))
 	})
-	ginkgo.It("does not credit a task whose own SC1 or DoD1 label matches the subject's", func() {
+	ginkgo.It("does not credit a task whose own goal-mentioning SC1 or DoD1 label matches the subject's", func() {
 		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
 		work := managerrecommend.Page{
 			Title: "Work", Status: "in_progress", Phase: "execution",
 			Goals: []string{"Subject"},
-			Body:  "# Success Criteria\n\n- [ ] SC1: its own criterion\n\n# Definition of Done\n\n- [ ] DoD1: its own definition\n\n# Tasks\n\n- [ ] unrelated\n",
+			Body:  "# Success Criteria\n\n- [ ] SC1: the goal is met when its own criterion ships\n\n# Definition of Done\n\n- [ ] DoD1: its own definition of done\n\n# Tasks\n\n- [ ] unrelated\n",
+		}
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateRecommend))
+		gomega.Expect(decision.Recommend[0].Action).To(gomega.Equal("file-task"))
+	})
+	ginkgo.It("credits a task line that closes the item without the word goal", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		work := managerrecommend.Page{
+			Title: "Work", Status: "in_progress", Phase: "execution",
+			Goals: []string{"Subject"},
+			Body:  "# Tasks\n\n- [ ] unrelated\n\n# Definition of Done\n\n- [ ] closes SC1\n",
+		}
+		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
+		decision := decide(managerrecommend.TierGoal, "Subject", pages)
+		gomega.Expect(decision.State).To(gomega.Equal(managerrecommend.StateRecommend))
+		gomega.Expect(decision.Recommend[0].Action).To(gomega.Equal("open-task"))
+		gomega.Expect(decision.Recommend[0].Task).To(gomega.Equal("Work"))
+	})
+	ginkgo.It("does not credit a closes-line that sits only in Progress", func() {
+		subject := managerrecommend.Page{Title: "Subject", Body: goalBody}
+		work := managerrecommend.Page{
+			Title: "Work", Status: "in_progress", Phase: "execution",
+			Goals: []string{"Subject"},
+			Body:  "# Tasks\n\n- [ ] unrelated\n\n# Progress\n\n- closes SC1\n",
 		}
 		pages := fakePages{pages: map[string]managerrecommend.Page{"goal/Subject": subject}, tasks: []managerrecommend.Page{work}}
 		decision := decide(managerrecommend.TierGoal, "Subject", pages)
