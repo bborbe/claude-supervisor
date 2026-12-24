@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.594.7
+
+- **fix** — 56b92e4 move perf bullet into v0.594.6 section
+
 ## v0.594.6
 
 - **perf** — 91ada48 census reads feed via shared cache; skip non-prompt transcript lines
