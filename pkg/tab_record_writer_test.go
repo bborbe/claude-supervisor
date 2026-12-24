@@ -780,4 +780,36 @@ var _ = ginkgo.Describe("TabRecordWriter question state wiring", func() {
 		gomega.Expect(posts[0].record.Question.ID).To(gomega.Equal("tab-1:closer:1765500000.000000"))
 		gomega.Expect(posts[0].record.Closed).To(gomega.BeNil())
 	})
+
+	ginkgo.It("ends the question when an operator prompt preceded a supersede-by-idle close", func() {
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"idle","at":"2026-12-13T09:41:11.123456Z"}`)
+		transcriptDir := ginkgo.GinkgoT().TempDir()
+		transcript := filepath.Join(transcriptDir, "tab-1.jsonl")
+		// The operator prompt started the turn; the Stop close comes two minutes later.
+		writeTabFile(transcriptDir, "tab-1.jsonl",
+			promptLine(time.Unix(1765500000, 0), "turn-op", "approve: create vault task")+"\n")
+		writeTabFile(attentionDir, "tab-1.events.jsonl", strings.Join([]string{
+			`{"type":"open","item_id":"hash-1","kind":"question","event":"Stop","detail":"pick — 1. X · 2. Y","ts":1765500000,"transcript":` + jsonString(transcript) + `}`,
+			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500120}`,
+			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500120}`,
+		}, "\n")+"\n")
+
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			nil, nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+		)
+		tabWriter.ensure(context.Background(), "tab-1")
+
+		posts := writer.snapshot()
+		gomega.Expect(posts).NotTo(gomega.BeEmpty())
+		gomega.Expect(posts[0].record.Question).To(gomega.BeNil())
+		gomega.Expect(posts[0].record.Closed).NotTo(gomega.BeNil())
+		gomega.Expect(posts[0].record.Closed.By).To(gomega.Equal("replaced"))
+		gomega.Expect(posts[0].record.Closed.QuestionID).To(gomega.Equal("tab-1:closer:1765500000.000000"))
+	})
 })

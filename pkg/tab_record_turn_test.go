@@ -70,17 +70,24 @@ func jsonString(s string) string {
 	return string(encoded)
 }
 
-var _ = ginkgo.Describe("TabPromptKindAt", func() {
+// assistantPaddingLine builds a non-user transcript line with `chars` of
+// content, used to push two user entries into different 256 KB regions.
+func assistantPaddingLine(ts time.Time, chars int) string {
+	return `{"type":"assistant","timestamp":"` + ts.UTC().Format(time.RFC3339Nano) +
+		`","message":{"content":` + jsonString(strings.Repeat("x", chars)) + `}}`
+}
+
+func writeTranscriptFile(lines ...string) string {
+	dir := ginkgo.GinkgoT().TempDir()
+	writeTabFile(dir, "sid-1.jsonl", strings.Join(lines, "\n")+"\n")
+	return filepath.Join(dir, "sid-1.jsonl")
+}
+
+var _ = ginkgo.Describe("TabPromptKindAt (prompt-time close)", func() {
 	closeTS := time.Date(2026, 12, 24, 9, 18, 40, 0, time.UTC)
 
-	writeTranscript := func(lines ...string) string {
-		dir := ginkgo.GinkgoT().TempDir()
-		writeTabFile(dir, "sid-1.jsonl", strings.Join(lines, "\n")+"\n")
-		return filepath.Join(dir, "sid-1.jsonl")
-	}
-
 	ginkgo.It("reads the first prompt of the turn's promptId group as operator", func() {
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			promptLine(closeTS.Add(-500*time.Millisecond), "turn-op", "approve: create vault task"),
 			promptLine(closeTS.Add(-100*time.Millisecond), "turn-op", "<system-reminder>x</system-reminder>"),
 		)
@@ -88,7 +95,7 @@ var _ = ginkgo.Describe("TabPromptKindAt", func() {
 	})
 
 	ginkgo.It("classifies a turn a machine message started as machine", func() {
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			promptLine(closeTS.Add(-500*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>"),
 			queuedLine(closeTS.Add(-400*time.Millisecond), "<task-notification>\n<task-id>a</task-id>"),
 		)
@@ -96,9 +103,7 @@ var _ = ginkgo.Describe("TabPromptKindAt", func() {
 	})
 
 	ginkgo.It("finds a prompt entry written 200 ms after the close as machine", func() {
-		// The previous turn's prompt is operator; the close's own prompt is the
-		// machine entry the harness writes just after the close line.
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			promptLine(closeTS.Add(-time.Second), "turn-prev", "previous operator prompt"),
 			promptLine(closeTS.Add(200*time.Millisecond), "turn-now", "<task-notification>x</task-notification>"),
 		)
@@ -106,17 +111,49 @@ var _ = ginkgo.Describe("TabPromptKindAt", func() {
 	})
 
 	ginkgo.It("finds a prompt entry written 200 ms after the close as operator", func() {
-		// The previous turn's prompt is machine; the close's own prompt is the
-		// operator entry the harness writes just after the close line.
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			promptLine(closeTS.Add(-time.Second), "turn-prev", "<system-reminder>x</system-reminder>"),
 			promptLine(closeTS.Add(200*time.Millisecond), "turn-now", "approve: create vault task"),
 		)
 		gomega.Expect(TabPromptKindAt(path, closeTS)).To(gomega.Equal(TabPromptOperator))
 	})
 
+	ginkgo.It("takes the entry nearest the close: operator at the close, machine 2 s later", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(100*time.Millisecond), "turn-op", "approve: create vault task"),
+			promptLine(closeTS.Add(2*time.Second), "turn-next", "<task-notification>x</task-notification>"),
+		)
+		gomega.Expect(TabPromptKindAt(path, closeTS)).To(gomega.Equal(TabPromptOperator))
+	})
+
+	ginkgo.It("takes the entry nearest the close: machine at the close, operator 2 s later", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(100*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>"),
+			promptLine(closeTS.Add(2*time.Second), "turn-next", "approve: create vault task"),
+		)
+		gomega.Expect(TabPromptKindAt(path, closeTS)).To(gomega.Equal(TabPromptMachine))
+	})
+
+	ginkgo.It("keeps the window across a 256 KB region boundary: nearer entry first", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-time.Second), "turn-a", "approve: create vault task"),
+			assistantPaddingLine(closeTS.Add(500*time.Millisecond), 300000),
+			promptLine(closeTS.Add(2*time.Second), "turn-b", "<task-notification>x</task-notification>"),
+		)
+		gomega.Expect(TabPromptKindAt(path, closeTS)).To(gomega.Equal(TabPromptOperator))
+	})
+
+	ginkgo.It("keeps the window across a 256 KB region boundary: nearer entry second", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-time.Second), "turn-a", "<task-notification>x</task-notification>"),
+			assistantPaddingLine(closeTS.Add(500*time.Millisecond), 300000),
+			promptLine(closeTS.Add(2*time.Second), "turn-b", "approve: create vault task"),
+		)
+		gomega.Expect(TabPromptKindAt(path, closeTS)).To(gomega.Equal(TabPromptMachine))
+	})
+
 	ginkgo.It("keeps an operator turn operator when a queued command arrives mid-turn", func() {
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			promptLine(closeTS.Add(-300*time.Millisecond), "turn-op", "approve: create vault task"),
 			queuedLine(closeTS.Add(100*time.Millisecond), "<task-notification>\n<task-id>a</task-id>"),
 		)
@@ -124,14 +161,14 @@ var _ = ginkgo.Describe("TabPromptKindAt", func() {
 	})
 
 	ginkgo.It("falls back to the newest prompt when no entry carries a promptId", func() {
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			queuedLine(closeTS.Add(-100*time.Millisecond), "<task-notification>\n<task-id>a</task-id>"),
 		)
 		gomega.Expect(TabPromptKindAt(path, closeTS)).To(gomega.Equal(TabPromptMachine))
 	})
 
 	ginkgo.It("ignores a prompt outside the window", func() {
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			promptLine(closeTS.Add(-200*time.Millisecond), "turn-op", "approve"),
 			promptLine(closeTS.Add(time.Hour), "turn-later", "<task-notification>x</task-notification>"),
 		)
@@ -142,9 +179,7 @@ var _ = ginkgo.Describe("TabPromptKindAt", func() {
 		saved := tabTranscriptMaxBytes
 		tabTranscriptMaxBytes = 512
 		ginkgo.DeferCleanup(func() { tabTranscriptMaxBytes = saved })
-		// The prompt entry is older than the last read chunk (256 KB), so the
-		// backwards walk never reaches it within the cap.
-		path := writeTranscript(
+		path := writeTranscriptFile(
 			promptLine(closeTS.Add(-100*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>"),
 			`{"type":"assistant","timestamp":"`+closeTS.Add(-50*time.Millisecond).UTC().Format(time.RFC3339Nano)+`","message":{"content":`+jsonString(strings.Repeat("padding ", 40000))+`}}`,
 		)
@@ -159,39 +194,109 @@ var _ = ginkgo.Describe("TabPromptKindAt", func() {
 	})
 })
 
+var _ = ginkgo.Describe("TabPromptKindBeforeClose (turn-end close)", func() {
+	closeTS := time.Date(2026, 12, 24, 9, 20, 0, 0, time.UTC)
+
+	ginkgo.It("classifies an operator prompt that started the turn as operator", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-2*time.Minute), "turn-op", "approve: create vault task"),
+			promptLine(closeTS.Add(-time.Minute), "turn-op", "Create one task file in the vault"),
+		)
+		gomega.Expect(TabPromptKindBeforeClose(path, closeTS)).To(gomega.Equal(TabPromptOperator))
+	})
+
+	ginkgo.It("classifies a machine message that started the turn as machine", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-2*time.Minute), "turn-machine", "<system-reminder>x</system-reminder>"),
+			queuedLine(closeTS.Add(-time.Minute), "<task-notification>\n<task-id>a</task-id>"),
+		)
+		gomega.Expect(TabPromptKindBeforeClose(path, closeTS)).To(gomega.Equal(TabPromptMachine))
+	})
+
+	ginkgo.It("keeps an operator turn operator when a queued command arrives mid-turn", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-2*time.Minute), "turn-op", "approve: create vault task"),
+			queuedLine(closeTS.Add(-time.Minute), "<task-notification>\n<task-id>a</task-id>"),
+		)
+		gomega.Expect(TabPromptKindBeforeClose(path, closeTS)).To(gomega.Equal(TabPromptOperator))
+	})
+
+	ginkgo.It("answers undecidable when no prompt lies at or before the close", func() {
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(time.Minute), "turn-later", "approve"),
+		)
+		gomega.Expect(TabPromptKindBeforeClose(path, closeTS)).To(gomega.Equal(TabPromptUndecidable))
+	})
+})
+
 var _ = ginkgo.Describe("TabRecordWriter.promptKindFunc", func() {
 	newWriter := func() *TabRecordWriter {
 		return NewTabRecordWriter(nil, nil, nil, nil, "", "")
 	}
 
 	ginkgo.It("reads the transcript the open line recorded", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		path := filepath.Join(dir, "sid-1.jsonl")
 		closeTS := time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC)
-		writeTabFile(dir, "sid-1.jsonl",
-			promptLine(closeTS.Add(-200*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>")+"\n")
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-200*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>"))
 		classify := newWriter().promptKindFunc(context.Background(), "sid-1")
-		gomega.Expect(classify(path, closeTS)).To(gomega.Equal(TabPromptMachine))
+		gomega.Expect(classify(path, closeTS, TabPromptAtClose)).To(gomega.Equal(TabPromptMachine))
 	})
 
 	ginkgo.It("answers operator for a missing transcript", func() {
 		classify := newWriter().promptKindFunc(context.Background(), "sid-1")
-		gomega.Expect(classify("", time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC))).
+		gomega.Expect(classify("", time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC), TabPromptAtClose)).
 			To(gomega.Equal(TabPromptOperator))
 	})
 
 	ginkgo.It("caches a decided classification per close line", func() {
-		dir := ginkgo.GinkgoT().TempDir()
-		path := filepath.Join(dir, "sid-1.jsonl")
 		closeTS := time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC)
-		writeTabFile(dir, "sid-1.jsonl",
-			promptLine(closeTS.Add(-200*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>")+"\n")
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-200*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>"))
 		w := newWriter()
 		classify := w.promptKindFunc(context.Background(), "sid-1")
-		gomega.Expect(classify(path, closeTS)).To(gomega.Equal(TabPromptMachine))
+		gomega.Expect(classify(path, closeTS, TabPromptAtClose)).To(gomega.Equal(TabPromptMachine))
 		// Rewrite the transcript with an operator prompt: the cached answer stands.
-		writeTabFile(dir, "sid-1.jsonl",
+		writeTabFile(filepath.Dir(path), "sid-1.jsonl",
 			promptLine(closeTS.Add(-200*time.Millisecond), "turn-op", "operator prompt")+"\n")
-		gomega.Expect(classify(path, closeTS)).To(gomega.Equal(TabPromptMachine))
+		gomega.Expect(classify(path, closeTS, TabPromptAtClose)).To(gomega.Equal(TabPromptMachine))
+	})
+
+	ginkgo.It("reads an old undecidable close once across two refreshes", func() {
+		savedLoader := tabLoadTranscriptTail
+		reads := 0
+		tabLoadTranscriptTail = func(p string) []byte {
+			reads++
+			return savedLoader(p)
+		}
+		ginkgo.DeferCleanup(func() { tabLoadTranscriptTail = savedLoader })
+
+		closeTS := time.Now().Add(-10 * time.Minute)
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-2*time.Minute), "turn-machine", "<system-reminder>x</system-reminder>"))
+		w := newWriter()
+		first := w.promptKindFunc(context.Background(), "sid-1")
+		gomega.Expect(first(path, closeTS, TabPromptAtClose)).To(gomega.Equal(TabPromptUndecidable))
+		second := w.promptKindFunc(context.Background(), "sid-1")
+		gomega.Expect(second(path, closeTS, TabPromptAtClose)).To(gomega.Equal(TabPromptUndecidable))
+		gomega.Expect(reads).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("decides several closes of one refresh from one transcript read", func() {
+		savedLoader := tabLoadTranscriptTail
+		reads := 0
+		tabLoadTranscriptTail = func(p string) []byte {
+			reads++
+			return savedLoader(p)
+		}
+		ginkgo.DeferCleanup(func() { tabLoadTranscriptTail = savedLoader })
+
+		closeTS := time.Date(2026, 12, 23, 17, 40, 0, 0, time.UTC)
+		path := writeTranscriptFile(
+			promptLine(closeTS.Add(-200*time.Millisecond), "turn-machine", "<system-reminder>x</system-reminder>"))
+		classify := newWriter().promptKindFunc(context.Background(), "sid-1")
+		gomega.Expect(classify(path, closeTS, TabPromptAtClose)).To(gomega.Equal(TabPromptMachine))
+		gomega.Expect(classify(path, closeTS.Add(5*time.Second), TabPromptBeforeClose)).
+			To(gomega.Equal(TabPromptMachine))
+		gomega.Expect(reads).To(gomega.Equal(1))
 	})
 })

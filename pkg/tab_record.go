@@ -168,9 +168,11 @@ type TabQuestionState struct {
 	Closed *TabCloseLine
 }
 
-// PromptKindFunc classifies the prompt at a close's timestamp. A nil func
+// PromptKindFunc classifies the prompt at a close's timestamp. `shape` tells it
+// whether the close was written at the prompt time (a window around the close)
+// or at the turn end (the last prompt at or before the close). A nil func
 // treats every prompt as operator, which keeps the pre-fix behaviour.
-type PromptKindFunc func(transcript string, closeTS time.Time) TabPromptKind
+type PromptKindFunc func(transcript string, closeTS time.Time, shape TabPromptShape) TabPromptKind
 
 // ReadTabHeartbeat reads `<sid>.json`, returning nil when it is absent.
 //
@@ -321,7 +323,7 @@ func ReadTabQuestionState(
 			state.Closed = tabEndingCloseFor(sessionID, q, event)
 			return state
 		case event.ClosedBy == "UserPromptSubmit" && !tabCloseIsLocalOnly(event) &&
-			tabPromptKindAt(promptKindAt, q.Transcript, event.TS) == TabPromptOperator:
+			tabPromptKindAt(promptKindAt, q.Transcript, event.TS, TabPromptAtClose) == TabPromptOperator:
 			state.Open = nil
 			state.Closed = tabEndingCloseFor(sessionID, q, event)
 			return state
@@ -359,13 +361,17 @@ func tabCloseEndsQuestion(
 		if tabCloseIsLocalOnly(event) {
 			return false
 		}
-		return tabPromptKindAt(promptKindAt, q.Transcript, event.TS) == TabPromptOperator
+		return tabPromptKindAt(promptKindAt, q.Transcript, event.TS, TabPromptAtClose) ==
+			TabPromptOperator
 	case "SupersededByNewItem":
 		if tabEventIsQuestion(kindByItem[event.SupersededBy]) {
 			return true // a newer question replaces it
 		}
-		// Superseded by an idle row: the turn that ended superseded it.
-		return tabPromptKindAt(promptKindAt, q.Transcript, event.TS) == TabPromptOperator
+		// Superseded by an idle row: the turn that ended superseded it. Its close
+		// is the Stop, at the end of the turn, so the turn-starting prompt lies
+		// at or before the close.
+		return tabPromptKindAt(promptKindAt, q.Transcript, event.TS, TabPromptBeforeClose) ==
+			TabPromptOperator
 	default:
 		return true
 	}
@@ -377,11 +383,12 @@ func tabPromptKindAt(
 	promptKindAt PromptKindFunc,
 	transcript string,
 	ts float64,
+	shape TabPromptShape,
 ) TabPromptKind {
 	if promptKindAt == nil || ts == 0 {
 		return TabPromptOperator
 	}
-	return promptKindAt(transcript, time.Unix(0, int64(ts*float64(time.Second))).UTC())
+	return promptKindAt(transcript, time.Unix(0, int64(ts*float64(time.Second))).UTC(), shape)
 }
 
 // tabEndingCloseFor names the close that ended q, with q's question id so the

@@ -214,7 +214,7 @@ var _ = ginkgo.Describe("ReadTabHeartbeat", func() {
 var _ = ginkgo.Describe("ReadTabQuestionState", func() {
 	closerOpenLine := `{"type":"open","item_id":"hash-1","kind":"question","event":"Stop","detail":"pick — 1. X · 2. Y","ts":1765500000}`
 	machineBefore := func(cutoff int64) PromptKindFunc {
-		return func(_ string, ts time.Time) TabPromptKind {
+		return func(_ string, ts time.Time, _ TabPromptShape) TabPromptKind {
 			if ts.Unix() < cutoff {
 				return TabPromptMachine
 			}
@@ -267,7 +267,9 @@ var _ = ginkgo.Describe("ReadTabQuestionState", func() {
 			`{"item_id":"hash-1","closed_by":"SupersededByNewItem","superseded_by":"idle-1","ts":1765500002}`,
 			`{"type":"open","item_id":"idle-1","kind":"idle","event":"Stop","ts":1765500002}`,
 		}, "\n")+"\n")
-		undecidable := func(_ string, _ time.Time) TabPromptKind { return TabPromptUndecidable }
+		undecidable := func(_ string, _ time.Time, _ TabPromptShape) TabPromptKind {
+			return TabPromptUndecidable
+		}
 		state := ReadTabQuestionState(dir, "sid-1", undecidable)
 		gomega.Expect(state.Found).To(gomega.BeTrue())
 		gomega.Expect(state.Open).NotTo(gomega.BeNil())

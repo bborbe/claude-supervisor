@@ -16,22 +16,60 @@ import (
 	"time"
 )
 
-// The transcript is read from its tail in windows, bounded by these sizes.
+// The transcript is read from its tail, bounded by these sizes.
 var (
-	// tabPromptWindow is how far around a close's timestamp its prompt entry may
+	// tabPromptWindow is how far around a prompt-time close its prompt entry may
 	// lie. The hook writes the close line before the harness writes the user
 	// entry, so the entry can be slightly after the close (measured: 21 % of
 	// closes had their entry only within 2 s AFTER the close).
 	tabPromptWindow = 3 * time.Second
-	// tabTranscriptWindowBytes is one read chunk of the transcript tail.
-	tabTranscriptWindowBytes = 256 * 1024
-	// tabTranscriptMaxBytes bounds how far back the read walks looking for the
-	// window. A close whose prompt entry lies beyond it is undecidable.
+	// tabTranscriptMaxBytes bounds how much of the transcript tail is loaded.
+	// A close whose prompt entry lies beyond it is undecidable.
 	tabTranscriptMaxBytes = 8 * 1024 * 1024
 )
 
 // tabPromptKindCacheMax bounds the per-close classification cache on the writer.
 const tabPromptKindCacheMax = 1024
+
+// tabUndecidableCacheAge is how old a close must be before an undecidable
+// classification is cached. A late-written prompt entry arrives within seconds
+// of the close; an old close with no entry in reach stays undecidable, and
+// caching it keeps a cold start from re-reading the transcript per close.
+var tabUndecidableCacheAge = 60 * time.Second
+
+// tabLoadTranscriptTail reads the last `tabTranscriptMaxBytes` of a transcript,
+// dropping a leading partial line when it truncated. It is a package var so a
+// test can count the reads.
+var tabLoadTranscriptTail = func(transcriptPath string) []byte {
+	if transcriptPath == "" {
+		return nil
+	}
+	info, err := os.Stat(transcriptPath)
+	if err != nil || info.IsDir() {
+		return nil
+	}
+	file, err := os.Open(transcriptPath)
+	if err != nil {
+		return nil
+	}
+	defer func() { _ = file.Close() }()
+	start := info.Size() - int64(tabTranscriptMaxBytes)
+	if start < 0 {
+		start = 0
+	}
+	buf := make([]byte, info.Size()-start)
+	if _, err := file.ReadAt(buf, start); err != nil && err != io.EOF {
+		return nil
+	}
+	if start > 0 {
+		index := bytes.IndexByte(buf, '\n')
+		if index < 0 {
+			return nil
+		}
+		buf = buf[index+1:]
+	}
+	return buf
+}
 
 // TabPromptKind is what the transcript says about the prompt at a close.
 type TabPromptKind string
@@ -41,10 +79,27 @@ const (
 	TabPromptMachine TabPromptKind = "machine"
 	// TabPromptOperator is a prompt the operator typed.
 	TabPromptOperator TabPromptKind = "operator"
-	// TabPromptUndecidable is a close whose prompt entry lies outside the
-	// transcript reach: neither a machine message nor an operator prompt is
-	// proven, so the close must not end the question.
+	// TabPromptUndecidable is a close whose prompt entry is not in reach:
+	// neither a machine message nor an operator prompt is proven, so the close
+	// must not end the question.
 	TabPromptUndecidable TabPromptKind = "undecidable"
+)
+
+// TabPromptShape tells the classifier which close shape it is classifying.
+//
+// A `UserPromptSubmit` close is written at the prompt time, so its prompt entry
+// lies within `tabPromptWindow` of the close (before or after). A
+// `SupersededByNewItem` close is written at the Stop, at the end of the turn,
+// so its turn-starting prompt lies at or before the close — a window around
+// the close would miss it.
+type TabPromptShape string
+
+const (
+	// TabPromptAtClose classifies a prompt-time close (a window around the close).
+	TabPromptAtClose TabPromptShape = "at-close"
+	// TabPromptBeforeClose classifies a turn-end close (the last prompt at or
+	// before the close).
+	TabPromptBeforeClose TabPromptShape = "before-close"
 )
 
 // machineMessagePrefixes are the prefixes of a prompt the harness or another
@@ -93,39 +148,129 @@ type transcriptUserEntry struct {
 	text     string
 }
 
-// TabPromptKindAt classifies the prompt at closeTS from the transcript entries
-// within `tabPromptWindow` on either side of it.
-//
-// The transcript groups one turn's user entries under a `promptId`: the FIRST
-// user entry carrying the turn's `promptId` is the prompt that started it (the
-// operator's message, or the machine message the harness injected). A turn that
-// carries no `promptId` falls back to the newest entry in the window.
-//
-// A missing or unreadable transcript, or a close whose prompt entry lies beyond
-// the transcript reach, is TabPromptUndecidable — the close must not end the
-// question on a guess.
+// transcriptTailData is the parsed user entries of a transcript's tail, newest
+// first, loaded once per refresh and shared by every close classified in it.
+type transcriptTailData struct {
+	path    string
+	entries []transcriptUserEntry
+	ok      bool
+}
+
+// loadTranscriptTail reads and parses the transcript tail once.
+func loadTranscriptTail(transcriptPath string) *transcriptTailData {
+	tail := &transcriptTailData{path: transcriptPath}
+	if transcriptPath == "" {
+		return tail
+	}
+	data := tabLoadTranscriptTail(transcriptPath)
+	if len(data) == 0 {
+		return tail
+	}
+	raw := bytes.Split(data, []byte("\n"))
+	for i := len(raw) - 1; i >= 0; i-- {
+		entry, ok := transcriptUserEntryFromLine(raw[i])
+		if !ok {
+			continue
+		}
+		tail.entries = append(tail.entries, entry)
+	}
+	tail.ok = true
+	return tail
+}
+
+// TabPromptKindAt classifies the prompt of a prompt-time close (a
+// `UserPromptSubmit` close): the prompt entry lies within `tabPromptWindow` of
+// the close. The entry nearest the close anchors the turn; the earliest entry
+// of its `promptId` group is the turn-starting prompt.
 func TabPromptKindAt(transcriptPath string, closeTS time.Time) TabPromptKind {
-	entries := readTranscriptEntriesAround(transcriptPath, closeTS)
-	if len(entries) == 0 {
+	return classifyPromptAtClose(loadTranscriptTail(transcriptPath), closeTS)
+}
+
+// TabPromptKindBeforeClose classifies the prompt of a turn-end close (a
+// `SupersededByNewItem` close): the turn-starting prompt is the newest prompt
+// at or before the close.
+func TabPromptKindBeforeClose(transcriptPath string, closeTS time.Time) TabPromptKind {
+	return classifyPromptBeforeClose(loadTranscriptTail(transcriptPath), closeTS)
+}
+
+// classifyPromptAtClose classifies a prompt-time close from the parsed tail.
+func classifyPromptAtClose(tail *transcriptTailData, closeTS time.Time) TabPromptKind {
+	if tail == nil || !tail.ok || len(tail.entries) == 0 {
 		return TabPromptUndecidable
 	}
-	// entries is newest-first. The first entry carrying a promptId anchors the
-	// turn; the earliest entry of that same promptId is the turn-starting prompt.
-	// A queued_command attachment carries no promptId and can arrive mid-turn
-	// (newer than the anchor), so empty-promptId entries are skipped rather than
-	// read as the turn's first prompt.
+	from := closeTS.Add(-tabPromptWindow)
+	to := closeTS.Add(tabPromptWindow)
+	// The entry nearest the close anchors the turn; an entry carrying a
+	// promptId is preferred over a promptId-less queued_command attachment that
+	// arrived mid-turn.
+	best := -1
+	var bestDist time.Duration
+	bestAny := -1
+	var bestAnyDist time.Duration
+	for i, entry := range tail.entries {
+		if entry.ts.Before(from) || entry.ts.After(to) {
+			continue
+		}
+		dist := entry.ts.Sub(closeTS)
+		if dist < 0 {
+			dist = -dist
+		}
+		if bestAny < 0 || dist < bestAnyDist {
+			bestAny, bestAnyDist = i, dist
+		}
+		if entry.promptID != "" && (best < 0 || dist < bestDist) {
+			best, bestDist = i, dist
+		}
+	}
+	if best < 0 {
+		best = bestAny
+	}
+	if best < 0 {
+		return TabPromptUndecidable
+	}
+	anchor := tail.entries[best].promptID
+	if anchor == "" {
+		return promptKindOf(tail.entries[best].text)
+	}
+	return promptKindOf(tailGroupFirstText(tail.entries, best, anchor))
+}
+
+// classifyPromptBeforeClose classifies a turn-end close from the parsed tail.
+func classifyPromptBeforeClose(tail *transcriptTailData, closeTS time.Time) TabPromptKind {
+	if tail == nil || !tail.ok || len(tail.entries) == 0 {
+		return TabPromptUndecidable
+	}
 	anchor := ""
-	for _, entry := range entries {
+	anchorIndex := -1
+	for i, entry := range tail.entries {
+		if entry.ts.After(closeTS) {
+			continue
+		}
 		if entry.promptID != "" {
-			anchor = entry.promptID
+			anchor, anchorIndex = entry.promptID, i
 			break
 		}
 	}
-	if anchor == "" {
-		return promptKindOf(entries[0].text)
+	if anchorIndex < 0 {
+		// No entry carries a promptId: the newest entry at or before the close.
+		for _, entry := range tail.entries {
+			if entry.ts.After(closeTS) {
+				continue
+			}
+			return promptKindOf(entry.text)
+		}
+		return TabPromptUndecidable
 	}
-	start := entries[0].text
-	for _, entry := range entries {
+	return promptKindOf(tailGroupFirstText(tail.entries, anchorIndex, anchor))
+}
+
+// tailGroupFirstText returns the text of the earliest entry of the anchor's
+// promptId group (entries is newest-first, the anchor at anchorIndex). Entries
+// with no promptId (a mid-turn queued_command attachment) are skipped.
+func tailGroupFirstText(entries []transcriptUserEntry, anchorIndex int, anchor string) string {
+	start := entries[anchorIndex].text
+	for i := anchorIndex; i < len(entries); i++ {
+		entry := entries[i]
 		if entry.promptID == "" {
 			continue
 		}
@@ -134,7 +279,7 @@ func TabPromptKindAt(transcriptPath string, closeTS time.Time) TabPromptKind {
 		}
 		start = entry.text
 	}
-	return promptKindOf(start)
+	return start
 }
 
 // promptKindOf maps a prompt's text onto its kind.
@@ -147,12 +292,14 @@ func promptKindOf(text string) TabPromptKind {
 
 // promptKindFunc returns the classifier ReadTabQuestionState calls at each
 // close's timestamp, with its result cached per close line so a refresh does
-// not re-read the transcript for the same close. The transcript path comes from
-// the question's open line; when it carried none it is derived from the
-// session's registered cwd. A missing transcript answers TabPromptOperator,
-// which keeps the pre-fix behaviour: the close stands.
+// not re-read the transcript for the same close. One refresh loads the
+// transcript tail at most once and answers every close of that refresh from it.
+// The transcript path comes from the question's open line; when it carried none
+// it is derived from the session's registered cwd. A missing transcript answers
+// TabPromptOperator, which keeps the pre-fix behaviour: the close stands.
 func (w *TabRecordWriter) promptKindFunc(ctx context.Context, sessionID string) PromptKindFunc {
-	return func(transcript string, closeTS time.Time) TabPromptKind {
+	var tail *transcriptTailData
+	return func(transcript string, closeTS time.Time, shape TabPromptShape) TabPromptKind {
 		path := transcript
 		if path == "" && w.registry != nil {
 			cwd, err := w.registry.Cwd(ctx, sessionID)
@@ -163,17 +310,24 @@ func (w *TabRecordWriter) promptKindFunc(ctx context.Context, sessionID string) 
 		if path == "" {
 			return TabPromptOperator
 		}
-		key := path + "|" + strconv.FormatInt(closeTS.UnixNano(), 10)
+		key := path + "|" + strconv.FormatInt(closeTS.UnixNano(), 10) + "|" + string(shape)
 		w.mutex.Lock()
 		if kind, ok := w.promptKinds[key]; ok {
 			w.mutex.Unlock()
 			return kind
 		}
 		w.mutex.Unlock()
-		kind := TabPromptKindAt(path, closeTS)
-		if kind == TabPromptUndecidable {
-			// Not cached: the harness may write the prompt entry moments after
-			// the close, and the next refresh must see it.
+		if tail == nil || tail.path != path {
+			tail = loadTranscriptTail(path)
+		}
+		var kind TabPromptKind
+		if shape == TabPromptBeforeClose {
+			kind = classifyPromptBeforeClose(tail, closeTS)
+		} else {
+			kind = classifyPromptAtClose(tail, closeTS)
+		}
+		if kind == TabPromptUndecidable && time.Since(closeTS) < tabUndecidableCacheAge {
+			// A late-written prompt entry may still arrive; do not cache this.
 			return kind
 		}
 		w.mutex.Lock()
@@ -233,76 +387,6 @@ func tabTranscriptPathForCwd(cwd, sessionID string) string {
 		return matches[0]
 	}
 	return ""
-}
-
-// readTranscriptEntriesAround returns the user-role prompts whose timestamp
-// lies within `tabPromptWindow` of closeTS, newest first, read from the
-// transcript tail. It walks backwards in chunks and stops once it has passed
-// the window or reached the cap.
-func readTranscriptEntriesAround(
-	transcriptPath string,
-	closeTS time.Time,
-) []transcriptUserEntry {
-	if transcriptPath == "" {
-		return nil
-	}
-	info, err := os.Stat(transcriptPath)
-	if err != nil || info.IsDir() {
-		return nil
-	}
-	file, err := os.Open(transcriptPath)
-	if err != nil {
-		return nil
-	}
-	defer func() { _ = file.Close() }()
-
-	from := closeTS.Add(-tabPromptWindow)
-	to := closeTS.Add(tabPromptWindow)
-	end := info.Size()
-	var carry []byte
-	var read int64
-	var entries []transcriptUserEntry
-	for end > 0 && read < int64(tabTranscriptMaxBytes) {
-		start := end - int64(tabTranscriptWindowBytes)
-		if start < 0 {
-			start = 0
-		}
-		chunk := make([]byte, end-start)
-		if _, err := file.ReadAt(chunk, start); err != nil && err != io.EOF {
-			return entries
-		}
-		read += int64(len(chunk))
-		if len(carry) > 0 {
-			chunk = append(chunk, carry...)
-		}
-		lines := bytes.Split(chunk, []byte("\n"))
-		if start > 0 && len(lines) > 0 {
-			carry = append([]byte(nil), lines[0]...)
-			lines = lines[1:]
-		} else {
-			carry = nil
-		}
-		passed := false
-		for i := len(lines) - 1; i >= 0; i-- {
-			entry, ok := transcriptUserEntryFromLine(lines[i])
-			if !ok {
-				continue
-			}
-			if entry.ts.After(to) {
-				continue
-			}
-			if entry.ts.Before(from) {
-				passed = true
-				continue
-			}
-			entries = append(entries, entry)
-		}
-		if passed || len(entries) > 0 {
-			break
-		}
-		end = start
-	}
-	return entries
 }
 
 // transcriptUserEntryFromLine decodes one transcript line into a user-role
