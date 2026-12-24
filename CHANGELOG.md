@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a goal or topic manager recommends only the work its own subject's open items need.** New `claude-wrapper manager-recommend decide --vault --tier goal|topic --subject --today` (`pkg/managerrecommend`) reads the subject page and its tasks from vault-api and returns the next step: `close` (every SC/DoD — goal — or SC/Completion Gate — topic — item met: recommend nothing), `recommend` (only the items that can move now or have no task yet, each named), `wait-operator` / `wait-blocked` (report the wait), or `defer` (every open item waits on a known future date: earliest start date). No false defer: work that can start now, an open operator question, an unapproved or missing task, an invalid or already-due `defer_date`, or a blocker with no date never produces one. Rule doc `docs/manager-recommend.md`; new round step `commands/steps/manager-recommend.md` wired as row 4g in `commands/goal-drive.md` and `commands/topic-drive.md`; both arms (`commands/goal-loop.md`, `commands/topic-loop.md`) carry the rule inline. Task: 9d112f79-79ea-45e1-9cd9-e06e2ad6e2ec
+
 ## v0.589.1
 
 - fix: **the exited-worker close names the reason `worker_exited` for a permission card, so the store stops refusing it 409 as a tier-manager held gate.** `closeExitedWorkerCards` calls `CloseWithReason(ctx, itemID, "worker_exited")` for a `permission` card (POST `/close` with `{"reason":"worker_exited"}` and no arm); every other card class keeps the empty close, and `BoardDelivery.CardCloser` is now `AttentionReasonCloser` so only this path can send a reason. An old store ignores the unknown field and runs its arm-less Close, so the wrapper still fails safely with 409 and the card stays open. Tests: `pkg/board_close_exited_test.go`. Task: c3e09fcb-fb00-4fa2-b9b1-d9ff013ec9f2
