@@ -23,7 +23,7 @@ var _ = ginkgo.Describe("BuildTabInner", func() {
 			Prompt:   "hello",
 			Env:      map[string]string{"PERMISSION_MODE": "acceptEdits"},
 		})
-		gomega.Expect(inner).To(gomega.HavePrefix("export PERMISSION_MODE='acceptEdits'; "))
+		gomega.Expect(inner).To(gomega.HavePrefix(tabEnvStrip + "export PERMISSION_MODE='acceptEdits'; "))
 		gomega.Expect(inner).To(gomega.ContainSubstring("cd '/work' && { "))
 	})
 
@@ -82,9 +82,19 @@ var _ = ginkgo.Describe("BuildTabInner", func() {
 		const prefix = "unset CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN " +
 			"CLAUDE_CODE_SESSION_ID CLAUDE_CODE_CHILD_SESSION; " +
 			"export CLAUDE_CODE_ENTRYPOINT='cli'; "
-		gomega.Expect(inner).To(gomega.HavePrefix(prefix))
+		gomega.Expect(inner).To(gomega.HavePrefix(tabEnvStrip + prefix))
 		gomega.Expect(strings.Index(inner, "unset ")).To(gomega.BeNumerically("<",
 			strings.Index(inner, "export PERMISSION_MODE")))
+	})
+
+	ginkgo.It("strips every SUPERVISOR_A2A_TOKEN_* key before the launcher runs", func() {
+		inner := BuildTabInner(TabSpawnOptions{
+			Cwd: "/work", Launcher: "/scripts/cc-x", TabName: "⚙ t", Prompt: "hello",
+		})
+		gomega.Expect(inner).To(gomega.HavePrefix(tabEnvStrip))
+		gomega.Expect(tabEnvStrip).To(gomega.ContainSubstring("SUPERVISOR_A2A_TOKEN_*"))
+		gomega.Expect(strings.Index(inner, "SUPERVISOR_A2A_TOKEN_")).To(gomega.BeNumerically("<",
+			strings.Index(inner, "cd ")))
 	})
 
 	ginkgo.It("renders --resume between the launcher and -n", func() {
@@ -110,7 +120,7 @@ var _ = ginkgo.Describe("BuildTabInner", func() {
 			Cwd: "/work", Launcher: "/scripts/cc-x", TabName: "⚙ t", Prompt: "do it",
 			Resume: id,
 		})
-		gomega.Expect(inner).To(gomega.HavePrefix("export CC_SUPERVISOR_RESUME=1; "))
+		gomega.Expect(inner).To(gomega.HavePrefix(tabEnvStrip + "export CC_SUPERVISOR_RESUME=1; "))
 	})
 
 	ginkgo.It("does not mark a fresh spawn with the resume signal", func() {

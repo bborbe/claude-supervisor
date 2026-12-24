@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -108,7 +109,12 @@ func (t *tabClient) Spawn(ctx context.Context, options TabSpawnOptions) (string,
 	// caller-supplied value (cwd, launcher, tab name, prompt, env) is single-quoted
 	// into the one bash -lc string BuildTabInner renders, so none of them reaches
 	// this argv as a separate word.
-	output, err := exec.CommandContext(ctx, t.bin, args...).Output()
+	cmd := exec.CommandContext(ctx, t.bin, args...)
+	// The CLI child inherits this process's environment, and WezTerm forwards it
+	// to the new pane; strip the A2A token names here as spawnEnv does for a
+	// headless child.
+	cmd.Env = withoutEnv(os.Environ(), strippedEnvPrefix)
+	output, err := cmd.Output()
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "could not open a tab")
 	}
@@ -208,6 +214,12 @@ var inheritedSessionVars = []string{
 	"CLAUDE_CODE_CHILD_SESSION",
 }
 
+// tabEnvStrip unsets every SUPERVISOR_A2A_TOKEN_* key in the pane's shell before
+// the launcher runs. The pane can inherit the WezTerm server's environment, so
+// the same prefix spawnEnv strips for a headless child is stripped here too.
+// `compgen -e` lists exported names only, so no token value is ever read.
+const tabEnvStrip = `for _cc_v in $(compgen -e); do case "$_cc_v" in SUPERVISOR_A2A_TOKEN_*) unset "$_cc_v";; esac; done; unset _cc_v; `
+
 // BuildTabInner renders the `bash -lc` command a spawned pane runs.
 //
 // Three details are load-bearing and each was a measured defect:
@@ -230,6 +242,7 @@ var inheritedSessionVars = []string{
 //     and an empty Prompt omits the trailing prompt word.
 func BuildTabInner(options TabSpawnOptions) string {
 	var builder strings.Builder
+	builder.WriteString(tabEnvStrip)
 	if options.ResetSessionEnv {
 		builder.WriteString("unset ")
 		builder.WriteString(strings.Join(inheritedSessionVars, " "))

@@ -198,22 +198,22 @@ var _ = ginkgo.Describe("spawnEnv", func() {
 		}
 	})
 
-	ginkgo.It("strips the two A2A token names the daemon inherits", func() {
+	ginkgo.It("strips every SUPERVISOR_A2A_TOKEN_* key the daemon inherits", func() {
 		env := spawnEnv([]string{
 			"PATH=/usr/bin",
 			"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV=dummy-octopus-dev",
 			"SUPERVISOR_A2A_TOKEN_DOCKER=dummy-docker",
+			"SUPERVISOR_A2A_TOKEN_SUN=dummy-sun",
 		}, nil)
 		gomega.Expect(env).To(gomega.ContainElement("PATH=/usr/bin"))
 		for _, entry := range env {
-			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV="))
-			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_DOCKER="))
+			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_"))
 		}
 	})
 
-	// An override must not reintroduce a stripped name: the strip runs on the
+	// An override must not reintroduce a stripped key: the strip runs on the
 	// merged result, not only on the inherited environment.
-	ginkgo.It("strips a stripped name supplied as an override", func() {
+	ginkgo.It("strips a SUPERVISOR_A2A_TOKEN_* key supplied as an override", func() {
 		env := spawnEnv(nil, map[string]string{
 			"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV": "dummy-octopus-dev",
 			"SUPERVISOR_A2A_TOKEN_DOCKER":      "dummy-docker",
@@ -221,21 +221,20 @@ var _ = ginkgo.Describe("spawnEnv", func() {
 		})
 		gomega.Expect(env).To(gomega.ContainElement("ANTHROPIC_BASE_URL=http://127.0.0.1:8788"))
 		for _, entry := range env {
-			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV="))
-			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_DOCKER="))
+			gomega.Expect(entry).NotTo(gomega.HavePrefix("SUPERVISOR_A2A_TOKEN_"))
 		}
 	})
 
-	// Only the two named keys are stripped: the other SUPERVISOR_A2A_TOKEN_*
-	// names and unrelated entries pass through unchanged.
-	ginkgo.It("keeps other SUPERVISOR_A2A_TOKEN_* names and unrelated entries", func() {
+	// Only the prefixed keys are stripped: unrelated entries, including a
+	// key that merely contains the prefix, pass through unchanged.
+	ginkgo.It("keeps unrelated entries and a key that only contains the prefix", func() {
 		env := spawnEnv([]string{
 			"PATH=/usr/bin",
-			"SUPERVISOR_A2A_TOKEN_SUN=dummy-sun",
+			"MY_SUPERVISOR_A2A_TOKEN_NOTE=dummy-note",
 			"BARE",
 		}, nil)
 		gomega.Expect(env).To(gomega.ContainElement("PATH=/usr/bin"))
-		gomega.Expect(env).To(gomega.ContainElement("SUPERVISOR_A2A_TOKEN_SUN=dummy-sun"))
+		gomega.Expect(env).To(gomega.ContainElement("MY_SUPERVISOR_A2A_TOKEN_NOTE=dummy-note"))
 		gomega.Expect(env).To(gomega.ContainElement("BARE"))
 	})
 })
