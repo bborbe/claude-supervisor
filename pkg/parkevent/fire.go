@@ -22,7 +22,8 @@ const pageRestoreTimeout = 30 * time.Second
 type TaskPage struct {
 	// Name is the task title vault-cli resolved.
 	Name string `json:"name"`
-	// Vault is the vault the page lives in; filled by the caller, not by vault-cli.
+	// Vault is the vault the page lives in, as vault-cli reports it; empty when
+	// the CLI answered without one, and then the caller's own vault applies.
 	Vault string `json:"vault"`
 	// Status is the page's task status, e.g. in_progress, hold, completed.
 	Status string `json:"status"`

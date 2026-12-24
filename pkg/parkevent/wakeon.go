@@ -277,7 +277,10 @@ func resolveWakeTask(ctx context.Context, cli VaultCLI, wake *WakeOn, task strin
 	if err != nil {
 		return errors.Wrapf(ctx, err, "--wake-on names a task that cannot be read")
 	}
-	wake.Task, wake.Vault = page.Name, page.Vault
+	wake.Task = page.Name
+	if page.Vault != "" {
+		wake.Vault = page.Vault
+	}
 	if err := wake.Validate(ctx); err != nil {
 		return err
 	}

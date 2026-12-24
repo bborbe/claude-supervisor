@@ -64,11 +64,12 @@ var _ = ginkgo.Describe("SC7 register --wake-on", func() {
 	var deps *Deps
 	var fields map[string]string
 	var status map[string]string
+	var omitVault bool
 
 	ginkgo.BeforeEach(func() {
 		dir = ginkgo.GinkgoT().TempDir()
 		now = time.Date(2026, 12, 23, 8, 0, 0, 0, time.UTC)
-		fields, status = map[string]string{}, map[string]string{}
+		fields, status, omitVault = map[string]string{}, map[string]string{}, false
 		page := filepath.Join(dir, "page.md")
 		gomega.Expect(os.WriteFile(page, []byte("# Progress\n"), 0o600)).To(gomega.Succeed())
 		deps = &Deps{
@@ -87,7 +88,11 @@ var _ = ginkgo.Describe("SC7 register --wake-on", func() {
 				if set, ok := status[args[2]]; ok {
 					state = set
 				}
-				return `{"name":"` + args[2] + `","vault":"private-personal","status":"` + state +
+				vaultField := `"vault":"private-personal",`
+				if omitVault {
+					vaultField = ""
+				}
+				return `{"name":"` + args[2] + `",` + vaultField + `"status":"` + state +
 					`","defer_date":"` + fields[args[2]+"/defer_date"] + `","file_path":"` + page + `"}`, "", 0, nil
 			},
 		}
@@ -317,6 +322,14 @@ var _ = ginkgo.Describe("SC7 register --wake-on", func() {
 
 	ginkgo.It("pins a blocking task to the vault it resolved in", func() {
 		code, out := register("Task", "s1", "the blocker", "--wake-on", "task:Blocker")
+		gomega.Expect(code).To(gomega.Equal(ExitOK), out)
+		gomega.Expect(only().WakeOn.Spec()).To(gomega.Equal("task:private-personal/Blocker"))
+	})
+
+	ginkgo.It("keeps --vault when vault-cli answers without a vault", func() {
+		omitVault = true
+		code, out := run("register", "--task", "Task", "--session", "s1", "--event", "the blocker",
+			"--recheck", recheck, "--vault", "private-personal", "--wake-on", "task:Blocker")
 		gomega.Expect(code).To(gomega.Equal(ExitOK), out)
 		gomega.Expect(only().WakeOn.Spec()).To(gomega.Equal("task:private-personal/Blocker"))
 	})
