@@ -51,6 +51,32 @@ func ScanDir(ctx context.Context, dir string) ([]Entry, error) {
 	return entries, nil
 }
 
+// ScanDirChecked is ScanDir that reports a directory it could not list: the
+// per-entry fallback swallows a failed os.ReadDir as an empty listing, so a
+// caller that must not confuse "unreadable" with "empty" reads the error here.
+// A directory that does not exist returns its not-exist error.
+func ScanDirChecked(ctx context.Context, dir string) ([]Entry, error) {
+	entries, err := bulkScanDir(ctx, dir)
+	if err == nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		return entries, nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	dirEntries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		return nil, readErr
+	}
+	entries = entriesFromDirEntries(ctx, dirEntries)
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return entries, nil
+}
+
 // statDir is the per-entry fallback: os.ReadDir plus one Info per entry. It
 // tolerates entries that vanish between the listing and the stat.
 func statDir(ctx context.Context, dir string) []Entry {
@@ -58,6 +84,13 @@ func statDir(ctx context.Context, dir string) []Entry {
 	if err != nil {
 		return nil
 	}
+	return entriesFromDirEntries(ctx, dirEntries)
+}
+
+// entriesFromDirEntries builds the entry list from one os.ReadDir result. An
+// entry whose Info fails is skipped: it vanished between the listing and the
+// stat, which is not a directory read failure.
+func entriesFromDirEntries(ctx context.Context, dirEntries []os.DirEntry) []Entry {
 	entries := make([]Entry, 0, len(dirEntries))
 	for _, entry := range dirEntries {
 		if err := ctx.Err(); err != nil {

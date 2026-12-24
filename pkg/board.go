@@ -111,6 +111,11 @@ type BoardItem struct {
 	// exclusive with `resolved_by` — the store refuses a body carrying both unless
 	// they name the same binding.
 	InvocationID string `json:"invocation_id"`
+	// Target is the tier currently responsible for answering the card: `operator`,
+	// `fleet`, `topic:<title>` or `goal:<title>`. The store's escalation job moves
+	// it one rung per deadline, so the answer path reads it to accept the
+	// escalated tier once a card has been re-targeted.
+	Target string `json:"target"`
 }
 
 // BoardAnswer is one answer unit inside an item.

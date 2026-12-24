@@ -147,6 +147,7 @@ func VaultIndexFromVaultAPI(
 	}
 	taskGoals := map[string][]string{}
 	taskManagedBy := map[string]string{}
+	taskPaths := map[string]string{}
 	for _, row := range taskRows {
 		if !wanted[row.Vault] {
 			continue
@@ -157,6 +158,9 @@ func VaultIndexFromVaultAPI(
 		}
 		taskTitles = append(taskTitles, title)
 		key := strings.ToLower(title)
+		if row.Path != "" {
+			taskPaths[key] = row.Path
+		}
 		if links := trimAll(pkg.GoalNamesFromRow(row.Goals)); len(links) > 0 {
 			taskGoals[key] = links
 		}
@@ -192,6 +196,7 @@ func VaultIndexFromVaultAPI(
 		Topics:        topics,
 		Goals:         goals,
 		TaskTitles:    taskTitles,
+		TaskPaths:     taskPaths,
 		TaskGoals:     taskGoals,
 		GoalTopics:    goalTopics,
 		TaskManagedBy: taskManagedBy,
