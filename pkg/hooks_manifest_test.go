@@ -43,7 +43,8 @@ type hooksManifest struct {
 }
 
 type hooksGroup struct {
-	Hooks []hooksEntry `json:"hooks"`
+	Matcher string       `json:"matcher"`
+	Hooks   []hooksEntry `json:"hooks"`
 }
 
 type hooksEntry struct {
@@ -176,5 +177,20 @@ var _ = ginkgo.Describe("hooks/hooks.json manifest contract", func() {
 			"the permission relay must not name a script: %s", command)
 		gomega.Expect(command).To(gomega.ContainSubstring("exit 0"),
 			"the permission relay must fail open when the binary is absent: %s", command)
+	})
+
+	ginkgo.It("runs the answer-drain hook as the unscoped SessionStart group", func() {
+		groups := manifest.Hooks["SessionStart"]
+		gomega.Expect(groups).To(gomega.HaveLen(1),
+			"expected exactly one SessionStart hook group, got %d", len(groups))
+		gomega.Expect(groups[0].Matcher).To(gomega.BeEmpty(),
+			"the SessionStart drain is unscoped — it runs for every start and resume")
+		gomega.Expect(groups[0].Hooks).To(gomega.HaveLen(1),
+			"expected exactly one SessionStart hook entry, got %d", len(groups[0].Hooks))
+		hook := groups[0].Hooks[0]
+		gomega.Expect(hook.Command).To(gomega.Equal("claude-wrapper"),
+			"the answer drain runs the claude-wrapper subcommand, got %q", hook.Command)
+		gomega.Expect(hook.Args).To(gomega.Equal([]string{"answer-drain"}),
+			"the SessionStart hook must run `claude-wrapper answer-drain`, got %v", hook.Args)
 	})
 })
