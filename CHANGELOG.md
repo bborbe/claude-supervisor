@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the fleetboard vault-index build sorts row indices instead of cloning the row slice, and hands back a single vault's cached rows without copying them first, cutting the index rebuild's allocation.** Measured on the v0.597.4 allocation profile (`/tmp/h5974-alloc.pb.gz`, pid 84075, ~1.7 h, 79.57 GB total): `fleetboard.VaultIndexFromVaultAPI` 5.94 GB cum, of which `sortVaultRows` `slices.Clone` 1.54 GB and the per-vault `append` copy 1.54 GB — every 15 s `VaultIndexCache` rebuild copied the 872-byte `VaultAPIRow` structs twice before sorting. `sortedRowOrder` now returns the vault-then-path index order (`slices.SortStableFunc`), the three loops read rows through it, and a scoped read of one vault returns the read cache's slice directly. Tests: `go test -mod=mod -count=1 ./pkg/fleetboard/` passes. Change set: `pkg/fleetboard/vaultdisk.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
+
 ## v0.597.6
 
 - perf: **the sweep-gate event-log listing is reused for 180 s instead of 60 s, keeping one directory scan per pass even when a pass runs past a minute.** Measured on the v0.597.4 300 s profile (`/tmp/claude-wrapper-v0.597.4-profile-20261224-2246.pb.gz`, 17.35 s total): `sweepgate.(*TickRunner).Run` 2.93 s, of which `eventLogCache.scan` 0.72 s (`bulkdir.ScanDir` over ~9,700 entries) — the 60 s bound re-listed mid-pass under load. 180 s stays far under the 15-minute sweep interval and the per-file refresh still re-reads every log whose size or mtime moved. Tests: `pkg/sweepgate` suite passes. Change set: `pkg/sweepgate/event_log_cache.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
