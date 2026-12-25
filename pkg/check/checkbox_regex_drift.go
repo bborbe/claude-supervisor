@@ -21,8 +21,10 @@ import (
 const (
 	// checkboxRegexDriftReader is the reader file carrying the hand-copied regex.
 	checkboxRegexDriftReader = "pkg/goalclosureread/goalclosureread.go"
-	// checkboxRegexDriftUpstream is vault-cli's storage.CheckboxRegex source, deliberately
-	// `master` (not a tag) so the comparison is against what upstream says now.
+	// checkboxRegexDriftUpstream is the vault library's storage.CheckboxRegex source,
+	// deliberately `master` (not a tag) so the comparison is against what upstream says
+	// now. The file moved from bborbe/vault-cli to bborbe/vault when the vault code moved
+	// (vault-cli's pkg/storage now holds only alias.go, so the old URL 404s).
 	checkboxRegexDriftUpstream = "https://raw.githubusercontent.com/bborbe/vault/master/pkg/storage/base.go"
 	// checkboxRegexDriftTimeoutSeconds is the curl --max-time value.
 	checkboxRegexDriftTimeoutSeconds = 10
