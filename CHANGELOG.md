@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`check-checkbox-regex-drift` reads the upstream regex from `bborbe/vault`, where `storage.CheckboxRegex` moved, so the precommit check stops failing with a 404 and unblocks every PR's `test` job.** The vault code moved from `bborbe/vault-cli` to `bborbe/vault` (`bborbe/vault-cli/pkg/storage` now holds only `alias.go`); the check's upstream URL pointed at `bborbe/vault-cli/master/pkg/storage/base.go`, which 404s, so `make precommit` failed closed on every PR (#2325, #2326, #2327, #2280 at the time). The URL now points at `bborbe/vault/master/pkg/storage/base.go`; the local `checkboxRegex` matches the moved `CheckboxRegex` byte for byte. Tests: `go test -mod=mod -count=1 ./pkg/check/` passes. Change set: `pkg/check/checkbox_regex_drift.go`, `pkg/check/checks_batch10_test.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29 (blocker fix outside the task scope, per manager)
+
 ## v0.599.0
 
 - feat: **`claude-wrapper flagged-triage` reads the waits it left undecided.** It asks GitHub whether a named release contains its commit, reads the wait from the session's `⏰ Ends:`, the census `waiting_on` or `park_event`. It decides such a text only when it understands all of it: known phrases about references, or a window with a dated end; and it calls a wait over only when no second source disagrees. It never decides from `# Progress`. Any other wording needs a reader. A row that needs one carries a `brief` of at most 2,500 characters, and without `--json` the report is a table.
