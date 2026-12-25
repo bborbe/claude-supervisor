@@ -1808,15 +1808,14 @@ func (t *FlaggedTick) tickFromRowsWith(
 	}
 	recent := recentlySpawned(ledger)
 	// The child table answers when the ledger cannot, so a controller outage does
-	// not empty the double-open guard.
-	t.mergeChildSpawnTimes(ctx, recent)
+	// not empty the double-open guard. One List serves both the spawn-time merge
+	// and the liveness map below — the tick previously listed the store twice.
+	childLive, childErr := t.childTable(ctx, recent)
 	t.mergeOpened(recent)
 	ended := endedAtBySession(ledger)
 	// Which sessions the ledger says are over. A terminal status alone does not
 	// admit a row — `childLive` must also prove the process gone. See decision().
 	dead := endedSessions(ledger)
-	// One session-store read per tick: a 50-row batch must not List 50 times.
-	childLive, childErr := t.childLiveness(ctx)
 	// One registry read per tick, for the same reason: it decides whether a
 	// no-session row's spawn is still live, which is what lets the
 	// recently-spawned guard end instead of holding the row for its full window.

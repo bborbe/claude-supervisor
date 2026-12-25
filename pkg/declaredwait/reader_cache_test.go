@@ -211,3 +211,14 @@ var _ = ginkgo.Describe("Reader cache", func() {
 		gomega.Expect(record.TS).To(gomega.BeNil())
 	})
 })
+
+var _ = ginkgo.It("ReadWait tells an unreadable log from no wait", func() {
+	cfg := Config{StateDir: ginkgo.GinkgoT().TempDir()}
+	_, found, err := ReadWait(cfg, "none")
+	gomega.Expect(found).To(gomega.BeFalse())
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	// A directory in the log's place exists and cannot be read as a file.
+	gomega.Expect(os.Mkdir(filepath.Join(cfg.StateDir, "sid.events.jsonl"), 0o700)).To(gomega.Succeed())
+	_, _, err = ReadWait(cfg, "sid")
+	gomega.Expect(err).To(gomega.HaveOccurred())
+})

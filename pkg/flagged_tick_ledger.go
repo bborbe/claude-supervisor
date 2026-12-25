@@ -175,16 +175,28 @@ func (t *FlaggedTick) sessionStore(ctx context.Context) SessionStore {
 // An unreadable store yields an empty map, which admits nothing: a failed read
 // must not be read as "every child is gone".
 func (t *FlaggedTick) childLiveness(ctx context.Context) (map[string]bool, error) {
-	out := map[string]bool{}
-	store := t.sessionStore(ctx)
-	if store == nil {
-		return out, nil
-	}
-	records, err := store.List(ctx)
+	records, err := t.childRecords(ctx)
 	if err != nil {
 		t.logf("flagged-tick: child table read failed, no row is provably gone: %v", err)
-		return out, err
+		return map[string]bool{}, err
 	}
+	return childLivenessFrom(records), nil
+}
+
+// childRecords lists the child table once. Both the liveness map and the
+// spawn-time merge are built from the same listing, so one tick pays for one
+// List instead of two.
+func (t *FlaggedTick) childRecords(ctx context.Context) ([]SessionRecord, error) {
+	store := t.sessionStore(ctx)
+	if store == nil {
+		return nil, nil
+	}
+	return store.List(ctx)
+}
+
+// childLivenessFrom answers childLiveness from a listing already read.
+func childLivenessFrom(records []SessionRecord) map[string]bool {
+	out := map[string]bool{}
 	for _, record := range records {
 		// A pid of 0 names no process. Treat the record as unknown rather than
 		// gone: admitting it would open a second session on a child that may
@@ -194,7 +206,24 @@ func (t *FlaggedTick) childLiveness(ctx context.Context) (map[string]bool, error
 		}
 		out[record.ID] = pidAlive(record.ChildPID)
 	}
-	return out, nil
+	return out
+}
+
+// childTable reads the child table once per tick and returns both answers the
+// tick needs from it: the live-by-session map and the spawn-time merge into
+// recent. Measured on the v0.597.8 profile: mergeChildSpawnTimes 0.05 s over 4
+// runs, all of it sessionStore.List — a second List for childLiveness followed.
+func (t *FlaggedTick) childTable(
+	ctx context.Context, recent map[string]time.Time,
+) (map[string]bool, error) {
+	records, err := t.childRecords(ctx)
+	if err != nil {
+		t.logf("flagged-tick: child table read failed, recently-spawned guard is ledger-only: %v", err)
+		t.logf("flagged-tick: child table read failed, no row is provably gone: %v", err)
+		return map[string]bool{}, err
+	}
+	mergeChildSpawnTimesFrom(records, recent)
+	return childLivenessFrom(records), nil
 }
 
 // endedAtBySession maps a session id to the instant its last turn ended, which
@@ -277,15 +306,17 @@ func recentlySpawned(rows []LedgerRow) map[string]time.Time {
 // the ledger cannot. A record whose child pid is gone is not a spawn to stay away
 // from, and a record with no pid check would suppress a row forever.
 func (t *FlaggedTick) mergeChildSpawnTimes(ctx context.Context, out map[string]time.Time) {
-	store := t.sessionStore(ctx)
-	if store == nil {
-		return
-	}
-	records, err := store.List(ctx)
+	records, err := t.childRecords(ctx)
 	if err != nil {
 		t.logf("flagged-tick: child table read failed, recently-spawned guard is ledger-only: %v", err)
 		return
 	}
+	mergeChildSpawnTimesFrom(records, out)
+}
+
+// mergeChildSpawnTimesFrom adds the spawn times of the wrapper's own live
+// children from a listing already read.
+func mergeChildSpawnTimesFrom(records []SessionRecord, out map[string]time.Time) {
 	for _, record := range records {
 		if record.ID == "" || !pidAlive(record.ChildPID) {
 			continue
