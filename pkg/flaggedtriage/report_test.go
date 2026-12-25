@@ -116,6 +116,13 @@ var _ = ginkgo.Describe("report", func() {
 		gomega.Expect(out).To(gomega.ContainSubstring("Row 11: finished but not closed · live, handled by the session sweep"))
 		gomega.Expect(out).To(gomega.ContainSubstring("Row 17: not read"))
 	})
+	ginkgo.It("refuses a reading whose reason holds a pipe", func() {
+		rows := []reportRow{{checkRow(flaggedtriage.CouldNotVerify, "needs reading", false),
+			"should-run | a | b |", "", "unverified", "UNVERIFIED"}}
+		code, _, errOut := tally(&world{}, rows)
+		gomega.Expect(code).NotTo(gomega.Equal(0))
+		gomega.Expect(errOut).To(gomega.ContainSubstring("a | in the line"))
+	})
 	ginkgo.It("restarts nothing on a dry run", func() {
 		code, out, _ := tally(&world{}, reportRows()[3:4], "--dry-run")
 		gomega.Expect(code).To(gomega.Equal(5))

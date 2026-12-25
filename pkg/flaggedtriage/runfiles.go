@@ -104,6 +104,8 @@ func readReadings(ctx context.Context, path string, check *Report) (map[int]read
 		number, err := strconv.Atoi(fields[0])
 		got := reading{verdict: Verdict(fields[1]), reason: oneLine(fields[2]), question: oneLine(fields[3])}
 		switch {
+		case strings.Contains(fields[3], "|"):
+			return nil, fail("a | in the line")
 		case err != nil || number < 1 || number > len(check.Rows):
 			return nil, fail("no such row")
 		case !check.Rows[number-1].needsReader():
