@@ -34,7 +34,7 @@ const pullRequestFields = "state,isDraft,labels,headRefOid,mergeable,reviews,sta
 
 // releaseQuery compares the commit with the newest tags in one call. GitHub
 // compares tag → commit, so a commit the tag contains is BEHIND or IDENTICAL.
-const releaseQuery = `query($owner:String!,$name:String!,$commit:String!){` +
+const releaseQuery = `query($owner:String!,$name:String!,$commit:GitObjectID!){` +
 	`repository(owner:$owner,name:$name){refs(refPrefix:"refs/tags/",first:20,` +
 	`orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name compare(headRef:$commit){status}}}}}`
 
