@@ -379,7 +379,16 @@ func newKeepaliveJob(
 			newRestartDeferralDrain(act, store, now, logf),
 		},
 		Procedures: procedures,
-		Logf:       logf,
+		// Drop the tick's row lists when the tick ends instead of holding them
+		// until the next tick's pre-step (v0.599.0 inuse heap: 81.63 MB under
+		// keepaliveRowCache.ListVault).
+		PostSteps: []func(context.Context) error{
+			func(context.Context) error {
+				rowCache.Reset()
+				return nil
+			},
+		},
+		Logf: logf,
 	}, wake, nil
 }
 
@@ -416,6 +425,7 @@ func newEventWakeJob(params eventWakeParams) *pkg.EventWakeJob {
 			pkg.RefreshVaultReads()
 			rowCache.Reset()
 		},
+		ReleaseRows: rowCache.Reset,
 		Due: newDueParkWatchProcedure(
 			params.filtered, params.registry, params.act, params.now, params.vaultAPI, rowCache, params.guard,
 		),

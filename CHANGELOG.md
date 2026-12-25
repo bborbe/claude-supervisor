@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the keepalive and event-wake jobs release their row caches when a tick ends instead of holding the full-vault rows until the next tick, taking ~82 MB off the live heap the collector marks under `GOMEMLIMIT=1024MiB`.** Measured on the v0.599.0 inuse heap at 10:55 (`/tmp/h5990-inuse-1056.pb.gz`, 807.85 MB inuse; HeapAlloc 869 MB, NextGC 949.7 MB, RSS 1.19 GB): `main.(*keepaliveRowCache).ListVault` retained 81.63 MB — full-row vault task lists cached for the tick but left in the cache until the next tick's pre-step (15 min later), so the heap stayed pinned near the limit (the 10:47–10:52 profile ran `runtime.gcBgMarkWorker` 94.77 s = 65.17 %). `KeepaliveJob` gains `PostSteps` (run after the procedures, a failure logged and non-fatal) wired to `rowCache.Reset()`; `EventWakeJob` gains `ReleaseRows`, called at the end of every `Tick`, wired to its `rowCache.Reset()`. Tests: `go test -mod=mod -count=1 ./pkg/ -run TestPkg -args -ginkgo.focus='KeepaliveJob|EventWakeJob'` passes (new specs: post-steps run after procedures and a post-step failure is logged; event wake releases the row cache every tick); `go build ./...` passes. Change set: `pkg/keepalive.go`, `pkg/keepalive_test.go`, `pkg/event_wake.go`, `pkg/event_wake_test.go`, `main_keepalive.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
+
 ## v0.599.0
 
 - feat: **`claude-wrapper flagged-triage` reads the waits it left undecided.** It asks GitHub whether a named release contains its commit, reads the wait from the session's `⏰ Ends:`, the census `waiting_on` or `park_event`. It decides such a text only when it understands all of it: known phrases about references, or a window with a dated end; and it calls a wait over only when no second source disagrees. It never decides from `# Progress`. Any other wording needs a reader. A row that needs one carries a `brief` of at most 2,500 characters, and without `--json` the report is a table.
