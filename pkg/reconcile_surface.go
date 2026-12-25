@@ -601,11 +601,58 @@ func (s *ReconcileSurface) readPage(
 	return readReconcilePage(ctx, s.VaultCLI, vault, kind, name)
 }
 
-// readReconcilePage reads the page's frontmatter fields through vault-cli, which reads
-// the file itself. `status` runs first and is the page-existence check: a page
-// that cannot be read refuses the whole request.
+// reconcilePageKeys is every frontmatter field a reconcile page read covers.
+var reconcilePageKeys = []string{
+	"status",
+	"claude_session_id",
+	"defer_date",
+	"role",
+	"mode",
+	"flag",
+	"flag_set_by",
+	"goal_loop",
+	"target",
+	"shipping",
+	"running",
+}
+
+// reconcileConfirmWantedKeys are the fields ConfirmWanted's decision reads:
+// status, flag and flag_set_by (operatorFlagged), defer_date (pageHoldOrDeferred)
+// and running. Each field is one vault-cli process, so a confirmer reads only
+// what DecideReconcile consumes.
+var reconcileConfirmWantedKeys = []string{
+	"status",
+	"flag",
+	"flag_set_by",
+	"defer_date",
+	"running",
+}
+
+// reconcileConfirmStoppedKeys are the fields ConfirmStopped's decision reads:
+// ConfirmWanted's plus claude_session_id, which it compares with the row's.
+var reconcileConfirmStoppedKeys = []string{
+	"status",
+	"claude_session_id",
+	"flag",
+	"flag_set_by",
+	"defer_date",
+	"running",
+}
+
+// readReconcilePage reads every frontmatter field the reconcile decision uses
+// through vault-cli, which reads the file itself. `status` runs first and is the
+// page-existence check: a page that cannot be read refuses the whole request.
 func readReconcilePage(
 	ctx context.Context, runner CommandRunner, vault, kind, name string,
+) (reconcilePage, error) {
+	return readReconcilePageKeys(ctx, runner, vault, kind, name, reconcilePageKeys)
+}
+
+// readReconcilePageKeys reads the named frontmatter fields through vault-cli,
+// one process per field. `status` must come first: it is the page-existence
+// check, and a page that cannot be read refuses the whole read.
+func readReconcilePageKeys(
+	ctx context.Context, runner CommandRunner, vault, kind, name string, keys []string,
 ) (reconcilePage, error) {
 	get := func(key string) (string, error) {
 		if runner == nil {
@@ -617,38 +664,38 @@ func readReconcilePage(
 		}
 		return strings.TrimSpace(string(out)), nil
 	}
-	status, err := get("status")
-	if err != nil {
-		return reconcilePage{}, err
-	}
-	page := reconcilePage{Status: status}
-	values := []struct {
-		key  string
-		dest *string
-	}{
-		{"claude_session_id", &page.SessionID},
-		{"defer_date", &page.DeferDate},
-		{"role", &page.Role},
-		{"mode", &page.Mode},
-		{"flag", &page.Flag},
-		{"flag_set_by", &page.FlagSetBy},
-		{"goal_loop", &page.GoalLoop},
-		{"target", &page.Target},
-		{"shipping", &page.Shipping},
-	}
-	for _, value := range values {
-		got, getErr := get(value.key)
-		if getErr != nil {
-			return reconcilePage{}, getErr
+	page := reconcilePage{}
+	for _, key := range keys {
+		got, err := get(key)
+		if err != nil {
+			return reconcilePage{}, err
 		}
-		*value.dest = got
+		switch key {
+		case "status":
+			page.Status = got
+		case "claude_session_id":
+			page.SessionID = got
+		case "defer_date":
+			page.DeferDate = got
+		case "role":
+			page.Role = got
+		case "mode":
+			page.Mode = got
+		case "flag":
+			page.Flag = got
+		case "flag_set_by":
+			page.FlagSetBy = got
+		case "goal_loop":
+			page.GoalLoop = got
+		case "target":
+			page.Target = got
+		case "shipping":
+			page.Shipping = got
+		case "running":
+			page.Running = got == "true"
+			page.RunningSet = got == "true" || got == "false"
+		}
 	}
-	running, err := get("running")
-	if err != nil {
-		return reconcilePage{}, err
-	}
-	page.Running = running == "true"
-	page.RunningSet = running == "true" || running == "false"
 	return page, nil
 }
 

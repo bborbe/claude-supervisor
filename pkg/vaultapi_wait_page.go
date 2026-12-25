@@ -13,10 +13,8 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// VaultWaitPage is the typed read of the page fields that say what a row waits on.
-//
-// vault-api parses the page; this only names the scalars, so a caller does not
-// reach into the untyped record map.
+// VaultWaitPage is the typed read of the page fields that say what a row waits on;
+// vault-api parses the page, this only names the scalars.
 type VaultWaitPage struct {
 	Status    string
 	SessionID string
@@ -33,8 +31,9 @@ type VaultWaitPage struct {
 	Body      string
 }
 
-// WaitPage reads one task, goal or topic page by title, which the task
-// route takes as well as the index id TaskRecord passes.
+// WaitPage reads one task, goal or topic page by title. The task route takes
+// the title as well as the index id: vault-api's Index.GetTask reads taskByID,
+// where registerTask registers item.ID, item.Title and slugify(item.Title).
 //
 // found is false for a 404 — this vault has no such page of this kind — which a
 // caller resolving a blocker needs apart from an outage. Every other failure is
@@ -93,12 +92,12 @@ func (c HTTPVaultAPIClient) WaitPage(
 	}, true, nil
 }
 
-// recordFlagSet is FlagSet over a decoded record: a task flag must be a boolean, a
-// goal or topic flag is read textually.
+// recordFlagSet is FlagSet over a decoded record: a task flag is a YAML boolean
+// (a quoted scalar is a string), a goal or topic flag is read textually.
 func recordFlagSet(value any, kind string) bool {
 	if kind == "task" {
-		set, _ := value.(bool)
-		return set
+		set, ok := value.(bool)
+		return ok && set || !ok && slices.Contains([]string{"yes", "Yes", "YES", "on", "On", "ON", "y", "Y"}, recordScalarString(value))
 	}
 	return slices.Contains(flagTruthy, strings.ToLower(recordScalarString(value)))
 }

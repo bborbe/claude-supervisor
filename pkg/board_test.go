@@ -382,6 +382,55 @@ var _ = ginkgo.Describe("board delivery", func() {
 			gomega.Expect(store.reasons).To(gomega.Equal([]string{"park gone — owner holds no park"}))
 		})
 
+		// ⚠️ The gone park is permanent and the store keeps serving the answered
+		// card as open, so tick re-adds it on every pass. Without a per-item
+		// terminal mark the arm re-posted an attempt record on every tick:
+		// measured 2026-12-24, 21 expired attempt POSTs in 0.1 s at 22:20:36 CET,
+		// repeating, each a separate attention-controller bbolt commit/fdatasync.
+		ginkgo.It("records the terminal park-gone attempt once across ticks — no per-tick re-post", func() {
+			supervisor := &boardSupervisor{sessions: []Session{{ID: "session-1", Cwd: "/tmp", State: StateExited}}}
+			item := permissionItem("")
+			item.RequestID = "req-1"
+			store := &fakeBoardStore{items: []BoardItem{item}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			for i := 0; i < 10; i++ {
+				delivery.tick(context.Background(), map[string]string{})
+			}
+
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{"claude-wrapper:board:park-gone"}))
+			gomega.Expect(store.reasons).To(gomega.Equal([]string{"park gone — owner holds no park"}))
+		})
+
+		// The terminal budget is per item id: a second exited-owner card is still
+		// recorded once, so a genuinely new attempt is never suppressed.
+		ginkgo.It("still records a terminal park-gone attempt for a fresh exited-owner card", func() {
+			supervisor := &boardSupervisor{sessions: []Session{
+				{ID: "session-1", Cwd: "/tmp", State: StateExited},
+				{ID: "session-2", Cwd: "/tmp", State: StateExited},
+			}}
+			first := permissionItem("")
+			first.RequestID = "req-1"
+			store := &fakeBoardStore{items: []BoardItem{first}}
+			delivery := &BoardDelivery{Supervisor: supervisor, Store: store}
+
+			delivery.tick(context.Background(), map[string]string{})
+
+			second := permissionItem("")
+			second.ItemID = "item-2"
+			second.ProducerID = "session-2"
+			second.RequestID = "req-2"
+			store.items = append(store.items, second)
+			delivery.tick(context.Background(), map[string]string{})
+
+			gomega.Expect(store.attempts).To(gomega.Equal([]string{"item-1=expired", "item-2=expired"}))
+			gomega.Expect(store.carriers).To(gomega.Equal([]string{
+				"claude-wrapper:board:park-gone",
+				"claude-wrapper:board:park-gone",
+			}))
+		})
+
 		ginkgo.It("records NO park-gone attempt for a decision card answered after its worker exited", func() {
 			// The attention-controller resumes the session to deliver this answer;
 			// a terminal expired attempt would report it lost.

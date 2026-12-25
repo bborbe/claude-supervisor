@@ -52,6 +52,39 @@ var _ = ginkgo.Describe("eventIndexMemo", func() {
 		gomega.Expect(second.byItem).To(gomega.HaveKey("a"))
 	})
 
+	ginkgo.It("reuses an already item-id-ordered snapshot as the sorted slice", func() {
+		orderedRecords := []FeedRecord{
+			{ItemID: "a", Kind: "idle", SessionID: "s1"},
+			{ItemID: "b", Kind: "gate", SessionID: "s2"},
+		}
+		memo := &eventIndexMemo{}
+		index := memo.get(orderedRecords)
+
+		gomega.Expect(index.ordered).To(gomega.HaveLen(2))
+		gomega.Expect(reflect.ValueOf(index.ordered).Pointer()).To(
+			gomega.Equal(reflect.ValueOf(orderedRecords).Pointer()),
+			"an already ordered snapshot is reused, not copied and sorted",
+		)
+		sorted := index.sorted()
+		gomega.Expect(reflect.ValueOf(sorted).Pointer()).To(
+			gomega.Equal(reflect.ValueOf(orderedRecords).Pointer()),
+		)
+	})
+
+	ginkgo.It("does not reuse a snapshot with a duplicate item id", func() {
+		duplicates := []FeedRecord{
+			{ItemID: "a", Kind: "gate", SessionID: "s1"},
+			{ItemID: "a", Kind: "gate", SessionID: "s2"},
+			{ItemID: "b", Kind: "idle", SessionID: "s3"},
+		}
+		memo := &eventIndexMemo{}
+		index := memo.get(duplicates)
+
+		gomega.Expect(index.ordered).To(gomega.BeNil(),
+			"the map collapses duplicates, so the snapshot is not the sorted slice")
+		gomega.Expect(index.sorted()).To(gomega.HaveLen(2))
+	})
+
 	ginkgo.It("returns an empty index for an empty snapshot", func() {
 		memo := &eventIndexMemo{}
 		index := memo.get(nil)

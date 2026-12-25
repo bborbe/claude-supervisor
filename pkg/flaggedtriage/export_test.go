@@ -6,3 +6,6 @@ package flaggedtriage
 
 // ParseReleaseTag exposes the GraphQL answer parser to the external test package.
 var ParseReleaseTag = parseReleaseTag
+
+// ReleaseQuery exposes the release-tag GraphQL query to the external test package.
+var ReleaseQuery = releaseQuery

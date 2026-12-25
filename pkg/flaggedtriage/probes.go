@@ -169,8 +169,14 @@ var (
 // observables probes everything the wait text names.
 func (p *probes) observables(ctx context.Context, self Key, text string) []finding {
 	findings := p.pullRequests(ctx, text)
-	if repo, commit, ok := namedRelease(text); ok {
-		findings = append(findings, p.release(ctx, repo, commit))
+	if releaseRe.MatchString(text) {
+		if repo, commit, ok := namedRelease(text); ok {
+			findings = append(findings, p.release(ctx, repo, commit))
+		} else {
+			findings = append(findings, finding{
+				reason:   "the wait names a release that cannot be read",
+				evidence: "release wait: " + clip(oneLine(text), 200)})
+		}
 	}
 	findings = append(findings, p.namedCards(ctx, text)...)
 	for _, link := range distinct(wikilinkRe.FindAllString(text, -1)) {
@@ -192,7 +198,6 @@ func distinct(values []string) []string {
 }
 
 // pullRequestRefs is observablereprobe's parse with its bare `#N` entries settled.
-//
 // A bare number repeating a qualified one is dropped. One beside references to a
 // single repo belongs to that repo ("owner/repo#65 and #66"). Without any
 // qualified reference it counts only in a text that says "PR", so "nightly

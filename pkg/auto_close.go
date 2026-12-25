@@ -155,7 +155,7 @@ type VaultCLIStoppedRowConfirmer struct {
 func (c VaultCLIStoppedRowConfirmer) ConfirmStopped(
 	ctx context.Context, row ClosableRow,
 ) (bool, error) {
-	page, err := readReconcilePage(ctx, c.VaultCLI, row.Vault, row.Kind, row.Name)
+	page, err := readReconcilePageKeys(ctx, c.VaultCLI, row.Vault, row.Kind, row.Name, reconcileConfirmStoppedKeys)
 	if err != nil {
 		return false, errors.Wrapf(ctx, err, "confirm stopped %s %q", row.Kind, row.Name)
 	}
@@ -176,7 +176,7 @@ func (c VaultCLIStoppedRowConfirmer) ConfirmStopped(
 func (c VaultCLIStoppedRowConfirmer) ConfirmWanted(
 	ctx context.Context, row FlaggedRow,
 ) (bool, error) {
-	page, err := readReconcilePage(ctx, c.VaultCLI, row.Vault, row.Kind, row.Name)
+	page, err := readReconcilePageKeys(ctx, c.VaultCLI, row.Vault, row.Kind, row.Name, reconcileConfirmWantedKeys)
 	if err != nil {
 		return false, errors.Wrapf(ctx, err, "confirm wanted %s %q", row.Kind, row.Name)
 	}

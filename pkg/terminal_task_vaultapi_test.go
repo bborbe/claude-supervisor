@@ -19,14 +19,16 @@ import (
 // fakeTaskLister is a VaultScopedTaskLister driven by a fixture, so a spec can
 // make the API and the disk disagree on purpose.
 type fakeTaskLister struct {
-	rows    []VaultAPIRow
-	pages   map[string]VaultAPIPage
-	listErr error
-	pageErr error
+	rows      []VaultAPIRow
+	pages     map[string]VaultAPIPage
+	listErr   error
+	fieldsErr error
+	pageErr   error
 
 	listCalls  int
 	listKind   string
 	listVault  string
+	fieldsAsks [][]string
 	pageIDArgs []string
 }
 
@@ -42,6 +44,43 @@ func (f *fakeTaskLister) ListVault(
 		return nil, f.listErr
 	}
 	return f.rows, nil
+}
+
+func (f *fakeTaskLister) ListVaultFields(
+	_ context.Context,
+	kind string,
+	vault string,
+	fields []string,
+) ([]VaultAPIRow, error) {
+	f.listCalls++
+	f.listKind = kind
+	f.listVault = vault
+	f.fieldsAsks = append(f.fieldsAsks, append([]string(nil), fields...))
+	if f.fieldsErr != nil {
+		return nil, f.fieldsErr
+	}
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	return f.rows, nil
+}
+
+// unprojectedTaskLister is a VaultScopedTaskLister that serves no field
+// projection, standing in for a client without ListVaultFields.
+type unprojectedTaskLister struct {
+	list *fakeTaskLister
+}
+
+func (u unprojectedTaskLister) ListVault(
+	ctx context.Context, kind, vault string,
+) ([]VaultAPIRow, error) {
+	return u.list.ListVault(ctx, kind, vault)
+}
+
+func (u unprojectedTaskLister) Page(
+	ctx context.Context, kind, id, vault string,
+) (VaultAPIPage, error) {
+	return u.list.Page(ctx, kind, id, vault)
 }
 
 func (f *fakeTaskLister) Page(
@@ -103,6 +142,47 @@ var _ = ginkgo.Describe("vaultAPIAnchoredTaskResolver", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(lister.listKind).To(gomega.Equal("task"))
 		gomega.Expect(lister.listVault).To(gomega.Equal("seibert-personal"))
+	})
+
+	ginkgo.It("asks for the narrow projection the resolver reads", func() {
+		lister.rows = []VaultAPIRow{{ID: "a", Path: "25 Tasks/A.md", SessionID: sessionID}}
+
+		_, err := NewVaultAPIAnchoredTaskResolver(lister, []string{"private-personal"}).
+			Resolve(ctx, sessionID)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(lister.fieldsAsks).To(gomega.Equal([][]string{anchoredTaskLookupFields}))
+	})
+
+	ginkgo.It("falls back to the full vault list when the index refuses a projected field", func() {
+		lister.fieldsErr = ErrVaultAPIUnknownField
+		lister.rows = []VaultAPIRow{{ID: "a", Path: "25 Tasks/A.md", SessionID: sessionID}}
+
+		resolved, err := NewVaultAPIAnchoredTaskResolver(lister, []string{"private-personal"}).
+			Resolve(ctx, sessionID)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(resolved.Matches).To(gomega.Equal(1))
+		gomega.Expect(lister.listCalls).To(gomega.Equal(2))
+	})
+
+	ginkgo.It("does not fall back on an outage", func() {
+		lister.fieldsErr = ErrVaultAPIUnavailable
+
+		_, err := NewVaultAPIAnchoredTaskResolver(lister, []string{"private-personal"}).
+			Resolve(ctx, sessionID)
+		gomega.Expect(stderrors.Is(err, ErrVaultAPIUnavailable)).To(gomega.BeTrue())
+		gomega.Expect(lister.listCalls).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("reads the full vault list when the client serves no projection", func() {
+		lister.rows = []VaultAPIRow{{ID: "a", Path: "25 Tasks/A.md", SessionID: sessionID}}
+
+		resolved, err := NewVaultAPIAnchoredTaskResolver(
+			unprojectedTaskLister{list: lister}, []string{"private-personal"},
+		).Resolve(ctx, sessionID)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(resolved.Matches).To(gomega.Equal(1))
+		gomega.Expect(lister.listCalls).To(gomega.Equal(1))
+		gomega.Expect(lister.fieldsAsks).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("counts every row carrying the session id", func() {

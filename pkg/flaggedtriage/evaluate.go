@@ -22,8 +22,7 @@ import (
 const needsReading = "needs reading"
 
 // restartable are the census reasons a row may be restarted from: a wait or a churn
-// cap, both judged here. It is an allow-list, because every other reason, known or
-// new, may mean a session is there or that the daemon refuses the row.
+// cap. It is an allow-list: any other reason, known or new, may mean a session is there.
 var restartable = []string{"deferred", "blocked", "resume-churn", "progress-stalled", "held-no-park"}
 
 // ofLiveSession are the census reasons that say no more than that the session is
@@ -379,10 +378,23 @@ func (e *evaluator) decidePark(
 		closer = e.decideCensus(ctx, self, census)
 	}
 	if closer.verdict != "" {
-		if closer.verdict == ShouldRun && page.ParkEvent != "" {
-			if other := e.decideText(ctx, self, event); other.verdict != ShouldRun {
+		// Every other declared source must agree with the closer: a park_event or a
+		// census wait that disagrees is a row nothing here can decide.
+		others := make([]decision, 0, 2)
+		if page.ParkEvent != "" {
+			others = append(others, e.decideText(ctx, self, event))
+		}
+		if censusFound {
+			others = append(others, e.decideCensus(ctx, self, census))
+		}
+		for _, other := range others {
+			if other.verdict == "" || other.verdict == closer.verdict {
+				continue
+			}
+			if closer.verdict == ShouldRun {
 				return contradicted(other)
 			}
+			return contradicted(closer)
 		}
 		return closer
 	}
@@ -481,9 +493,8 @@ func withSource(d decision, text waitText) decision {
 }
 
 // combine folds the findings of one wait into one decision. A failed probe wins
-// over everything: the other findings cannot make the wait verified. Then an open
-// question, then work the session can do now; a wait holds while any observable
-// is still pending.
+// over everything, then an open question, then work the session can do now; a
+// wait holds while any observable is still pending.
 func combine(findings []finding) decision {
 	d := decision{}
 	byOutcome := map[outcome][]finding{}

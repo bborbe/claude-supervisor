@@ -236,7 +236,7 @@ var _ = ginkgo.Describe("Triage briefs", func() {
 			WaitText: "Jana hands it over", WaitSource: "park_event", DeferDate: future,
 			ParkEvent: "Jana hands it over", OpenGatingBoxes: []string{"SC1 open"}, OpenTasks: []string{"T1"},
 			Progress:      []string{"- 2026-12-22 d", "- 2026-12-21 c more", "- 2026-12-20 b"},
-			ProgressOrder: "newest first",
+			ProgressOrder: "newest first", Omitted: 1,
 		}))
 		gomega.Expect(report.BriefChars).To(gomega.BeNumerically(">", 0))
 	})
@@ -296,12 +296,50 @@ var _ = ginkgo.Describe("Triage unread waits", func() {
 		ginkgo.Entry("the reference alone", "bot review verdict on [o/r#2](https://github.com/o/r/pull/2) at head abc1234",
 			flaggedtriage.ShouldRun),
 		ginkgo.Entry("a release alone", "the release of o/r containing abc1234", flaggedtriage.ShouldRun),
+		ginkgo.Entry("a release naming two repos beside a merged PR",
+			"the release of o/r and o/x containing abc1234 after o/r#2 merged", flaggedtriage.CouldNotVerify),
+		ginkgo.Entry("a release naming no commit beside a merged PR",
+			"the release of o/r after o/r#2 merged", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a person after a release", "Jana signs off after the release of o/r with abc1234",
 			flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a date", "o/r#2 merged, 2026-12-28", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a person", "Jana signs off after o/r#2 merged", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a person after a blocker", "Jana signs off after [[B]]", flaggedtriage.CouldNotVerify),
 	)
+	ginkgo.It("does not let a live closer decide against a census wait that holds", func() {
+		w := one(pkg.VaultWaitPage{})
+		w.sessions = live("idle", time.Minute)
+		state := w.sessions[sid]
+		state.Ends = "[[B]]"
+		w.sessions[sid] = state
+		w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+		w.rows[0]["reason"] = "parked-until"
+		w.rows[0]["waiting_on"] = map[string]any{
+			"summary": noDeadline + "soak window closes 2026-12-28T08:00:00Z"}
+		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
+	ginkgo.It("does not let a live closer's wait stand against a park_event that is over", func() {
+		w := one(pkg.VaultWaitPage{DeferDate: future, ParkEvent: "[[B]]"})
+		w.sessions = live("idle", time.Minute)
+		state := w.sessions[sid]
+		state.Ends = "waiting on [[Open]]"
+		w.sessions[sid] = state
+		w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+		w.pages["task:Open"] = pkg.VaultWaitPage{Status: "in_progress"}
+		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
+	ginkgo.It("asks GitHub for the commit as a String, as the schema takes it", func() {
+		gomega.Expect(flaggedtriage.ReleaseQuery).To(gomega.ContainSubstring("$commit:String!"))
+		gomega.Expect(flaggedtriage.ReleaseQuery).NotTo(gomega.ContainSubstring("GitObjectID"))
+	})
+	ginkgo.It("does not let a cleared blocker decide a release wait it cannot read", func() {
+		w := one(pkg.VaultWaitPage{})
+		w.rows[0]["reason"] = "blocked"
+		w.rows[0]["waiting_on"] = map[string]any{
+			"summary": "the release of o/r and o/x with abc1234", "blockers": []string{"[[B]]"}}
+		w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
 	ginkgo.It("does not restart a row whose undeferred park_event is prose", func() {
 		gomega.Expect(only(one(pkg.VaultWaitPage{ParkEvent: "Jana signs off"})).Verdict).
 			To(gomega.Equal(flaggedtriage.CouldNotVerify))
