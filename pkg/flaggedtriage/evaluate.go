@@ -20,8 +20,7 @@ import (
 const needsReading = "needs reading"
 
 // restartable are the census reasons a row may be restarted from: a wait or a churn
-// cap, both judged here. It is an allow-list, because every other reason, known or
-// new, may mean a session is there or that the daemon refuses the row.
+// cap. It is an allow-list: any other reason, known or new, may mean a session is there.
 var restartable = []string{"deferred", "blocked", "resume-churn", "progress-stalled", "held-no-park"}
 
 func mayRestart(reason string) bool {
@@ -345,8 +344,7 @@ func (e *evaluator) decideEvent(ctx context.Context, vault, event string) decisi
 }
 
 // combineText is combine for findings read out of prose. References end the wait
-// only when the prose names nothing else: a date or a person beside them
-// is a wait nobody read.
+// only when the prose names nothing else: a date or a person beside them is unread.
 func combineText(findings []finding, text string) decision {
 	d := combine(findings)
 	if d.verdict == ShouldRun && !onlyReferences(text) {
@@ -356,9 +354,8 @@ func combineText(findings []finding, text string) decision {
 }
 
 // combine folds the findings of one wait into one decision. A failed probe wins
-// over everything: the other findings cannot make the wait verified. Then an open
-// question, then work the session can do now; a wait holds while any observable
-// is still pending.
+// over everything, then an open question, then work the session can do now; a
+// wait holds while any observable is still pending.
 func combine(findings []finding) decision {
 	d := decision{}
 	byOutcome := map[outcome][]finding{}
