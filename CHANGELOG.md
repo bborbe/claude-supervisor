@@ -8,8 +8,9 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.597.10
 
+- **perf** — 50e7c70 retain one list buffer and size the read-cache estimate from the measured heap
 - perf: **the vault-api list-buffer free list retains one body buffer instead of two, and the read cache's per-row estimate is raised to the measured 2,560 bytes, taking ~128 MB off the live heap the collector marks under `GOMEMLIMIT=1024MiB`.** Measured on the v0.597.8 inuse heap at 03:05 (`/tmp/h5978-inuse-0305.pb.gz`, 708.46 MB inuse; HeapAlloc 804 MB, NextGC 952 MB, RSS 1.09 GB): `bytes.growSlice` 136 MB retained under `fetchListRows.func1` — two ~64 MB body buffers the free list kept after the 33.5 MB unfiltered index read grew them — and the rows retained under the 256 MiB read-cache estimate measured 302.2 MB (`fetchListRows.func1` 181.7 MB + `makeString` 120.5 MB, ~2,415 bytes/row at the 131,072-row budget). `vaultAPIListBodySlots` is now 1 (a concurrent second fetch allocates its own buffer and drops it) and `vaultReadCacheRowBytes` is 2560 (actual retained rows ~242 MB, under the budget). Context: the 02:50–02:55 v0.597.8 SC4 window ran `runtime.gcBgMarkWorker` 65.80 s (59.83 % of 109.97 s samples) with the heap pinned near the limit. Tests: `go test -mod=mod -count=1 ./pkg/ -run TestPkg -args -ginkgo.focus='VaultReadCache|fetchListRows|ListVaultFields'` passes. Change set: `pkg/vaultapi_client.go`, `pkg/vaultapi_read_cache.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
 
 ## v0.597.9
