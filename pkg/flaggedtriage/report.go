@@ -15,7 +15,6 @@ import (
 // exitNotGreen is `report`'s answer when a flagged row is left unsettled.
 const exitNotGreen = 5
 
-// class is where the report counts a row.
 type class int
 
 const (

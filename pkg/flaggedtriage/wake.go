@@ -56,12 +56,10 @@ type wakeRequest struct {
 	key    Key
 	reason string
 	// row is what the check said, and resume the wake that failed on it after writing.
-	row    Row
-	resume *wakeOutcome
-	// read says a reader decided the row.
-	read      bool
-	checkedAt time.Time
-	// censusReason is why the daemon does not open the row.
+	row          Row
+	resume       *wakeOutcome
+	read         bool
+	checkedAt    time.Time
 	censusReason string
 }
 
