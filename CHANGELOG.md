@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.599.0
 
 - feat: **`claude-wrapper flagged-triage` reads the waits it left undecided.** It asks GitHub whether a named release contains its commit, reads the wait from the session's `⏰ Ends:`, the census `waiting_on` or `park_event`. It decides such a text only when it understands all of it: known phrases about references, or a window with a dated end; and it calls a wait over only when no second source disagrees. It never decides from `# Progress`. Any other wording needs a reader. A row that needs one carries a `brief` of at most 2,500 characters, and without `--json` the report is a table.
 - feat: **`claude-wrapper flagged-triage wake` un-parks one row of a check, and `flagged-triage report` counts the run.** Rows are addressed by number and reasons come from the run's files, so no page text passes through a shell. `wake` re-checks the row, adds one `# Progress` entry with the reason, releases the row's park watch and, once, the park its session's last closer declares (without that the park gate held the row again and wrote `defer_date` back), clears `defer_date` and `park_event`, and waits for the daemon's flagged tick to open the row. It refuses a live, held, blocked, recurring or agent-flagged row, and a page that changed since the check; after a failure it continues where it stopped. `report` counts every row once and exits 0 only when none is left unsettled. A session the operator holds now counts as a verified reason instead of a question.
