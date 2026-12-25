@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the tick runner and the board readers share one event-log fold instead of each retaining its own copy, taking ~77 MB off the live heap the collector marks under `GOMEMLIMIT=1024MiB`.** Measured on the v0.599.0 inuse heap at 17:50 (`~/.claude/state/claude-wrapper-profiles/h5990-inuse-1750.pb.gz`, 719.52 MB inuse): `sweepgate.(*eventLogCache).items` retained 219.38 MB split between `TickRunner.eventSnapshotFor` 142.43 MB and `FeedCache.ReadFeedRecords` 76.95 MB — two caches folding the same `~/.claude/state/attention` logs (4,972 logs, 104,665 opened items, 1,742 open) independently. `eventLogCache` now guards its state with a mutex and takes the listing TTL per call (`itemsWithTTL`); `NewTickRunner` shares `SharedFeedCache().cache` so the tick (180 s bound) and the board readers (2 s bound) fold once between them. Tests: `go test -mod=mod -count=1 ./pkg/sweepgate/` passes (new specs: caller's listing bound honoured on a shared fold; production runner uses the shared cache). Change set: `pkg/sweepgate/event_log_cache.go`, `pkg/sweepgate/runner.go`, `pkg/sweepgate/event_log_cache_test.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
+
 ## v0.599.2
 
 - **perf** — 71f87d9 answer due-park liveness from the tick's oracle snapshot
