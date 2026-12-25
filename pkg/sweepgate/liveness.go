@@ -246,7 +246,7 @@ func ReadFeedRecords(
 	now time.Time,
 ) (map[string]FeedRecord, []FeedRecord, error) {
 	events := cfg.eventLogItems()
-	byItem := cfg.eventIndexFor(events).byItem
+	index := cfg.eventIndexFor(events)
 	out := map[string]FeedRecord{}
 	covered := map[string]bool{}
 
@@ -254,7 +254,7 @@ func ReadFeedRecords(
 	kept := make([]FeedRecord, 0, len(items))
 	if ok {
 		for _, item := range items {
-			rec, keep := normalizeStoreItem(item, byItem)
+			rec, keep := normalizeStoreItem(item, index)
 			if !keep {
 				continue
 			}
@@ -327,7 +327,7 @@ func storeItems(ctx context.Context, storeURL string) ([]storeItem, bool) {
 
 // normalizeStoreItem turns one store item into the record shape is_open_gate
 // reads. It returns false for an item whose mechanism has no kind.
-func normalizeStoreItem(item storeItem, events map[string]FeedRecord) (FeedRecord, bool) {
+func normalizeStoreItem(item storeItem, events *eventIndex) (FeedRecord, bool) {
 	kind, ok := kindFromMechanism[item.AnswerMechanism]
 	if !ok {
 		return FeedRecord{}, false
@@ -348,7 +348,7 @@ func normalizeStoreItem(item storeItem, events map[string]FeedRecord) (FeedRecor
 	if item.State == "open" {
 		rec.State = "open"
 	}
-	if event, ok := events[itemID]; ok {
+	if event, ok := events.lookup(itemID); ok {
 		rec.Event = event.Event
 		// The store has no room for a pane, so it comes from the joined event
 		// exactly as the Python's normalize_store_item takes it.
