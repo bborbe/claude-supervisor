@@ -55,6 +55,10 @@ const (
 	// ObservedChannelPermissionTool is the wrapper's own MCP permission tool,
 	// which is what a board answer is delivered through for a headless child.
 	ObservedChannelPermissionTool = "permission-tool"
+	// ObservedChannelHookPermission is a permission prompt a live
+	// PermissionRequest hook holds, so a board answer can release it through the
+	// hook's claim.
+	ObservedChannelHookPermission = "hook-permission"
 	// ObservedChannelNone is a session with nothing open.
 	ObservedChannelNone = "none"
 	// ObservedChannelPane is a tab's question, answered by typing into the pane.

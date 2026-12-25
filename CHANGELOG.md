@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the tab record writer posts `question.channel: hook-permission` for a permission prompt a live `PermissionRequest` hook holds.** `TabRecordWriter` reads attention-controller's single-item route for the open permission card's live claim (`can_release` + `invocation_id`) and sets the record's channel to `hook-permission` while the hook holds it; every other tab question (a permission prompt no hook holds, a choice, a closer) keeps `pane`. The claim is not part of the hook-file signature, so the 1 s poll and the 30 s re-post compare it against a fresh lookup and refresh when it moves. Without the claim lookup wired, every tab question keeps `pane` (the pre-fix behaviour). Tests: `pkg/tab_record_test.go` (`carries hook-permission for a permission prompt a live hook holds`, `keeps a held hook from changing a choice prompt's pane channel`), `pkg/tab_record_writer_test.go` (`posts hook-permission while a live hook holds the prompt and pane after release`). Change set: `pkg/tab_record.go`, `pkg/tab_record_writer.go`, `pkg/session_record_writer.go`, `main_jobs.go`, `CHANGELOG.md`. Task: 14c6ef8d-6d59-4e20-a9c1-fb12a93ce776
+
 ## v0.600.1
 
 - **fix** — 0d89a49 move the wake/report bullet back under Unreleased after the v0.599.5 fold

@@ -977,6 +977,9 @@ func startTabRecordWriter(
 		// source, and the record carries the same role vocabulary as the
 		// headless writer (`ObservedRoleFor`).
 		pkg.WithTabRecordLedger(pkg.NewLedgerLookup(attentionURL, nil, libtime.NewCurrentDateTime())),
+		// A tab permission prompt a live PermissionRequest hook holds has
+		// channel `hook-permission`, so the board keeps its Allow/Deny control.
+		pkg.WithTabRecordHookClaims(pkg.NewAttentionHookClaimLookup(attentionURL, nil)),
 	)
 	go func() {
 		if err := tabWriter.Run(ctx); err != nil {

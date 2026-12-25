@@ -11,6 +11,7 @@ import (
 	stderrors "errors"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -63,7 +64,70 @@ const (
 	// role up, so a slow or failing ledger store costs a bounded number of
 	// serialized lookups instead of one every poll tick for the writer's life.
 	tabRolePollRetries = 5
+
+	// tabHookClaimTimeout bounds one live-hook claim lookup. The tab writer's
+	// poll runs once a second, so a slow store must not stall the loop.
+	tabHookClaimTimeout = 2 * time.Second
 )
+
+// TabHookClaimLookup reports whether a live permission-answer hook invocation
+// holds the prompt card with this item id. The hook claims the card before it
+// waits and releases the claim on every exit path, so a live claim is the
+// signal that the prompt's channel is `hook-permission` rather than `pane`.
+type TabHookClaimLookup func(ctx context.Context, itemID string) bool
+
+// attentionHookClaimLookup reads the single-item route's live-claim fields.
+// It answers true only for a permission card with a live invocation claim
+// (`can_release` true and a non-empty `invocation_id`). Any error is false: a
+// failed read must never advertise a channel the board cannot release.
+type attentionHookClaimLookup struct {
+	baseURL    string
+	httpClient *http.Client
+}
+
+// NewAttentionHookClaimLookup creates a live-hook claim lookup backed by
+// attention-controller's single-item route.
+func NewAttentionHookClaimLookup(attentionURL string, httpClient *http.Client) TabHookClaimLookup {
+	if httpClient == nil {
+		httpClient = http.DefaultClient
+	}
+	lookup := &attentionHookClaimLookup{baseURL: attentionURL, httpClient: httpClient}
+	return lookup.HookHolds
+}
+
+// HookHolds reads GET /api/1.0/attention/<itemID> and reports whether a live
+// hook invocation holds the card.
+func (l *attentionHookClaimLookup) HookHolds(ctx context.Context, itemID string) bool {
+	if l == nil || l.baseURL == "" || itemID == "" {
+		return false
+	}
+	lookupCtx, cancel := context.WithTimeout(ctx, tabHookClaimTimeout)
+	defer cancel()
+	request, err := http.NewRequestWithContext(
+		lookupCtx, http.MethodGet,
+		l.baseURL+"/api/1.0/attention/"+url.PathEscape(itemID), nil,
+	)
+	if err != nil {
+		return false
+	}
+	request.Header.Set("Accept", "application/json")
+	resp, err := l.httpClient.Do(request)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return false
+	}
+	var body struct {
+		CanRelease   bool   `json:"can_release"`
+		InvocationID string `json:"invocation_id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return false
+	}
+	return body.CanRelease && body.InvocationID != ""
+}
 
 // TabRecordBinder mints and binds a record token for a session this daemon did
 // not spawn.
@@ -94,14 +158,15 @@ type TabRecordOwner interface {
 // writer and one answer per session — the decision recorded in
 // attention-controller's `docs/session-record.md`.
 type TabRecordWriter struct {
-	registry  SessionRegistry
-	headless  HeadlessSessionLookup
-	ledger    LedgerLookup
-	writer    SessionRecordWriter
-	binder    TabRecordBinder
-	store     SessionStore
-	heartbeat string
-	attention string
+	registry   SessionRegistry
+	headless   HeadlessSessionLookup
+	ledger     LedgerLookup
+	hookClaims TabHookClaimLookup
+	writer     SessionRecordWriter
+	binder     TabRecordBinder
+	store      SessionStore
+	heartbeat  string
+	attention  string
 
 	pollInterval   time.Duration
 	adoptInterval  time.Duration
@@ -148,6 +213,13 @@ type tabTracked struct {
 	roleSettled bool
 	// roleAttempts counts the 404 answers so far.
 	roleAttempts int
+	// hookItemID is the open permission card's item id whose live-hook claim
+	// the writer is watching, empty when no permission prompt is open. The
+	// claim status is not part of the hook-file signature, so the poll compares
+	// hookHeld against a fresh lookup and refreshes when it moved.
+	hookItemID string
+	// hookHeld is the last observed live-hook claim answer for hookItemID.
+	hookHeld bool
 }
 
 // NewTabRecordWriter creates the tab arm's writer.
@@ -189,6 +261,15 @@ type TabRecordWriterOption func(*TabRecordWriter)
 func WithTabRecordLedger(lookup LedgerLookup) TabRecordWriterOption {
 	return func(w *TabRecordWriter) {
 		w.ledger = lookup
+	}
+}
+
+// WithTabRecordHookClaims supplies the live-hook claim lookup that turns a
+// held permission prompt's channel from `pane` to `hook-permission`. Without
+// it every tab question posts `pane` — the pre-fix behaviour.
+func WithTabRecordHookClaims(lookup TabHookClaimLookup) TabRecordWriterOption {
+	return func(w *TabRecordWriter) {
+		w.hookClaims = lookup
 	}
 }
 
@@ -343,8 +424,9 @@ func (w *TabRecordWriter) ensure(ctx context.Context, sessionID string) {
 	}
 }
 
-// poll re-posts every adopted tab whose hook files changed, and retries the
-// ledger lookup of a tab whose role is not yet resolved.
+// poll re-posts every adopted tab whose hook files changed, retries the ledger
+// lookup of a tab whose role is not yet resolved, and refreshes a tab whose
+// open permission prompt's live-hook claim changed.
 func (w *TabRecordWriter) poll(ctx context.Context) {
 	for _, sessionID := range w.trackedIDs() {
 		signature := w.signature(sessionID)
@@ -353,8 +435,17 @@ func (w *TabRecordWriter) poll(ctx context.Context) {
 		changed := tracked != nil && tracked.signature != signature
 		unresolved := tracked != nil && tracked.token != "" && !tracked.roleResolved &&
 			tracked.roleAttempts < tabRolePollRetries
+		hookItemID, hookHeld := "", false
+		if tracked != nil {
+			hookItemID, hookHeld = tracked.hookItemID, tracked.hookHeld
+		}
 		w.mutex.Unlock()
 		if changed {
+			w.refresh(ctx, sessionID)
+			continue
+		}
+		if hookItemID != "" && w.hookClaims != nil &&
+			w.hookClaims(ctx, hookItemID) != hookHeld {
 			w.refresh(ctx, sessionID)
 			continue
 		}
@@ -362,6 +453,27 @@ func (w *TabRecordWriter) poll(ctx context.Context) {
 			w.retryRole(ctx, sessionID)
 		}
 	}
+}
+
+// hookClaimFor reports the open permission card's item id and whether a live
+// hook invocation holds it. Every non-permission question — and every tab with
+// no lookup wired — answers an empty id and false, so the channel stays `pane`.
+func (w *TabRecordWriter) hookClaimFor(
+	ctx context.Context,
+	state tabHookState,
+	question *TabQuestionState,
+) (string, bool) {
+	if w.hookClaims == nil {
+		return "", false
+	}
+	open := state.open
+	if question != nil && question.Found {
+		open = question.Open
+	}
+	if open == nil || open.Kind != "permission" || open.ItemID == "" {
+		return "", false
+	}
+	return open.ItemID, w.hookClaims(ctx, open.ItemID)
 }
 
 // retryRole re-reads the spawn ledger for a tab whose role is not yet resolved.
@@ -449,6 +561,10 @@ func (w *TabRecordWriter) repostOne(ctx context.Context, sessionID string) {
 	signature := w.signature(sessionID)
 	w.mutex.Lock()
 	tracked := w.sessions[sessionID]
+	hookItemID, hookHeld := "", false
+	if tracked != nil {
+		hookItemID, hookHeld = tracked.hookItemID, tracked.hookHeld
+	}
 	cached := tracked != nil &&
 		tracked.token != "" &&
 		tracked.recordSignature == signature &&
@@ -460,6 +576,10 @@ func (w *TabRecordWriter) repostOne(ctx context.Context, sessionID string) {
 		token, record = tracked.token, tracked.record
 	}
 	w.mutex.Unlock()
+	if cached && hookItemID != "" && w.hookClaims != nil &&
+		w.hookClaims(ctx, hookItemID) != hookHeld {
+		cached = false
+	}
 	if !cached {
 		w.refresh(ctx, sessionID)
 		return
@@ -506,12 +626,15 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	}
 	state := w.readTabHookState(sessionID)
 	question := ReadTabQuestionState(w.attention, sessionID, w.promptKindFunc(ctx, sessionID))
+	hookItemID, hookHeld := w.hookClaimFor(ctx, state, &question)
 
 	w.mutex.Lock()
 	wasTracked := tracked.heartbeatSeen
 	if state.hasHeartbeat {
 		tracked.heartbeatSeen = true
 	}
+	tracked.hookItemID = hookItemID
+	tracked.hookHeld = hookHeld
 	// tracked.signature is recorded only with the record below, never before
 	// the ledger lookup: while the role is pending the poll must still see the
 	// tab as changed and retry the lookup on its next 1 s tick, not wait for
@@ -579,6 +702,7 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		WasTracked: wasTracked,
 		Role:       role,
 		Question:   &question,
+		HookHeld:   hookHeld,
 	})
 	if rolePending {
 		// Defer the first post one poll tick (tabRoleDeferAttempts): neither the
