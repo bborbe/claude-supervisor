@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **`claude-wrapper flagged-triage [--json]` gives every flagged row of the daemon's openable census one verdict: `running`, `reason-verified`, `should-run`, `needs-operator` or `could-not-verify`.** A row whose session exited was missing from the live-session sweep, and a row with a future `defer_date` was trusted although its pull request had merged. The subcommand is read-only; it probes blockers, pull requests and attention cards. A failed probe, or a wait it does not read yet (a release, a date, a Progress entry, the census `waiting_on`), is `could-not-verify`. A row whose page flag is off is listed as `flag_off`, and a row whose session the operator holds asks instead of restarting.
+
 ## v0.597.9
 
 - perf: **the flagged tick reads the child table once per tick instead of twice.** `mergeChildSpawnTimes` and `childLiveness` each called `sessionStore.List(ctx)`, so every tick listed and loaded the session records twice. `childTable` now reads one listing via `childRecords` and builds both answers from it (`mergeChildSpawnTimesFrom`, `childLivenessFrom`); the two existing methods keep their signatures and delegate to the same helpers. Measured on the v0.597.8 300 s profile (`/tmp/claude-wrapper-v0.597.8-profile-20261225-0233.pb.gz`, 24.20 s total): `FlaggedTick.Run` 0.22 s over 4 runs, of which `mergeChildSpawnTimes` 0.05 s (all `sessionStore.List`) and `closeHeldAndDeferredWith` 0.08 s (excluded by the SC5 bar). Tests: `pkg/flagged_child_table_test.go`. Change set: `pkg/flagged_tick_ledger.go`, `pkg/flagged_tick.go`, `pkg/flagged_child_table_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
@@ -24,7 +28,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## v0.597.6
 
 - perf: **the sweep-gate event-log listing is reused for 180 s instead of 60 s, keeping one directory scan per pass even when a pass runs past a minute.** Measured on the v0.597.4 300 s profile (`/tmp/claude-wrapper-v0.597.4-profile-20261224-2246.pb.gz`, 17.35 s total): `sweepgate.(*TickRunner).Run` 2.93 s, of which `eventLogCache.scan` 0.72 s (`bulkdir.ScanDir` over ~9,700 entries) — the 60 s bound re-listed mid-pass under load. 180 s stays far under the 15-minute sweep interval and the per-file refresh still re-reads every log whose size or mtime moved. Tests: `pkg/sweepgate` suite passes. Change set: `pkg/sweepgate/event_log_cache.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
-- feat: **`claude-wrapper flagged-triage [--json]` gives every flagged row of the daemon's openable census one verdict: `running`, `reason-verified`, `should-run`, `needs-operator` or `could-not-verify`.** A row whose session exited was missing from the live-session sweep, and a row with a future `defer_date` was trusted although its pull request had merged. The subcommand is read-only; it probes blockers, pull requests and attention cards. A failed probe, or a wait it does not read yet (a release, a date, a Progress entry, the census `waiting_on`), is `could-not-verify`. A row whose page flag is off is listed as `flag_off`, and a row whose session the operator holds asks instead of restarting.
 
 ## v0.597.5
 
