@@ -155,7 +155,7 @@ func LoadDueParkIndex(
 	after, _ := listAllCalls(client)
 	index := DueParkIndex{
 		TaskRows:   tasks,
-		GoalStatus: statusIndexFromRows(goals, "goal"),
+		GoalStatus: statusIndexFromRows(IndexRowsFromVaultRows(goals), "goal"),
 		Calls:      after - before,
 		Counted:    counted,
 	}

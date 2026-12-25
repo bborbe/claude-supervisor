@@ -301,7 +301,7 @@ var _ = ginkgo.Describe("shared index snapshot: the census reuses the flagged ti
 
 	ginkgo.It("resolves anchors from a fresh shared snapshot without listing the index", func() {
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{
+		shared.Publish(map[string][]pkg.IndexRow{
 			"task": {{
 				Title: "Shared Task", Status: "in_progress", SessionID: "sess-1",
 				Role: "agent", Mode: "interactive", DeferDate: "",
@@ -323,7 +323,7 @@ var _ = ginkgo.Describe("shared index snapshot: the census reuses the flagged ti
 
 	ginkgo.It("falls back to a direct read when the shared snapshot is stale", func() {
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{
+		shared.Publish(map[string][]pkg.IndexRow{
 			"task": {{Title: "Stale Task", SessionID: "sess-1"}},
 		}, nil, time.Now().Add(-2*time.Hour))
 		index := &countingIndex{inner: fakeIndex{rows: map[string][]pkg.VaultAPIRow{

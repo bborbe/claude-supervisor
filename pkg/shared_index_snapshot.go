@@ -34,7 +34,7 @@ const DefaultSharedIndexSnapshotMaxAge = 16 * time.Minute
 // reports no snapshot, so a wiring that passes nil keeps the direct reads.
 type SharedIndexSnapshot struct {
 	mu    sync.RWMutex
-	index map[string][]VaultAPIRow
+	index map[string][]IndexRow
 	rows  []FlaggedRow
 	at    time.Time
 	set   bool
@@ -47,7 +47,7 @@ func NewSharedIndexSnapshot() *SharedIndexSnapshot {
 
 // Publish records one full index read and the flagged rows derived from it.
 func (s *SharedIndexSnapshot) Publish(
-	index map[string][]VaultAPIRow,
+	index map[string][]IndexRow,
 	rows []FlaggedRow,
 	at time.Time,
 ) {
@@ -65,7 +65,7 @@ func (s *SharedIndexSnapshot) Publish(
 func (s *SharedIndexSnapshot) Load(
 	maxAge time.Duration,
 	now time.Time,
-) (map[string][]VaultAPIRow, []FlaggedRow, time.Time, bool) {
+) (map[string][]IndexRow, []FlaggedRow, time.Time, bool) {
 	if s == nil {
 		return nil, nil, time.Time{}, false
 	}

@@ -784,6 +784,40 @@ func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
 	return index
 }
 
+// NewTaskIndexFromIndexRows is NewTaskIndexFromRows over the compact IndexRow
+// shape the unfiltered index read decodes into.
+func NewTaskIndexFromIndexRows(rows []IndexRow) TaskIndex {
+	withSession := 0
+	for _, row := range rows {
+		if strings.TrimSpace(row.SessionID) != "" {
+			withSession++
+		}
+	}
+	index := &taskIndexFromRows{
+		bySession: make(map[string]TaskRef, withSession),
+	}
+	for _, row := range rows {
+		id := strings.TrimSpace(row.SessionID)
+		if id == "" {
+			continue
+		}
+		if _, seen := index.bySession[id]; seen {
+			if index.duplicated == nil {
+				index.duplicated = map[string]struct{}{}
+			}
+			index.duplicated[id] = struct{}{}
+			continue
+		}
+		index.bySession[id] = TaskRef{
+			Title:  strings.TrimSpace(row.Title),
+			Status: row.Status,
+			Vault:  row.Vault,
+			ID:     row.ID,
+		}
+	}
+	return index
+}
+
 // Lookup implements TaskIndex. A nil receiver answers nothing, so a daemon that
 // has never read rows falls through to the scan rather than refusing the resume.
 func (i *taskIndexFromRows) Lookup(sessionID string) (TaskRef, bool) {

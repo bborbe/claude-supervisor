@@ -111,7 +111,7 @@ func (c *TaskIndexCache) sharedTask(sessionID string) (TaskRef, bool) {
 	if !ok {
 		return TaskRef{}, false
 	}
-	var matched *pkg.VaultAPIRow
+	var matched *pkg.IndexRow
 	for i := range index["task"] {
 		if index["task"][i].SessionID != sessionID {
 			continue

@@ -40,6 +40,16 @@ type IndexReader interface {
 	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
 }
 
+// compactIndexReader is the optional compact half of the index client: the same
+// unfiltered projected read decoded into pkg.IndexRow instead of the 872-byte
+// VaultAPIRow. The production HTTPVaultAPIClient implements it; a test fake
+// that does not keeps working through ListFields.
+type compactIndexReader interface {
+	ListIndexFieldsAt(
+		ctx context.Context, kind string, fields []string,
+	) ([]pkg.IndexRow, time.Time, error)
+}
+
 // Stats are the source-side counts the log line's stats slot prints and the
 // census value cannot derive.
 type Stats struct {
@@ -135,9 +145,9 @@ func statusSplit(entries []pkg.RegistryEntry) map[string]int {
 func (s Source) readIndex(
 	ctx context.Context,
 	snap *Snapshot,
-) (map[string][]pkg.VaultAPIRow, bool, error) {
+) (map[string][]pkg.IndexRow, bool, error) {
 	if shared, ok := s.sharedIndex(); ok {
-		rows := make(map[string][]pkg.VaultAPIRow, len(sourceKinds))
+		rows := make(map[string][]pkg.IndexRow, len(sourceKinds))
 		for _, kind := range sourceKinds {
 			rows[kind] = shared[kind]
 			if kind != "task" {
@@ -146,9 +156,22 @@ func (s Source) readIndex(
 		}
 		return rows, false, nil
 	}
-	rows := make(map[string][]pkg.VaultAPIRow, len(sourceKinds))
+	rows := make(map[string][]pkg.IndexRow, len(sourceKinds))
+	compactReader, hasCompact := s.Index.(compactIndexReader)
 	for _, kind := range sourceKinds {
-		kindRows, err := s.Index.ListFields(ctx, kind, pkg.VaultIndexFields(kind))
+		var (
+			compact []pkg.IndexRow
+			err     error
+		)
+		if hasCompact {
+			compact, _, err = compactReader.ListIndexFieldsAt(ctx, kind, pkg.VaultIndexFields(kind))
+		} else {
+			var kindRows []pkg.VaultAPIRow
+			kindRows, err = s.Index.ListFields(ctx, kind, pkg.VaultIndexFields(kind))
+			if err == nil {
+				compact = pkg.IndexRowsFromVaultRows(kindRows)
+			}
+		}
 		if err != nil {
 			if ctxErr := ctx.Err(); ctxErr != nil {
 				snap.Notes = append(snap.Notes, "index read did not finish: "+err.Error())
@@ -157,9 +180,9 @@ func (s Source) readIndex(
 			snap.Notes = append(snap.Notes, kind+" index unavailable: "+err.Error())
 			continue
 		}
-		rows[kind] = kindRows
+		rows[kind] = compact
 		if kind != "task" {
-			recordSubjects(snap.Subjects, kindRows)
+			recordSubjects(snap.Subjects, compact)
 		}
 	}
 	return rows, false, nil
@@ -167,7 +190,7 @@ func (s Source) readIndex(
 
 // sharedIndex returns the flagged tick's published index rows when the snapshot
 // is no older than the shared bound.
-func (s Source) sharedIndex() (map[string][]pkg.VaultAPIRow, bool) {
+func (s Source) sharedIndex() (map[string][]pkg.IndexRow, bool) {
 	now := s.Now.Now().Time()
 	index, _, _, ok := s.Shared.Load(pkg.DefaultSharedIndexSnapshotMaxAge, now)
 	if !ok || len(index) == 0 {
@@ -177,7 +200,7 @@ func (s Source) sharedIndex() (map[string][]pkg.VaultAPIRow, bool) {
 }
 
 // recordSubjects adds every row's trimmed, lower-cased title to the subject set.
-func recordSubjects(subjects map[string]bool, rows []pkg.VaultAPIRow) {
+func recordSubjects(subjects map[string]bool, rows []pkg.IndexRow) {
 	for _, row := range rows {
 		if key := subjectKey(row.Title); key != "" {
 			subjects[key] = true
@@ -193,7 +216,7 @@ func subjectKey(title string) string {
 
 // anchorMap resolves each session id to its anchor page. A goal or topic row
 // outranks a task row for the same id, and within a kind the first row wins.
-func anchorMap(rows map[string][]pkg.VaultAPIRow) map[string]*Anchor {
+func anchorMap(rows map[string][]pkg.IndexRow) map[string]*Anchor {
 	anchors := make(map[string]*Anchor, len(rows["task"]))
 	for _, row := range rows["task"] {
 		if row.SessionID == "" {
@@ -218,7 +241,7 @@ func anchorMap(rows map[string][]pkg.VaultAPIRow) map[string]*Anchor {
 }
 
 // anchorOf converts one row into the anchor the classifier reads.
-func anchorOf(kind string, row pkg.VaultAPIRow) *Anchor {
+func anchorOf(kind string, row pkg.IndexRow) *Anchor {
 	return &Anchor{
 		PageType:  kind,
 		Role:      row.Role,
