@@ -54,6 +54,25 @@ type closerCacheEntry struct {
 //
 // A missing or unreadable file still answers "" exactly as LastCloser did.
 func (t *FlaggedTick) cachedLastCloser(path string) string {
+	t.closerMu.Lock()
+	if t.closerMemo != nil {
+		if text, ok := t.closerMemo[path]; ok {
+			t.closerMu.Unlock()
+			return text
+		}
+	}
+	t.closerMu.Unlock()
+	text := t.cachedLastCloserRead(path)
+	t.closerMu.Lock()
+	if t.closerMemo != nil {
+		t.closerMemo[path] = text
+	}
+	t.closerMu.Unlock()
+	return text
+}
+
+// cachedLastCloserRead is cachedLastCloser without the tick-local memo.
+func (t *FlaggedTick) cachedLastCloserRead(path string) string {
 	info, err := os.Stat(path)
 	if err != nil {
 		return ""

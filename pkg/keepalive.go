@@ -177,6 +177,14 @@ type KeepaliveJob struct {
 	// no procedure depends on another's effect in the same tick, which is why a
 	// failing one does not stop the rest.
 	Procedures []KeepaliveProcedure
+	// PostSteps run AFTER the procedures each tick — the row cache release. The
+	// procedures' row lists are kept for the tick that read them; holding them
+	// until the next tick kept ~82 MB of full-vault rows live between ticks
+	// (v0.599.0 inuse heap 10:55, `keepaliveRowCache.ListVault` 81.63 MB), which
+	// pinned the live heap near GOMEMLIMIT=1024MiB and kept the collector
+	// running. A post-step failure is logged and does not change the tick's
+	// outcome.
+	PostSteps []func(ctx context.Context) error
 	// Interval is how often the tick runs. Zero means DefaultKeepaliveInterval.
 	Interval time.Duration
 	// Logf writes the job's lines. Nil means log.Printf.
@@ -213,6 +221,14 @@ func (j *KeepaliveJob) TickAndLog(ctx context.Context) {
 			continue
 		}
 		j.logf(j.runOne(ctx, procedure))
+	}
+	for _, step := range j.PostSteps {
+		if step == nil {
+			continue
+		}
+		if err := step(ctx); err != nil {
+			j.logf(JobLine(KeepaliveJobName, "post-step", "result", "error", "reason", err.Error()))
+		}
 	}
 }
 
@@ -292,6 +308,14 @@ func (j *KeepaliveJob) Tick(ctx context.Context) ([]KeepaliveEffect, error) {
 			return effects, errors.Wrapf(ctx, err, "keepalive %s failed", procedure.Name())
 		}
 		effects = append(effects, effect)
+	}
+	for _, step := range j.PostSteps {
+		if step == nil {
+			continue
+		}
+		if err := step(ctx); err != nil {
+			return effects, errors.Wrap(ctx, err, "keepalive post-step failed")
+		}
 	}
 	return effects, nil
 }

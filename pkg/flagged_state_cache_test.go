@@ -241,4 +241,29 @@ var _ = ginkgo.Describe("the flagged tick's cross-tick caches", func() {
 		gomega.Expect(os.Chmod(sub, 0o755)).To(gomega.Succeed())
 		gomega.Expect(tick.cachedProjectTranscriptIndex(root)).To(gomega.HaveKey("s-1.jsonl"))
 	})
+
+	ginkgo.It("memoizes a closer read for the duration of one tick", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "events.jsonl")
+		gomega.Expect(os.WriteFile(path, []byte("one\n"), 0o644)).To(gomega.Succeed())
+		old := time.Now().Add(-10 * time.Second)
+		gomega.Expect(os.Chtimes(path, old, old)).To(gomega.Succeed())
+
+		reads := 0
+		tick := &FlaggedTick{lastCloser: func(string) (string, bool) {
+			reads++
+			return "closer-1", true
+		}}
+		tick.closerMemo = map[string]string{}
+		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-1"))
+		// Removed mid-tick: the memo still answers for the tick, so the parked gate
+		// and the state pass read the same tail once.
+		gomega.Expect(os.Remove(path)).To(gomega.Succeed())
+		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.Equal("closer-1"))
+		gomega.Expect(reads).To(gomega.Equal(1))
+
+		// Outside a tick (memo nil) the file is stat'ed again and its absence read.
+		tick.closerMemo = nil
+		gomega.Expect(tick.cachedLastCloser(path)).To(gomega.BeEmpty())
+	})
 })
