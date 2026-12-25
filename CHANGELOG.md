@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.600.1
+
+- **fix** — 0d89a49 move the wake/report bullet back under Unreleased after the v0.599.5 fold
+
 ## v0.600.0
 
 - **feat** — 1ff64fc fleet-triage checks every flagged row and restarts stale parks
