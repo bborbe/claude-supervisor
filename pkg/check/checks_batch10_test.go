@@ -67,7 +67,7 @@ var _ = ginkgo.Describe("checkbox-regex-drift", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.Equal(
 			"checkbox-regex-drift FAILED: cannot read the upstream regex, so drift cannot be ruled out — curl: (7) Failed to connect\n" +
-				"  upstream: https://raw.githubusercontent.com/bborbe/vault-cli/master/pkg/storage/base.go\n"))
+				"  upstream: https://raw.githubusercontent.com/bborbe/vault/master/pkg/storage/base.go\n"))
 	})
 
 	ginkgo.It("fails when upstream carries no literal", func() {
@@ -76,7 +76,7 @@ var _ = ginkgo.Describe("checkbox-regex-drift", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.Equal(
 			"checkbox-regex-drift FAILED: upstream carries no `CheckboxRegex = regexp.MustCompile(`...`)` — the literal moved or was renamed\n" +
-				"  upstream: https://raw.githubusercontent.com/bborbe/vault-cli/master/pkg/storage/base.go\n"))
+				"  upstream: https://raw.githubusercontent.com/bborbe/vault/master/pkg/storage/base.go\n"))
 	})
 
 	ginkgo.It("fails when the reader carries no mirror", func() {
