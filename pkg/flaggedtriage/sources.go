@@ -146,8 +146,7 @@ func holdReader() func(ctx context.Context, sessionID string) (string, bool, err
 	}
 }
 
-// sessionReader joins the session registry and the transcripts for the sessions
-// asked about.
+// sessionReader joins the session registry and the transcripts for the sessions asked about.
 func sessionReader(
 	now libtime.CurrentDateTimeGetter,
 ) func(ctx context.Context, ids []string) (map[string]SessionState, error) {
