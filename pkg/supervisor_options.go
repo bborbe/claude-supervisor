@@ -123,3 +123,14 @@ func WithSessionRecord(writer SessionRecordWriter) SupervisorOption {
 		s.recordWriter = writer
 	}
 }
+
+// WithOwnerResolver gives the supervisor the resolver that fills each spawn's
+// record owner (`goal:<title>`, `topic:<title>`, `fleet` or `operator`).
+//
+// Omitted, every spawn resolves to `fleet`, which is the owner today's routing
+// falls back to for an unowned session.
+func WithOwnerResolver(resolver OwnerResolver) SupervisorOption {
+	return func(s *supervisor) {
+		s.ownerResolver = resolver
+	}
+}
