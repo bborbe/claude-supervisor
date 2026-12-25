@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a no-change `manager-predispatch --save` now advances the store's `recorded_at` to the current tick.** A settled save used to write nothing, leaving `recorded_at` at the prior tick; clause (0)(b) of `agents/goal-drive.md` compares a handed `recorded_at` with the store's own, so a correct row was held on a mismatch produced by the gate's own writer. `runSave`'s no-change branch now calls `gateEnv.advanceRecordedAt`, which rewrites only `recorded_at` (to the payload's render time, or now when there is no payload) and keeps every other field — the digest and any stored `bucket_sets` survive a no-change tick that staged none. The `--print` display and the loop snapshot are unchanged. Tests: `pkg/managerpredispatch/recorded_at_test.go` (two `--save` runs on an unchanged subject: digest equal, second `recorded_at` equals the second tick's time; fails before the fix). Change set: `pkg/managerpredispatch/gate_modes.go`, `pkg/managerpredispatch/store.go`, `pkg/managerpredispatch/recorded_at_test.go`, `CHANGELOG.md`. Task: 765bb3b6-ca35-4814-94be-c9bbe82b4175
+
 ## v0.600.1
 
 - **fix** — 0d89a49 move the wake/report bullet back under Unreleased after the v0.599.5 fold

@@ -540,6 +540,14 @@ func runSave(
 		}
 		fmt.Fprintf(stdout, "SAVED %s\n", label)
 	} else {
+		// A no-change save still advances the store's provenance stamp: clause
+		// (0)(b) of agents/goal-drive.md compares a handed recorded_at with this
+		// store's own, and a stamp left at the prior tick holds a correct row on
+		// a mismatch. Only the stamp moves — the digest and bucket_sets stay.
+		if err := env.advanceRecordedAt(options.subject, renderedAt); err != nil {
+			fmt.Fprintf(stderr, "fail-open: could not record state (%s)\n", err.Error())
+			return exitChange
+		}
 		fmt.Fprintf(stdout, "SAVED no-change (%s)\n", result.reason)
 	}
 	if writeSnapshot {
