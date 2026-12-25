@@ -68,7 +68,7 @@ var driveUnverifiableProducerFlags = []string{"--json-out", "--digest"}
 // terminate it.
 var driveUnverifiableNextSection = regexp.MustCompile(
 	`^(REAPS|NUDGES|FREEABLE TABS|Waiting on your keystroke|LEDGER|RETAINED —|PARKED —|` +
-		`ESCALATION —)`,
+		`AGED —|ESCALATION —)`,
 )
 
 // driveUnverifiablePlaceholders are tokens marking a line as a paste instruction rather than

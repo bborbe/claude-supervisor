@@ -4,7 +4,10 @@
 
 package sweepgate
 
-import "sync"
+import (
+	"sort"
+	"sync"
+)
 
 // eventIndex is one pass's view of the event-log snapshot: the item-id map and,
 // on first use, the sorted slice, shared by OpenCards and ReadFeedRecords.
@@ -17,10 +20,26 @@ import "sync"
 // The sorted slice is built lazily: ReadFeedRecords never reads it, so a
 // one-shot caller (which builds a fresh index per call) does not pay for a sort
 // it does not use.
+//
+// byItem holds each item's position in records, not a copy of the record: a
+// map[string]FeedRecord over the same snapshot retained 32.67 MB of the v0.599.0
+// inuse heap at 17:50 (the map copied every 144-byte record into its buckets),
+// while a map[string]int32 holds the same item ids at a fraction of that.
 type eventIndex struct {
-	byItem  map[string]FeedRecord
+	records []FeedRecord
+	byItem  map[string]int32
 	once    sync.Once
 	ordered []FeedRecord
+}
+
+// lookup returns the record an item id names, or false when the index holds no
+// record for it.
+func (i *eventIndex) lookup(itemID string) (FeedRecord, bool) {
+	pos, ok := i.byItem[itemID]
+	if !ok || pos < 0 || int(pos) >= len(i.records) {
+		return FeedRecord{}, false
+	}
+	return i.records[pos], true
 }
 
 // sorted returns the records in item-id order, building the slice on first call.
@@ -31,7 +50,18 @@ func (i *eventIndex) sorted() []FeedRecord {
 	if i.ordered != nil {
 		return i.ordered
 	}
-	i.once.Do(func() { i.ordered = sortedEvents(i.byItem) })
+	i.once.Do(func() {
+		ids := make([]string, 0, len(i.byItem))
+		for id := range i.byItem {
+			ids = append(ids, id)
+		}
+		sort.Strings(ids)
+		out := make([]FeedRecord, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, i.records[i.byItem[id]])
+		}
+		i.ordered = out
+	})
 	return i.ordered
 }
 
@@ -49,7 +79,7 @@ func (m *eventIndexMemo) get(records []FeedRecord) *eventIndex {
 	if m.index != nil && sameRecordSlice(m.records, records) {
 		return m.index
 	}
-	byItem := make(map[string]FeedRecord, len(records))
+	byItem := make(map[string]int32, len(records))
 	// The event-log cache publishes its merged slice sorted by ItemID with
 	// unique ids; when that holds, the snapshot IS the sorted slice sorted()
 	// would build, so reuse it instead of allocating and sorting a copy — the
@@ -57,7 +87,7 @@ func (m *eventIndexMemo) get(records []FeedRecord) *eventIndex {
 	// (`/tmp/h5978-inuse-0305.pb.gz`, `sweepgate.sortedEvents`).
 	alreadyOrdered := len(records) > 0
 	prev := ""
-	for _, rec := range records {
+	for pos, rec := range records {
 		if rec.ItemID == "" {
 			alreadyOrdered = false
 			continue
@@ -65,11 +95,11 @@ func (m *eventIndexMemo) get(records []FeedRecord) *eventIndex {
 		if rec.ItemID <= prev {
 			alreadyOrdered = false
 		}
-		byItem[rec.ItemID] = rec
+		byItem[rec.ItemID] = int32(pos)
 		prev = rec.ItemID
 	}
 	m.records = records
-	idx := &eventIndex{byItem: byItem}
+	idx := &eventIndex{records: records, byItem: byItem}
 	if alreadyOrdered {
 		idx.ordered = records
 	}

@@ -151,15 +151,33 @@ func defaultRunner(argv []string) ([]byte, error) {
 	return []byte(stdout.String()), nil
 }
 
-// Reprobe turns every declaration into one row carrying the probe's verdict and
-// the wait's own state. No repo is passed: only a declaration naming its own
+// Reprobe turns every live declaration into one row carrying the probe's verdict
+// and the wait's own state. No repo is passed: only a declaration naming its own
 // repo can be probed.
+//
+// ⚠️ **An `expired` record is dropped before its observable is probed.** The
+// declared-wait reader has already ruled it is not a wait, so re-probing its PR
+// every round spent a probe per expired declaration (measured 2026-12-23:
+// 259–262 of ~300 rows per round were expired) and rendered a row the leg never
+// acts on. Live `declared` rows are untouched.
 func Reprobe(records []Record, probe observablereprobe.ProbeFunc) []Row {
+	rows, _ := ReprobeWithDropped(records, probe)
+	return rows
+}
+
+// ReprobeWithDropped is Reprobe plus the number of expired records skipped
+// before probing.
+func ReprobeWithDropped(records []Record, probe observablereprobe.ProbeFunc) ([]Row, int) {
 	if probe == nil {
 		probe = observablereprobe.ProbePR
 	}
 	rows := make([]Row, 0, len(records))
+	dropped := 0
 	for _, record := range records {
+		if record.Verdict == "expired" {
+			dropped++
+			continue
+		}
 		obs := observablereprobe.Observables(record.Ends, "")
 		verdict, reason := observablereprobe.Verdict(obs, probe, "")
 		wait := record.Verdict
@@ -175,7 +193,7 @@ func Reprobe(records []Record, probe observablereprobe.ProbeFunc) []Row {
 			Mechanism: record.Mechanism,
 		})
 	}
-	return rows
+	return rows, dropped
 }
 
 // IsRedrivable reports whether the drive leg should act on this row: a live
@@ -188,12 +206,23 @@ func IsRedrivable(row Row) bool {
 // long the list.
 //
 // ⚠️ The verdict counts are taken over `declared` rows only; expired rows still
-// render and are counted on their own.
+// render and are counted on their own when a caller passes them directly. The
+// round's path filters expired records before probing (`ReprobeWithDropped`).
 func RenderBlock(rows []Row) string {
+	return RenderBlockWithDropped(rows, 0)
+}
+
+// RenderBlockWithDropped is RenderBlock plus the number of expired records that
+// were dropped before probing, shown on the summary line so a reader can tell a
+// quiet round from one whose expired rows were removed.
+func RenderBlockWithDropped(rows []Row, droppedExpired int) string {
 	lines := []string{"REPROBED — declared waits whose observable was probed"}
 	if len(rows) == 0 {
 		lines = append(lines, "  (none)")
-		return strings.Join(lines, "\n")
+		if droppedExpired == 0 {
+			return strings.Join(lines, "\n")
+		}
+		return strings.Join(lines, "\n") + "\n" + droppedSummary(droppedExpired)
 	}
 	for _, row := range rows {
 		ends := strings.TrimSpace(row.Ends)
@@ -233,11 +262,22 @@ func RenderBlock(rows []Row) string {
 			unknown++
 		}
 	}
-	lines = append(lines, fmt.Sprintf(
+	summary := fmt.Sprintf(
 		"  %d declared: %d resumed · %d still blocked · %d unprobeable · %d expired (not waits) · %d unknown · of %d rows",
 		live, resumed, still, unprobeable, expired, unknown, len(rows),
-	))
+	)
+	if droppedExpired > 0 {
+		summary += fmt.Sprintf(" · %d expired dropped", droppedExpired)
+	}
+	lines = append(lines, summary)
 	return strings.Join(lines, "\n")
+}
+
+func droppedSummary(droppedExpired int) string {
+	return fmt.Sprintf(
+		"  0 declared: 0 resumed · 0 still blocked · 0 unprobeable · 0 expired (not waits) · 0 unknown · of 0 rows · %d expired dropped",
+		droppedExpired,
+	)
 }
 
 func firstRunes(text string, limit int) string {
@@ -312,7 +352,7 @@ func cmdRender(stdout, stderr io.Writer, deps Deps) int {
 		fmt.Fprintf(stderr, "wait-reprobe: refused (%s)\n", err.Error())
 		return Refused
 	}
-	block := RenderBlock(Reprobe(records, deps.Probe))
+	block := RenderBlockWithDropped(ReprobeWithDropped(records, deps.Probe))
 	_, _ = io.WriteString(stdout, block+"\n")
 	return 0
 }

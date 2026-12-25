@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 )
 
@@ -64,14 +63,14 @@ type cardsMemo struct {
 // readOpenCards is OpenCards without the pass memo.
 func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	index := cfg.eventIndexFor(cfg.eventLogItems())
-	events, ordered := index.byItem, index.sorted()
+	ordered := index.sorted()
 	covered := map[string]bool{}
 
 	items, ok := storeItemsFor(ctx, cfg)
 	kept := make([]FeedRecord, 0, len(items))
 	if ok {
 		for _, item := range items {
-			rec, keep := normalizeStoreItem(item, events)
+			rec, keep := normalizeStoreItem(item, index)
 			if !keep {
 				continue
 			}
@@ -106,20 +105,6 @@ func readOpenCards(ctx context.Context, cfg Config) ([]FeedRecord, error) {
 	gc := GateContext{TaskStatus: taskStatusFromCloser(ctx, cfg)}
 	gc.Panes = openPanes(ctx, out, gc)
 	return openGateRecords(ctx, out, gc), nil
-}
-
-// sortedEvents returns the event-log records in a stable item-id order.
-func sortedEvents(events map[string]FeedRecord) []FeedRecord {
-	ids := make([]string, 0, len(events))
-	for id := range events {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	out := make([]FeedRecord, 0, len(ids))
-	for _, id := range ids {
-		out = append(out, events[id])
-	}
-	return out
 }
 
 // legacyNeedCards appends `<sid>.needs.json` for sessions the primary did not
