@@ -19,8 +19,7 @@ import (
 // ErrPageChanged reports that a page no longer holds the text its writer read.
 var ErrPageChanged = stderrors.New("the page changed since it was read")
 
-// PagePath resolves the page of a task, goal or topic, as the CLI that owns the
-// vault resolves it. See taskFilePath for why nothing else may resolve it.
+// PagePath resolves the page of a task, goal or topic, as the CLI that owns the vault resolves it. See taskFilePath for why nothing else may resolve it.
 func PagePath(ctx context.Context, cli VaultCLI, kind, name, vault string) (string, error) {
 	stdout, err := runPageVerb(ctx, cli, vault, "resolve the file for "+kind+" '"+name+"'",
 		kind, "show", name, "--output", "json")
@@ -80,8 +79,7 @@ func runPageVerb(
 	return "", errors.New(ctx, "could not "+what+": "+detail)
 }
 
-// ReplacePage writes updated over the page only while it still holds expected,
-// else ErrPageChanged. The page keeps its file mode, and a symlinked page its link.
+// ReplacePage writes updated over the page only while it still holds expected, else ErrPageChanged. The page keeps its file mode, and a symlinked page its link.
 func ReplacePage(ctx context.Context, path string, expected, updated []byte) error {
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -145,8 +143,7 @@ func (s *Store) MembersOf(ctx context.Context, kind, name, own string) ([]WatchM
 	return members, nil
 }
 
-// Release drops one membership through the `release` verb; the watch goes with its
-// last member.
+// Release drops one membership through the `release` verb; the watch goes with its last member.
 func Release(ctx context.Context, deps *Deps, member WatchMember) error {
 	var stdout, stderr bytes.Buffer
 	code := RunCLI(ctx, deps,

@@ -251,8 +251,7 @@ func begin(
 // errPageChanged refuses a page that is not the one the verdict was reached on.
 var errPageChanged = refusal{CouldNotVerify, "the page changed since it was checked"}
 
-// admitResume lets a failed wake continue: the verdict was reached before the entry was
-// written, so only what forbids any wake is asked again, and the page on disk must be the one the wake wrote.
+// admitResume lets a failed wake continue: the verdict was reached before the entry was written, so only what forbids any wake is asked again, and the page on disk must be the one the wake wrote.
 func admitResume(
 	ctx context.Context,
 	req *wakeRequest,
@@ -312,8 +311,7 @@ func boundedCLI(cli parkevent.VaultCLI, timeout time.Duration) parkevent.VaultCL
 	}
 }
 
-// admit evaluates the row afresh and returns its page and session when it may be
-// woken.
+// admit evaluates the row afresh and returns its page and session when it may be woken.
 func admit(ctx context.Context, req *wakeRequest, deps Deps) (pkg.VaultWaitPage, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, deps.TotalTimeout)
 	defer cancel()
@@ -379,8 +377,7 @@ func censusRow(ctx context.Context, deps Deps, key Key) (pkg.OpenableEntry, bool
 	return pkg.OpenableEntry{}, false, nil
 }
 
-// confirmOnDisk refuses when the index the evaluation read lags the page: a hold, a
-// new session or a new defer_date set a moment ago must not be overwritten.
+// confirmOnDisk refuses when the index the evaluation read lags the page: a hold, a new session or a new defer_date set a moment ago must not be overwritten.
 func confirmOnDisk(
 	ctx context.Context,
 	key Key,
@@ -455,11 +452,9 @@ func sameInstant(ctx context.Context, a, b string) bool {
 	return leftSet == rightSet && left.Equal(right)
 }
 
-// unpark clears the park whose end the Progress entry records. The entry comes first:
-// a page whose park vanished without a record would hide why the row restarted.
-//
-// The park watch and the closer's park go before the two keys: the daemon writes
-// defer_date back from either one. Every step can be repeated.
+// unpark clears the park whose end the Progress entry records. The entry comes first: a page
+// whose park vanished without a record would hide why the row restarted. The park watch and
+// the closer's park go before the two keys: the daemon writes defer_date back from either one.
 func unpark(
 	ctx context.Context,
 	req *wakeRequest,
@@ -507,8 +502,7 @@ func unpark(
 	return nil
 }
 
-// awaitOpen polls the census until the row's session is live. A session that was
-// already running at the write is not the one this wake started.
+// awaitOpen polls the census until the row's session is live. A session that was already running at the write is not the one this wake started.
 func awaitOpen(
 	ctx context.Context,
 	req *wakeRequest,
@@ -554,8 +548,7 @@ func awaitOpen(
 	}
 }
 
-// openedSession returns the row's new session, or why there is none yet. A failed
-// read is a reason to poll again: the page is already written.
+// openedSession returns the row's new session, or why there is none yet. A failed read is a reason to poll again: the page is already written.
 func openedSession(ctx context.Context, deps Deps, key Key, written time.Time) (string, string) {
 	entry, found, err := censusRow(ctx, deps, key)
 	switch {

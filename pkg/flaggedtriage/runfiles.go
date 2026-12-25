@@ -21,9 +21,8 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// One triage run passes three files between its steps: the check's report, the
-// readers' verdicts and what each wake did. Rows are addressed by number in all of
-// them, so no page text ever has to pass through a shell.
+// One triage run passes three files between its steps: the check's report, the readers'
+// verdicts and what each wake did. Rows are addressed by number, so no page text passes through a shell.
 
 // checkMaxAge is how old a check may be when a row is woken from it.
 const checkMaxAge = time.Hour
@@ -68,8 +67,7 @@ type reading struct {
 	question string
 }
 
-// readReadings parses `<row> | <verdict> | <reason> | <question>` lines. One bad line
-// refuses the file: a verdict that lands on the wrong row restarts the wrong work.
+// readReadings parses `<row> | <verdict> | <reason> | <question>` lines. One bad line refuses the file: a verdict that lands on the wrong row restarts the wrong work.
 func readReadings(ctx context.Context, path string, check *Report) (map[int]reading, error) {
 	readings := map[int]reading{}
 	if path == "" {

@@ -28,15 +28,13 @@ func wakeEntry(now time.Time, reason, deferDate, parkEvent string) string {
 	return entry
 }
 
-// neutral makes foreign text safe inside one line: no line break, no leading block
-// marker, and no comment opener that would hide the rest of the page.
+// neutral makes foreign text safe inside one line: no line break, no leading block marker, and no comment opener that would hide the rest of the page.
 func neutral(text string) string {
 	text = strings.TrimLeft(oneLine(text), "#>*+-=|~ ")
 	return strings.NewReplacer("<!--", "<! --", "%%", "% %").Replace(text)
 }
 
-// insertProgress adds entry to the page's Progress section at the end the page
-// appends at, and creates the section when there is none. Every other byte stays.
+// insertProgress adds entry to the page's Progress section at the end the page appends at, and creates the section when there is none. Every other byte stays.
 func insertProgress(text, entry string) string {
 	newline := "\n"
 	if strings.Contains(text, "\r\n") {

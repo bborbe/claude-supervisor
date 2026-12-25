@@ -165,8 +165,7 @@ func classify(
 	return classNotRestarted, reason + " · " + done.Result + ": " + oneLine(done.Detail)
 }
 
-// carded reports whether an open card carries the row's question: one its session
-// owns, or for a row without a session the one posted under the row's own key.
+// carded reports whether an open card carries the row's question: one its session owns, or for a row without a session the one posted under the row's own key.
 func carded(cards []map[string]any, row Row) bool {
 	for _, card := range cards {
 		if !cardIsOpen(card) {
