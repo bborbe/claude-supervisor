@@ -972,6 +972,8 @@ func startTabRecordWriter(
 	supervisor pkg.Supervisor,
 	store pkg.SessionStore,
 	attentionURL string,
+	spawnDirectory pkg.TabSpawnDirectory,
+	ownerResolver pkg.OwnerResolver,
 ) pkg.TabRecordOwner {
 	writer := sessionRecordWriter(attentionURL)
 	if writer == nil {
@@ -992,6 +994,13 @@ func startTabRecordWriter(
 		// source, and the record carries the same role vocabulary as the
 		// headless writer (`ObservedRoleFor`).
 		pkg.WithTabRecordLedger(pkg.NewLedgerLookup(attentionURL, nil, libtime.NewCurrentDateTime())),
+		// The spawn call's own record of role and owner, so the first post
+		// carries both before the ledger row exists.
+		pkg.WithTabSpawnDirectory(spawnDirectory),
+		// Page stamps, the fleet-manager registration and the spawn chain: how a
+		// running tab that became a manager after its start gets its role and
+		// owner.
+		pkg.WithTabRecordOwnerResolver(ownerResolver),
 	)
 	go func() {
 		if err := tabWriter.Run(ctx); err != nil {
