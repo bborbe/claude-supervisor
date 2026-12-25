@@ -745,6 +745,10 @@ type FlaggedTick struct {
 	// ticks (see flagged_state_cache.go).
 	closerMu sync.Mutex
 	closers  map[string]closerCacheEntry
+	// closerMemo is the current tick's closer text by path: a row's parked
+	// declaration and its state classification read the same session event file,
+	// so one tick stats and reads it once. Nil outside a tick.
+	closerMemo map[string]string
 	// lastCloser overrides lastCloserText in cachedLastCloser; nil means
 	// lastCloserText. A test counts reads through it.
 	lastCloser func(path string) (string, bool)
@@ -1780,6 +1784,16 @@ func (t *FlaggedTick) tickFromRowsWith(
 ) FlaggedTickResult {
 	t.stateMu.Lock()
 	defer t.stateMu.Unlock()
+	// One closer read per path for the whole tick: the parked gate and the row
+	// state pass both ask for the same row's session event tail.
+	t.closerMu.Lock()
+	t.closerMemo = map[string]string{}
+	t.closerMu.Unlock()
+	defer func() {
+		t.closerMu.Lock()
+		t.closerMemo = nil
+		t.closerMu.Unlock()
+	}()
 	// The auto-close runs FIRST: a held or beyond-floor deferred row is not in the
 	// reopen decision's set, so nothing below would ever close its live session.
 	// It reads its own candidate set and writes its own lines.
