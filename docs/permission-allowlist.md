@@ -1,11 +1,32 @@
 # The manager permission tiers — what a manager answers, and what only the operator does
 
+## In short
+
+An AI agent works on its own until it needs a permission. If a person has to answer every
+request, the agent waits all day. If nobody has to, one wrong command can delete a branch or
+reach production. So each request is sorted first, and only the dangerous ones reach a person.
+
+| An agent wants to run | Who answers | Why |
+|---|---|---|
+| `ls -la /tmp` | nobody has to think: it is on the list | reads only, whatever comes after `ls` |
+| `git log --oneline -5` | the manager session | harmless, but git can run configured programs |
+| `cat ~/.netrc` | the person | `cat` is on the list, but this file holds passwords |
+| `ls \| xargs rm -rf` | the person | starts harmless, ends in a delete |
+| `git push` | the person | the command does not say which branch it changes |
+
+These are real cases from `server/permission-tier.fixtures.json`, which the Go and the Node
+test suites both check. The limit: this decides who is asked, it does not sandbox the agent.
+"Operator" below means the person who runs the agents, "manager" an AI session that
+supervises other sessions.
+
+## The three tiers
+
 Every parked call has a **tier**, computed by one classifier (`claude-wrapper permission-tier`) and
 carried on the park record as `permission_tier`:
 
 | Tier | Who answers | What it is |
 |---|---|---|
-| `allowlist` | the manager, without judgment | a match in [The list](#the-list) below — the 13 entries, unchanged |
+| `allowlist` | the manager, without judgment | a match in [The list](#the-list) below — every entry, unchanged |
 | `manager` | the **owning manager**, on the rubric in [How a manager applies it](#how-a-manager-applies-it) | every call not in the operator-only class: writes, git reads, cluster reads |
 | `operator` | **the operator, always** | the [operator-only class](#the-operator-only-class), plus anything the classifier cannot fully take apart |
 
@@ -514,6 +535,8 @@ Three facts follow, and each is quoted from source rather than assumed:
 2. **The answer is carried from the store, not from the pane.** `attention-controller-permission-answer-hook` streams the store and hands the stored answer to the waiting prompt, so the party that writes the store record is the party that answers — no keystroke in the worker's pane is required.
 3. **A manager may write that record only within its tier.** `claude-wrapper attention-answer`'s `cmd_answer_permission` runs `permission_tier_refusal(item, answered_by)` **before** the store is written and refuses with *"an operator-tier gate is the operator's"*. So the path exists for every manager-tier gate and is closed for every operator-tier one — which is the boundary `## The operator-only class` above already draws.
 
-**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing, probed by [[Probe a Tab Worker's Permission Card for a Missing Answering Control]]); that is a *render* fact and says nothing about the store. A manager answers through `claude-wrapper attention-answer answer <item_id> --decision allow|deny`, not through a board button.
+**What this does not claim.** The board renders no answering control on a tab worker's card (the 2026-10-01 narrowing); that is a *render* fact and says nothing about the store. A manager answers through `claude-wrapper attention-answer answer <item_id> --decision allow|deny`, not through a board button.
+
+**`AskUserQuestion` is owned by the menu-answer hook, not this one.** `hooks/hooks.json` also declares an `AskUserQuestion`-matched `PermissionRequest` group running `attention-controller-menu-answer-hook`; the unscoped group above still matches the event, but `attention-controller-permission-answer-hook` returns immediately when `tool_name == AskUserQuestion` (`attention-controller` `cmd/permission-answer-hook/main.go:1095-1100`, shipped in v0.179.1), so it never waits on or answers a menu card. The menu hook alone owns `AskUserQuestion`: a detached dtach session gets its board answer as `updatedInput`, an attached session's menu stays in the terminal, and every other tool keeps the permission hook's path.
 
 Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.

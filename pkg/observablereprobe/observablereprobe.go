@@ -258,8 +258,22 @@ func field(data map[string]any, key string) (string, error) {
 func ProbePR(repo string, number int) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	return ProbePRFields(ctx, repo, number, "state,reviewDecision,mergeStateStatus")
+}
+
+// ProbePRFields is ProbePR with the caller's own field list and deadline, for a
+// caller that also needs the head commit, the reviews or the checks. fields must
+// name `state`: a payload without one is an error, never a reading.
+func ProbePRFields(
+	ctx context.Context,
+	repo string,
+	number int,
+	fields string,
+) (map[string]any, error) {
 	cmd := exec.CommandContext(ctx, "gh", "pr", "view", strconv.Itoa(number),
-		"-R", repo, "--json", "state,reviewDecision,mergeStateStatus")
+		"-R", repo, "--json", fields)
+	// A child of gh that keeps the pipe open must not outlive the deadline.
+	cmd.WaitDelay = time.Second
 	var stderr strings.Builder
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

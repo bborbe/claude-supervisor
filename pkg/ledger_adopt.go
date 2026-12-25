@@ -6,7 +6,6 @@ package pkg
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 
 	"github.com/bborbe/errors"
@@ -23,7 +22,14 @@ import (
 // MB of 8.66 MB), and for every other string, on a timer-driven read of the
 // whole ledger.
 type LedgerAdoptRow struct {
-	SessionID        string `json:"session_id"`
+	SessionID string `json:"session_id"`
+	// AgentID, Label, Cwd and SpawnedAt are the roster identity fields; the
+	// roster reads the ledger through this same narrow decode so listing agents
+	// no longer decodes every row's `result` payload.
+	AgentID          string `json:"agent_id"`
+	Label            string `json:"label"`
+	Cwd              string `json:"cwd"`
+	SpawnedAt        string `json:"spawned_at"`
 	Role             string `json:"role"`
 	SpawnerSessionID string `json:"spawner_session_id"`
 	// ParentSessionID is the file ledger's legacy spelling of the spawn edge.
@@ -91,6 +97,10 @@ func adoptRowsFromLedgerRows(rows []LedgerRow) []LedgerAdoptRow {
 	for index := range rows {
 		out[index] = LedgerAdoptRow{
 			SessionID:        rows[index].SessionID,
+			AgentID:          rows[index].AgentID,
+			Label:            rows[index].Label,
+			Cwd:              rows[index].Cwd,
+			SpawnedAt:        rows[index].SpawnedAt,
 			Role:             rows[index].Role,
 			SpawnerSessionID: rows[index].SpawnerSessionID,
 			ParentSessionID:  rows[index].ParentSessionID,
@@ -137,27 +147,16 @@ func readLedgerAdoptRows(
 		return nil, errors.Errorf(ctx, "%s read answered %d", path, resp.StatusCode)
 	}
 
-	decoder := json.NewDecoder(resp.Body)
-	opening, err := decoder.Token()
-	if err != nil {
-		return nil, errors.Wrapf(ctx, err, "decode %s failed", path)
+	buf := takeLedgerTickBody()
+	_, readErr := buf.ReadFrom(resp.Body)
+	if readErr != nil {
+		putLedgerTickBody(buf)
+		return nil, errors.Wrapf(ctx, readErr, "read %s failed", path)
 	}
-	if delim, ok := opening.(json.Delim); !ok || delim != '[' {
-		return nil, errors.Errorf(ctx, "%s did not answer an array", path)
-	}
-
-	rows := make([]LedgerAdoptRow, 0, ledgerAdoptPrealloc)
-	for decoder.More() {
-		var row LedgerAdoptRow
-		if err := decoder.Decode(&row); err != nil {
-			return nil, errors.Wrapf(ctx, err, "decode %s failed", path)
-		}
-		rows = append(rows, row)
-	}
-	// Consume the closing bracket: a truncated body has to be an error, never a
-	// short list that reads as a smaller fleet.
-	if _, err := decoder.Token(); err != nil {
-		return nil, errors.Wrapf(ctx, err, "decode %s failed", path)
+	rows, scanErr := scanLedgerAdoptRows(ctx, buf.Bytes())
+	putLedgerTickBody(buf)
+	if scanErr != nil {
+		return nil, errors.Wrapf(ctx, scanErr, "decode %s failed", path)
 	}
 	return rows, nil
 }

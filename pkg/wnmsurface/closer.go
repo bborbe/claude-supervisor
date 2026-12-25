@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/bborbe/errors"
 )
@@ -139,7 +140,29 @@ func panelCloser(block string) string {
 // whitespace collapsed. Panes have emitted `👤 You: &nbsp;&nbsp;nothing`, and the
 // entity is text, so a bare prefix test missed it.
 func NormalizeCloser(text string) string {
-	return strings.Join(strings.Fields(entity.ReplaceAllString(text, " ")), " ")
+	// Every feed record's detail passes through here on every sweepgate pass.
+	// Most carry no entity, so skip the regex; and collapse whitespace with one
+	// builder instead of strings.Fields' []string allocation plus Join.
+	if strings.IndexByte(text, '&') >= 0 {
+		text = entity.ReplaceAllString(text, " ")
+	}
+	var builder strings.Builder
+	builder.Grow(len(text))
+	wrote := false
+	pendingSpace := false
+	for _, r := range text {
+		if unicode.IsSpace(r) {
+			pendingSpace = wrote
+			continue
+		}
+		if pendingSpace {
+			builder.WriteByte(' ')
+			pendingSpace = false
+		}
+		builder.WriteRune(r)
+		wrote = true
+	}
+	return builder.String()
 }
 
 // TranscriptPath resolves a session's transcript file, or "" when it is absent.

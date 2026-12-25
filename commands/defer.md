@@ -27,7 +27,7 @@ Give it a task, a goal or a topic; it detects which, defers that item and every 
 - **vault-cli is the low level.** `/vault-cli:defer-task` and `/vault-cli:defer-goal` park **one page** and never reach downward. That is correct at that layer; parking "the whole Echo Sky Run subject until 18:00" by hand is N+1 calls and a hand-kept list, and a missed task stays live and gets worked during the day the operator asked for silence.
 - **This verb is the fleet side.** It defers the subject **and every goal and task beneath it**, records the sleep, and registers the park watch.
 
-Why the stand-down half matters: a deferred subject with a ticking loop burns model turns on a tree that cannot change, and a worker parked on it holds a slot for the whole wait. And a session that parks its own subject without a registered park watch is refused by `session-self-exit` (`SELF-EXIT: stay — … parked until … but no registered park watch names session …`).
+Why the stand-down half matters: a deferred subject with a ticking loop burns model turns on a tree that cannot change, and a worker parked on it holds a slot for the whole wait. And a session that parks its own subject without a registered park watch is refused by `claude-wrapper self-exit` (`SELF-EXIT: stay — … parked until … but no registered park watch names session …`).
 
 **Then it stands the tree down.** After the defer it closes every live session under the subject bottom-up — workers, then goal managers, then the subject's manager — through `close-worker`, clears a `gate-held` refusal through the session itself, and finally closes the caller. Two forms, one instruction:
 
@@ -168,13 +168,17 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
    ⚠️ `--subject`, never the deprecated `--topic` alias, and always the explicit `--branch`. Report it as `✓ sleep marker — <path>`.
 
+   ⚠️ **A task that step 9 registers with `--wake-on` gets no sleep — decide that first.** Its `defer_date` already parks it and the event wake moves that date; a marker naming `$INSTANT` would keep refusing the open (`parked`) until then. Pass the current time instead, `--until "$(date -u +%Y-%m-%dT%H:%M:%SZ)"`, which expires any marker an earlier defer left, and report `✓ no sleep marker — wakes on <event>`.
+
 9. **Register the park watch, unless `--dry-run`** — the record `session-close`'s exit guard reads, so the parking session can end its own pane:
 
    ```bash
    park-event register \
      --event "<what is awaited, in words>" --recheck "$INSTANT" --vault "<VAULT>" \
-     --subject "<branch>:<name>" [--task "<name>"]
+     --subject "<branch>:<name>" [--task "<name>"] [--wake-on "<event>"]
    ```
+
+   Pass `--wake-on` only for a **task** whose whole wait is one checkable event: `pr:owner/repo#N:<reviewed|merged|closed|conflicting>`, `release:owner/repo@<commit sha>` or `task:<vault>/<title>`. The daemon then reopens the task when it happens, and `$INSTANT` is the fallback. ⚠️ A defer the operator chose as a **date** gets none: it must last until that date. The same holds for a window that starts at the event. Contract: `docs/parked-waits.md` § Event wake.
 
    `--session` defaults to `$CLAUDE_CODE_SESSION_ID`. ⚠️ **Always pass `--vault "<VAULT>"`** — without it `park-event` falls through to vault-cli's default vault, the exact silent fall-through step 2 forbids. ⚠️ **Always pass `--subject "<branch>:<name>"`** — it is the stable identity of the deferred subject (`topic:AI Character Studio`, `goal:…`, `task:…`). The event text embeds the new defer instant, so a re-park of the same subject would otherwise slug to a new file and leave the old due watch behind as a second record; with the subject, a register for the same subject reuses that watch in place (same slug and `created_at`, new `recheck_at` and event text) — one watch per subject, whether the old one is due or still future. ⚠️ Pass `--task "<name>"` when the subject is a **task**, so its `park_event` frontmatter is written (the subject then defaults to `task:<name>`); a goal or topic park needs none. Report it as `✓ park watch — <event>`.
 
@@ -217,13 +221,13 @@ Tier: a manager verb (topic manager, goal manager). A worker may run it only on 
 
     For `busy-target`: wait for the idle notice (same 600 s bound), retry once. Any other refusal is not retried. After the retries, re-run step 11 so the tiers above a now-closed row get their turn. A row still refusing is reported with its jump link (`/supervisor:jump <pane>` from the `claude-wrapper jump-link` output) as **blocking** — never forced.
 
-13. **Close the caller last.** Skip under `--dry-run`. When the caller is the subject's own manager (or the subject is its own task) **and** step 11's final run reports `all closed`, end with `Skill: vault-cli:session-close` — the park watch from step 9 satisfies `session-self-exit`'s park check. It still refuses on an open attention card of this session, an unreadable store or a pane it does not own: print its `SELF-EXIT: stay — <reason>` line, never claim the session closed. When any row is still blocking, the caller stays open, names the blocking session, and closes on `🔴 BLOCKED` with that jump link.
+13. **Close the caller last.** Skip under `--dry-run`. When the caller is the subject's own manager (or the subject is its own task) **and** step 11's final run reports `all closed`, end with `Skill: vault-cli:session-close` — the park watch from step 9 satisfies `claude-wrapper self-exit`'s park check. It still refuses on an open attention card of this session or an unreadable store, and in the real run when the session's own process does not run the command: print its `SELF-EXIT: stay — <reason>` line, never claim the session closed. When any row is still blocking, the caller stays open, names the blocking session, and closes on `🔴 BLOCKED` with that jump link.
 </process>
 
 <report>
 The header is the contract: `⏸️ DEFER — <name> (<type> · <vault>) · <defer_date>`. Print only the rows this run filled — a slot whose read did not happen is omitted, never fabricated, because a fabricated `✓` reads as "checked and clean".
 
-**Three objects, three jobs — do not let one stand in for another:** the `.sleeping` marker keeps `--state` honest (SLEEPING, not STALE, while the instant is future); the subject's `defer_date` brings it back; the park watch lets the session exit. A park missing any one of them fails differently, so report each separately.
+**Three objects, three jobs — do not let one stand in for another:** the `.sleeping` marker keeps `--state` honest (SLEEPING, not STALE, while the instant is future); the subject's `defer_date` brings it back; the park watch lets the session exit. A park missing any one of them fails differently, so report each separately. The one exception is a task parked with `--wake-on`, which carries no live marker (step 8).
 
 **On the defer date, clear only the dates this park wrote.** An expired `defer_date` is a dead park (`vault-cli task lint` reports `EXPIRED_DEFER_DATE`), so the wake step must strip them per row rather than leaving a large park to become a mass cleanup — but **only where the row's value equals the subject's own `defer_date` read back in step 7**, never by mere expiry. A row carrying a date another parent or the operator set must keep it: clearing it on expiry would un-park another subject's work as a side effect of waking this one. The check is a string equality, on the raw value `vault-cli` wrote (date-only or instant), so it needs no new frontmatter field:
 

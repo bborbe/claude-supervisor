@@ -79,11 +79,12 @@ var _ = Describe("Parity with the former scripts/park-nudge.py", func() {
 	//	  '/x/session-self-exit.py', 'Cost $5 cleanup')"
 	//
 	// The park-event path is injected rather than baked, so the golden does not
-	// carry a host-specific marketplace path.
+	// carry a host-specific marketplace path. The exit command differs from the
+	// reference on purpose: self-exit is a claude-wrapper subcommand now.
 	It("renders the reference's nudge text byte for byte", func() {
 		const pep = "park-event"
 		row := parknudge.Row{WaitsOn: "the deploy to finish"}
-		got := parknudge.NudgeText(row, 20, 15, "/x/session-self-exit.py", pep, "Cost $5 cleanup")
+		got := parknudge.NudgeText(row, 20, 15, "claude-wrapper self-exit", pep, "Cost $5 cleanup")
 
 		expected := "PARK NOW: you have sat `watching` 20 min (limit 15 min) on: the deploy to finish. " +
 			"A machine wait over 15 min parks and exits; it never holds a slot. " +
@@ -93,7 +94,7 @@ var _ = Describe("Parity with the former scripts/park-nudge.py", func() {
 			"(b) Set `defer_date` to that re-check TIME with its offset: register writes it; confirm with " +
 			"`vault-cli task get 'Cost $5 cleanup' defer_date`, and if it is not that instant run " +
 			"`vault-cli task set 'Cost $5 cleanup' defer_date \"<same ISO-8601 instant>\"`. Never a bare date. " +
-			"(c) Stop your watcher, then free the slot with `python3 /x/session-self-exit.py` as your last call."
+			"(c) Stop your watcher, then free the slot with `claude-wrapper self-exit` as your last call."
 		Expect(got).To(Equal(expected))
 	})
 

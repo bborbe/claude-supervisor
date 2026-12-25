@@ -4,14 +4,14 @@
   "files": {
     "agents/fleet-drive.md": 52944,
     "agents/fleet-sweep-reader.md": 57158,
-    "agents/goal-drive.md": 152244,
-    "agents/goal-sweep-reader.md": 170813,
+    "agents/goal-drive.md": 152142,
+    "agents/goal-sweep-reader.md": 170810,
     "commands/fleet-loop.md": 6553,
-    "commands/goal-drive.md": 7342,
-    "commands/goal-loop.md": 33091,
+    "commands/goal-drive.md": 7522,
+    "commands/goal-loop.md": 33847,
     "commands/goal-status.md": 48865,
     "commands/open.md": 37027,
     "commands/steps/round-tail.md": 13351,
-    "commands/worker-drive.md": 49915
+    "commands/worker-drive.md": 49893
   }
 }

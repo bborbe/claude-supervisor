@@ -44,6 +44,7 @@ func startTickJobs(
 	now libtime.CurrentDateTimeGetter,
 	attentionURL string,
 	vaultProbeInterval time.Duration,
+	clearChurn func(ctx context.Context, keys []string),
 ) {
 	// The topic tier's liveness probes answer from the in-process oracle, not
 	// `liveness-oracle.py`. The sources are the daemon's own — the same registry,
@@ -59,7 +60,9 @@ func startTickJobs(
 	startLifecycleJobs(
 		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
 	)
-	startKeepaliveIfEnabled(ctx, keepalive, registry, vaults, tabs, surface, stateDir, now, attentionURL)
+	startKeepaliveIfEnabled(
+		ctx, keepalive, registry, vaults, tabs, surface, stateDir, now, attentionURL, clearChurn,
+	)
 }
 
 // keepaliveAssemblyRetry bounds the retry after a failed keepalive assembly.
@@ -74,8 +77,8 @@ const (
 	keepaliveAssemblyRetryMax     = 2 * time.Minute
 )
 
-// startKeepaliveIfEnabled assembles and starts the keepalive tick when the
-// -keepalive flag is set. Only the :18090 daemon sets it.
+// startKeepaliveIfEnabled assembles and starts the keepalive tick and the event
+// wake when the -keepalive flag is set. Only the :18090 daemon sets it.
 func startKeepaliveIfEnabled(
 	ctx context.Context,
 	enabled bool,
@@ -86,20 +89,27 @@ func startKeepaliveIfEnabled(
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
 	attentionURL string,
+	clearChurn func(ctx context.Context, keys []string),
 ) {
 	if !enabled {
 		return
 	}
 	go func() {
+		var wake *pkg.EventWakeJob
 		job := keepaliveAssemblyAttempts(
 			ctx,
 			func() (*pkg.KeepaliveJob, error) {
-				return newKeepaliveJob(ctx, registry, vaults, tabs, surface, stateDir, now, attentionURL)
+				job, eventWake, err := newKeepaliveJob(
+					ctx, registry, vaults, tabs, surface, stateDir, now, attentionURL, clearChurn,
+				)
+				wake = eventWake
+				return job, err
 			},
 			waitOrDone,
 		)
 		if job != nil {
 			startKeepaliveJob(ctx, job)
+			startEventWakeJob(ctx, wake)
 		}
 	}()
 }
@@ -155,6 +165,15 @@ func startKeepaliveJob(
 	go func() {
 		if err := job.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
 			log.Printf("WARNING: keepalive job stopped: %v", err)
+		}
+	}()
+}
+
+// startEventWakeJob runs the event wake beside the keepalive tick.
+func startEventWakeJob(ctx context.Context, job *pkg.EventWakeJob) {
+	go func() {
+		if err := job.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			log.Printf("WARNING: event wake job stopped: %v", err)
 		}
 	}()
 }
@@ -238,6 +257,13 @@ var parkEventRunner = func() pkg.KeepaliveScriptRunner {
 			return "", parkevent.ExitUsage, err
 		}
 	}
+	// The daemon answers the due-watch liveness check in-process (the same
+	// liveness-oracle CLI the binary runs) instead of spawning claude-wrapper
+	// once per due watch; the test overrides keep the exec path.
+	if strings.TrimSpace(os.Getenv("PARK_EVENT_LIVENESS")) == "" &&
+		strings.TrimSpace(os.Getenv("CLAUDE_WRAPPER_BIN")) == "" {
+		deps.Liveness = inProcessParkEventLiveness
+	}
 	return parkevent.ScriptRunner(deps)
 }
 
@@ -273,7 +299,8 @@ func keepaliveLister(
 	}
 }
 
-// newKeepaliveJob assembles the seven procedures and the two pre-steps.
+// newKeepaliveJob assembles the seven procedures and the two pre-steps, plus the
+// event wake, which shares the resume path but runs on its own faster tick.
 func newKeepaliveJob(
 	ctx context.Context,
 	registry pkg.SessionRegistry,
@@ -283,18 +310,19 @@ func newKeepaliveJob(
 	stateDir string,
 	now libtime.CurrentDateTimeGetter,
 	attentionURL string,
-) (*pkg.KeepaliveJob, error) {
+	clearChurn func(ctx context.Context, keys []string),
+) (*pkg.KeepaliveJob, *pkg.EventWakeJob, error) {
 	sessionsDir, _, err := pkg.StateDirs(stateDir)
 	if err != nil {
-		return nil, errors.Wrap(ctx, err, "resolve state dirs failed")
+		return nil, nil, errors.Wrap(ctx, err, "resolve state dirs failed")
 	}
 	base := filepath.Dir(sessionsDir)
 	if strings.TrimSpace(base) == "" || base == "." {
-		return nil, errors.New(ctx, "keepalive state base is empty — refusing a cwd-relative state path")
+		return nil, nil, errors.New(ctx, "keepalive state base is empty — refusing a cwd-relative state path")
 	}
 	filtered, err := keepaliveFilteredVaults(ctx, vaults)
 	if err != nil {
-		return nil, errors.Wrap(ctx, err, "list vaults failed")
+		return nil, nil, errors.Wrap(ctx, err, "list vaults failed")
 	}
 	logf := func(line string) { log.Printf("%s", line) }
 
@@ -318,9 +346,22 @@ func newKeepaliveJob(
 	keepaliveVaultAPI := pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL)
 	rowCache := newKeepaliveRowCache(keepaliveVaultAPI)
 
+	parkDeps, err := parkevent.DefaultDeps(ctx)
+	if err != nil {
+		return nil, nil, errors.Wrap(ctx, err, "resolve park-event store failed")
+	}
+	// Held by both users of the due-park procedure, so one watch is never resumed
+	// by the two goroutines at once.
+	duePark := &sync.Mutex{}
+	wake := newEventWakeJob(eventWakeParams{
+		deps: parkDeps, filtered: filtered, registry: registry, act: act, hold: hold, now: now,
+		vaultAPI: keepaliveVaultAPI, guard: duePark, clearChurn: clearChurn, logf: logf,
+	})
+
 	procedures := newKeepaliveProcedures(
 		filtered, registry, base, topicLister, taskLister, act, hold, claim, store,
 		tabs, paneResolver, now, logf, keepaliveVaultAPI, rowCache, attentionURL,
+		duePark,
 	)
 
 	return &pkg.KeepaliveJob{
@@ -339,7 +380,92 @@ func newKeepaliveJob(
 		},
 		Procedures: procedures,
 		Logf:       logf,
-	}, nil
+	}, wake, nil
+}
+
+// eventWakeParams is what newEventWakeJob wires together.
+type eventWakeParams struct {
+	deps       *parkevent.Deps
+	filtered   []pkg.Vault
+	registry   pkg.SessionRegistry
+	act        func(context.Context, string, pkg.LapsedManagerDecision) error
+	hold       pkg.KeepaliveHold
+	now        libtime.CurrentDateTimeGetter
+	vaultAPI   pkg.HTTPVaultAPIClient
+	guard      sync.Locker
+	clearChurn func(ctx context.Context, keys []string)
+	logf       func(string)
+}
+
+// newEventWakeJob wires the event wake over the same store, vault index and open
+// path the keepalive's due-park procedure uses.
+//
+// ⚠️ It has its own row cache: the keepalive's is reset by the keepalive tick, and
+// this job must re-read the rows right after it has moved a `defer_date`.
+func newEventWakeJob(params eventWakeParams) *pkg.EventWakeJob {
+	rowCache := newKeepaliveRowCache(params.vaultAPI)
+	return &pkg.EventWakeJob{
+		Deps:   params.deps,
+		Runner: pkg.ExecCommandRunner{},
+		// Not through rowCache: it is dropped only before a resume, so a lookup
+		// here could answer from rows older than the park.
+		VaultName:  dueParkVaultName(params.vaultAPI, params.filtered),
+		Hold:       params.hold,
+		ClearChurn: params.clearChurn,
+		RefreshRows: func() {
+			pkg.RefreshVaultReads()
+			rowCache.Reset()
+		},
+		Due: newDueParkWatchProcedure(
+			params.filtered, params.registry, params.act, params.now, params.vaultAPI, rowCache, params.guard,
+		),
+		Logf: params.logf,
+	}
+}
+
+// newDueParkWatchProcedure wires the due-park procedure for one of its callers.
+func newDueParkWatchProcedure(
+	filtered []pkg.Vault,
+	registry pkg.SessionRegistry,
+	act func(context.Context, string, pkg.LapsedManagerDecision) error,
+	now libtime.CurrentDateTimeGetter,
+	keepaliveVaultAPI pkg.HTTPVaultAPIClient,
+	rowCache *keepaliveRowCache,
+	guard sync.Locker,
+) *pkg.DueParkWatchProcedure {
+	return &pkg.DueParkWatchProcedure{
+		Guard:    guard,
+		DueTasks: pkg.NewParkEventDue(parkEventRunner()),
+		// The same index the flagged tick reads: a `blocked_by` row must be
+		// skipped on the same rule in both legs, or the keep-alive re-spawns a
+		// row the tick has already refused as `blocked`.
+		//
+		// ⚠️ ONE load per run answers every due row. The per-row readers listed
+		// the whole vault 3× per due row (status: tasks; blockers: tasks +
+		// goals), so a run with ~20 due watches allocated 2 579 MB — the
+		// daemon's largest single allocator (2026-12-12).
+		Index: func(ctx context.Context) (pkg.DueParkIndex, error) {
+			return pkg.LoadDueParkIndex(ctx, keepaliveVaultAPI)
+		},
+		Logf: func(format string, args ...any) { log.Printf(format, args...) },
+		// A due watch whose task is already terminal must be released, not
+		// retried: the open endpoint refuses it, and a refused resume aborts the
+		// whole scan (head-of-line).
+		Release: pkg.NewParkEventRelease(parkEventRunner()),
+		// A resumed watch is re-armed on its own slug so it leaves the due
+		// set until its new re-check instant. Without this the resume
+		// consumes nothing and the same watch fires every tick.
+		Repark: pkg.NewParkEventRepark(
+			parkEventRunner(),
+			dueParkRecheck(now),
+			dueParkVaultName(rowCache, filtered),
+		),
+		Resume: newDueParkResume(rowCache, filtered, act),
+		// A detached dtach-held session is alive with no pane to resume
+		// into: the watch is re-parked once with reason=detached instead of
+		// skipping every tick with reason=live forever.
+		Detached: newDetachedSessionChecker(registry),
+	}
 }
 
 // newRestartDeferralDrain is the pre-step that re-attempts a restart whose pane
@@ -385,6 +511,7 @@ func newKeepaliveProcedures(
 	keepaliveVaultAPI pkg.HTTPVaultAPIClient,
 	rowCache *keepaliveRowCache,
 	attentionURL string,
+	duePark sync.Locker,
 ) []pkg.KeepaliveProcedure {
 	// parkNudgeAnchor is the `sid → anchored task` join the park-nudge anchor gate
 	// needs: without it the nudge text carries the `<your anchored task>`
@@ -455,38 +582,7 @@ func newKeepaliveProcedures(
 			Pending: store,
 			Now:     now,
 		},
-		&pkg.DueParkWatchProcedure{
-			DueTasks: pkg.NewParkEventDue(parkEventRunner()),
-			// The same index the flagged tick reads: a `blocked_by` row must be
-			// skipped on the same rule in both legs, or the keep-alive re-spawns a
-			// row the tick has already refused as `blocked`.
-			//
-			// ⚠️ ONE load per run answers every due row. The per-row readers listed
-			// the whole vault 3× per due row (status: tasks; blockers: tasks +
-			// goals), so a run with ~20 due watches allocated 2 579 MB — the
-			// daemon's largest single allocator (2026-12-12).
-			Index: func(ctx context.Context) (pkg.DueParkIndex, error) {
-				return pkg.LoadDueParkIndex(ctx, keepaliveVaultAPI)
-			},
-			Logf: func(format string, args ...any) { log.Printf(format, args...) },
-			// A due watch whose task is already terminal must be released, not
-			// retried: the open endpoint refuses it, and a refused resume aborts the
-			// whole scan (head-of-line).
-			Release: pkg.NewParkEventRelease(parkEventRunner()),
-			// A resumed watch is re-armed on its own slug so it leaves the due
-			// set until its new re-check instant. Without this the resume
-			// consumes nothing and the same watch fires every tick.
-			Repark: pkg.NewParkEventRepark(
-				parkEventRunner(),
-				dueParkRecheck(now),
-				dueParkVaultName(rowCache, filtered),
-			),
-			Resume: newDueParkResume(rowCache, filtered, act),
-			// A detached dtach-held session is alive with no pane to resume
-			// into: the watch is re-parked once with reason=detached instead of
-			// skipping every tick with reason=live forever.
-			Detached: newDetachedSessionChecker(registry),
-		},
+		newDueParkWatchProcedure(filtered, registry, act, now, keepaliveVaultAPI, rowCache, duePark),
 		&pkg.ParkNudgeProcedure{
 			Nudges: newParkNudges(filtered, parkNudgeAnchor, now),
 			Send:   pkg.NewKeepalivePaneSender(tabs, paneResolver, now),
@@ -1201,7 +1297,7 @@ func parkNudgeOptions(ctx context.Context, anchor pkg.AnchoredTaskResolver, now 
 	opts := parknudge.Options{
 		LimitSeconds:  parkevent.ThresholdSeconds,
 		ParkEventPath: "park-event",
-		ExitScript:    parkNudgeSelfExitPath(),
+		ExitCommand:   "claude-wrapper self-exit",
 	}
 	store, storeErr := parkevent.NewStore(ctx)
 	if storeErr != nil {
@@ -1277,19 +1373,6 @@ func parkNudgeTier(ctx context.Context) *parknudge.Tier {
 		return view.State, view.Detail, true
 	}
 	return tier
-}
-
-// parkNudgeSelfExitPath is the `session-self-exit.py` path handed to the
-// recipient: $VAULT_CLI_SCRIPTS when it holds the file, else the vault-cli
-// marketplace clone — never a cache-version directory.
-func parkNudgeSelfExitPath() string {
-	if dir := os.Getenv("VAULT_CLI_SCRIPTS"); dir != "" {
-		if _, err := os.Stat(filepath.Join(dir, "session-self-exit.py")); err == nil {
-			return filepath.Join(dir, "session-self-exit.py")
-		}
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".claude", "plugins", "marketplaces", "vault-cli", "scripts", "session-self-exit.py")
 }
 
 // newStoodDownMarker reports the session a stood-down marker names, joined to its

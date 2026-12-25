@@ -380,21 +380,64 @@ func (c *spawnCaps) checkWorkerExcluding(
 	operatorNamed bool,
 	excludeSessionID string,
 ) error {
+	return c.workerCapsSnapshotFor(ctx, excludeSessionID).check(ctx, mode, operatorNamed)
+}
+
+// workerCapsSnapshot is one worker-axes answer shared across the keys of a pass:
+// the resolved axes and the census (registry, ledger, heartbeats, children) do
+// not depend on the mode or the caller's operatorNamed assertion, so a pass that
+// asks about several keys pays for the census once. The count runs lazily on the
+// first key whose axes are not all off.
+type workerCapsSnapshot struct {
+	axes     SpawnAxes
+	axesErr  error
+	path     string
+	count    func(ctx context.Context) (workerModeCounts, error)
+	once     sync.Once
+	counts   workerModeCounts
+	countErr error
+}
+
+// workerCapsSnapshotFor resolves the axes for a pass. A config or axes error is
+// kept on the snapshot so every key of the pass answers the same error.
+func (c *spawnCaps) workerCapsSnapshotFor(
+	ctx context.Context, excludeSessionID string,
+) *workerCapsSnapshot {
+	s := &workerCapsSnapshot{
+		count: func(ctx context.Context) (workerModeCounts, error) {
+			return c.countWorkersByModeExcluding(ctx, excludeSessionID)
+		},
+	}
 	file, path, err := c.config(ctx)
 	if err != nil {
-		return err
+		s.axesErr = err
+		return s
 	}
+	s.path = path
 	axes, err := ResolveSpawnAxes(ctx, c.getenv, file, path)
 	if err != nil {
-		return err
+		s.axesErr = err
+		return s
+	}
+	s.axes = axes
+	return s
+}
+
+// check answers CheckWorker for one (mode, operatorNamed) key from the shared
+// census.
+func (s *workerCapsSnapshot) check(ctx context.Context, mode string, operatorNamed bool) error {
+	if s.axesErr != nil {
+		return s.axesErr
 	}
 	// Answered before the count, which is the expensive half: with every worker
 	// axis switched off there is nothing for the count to decide.
-	if axes.Worker.Limit == nil && axes.Session.Limit == nil && !modeHasCap(axes, mode) {
+	if s.axes.Worker.Limit == nil && s.axes.Session.Limit == nil && !modeHasCap(s.axes, mode) {
 		return nil
 	}
-	counts, countErr := c.countWorkersByModeExcluding(ctx, excludeSessionID)
-	refusal := workerAxesRefusal(axes, mode, counts, countErr, operatorNamed, path)
+	s.once.Do(func() {
+		s.counts, s.countErr = s.count(ctx)
+	})
+	refusal := workerAxesRefusal(s.axes, mode, s.counts, s.countErr, operatorNamed, s.path)
 	if refusal != "" {
 		return errors.Errorf(ctx, "%s", refusal)
 	}

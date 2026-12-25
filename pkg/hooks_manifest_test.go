@@ -43,7 +43,8 @@ type hooksManifest struct {
 }
 
 type hooksGroup struct {
-	Hooks []hooksEntry `json:"hooks"`
+	Matcher string       `json:"matcher"`
+	Hooks   []hooksEntry `json:"hooks"`
 }
 
 type hooksEntry struct {
@@ -158,23 +159,83 @@ var _ = ginkgo.Describe("hooks/hooks.json manifest contract", func() {
 
 	ginkgo.It("runs the Go permission-answer hook and not a python poller", func() {
 		groups := manifest.Hooks["PermissionRequest"]
-		gomega.Expect(groups).NotTo(gomega.BeEmpty(), "the PermissionRequest hook group is gone")
-		var commands []string
+		gomega.Expect(groups).To(gomega.HaveLen(2),
+			"expected exactly two PermissionRequest groups (unscoped permission hook + AskUserQuestion menu hook), got %d: %v",
+			len(groups), groups)
+		var permissionCommand, menuCommand string
+		var permissionMatcher, menuMatcher string
 		for _, group := range groups {
 			for _, hook := range group.Hooks {
-				commands = append(commands, hook.Command)
+				if strings.Contains(hook.Command, "attention-controller-permission-answer-hook") {
+					permissionCommand = hook.Command
+					permissionMatcher = group.Matcher
+				}
+				if strings.Contains(hook.Command, "attention-controller-menu-answer-hook") {
+					menuCommand = hook.Command
+					menuMatcher = group.Matcher
+				}
 			}
 		}
-		gomega.Expect(commands).To(gomega.HaveLen(1),
-			"expected exactly one PermissionRequest command, got %v", commands)
-		command := commands[0]
-		gomega.Expect(command).To(gomega.ContainSubstring("attention-controller-permission-answer-hook"),
-			"the permission relay must run the Go hook, got: %s", command)
-		gomega.Expect(command).NotTo(gomega.ContainSubstring("python3"),
-			"the permission relay must not be a python poll: %s", command)
-		gomega.Expect(command).NotTo(gomega.ContainSubstring(".py"),
-			"the permission relay must not name a script: %s", command)
-		gomega.Expect(command).To(gomega.ContainSubstring("exit 0"),
-			"the permission relay must fail open when the binary is absent: %s", command)
+		gomega.Expect(permissionCommand).NotTo(gomega.BeEmpty(),
+			"expected a PermissionRequest command running the permission-answer hook, got %v", groups)
+		gomega.Expect(permissionMatcher).To(gomega.BeEmpty(),
+			"the permission-answer hook must stay unscoped, got matcher %q", permissionMatcher)
+		gomega.Expect(permissionCommand).NotTo(gomega.ContainSubstring("python3"),
+			"the permission relay must not be a python poll: %s", permissionCommand)
+		gomega.Expect(permissionCommand).NotTo(gomega.ContainSubstring(".py"),
+			"the permission relay must not name a script: %s", permissionCommand)
+		gomega.Expect(permissionCommand).To(gomega.ContainSubstring("exit 0"),
+			"the permission relay must fail open when the binary is absent: %s", permissionCommand)
+		gomega.Expect(menuCommand).NotTo(gomega.BeEmpty(),
+			"expected a PermissionRequest command running the menu-answer hook, got %v", groups)
+		gomega.Expect(menuMatcher).To(gomega.Equal("AskUserQuestion"),
+			"the menu-answer hook must be scoped to AskUserQuestion, got %q", menuMatcher)
+		gomega.Expect(menuCommand).NotTo(gomega.ContainSubstring("python3"))
+		gomega.Expect(menuCommand).NotTo(gomega.ContainSubstring(".py"))
+		gomega.Expect(menuCommand).To(gomega.ContainSubstring("exit 0"),
+			"the menu hook must fail open when the binary is absent or exits non-zero: %s", menuCommand)
+	})
+
+	ginkgo.It("runs the answer-drain hook as the unscoped SessionStart group", func() {
+		groups := manifest.Hooks["SessionStart"]
+		gomega.Expect(groups).To(gomega.HaveLen(1),
+			"expected exactly one SessionStart hook group, got %d", len(groups))
+		gomega.Expect(groups[0].Matcher).To(gomega.BeEmpty(),
+			"the SessionStart drain is unscoped — it runs for every start and resume")
+		gomega.Expect(groups[0].Hooks).To(gomega.HaveLen(1),
+			"expected exactly one SessionStart hook entry, got %d", len(groups[0].Hooks))
+		hook := groups[0].Hooks[0]
+		gomega.Expect(hook.Command).To(gomega.Equal("claude-wrapper"),
+			"the answer drain runs the claude-wrapper subcommand, got %q", hook.Command)
+		gomega.Expect(hook.Args).To(gomega.Equal([]string{"answer-drain"}),
+			"the SessionStart hook must run `claude-wrapper answer-drain`, got %v", hook.Args)
+	})
+
+	ginkgo.It("runs the answer-pointer hook as an unscoped Stop group", func() {
+		groups := manifest.Hooks["Stop"]
+		found := false
+		for _, group := range groups {
+			gomega.Expect(group.Matcher).To(gomega.BeEmpty(),
+				"every Stop hook group is unscoped — it runs for every turn end")
+			for _, hook := range group.Hooks {
+				if len(hook.Args) == 0 || hook.Args[0] != "answer-pointer" {
+					continue
+				}
+				found = true
+				gomega.Expect(hook.Command).To(gomega.Equal("claude-wrapper"),
+					"the answer pointer runs the claude-wrapper subcommand, got %q", hook.Command)
+				gomega.Expect(hook.Args).To(gomega.Equal([]string{"answer-pointer"}),
+					"the Stop hook must run `claude-wrapper answer-pointer`, got %v", hook.Args)
+				var timeout any
+				gomega.Expect(json.Unmarshal(hook.Timeout, &timeout)).To(gomega.Succeed())
+				seconds, ok := timeout.(float64)
+				gomega.Expect(ok).To(gomega.BeTrue(), "the answer-pointer timeout is not a number")
+				gomega.Expect(seconds).To(gomega.BeNumerically(">", 0))
+				gomega.Expect(seconds).To(gomega.BeNumerically("<=", 30),
+					"the answer-pointer timeout is too long")
+			}
+		}
+		gomega.Expect(found).To(gomega.BeTrue(),
+			"expected a Stop hook group running `claude-wrapper answer-pointer`, got %v", groups)
 	})
 })

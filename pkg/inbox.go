@@ -124,6 +124,11 @@ type InboxItem struct {
 	// Reason says why the item stands where it does when the state alone does not:
 	// the last failed write, or a close that was never observed.
 	Reason string `json:"reason,omitempty"`
+	// AnswerID is the attention answer generation this message carries, when it
+	// carries one. ⚠️ It is the idempotency key of the inbox: a repeated message
+	// with the same answer id is delivered once, never twice — the answer a
+	// session already received is not written to it again.
+	AnswerID string `json:"answer_id,omitempty"`
 	// turn is the sequence number of the turn that carries a delivered item. It
 	// is process-local on purpose: turn numbers restart with the daemon, so a
 	// persisted one would match an unrelated turn of the successor and report a
@@ -138,6 +143,10 @@ type InboxRequest struct {
 	// ExpiresIn is how long the item may wait for a turn boundary. Zero means
 	// DefaultInboxExpiry.
 	ExpiresIn time.Duration
+	// AnswerID is the attention answer generation this message carries, when it
+	// carries one. It makes the message idempotent: a second request with the
+	// same answer id returns the existing item and is not delivered again.
+	AnswerID string
 }
 
 // InboxEnqueuer records one item for a child the supervisor holds. It is the one
@@ -213,6 +222,7 @@ func newInboxItem(
 		State:      AcceptedInboxItemState,
 		AcceptedAt: now,
 		ExpiresAt:  now.Add(libtime.Duration(expiresIn)),
+		AnswerID:   request.AnswerID,
 	}, nil
 }
 

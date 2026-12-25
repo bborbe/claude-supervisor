@@ -178,8 +178,14 @@ func (g *parkedGate) takePending(key string) (pendingBaseline, bool) {
 
 // Opened commits the advanced baseline a movement produced.
 //
-// A row with no pending baseline — one that was not moved this tick — is a no-op.
+// A row with no pending baseline — one that was not moved this tick — keeps its
+// baseline. Every open spends the session's release, whatever freed the row.
 func (g *parkedGate) Opened(ctx context.Context, row FlaggedRow) {
+	if row.SessionID != "" {
+		if err := g.Store.Delete(ctx, releaseKey(row.SessionID)); err != nil {
+			g.Logf("parked gate: clear release for %s failed: %v", row.Key(), err)
+		}
+	}
 	pending, ok := g.takePending(row.Key())
 	if !ok {
 		return
@@ -205,6 +211,12 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 		return "", false
 	}
 	declaration, parked := ClassifyParked(closer)
+	if g.released(ctx, row, closer, declaration) {
+		// Consumed only by the open itself, so a row the caps refuse keeps it. The
+		// return comes before the defer write: the page's date was just cleared.
+		g.rememberPending(row.Key(), pendingBaseline{sessionID: row.SessionID, forget: true})
+		return "", false
+	}
 	if !parked {
 		// No wait at all is not "nothing to do": the row would otherwise reopen on
 		// the resume-delay clock whether or not anything changed. It is held on
@@ -228,6 +240,11 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	// "cannot address safely" fallback in ClassifyParked and must write nothing.
 	if declaration.Class == ParkedUntil && declaration.Deadline != nil &&
 		!g.alreadyDeferred(row) {
+		// The probe takes time, and a release may have landed since the check above.
+		if g.released(ctx, row, closer, declaration) {
+			g.rememberPending(row.Key(), pendingBaseline{sessionID: row.SessionID, forget: true})
+			return "", false
+		}
 		g.writeDefer(ctx, row, *declaration.Deadline)
 	}
 	return g.holdOrRecord(ctx, row, declaration, observation, closer)
@@ -261,6 +278,9 @@ func (g *parkedGate) Evaluate(ctx context.Context, row FlaggedRow) (string, bool
 		return "", false
 	}
 	declaration, parked := ClassifyParked(closer)
+	if g.released(ctx, row, closer, declaration) {
+		return "", false
+	}
 	if !parked {
 		return g.evaluateNoDeclaration(ctx, row)
 	}

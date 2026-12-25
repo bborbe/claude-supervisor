@@ -392,7 +392,7 @@ func deferredRowsFrom(allByKind map[string][]VaultAPIRow) []FlaggedRow {
 
 // ClosableRows lists every task, goal or topic row whose page says its session
 // should not be running — `status: hold`, or an in-progress row deferred beyond
-// DeferredAutoCloseFloor — and whose recorded session is LIVE.
+// DeferredAutoCloseFloor, or a finished one — and whose recorded session is LIVE.
 //
 // It is the tick's auto-close candidate set, disjoint from Rows: a held row is
 // not `in_progress`, so Rows never returns it, and a deferred row Rows does
@@ -427,9 +427,15 @@ func (s VaultAPIFlaggedRowsSource) closableRowsFrom(
 		return nil, errors.Wrap(ctx, verdictErr, "liveness verdicts")
 	}
 	index := subjectIndexFrom(allByKind)
+	unfinished := sessionsWithUnfinishedPages(allByKind)
 	rows := make([]ClosableRow, 0)
 	for _, kind := range kindDirs {
 		for _, item := range allByKind[kind.Kind] {
+			// A session stays stamped on a page after it ends, so a finished page
+			// says nothing about a session that holds another, open one.
+			if terminalTaskStatus(item.Status) && unfinished[item.SessionID] {
+				continue
+			}
 			row, ok := s.closableRow(ctx, kind.Kind, item, index, liveByID)
 			if ok {
 				rows = append(rows, row)
@@ -437,6 +443,20 @@ func (s VaultAPIFlaggedRowsSource) closableRowsFrom(
 		}
 	}
 	return rows, nil
+}
+
+// sessionsWithUnfinishedPages is every session recorded on a page of any kind that
+// is neither completed nor aborted.
+func sessionsWithUnfinishedPages(allByKind map[string][]VaultAPIRow) map[string]bool {
+	sessions := map[string]bool{}
+	for _, items := range allByKind {
+		for _, item := range items {
+			if !terminalTaskStatus(item.Status) {
+				sessions[item.SessionID] = true
+			}
+		}
+	}
+	return sessions
 }
 
 // closableRow projects one row into the close pass's vocabulary, or reports
@@ -458,6 +478,11 @@ func (s VaultAPIFlaggedRowsSource) closableRow(
 	if item.Status == "hold" {
 		base.Reason = "hold"
 		base.Detail = "status: hold"
+		return base, true
+	}
+	if terminalTaskStatus(item.Status) {
+		base.Reason = closableFinished
+		base.Detail = "status: " + item.Status
 		return base, true
 	}
 	if item.Status != "in_progress" {
@@ -529,11 +554,16 @@ func (s VaultAPIFlaggedRowsSource) subjectIndex(ctx context.Context) (subjectInd
 // id. Dropping it there stops every deferred task from ever being closed, and the
 // only symptom is an empty close set — caught by the projecting fake, not by a
 // compile error.
+//
+// `blocked_by` on the task set is LoadDueParkIndex's: its due-park loader asks
+// for this same projection so the read cache serves it from the one unfiltered
+// task list already downloaded per TTL, instead of a second 11.2 MB download
+// (1.99 GB of the v0.597.4 1.7 h allocation profile).
 var indexFieldsByKind = map[string][]string{
 	"task": {
 		"id", "title", "status", "vault", "claude_session_id",
 		"goals", "defer_date", "flag", "flag_set_by", "role", "mode",
-		"running", "running_set", "path",
+		"running", "running_set", "path", "blocked_by",
 	},
 	"goal": {
 		"title", "status", "vault", "claude_session_id",

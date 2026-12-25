@@ -501,6 +501,12 @@ var _ = ginkgo.Describe("ValidateTabEnv", func() {
 		gomega.Expect(err).NotTo(gomega.BeNil())
 		gomega.Expect(err.Error()).To(gomega.ContainSubstring("SUPERVISOR_WORKER_MODE"))
 	})
+
+	ginkgo.It("refuses a caller-supplied SUPERVISOR_A2A_TOKEN_* env name", func() {
+		err := ValidateTabEnv(ctx, map[string]string{"SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV": "x"})
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("SUPERVISOR_A2A_TOKEN_OCTOPUS_DEV"))
+	})
 })
 
 var _ = ginkgo.Describe("ValidateHeadlessEnv", func() {
