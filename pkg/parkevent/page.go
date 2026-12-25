@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
 
 package parkevent
 
@@ -99,8 +98,7 @@ func ReplacePage(ctx context.Context, path string, expected, updated []byte) err
 	if err := stderrors.Join(writeErr, handle.Chmod(info.Mode().Perm()), handle.Close()); err != nil {
 		return errors.Wrap(ctx, err, "write temp file for "+path)
 	}
-	// Compared last, right before the rename, so the window for a lost edit is as
-	// small as a file system without compare-and-swap allows.
+	// Compared last, right before the rename, so the window for a lost edit is as small as a file system without compare-and-swap allows.
 	current, err := os.ReadFile(path)
 	if err != nil {
 		return errors.Wrap(ctx, err, "re-read page "+path)
@@ -117,13 +115,7 @@ type WatchMember struct {
 	Session string
 }
 
-// MembersOf returns the watch memberships of one row, due or not: the row's own
-// session, and the unnamed members of a watch registered for it.
-//
-// ⚠️ A watch names its task by title only, so a member of the same title under
-// another session may belong to another vault's page. It is left alone.
-//
-// An unreadable store is an error; an absent one holds no watch.
+// MembersOf returns the watch memberships of one row, due or not: the row's own session, and the unnamed members of a watch registered for it. A watch names its task by title only, so a member of the same title under another session may belong to another vault's page and is left alone. An unreadable store is an error; an absent one holds no watch.
 func (s *Store) MembersOf(ctx context.Context, kind, name, own string) ([]WatchMember, error) {
 	if state, why := s.State(); state == StoreUnreadable {
 		return nil, errors.New(ctx, "park watch store: "+why)

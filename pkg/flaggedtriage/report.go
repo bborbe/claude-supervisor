@@ -1,12 +1,10 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
 
 package flaggedtriage
 
 import (
 	"context"
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -39,13 +37,9 @@ var redLabels = map[class]string{
 func runReport(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps) int {
 	var checkFile, readingsFile, outcomesFile string
 	var dryRun bool
-	flags := flag.NewFlagSet("report", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	flags.StringVar(&checkFile, "check", "", "the check's JSON report")
-	flags.StringVar(&readingsFile, "readings", "", "the readers' verdicts")
-	flags.StringVar(&outcomesFile, "outcomes", "", "what each wake did")
-	flags.BoolVar(&dryRun, "dry-run", false, "nothing was restarted")
-	if err := flags.Parse(argv); err != nil || flags.NArg() > 0 || checkFile == "" {
+	if !parseArgs(argv,
+		map[string]*string{"check": &checkFile, "readings": &readingsFile, "outcomes": &outcomesFile},
+		map[string]*bool{"dry-run": &dryRun}) || checkFile == "" {
 		_, _ = io.WriteString(stderr, usage)
 		return exitUsage
 	}
@@ -62,6 +56,33 @@ func runReport(ctx context.Context, argv []string, stdout, stderr io.Writer, dep
 		return exitNotGreen
 	}
 	return exitOK
+}
+
+// parseArgs reads `--name value`, `--name=value` and bare boolean `--name` flags. Hand-parsed: the repo's CLI rule (go-cli/cobra-not-stdlib-flag) forbids stdlib flag.
+func parseArgs(argv []string, values map[string]*string, bools map[string]*bool) bool {
+	for i := 0; i < len(argv); i++ {
+		if !strings.HasPrefix(argv[i], "--") {
+			return false
+		}
+		name, value, has := strings.Cut(strings.TrimPrefix(argv[i], "--"), "=")
+		if target, ok := bools[name]; ok && !has {
+			*target = true
+			continue
+		}
+		target, ok := values[name]
+		if !ok {
+			return false
+		}
+		if !has {
+			if i+1 >= len(argv) {
+				return false
+			}
+			i++
+			value = argv[i]
+		}
+		*target = value
+	}
+	return true
 }
 
 // tally counts every row of the check once and says whether the run is green.

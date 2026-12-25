@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
 
 package flaggedtriage_test
 
@@ -38,12 +37,10 @@ type wakeWorld struct {
 	calls []string
 	// failClear makes every clear exit 1.
 	failClear bool
-	// onSleep runs at each poll wait; onHold when the hold store is read, which is
-	// the last step of the evaluation.
+	// onSleep runs at each poll wait; onHold when the hold store is read, which is the last step of the evaluation.
 	onSleep func()
 	onHold  func()
-	// released records the sessions whose closer park was released, with the
-	// vault-cli writes made before.
+	// released records the sessions whose closer park was released, with the vault-cli writes made before.
 	released   []string
 	releaseErr error
 	// checked says the check file exists; readings is the readers' answer.

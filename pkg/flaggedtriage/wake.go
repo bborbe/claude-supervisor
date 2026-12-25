@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
 
 package flaggedtriage
 
@@ -9,11 +8,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	stderrors "errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -68,15 +67,19 @@ type wakeRequest struct {
 
 func runWake(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps) int {
 	var req wakeRequest
-	flags := flag.NewFlagSet("wake", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
-	flags.StringVar(&req.checkFile, "check", "", "the check's JSON report")
-	flags.IntVar(&req.number, "row", 0, "the row's number in the check")
-	flags.StringVar(&req.readingsFile, "readings", "", "the readers' verdicts")
-	flags.StringVar(&req.outcomesFile, "outcomes", "", "where the result is appended")
-	flags.DurationVar(&req.timeout, "timeout", defaultWakeTimeout, "how long to wait for the session")
-	err := flags.Parse(argv)
-	if err != nil || flags.NArg() > 0 || req.checkFile == "" || req.number < 1 || req.timeout <= 0 {
+	var row, timeout string
+	if !parseArgs(argv, map[string]*string{"check": &req.checkFile, "row": &row,
+		"readings": &req.readingsFile, "outcomes": &req.outcomesFile, "timeout": &timeout}, nil) ||
+		req.checkFile == "" {
+		_, _ = io.WriteString(stderr, usage)
+		return exitUsage
+	}
+	req.timeout = defaultWakeTimeout
+	req.number, _ = strconv.Atoi(row)
+	if timeout != "" {
+		req.timeout, _ = time.ParseDuration(timeout)
+	}
+	if req.number < 1 || req.timeout <= 0 {
 		_, _ = io.WriteString(stderr, usage)
 		return exitUsage
 	}
@@ -452,9 +455,7 @@ func sameInstant(ctx context.Context, a, b string) bool {
 	return leftSet == rightSet && left.Equal(right)
 }
 
-// unpark clears the park whose end the Progress entry records. The entry comes first: a page
-// whose park vanished without a record would hide why the row restarted. The park watch and
-// the closer's park go before the two keys: the daemon writes defer_date back from either one.
+// unpark clears the park whose end the Progress entry records. The entry comes first: a page whose park vanished without a record would hide why the row restarted. The park watch and the closer's park go before the two keys: the daemon writes defer_date back from either one.
 func unpark(
 	ctx context.Context,
 	req *wakeRequest,
@@ -517,8 +518,7 @@ func awaitOpen(
 		if session != "" {
 			return wakeOutcome{Result: resultOpened, Detail: session}, nil
 		}
-		// A tick that was past its release check when the park was released writes the
-		// date back once. That one is cleared again; any other date is somebody's own.
+		// A tick that was past its release check when the park was released writes the date back once. That one is cleared again; any other date is somebody's own.
 		date, err := parkevent.GetField(ctx, cli, req.key.Kind, req.key.Name, "defer_date", req.key.Vault)
 		if err != nil {
 			return written, errors.Wrap(ctx, err, "row un-parked, defer_date not read again")

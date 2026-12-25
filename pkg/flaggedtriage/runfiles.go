@@ -1,6 +1,5 @@
 // Copyright (c) 2026 Benjamin Borbe All rights reserved.
-// Use of this source code is governed by a BSD-style
-// license that can be found in the LICENSE file.
+// Use of this source code is governed by a BSD-style license that can be found in the LICENSE file.
 
 package flaggedtriage
 
@@ -21,8 +20,7 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// One triage run passes three files between its steps: the check's report, the readers'
-// verdicts and what each wake did. Rows are addressed by number, so no page text passes through a shell.
+// One triage run passes three files between its steps: the check's report, the readers' verdicts and what each wake did. Rows are addressed by number, so no page text passes through a shell.
 
 // checkMaxAge is how old a check may be when a row is woken from it.
 const checkMaxAge = time.Hour
@@ -140,8 +138,7 @@ type wakeOutcome struct {
 	Page      string    `json:"page"`
 	Result    string    `json:"result"`
 	Detail    string    `json:"detail,omitempty"`
-	// Entry is the Progress entry a wake wrote, with the park it was about to clear.
-	// A failed wake continues from it.
+	// Entry is the Progress entry a wake wrote, with the park it was about to clear. A failed wake continues from it.
 	Entry     string    `json:"entry,omitempty"`
 	WrittenAt time.Time `json:"written_at,omitzero"`
 	DeferDate string    `json:"defer_date,omitempty"`
