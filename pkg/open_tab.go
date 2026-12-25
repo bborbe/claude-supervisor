@@ -105,6 +105,8 @@ func NewOpenTabOpener(
 	now libtime.CurrentDateTimeGetter,
 	managerLauncherScript string,
 	exitRecord string,
+	spawnDirectory TabSpawnDirectory,
+	ownerResolver OwnerResolver,
 	binders ...OpenPageBinder,
 ) OpenTabOpener {
 	opener := &openTabOpener{
@@ -118,6 +120,8 @@ func NewOpenTabOpener(
 		managerLauncherScript: managerLauncherScript,
 		exitRecord:            exitRecord,
 		sleep:                 time.Sleep,
+		spawnDirectory:        spawnDirectory,
+		ownerResolver:         ownerResolver,
 		// Required, not optional: the topic ceiling and the human launcher both
 		// read a row, and a nil index refuses every topic open and silently
 		// downgrades every human row to the vault's default launcher. That is why
@@ -153,6 +157,13 @@ type openTabOpener struct {
 	// the index instead of from its page. Nil is legal and fails closed: the
 	// launcher chain falls through to the vault default rather than inventing one.
 	vaultAPI VaultTaskRows
+	// spawnDirectory records the role and owner this open knows for the tab, so
+	// the tab record writer's first post carries both before the ledger row
+	// exists.
+	spawnDirectory TabSpawnDirectory
+	// ownerResolver resolves a manager tab's owner from its spawner when the row
+	// names no goal or topic subject.
+	ownerResolver OwnerResolver
 }
 
 // Open opens one tab, following docs/open-endpoint.md § Human rows and
@@ -202,7 +213,10 @@ func (o *openTabOpener) Open(
 	// Bound before the ledger post so the census releases the reservation on the
 	// first pass that sees the session live, rather than counting it twice.
 	bindReservation(o.caps, reservation, result.SessionID)
+	// The ledger row lands BEFORE the owner lookup: a slow vault-api read must
+	// not delay the row past the tab writer's 404-retry window.
 	o.postLedger(tailCtx, request, result)
+	o.recordSpawn(tailCtx, request, result.SessionID)
 	// ⚠️ BEFORE sendStartCommands: by the time the start commands return, the
 	// child's own work-on-goal turn may already have stamped the page, and a bind
 	// read after that legitimately reports `appended` — indistinguishable from the
@@ -505,6 +519,33 @@ func (o *openTabOpener) resolveSessionID(
 		return request.Resume
 	}
 	return awaitTabRegistration(ctx, o.registry, o.now, o.sleep, tabName, preexisting)
+}
+
+// recordSpawn remembers the role and owner this open knows for the tab, so the
+// tab record writer's first post carries both without waiting for the ledger row.
+//
+// ⚠️ A RESUME records nothing: the resumed session already has its own ledger
+// row and page stamps, and this request's role, kind and subject describe the
+// row that was opened, not necessarily the resumed session — recording them
+// would freeze a resumed tab on the wrong owner.
+func (o *openTabOpener) recordSpawn(
+	ctx context.Context,
+	request OpenTabRequest,
+	sessionID string,
+) {
+	if o.spawnDirectory == nil || sessionID == "" {
+		return
+	}
+	if strings.TrimSpace(request.Resume) != "" {
+		return
+	}
+	ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+	defer cancel()
+	owner := tabSpawnOwner(
+		ownerCtx, request.Role, request.Kind, request.Subject, request.SpawnerSessionID,
+		request.Vault.Path, o.ownerResolver,
+	)
+	o.spawnDirectory.Record(sessionID, request.Role, owner)
 }
 
 // postLedger files the open's spawn row. Best-effort: a failure is logged and

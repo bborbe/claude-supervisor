@@ -71,7 +71,10 @@ func (s *RosterToolServer) startHeadless(
 			vaultName = vault.Name
 		}
 	}
-	session, err := s.Supervisor.Spawn(ctx, s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName))
+	session, err := s.Supervisor.Spawn(
+		ctx,
+		s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName, sessionID),
+	)
 	if err != nil {
 		// The spawn produced no session, so nothing will ever release the admission
 		// reservation.
@@ -141,16 +144,22 @@ func (s *RosterToolServer) headlessSpawnOptions(
 	cwd string,
 	mode string,
 	vaultName string,
+	spawnerSessionIDs ...string,
 ) SpawnOptions {
+	spawnerSessionID := ""
+	if len(spawnerSessionIDs) > 0 {
+		spawnerSessionID = spawnerSessionIDs[0]
+	}
 	options := SpawnOptions{
-		Cwd:            cwd,
-		PermissionMode: mode,
-		Label:          body.Label,
-		Role:           RoleOrDefault(body.Role),
-		Vault:          vaultName,
-		Policy:         body.Policy,
-		Resume:         body.Resume,
-		Env:            body.Env,
+		Cwd:              cwd,
+		PermissionMode:   mode,
+		Label:            body.Label,
+		Role:             RoleOrDefault(body.Role),
+		Vault:            vaultName,
+		Policy:           body.Policy,
+		Resume:           body.Resume,
+		Env:              body.Env,
+		SpawnerSessionID: spawnerSessionID,
 	}
 	if launcher := s.headlessLauncher(ctx, body, cwd); launcher != "" {
 		options.Launcher = launcher

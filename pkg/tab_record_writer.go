@@ -45,6 +45,10 @@ const (
 	// tabRoleLookupTimeout bounds one ledger lookup inside the writer's single
 	// loop, so a stalled ledger store costs one refresh rather than the loop.
 	tabRoleLookupTimeout = 5 * time.Second
+	// tabOwnerLookupTimeout bounds one owner/manager lookup inside the writer's
+	// single loop, for the same reason: a stalled vault-api read must cost one
+	// refresh, not the loop.
+	tabOwnerLookupTimeout = 5 * time.Second
 	// tabRoleLookupMaxAttempts is how many 404 answers are retried before an
 	// empty role is settled. A tab registers in the registry BEFORE its spawn
 	// path posts the ledger row (`pkg/open_tab.go` `resolveSessionID` then
@@ -102,6 +106,13 @@ type TabRecordWriter struct {
 	store     SessionStore
 	heartbeat string
 	attention string
+	// spawns is the spawn call's own record of a tab's role and owner, so the
+	// first post carries both before the ledger row exists. Nil is the old path.
+	spawns TabSpawnDirectory
+	// owners resolves a tab's owner from its page stamps, fleet-manager
+	// registration and spawn chain. Nil leaves ledger-resolved tabs on the
+	// human/operator default.
+	owners OwnerResolver
 
 	pollInterval   time.Duration
 	adoptInterval  time.Duration
@@ -137,6 +148,8 @@ type tabTracked struct {
 	// role is the spawn ledger's role word for this session, empty when the
 	// ledger has no row (or the lookup has not run yet).
 	role string
+	// owner is the record owner resolved alongside the ledger role.
+	owner string
 	// roleResolved reports whether the ledger lookup has settled the role — a
 	// row was read. A lookup error or a 404 leaves it false so the lookup keeps
 	// retrying (poll ticks until tabRoleLookupMaxAttempts, then the 30 s repost
@@ -189,6 +202,23 @@ type TabRecordWriterOption func(*TabRecordWriter)
 func WithTabRecordLedger(lookup LedgerLookup) TabRecordWriterOption {
 	return func(w *TabRecordWriter) {
 		w.ledger = lookup
+	}
+}
+
+// WithTabSpawnDirectory supplies the spawn call's own record of a tab's role and
+// owner, so the first post carries both even when the ledger row does not exist
+// yet.
+func WithTabSpawnDirectory(directory TabSpawnDirectory) TabRecordWriterOption {
+	return func(w *TabRecordWriter) {
+		w.spawns = directory
+	}
+}
+
+// WithTabRecordOwnerResolver supplies the resolver that reads a tab's owner
+// from its page stamps, fleet-manager registration and spawn chain.
+func WithTabRecordOwnerResolver(resolver OwnerResolver) TabRecordWriterOption {
+	return func(w *TabRecordWriter) {
+		w.owners = resolver
 	}
 }
 
@@ -440,11 +470,13 @@ func (w *TabRecordWriter) repost(ctx context.Context) {
 // repostOne re-posts one live tab's record.
 //
 // When the hook files have not changed since the last refresh (the signature
-// still matches the record built under it) the cached record is re-posted as
-// is: the store stamps observed_at on every accepted write, so re-reading the
-// three hook files — including the 256 KB events tail — would only rebuild the
-// identical record. A moved signature, a missing record or an unresolved ledger
-// role still goes through refresh.
+// still matches the record built under it) the cached record is re-posted: the
+// store stamps observed_at on every accepted write, so re-reading the three hook
+// files — including the 256 KB events tail — would only rebuild the identical
+// record. The identity is still re-resolved on that path: a manager promotion or
+// a late owner resolution is not a hook-file change. A moved signature, a
+// missing record, an unresolved ledger role or an unresolved owner still goes
+// through refresh.
 func (w *TabRecordWriter) repostOne(ctx context.Context, sessionID string) {
 	signature := w.signature(sessionID)
 	w.mutex.Lock()
@@ -453,16 +485,29 @@ func (w *TabRecordWriter) repostOne(ctx context.Context, sessionID string) {
 		tracked.token != "" &&
 		tracked.recordSignature == signature &&
 		tracked.record.SessionID == sessionID &&
-		(tracked.roleResolved || w.ledger == nil)
+		(tracked.roleResolved || w.ledger == nil) &&
+		(tracked.owner != "" || w.ledger == nil)
 	var token string
 	var record ObservedRecord
+	var role, owner string
+	var roleResolved bool
 	if cached {
 		token, record = tracked.token, tracked.record
+		role, owner, roleResolved = tracked.role, tracked.owner, tracked.roleResolved
 	}
 	w.mutex.Unlock()
 	if !cached {
 		w.refresh(ctx, sessionID)
 		return
+	}
+	role, owner, pending := w.resolveTabIdentity(ctx, sessionID, tracked, role, owner, roleResolved)
+	if !pending && (ObservedRoleFor(role) != record.Role || owner != record.Owner) {
+		record.Role = ObservedRoleFor(role)
+		record.Owner = owner
+		w.mutex.Lock()
+		tracked.record = record
+		tracked.owner = owner
+		w.mutex.Unlock()
 	}
 	if err := w.writer.Post(ctx, token, record); err != nil {
 		if stderrors.Is(err, ErrNotSessionWriter) {
@@ -519,58 +564,12 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	// minutes and suppress the record for up to 30 s).
 	token := tracked.token
 	role := tracked.role
+	owner := tracked.owner
 	roleResolved := tracked.roleResolved
 	w.mutex.Unlock()
 
-	rolePending := false
-	if !roleResolved && w.ledger != nil {
-		lookupCtx, cancel := context.WithTimeout(ctx, tabRoleLookupTimeout)
-		row, err := w.ledger.Lookup(lookupCtx, sessionID)
-		cancel()
-		if err != nil {
-			// Logged and retried on the next refresh: a store outage must not
-			// freeze the session's role at empty for its whole life.
-			log.Printf("WARNING: tab session %s ledger role lookup failed: %v", sessionID, err)
-		}
-		w.mutex.Lock()
-		switch {
-		case err != nil:
-			// A failed lookup is not a 404: it does not hold the post, and the
-			// record is posted with the unresolved role, as it was before the
-			// deferral — an outage must not suppress the record. It counts
-			// against the poll retry budget so a failing store costs a bounded
-			// number of lookups.
-			tracked.roleSettled = true
-			if tracked.roleAttempts < tabRoleLookupMaxAttempts {
-				tracked.roleAttempts++
-			}
-		case row != nil:
-			tracked.roleResolved = true
-			tracked.role = row.Role
-		default:
-			// A 404 right after adoption is the spawn's ledger write still in
-			// flight (the tab registers before its row is posted). In the
-			// measured case (2026-12-24 08:45:24Z) the writer's first lookup
-			// returned 404 and the spawn's ledger POST landed in the same second;
-			// the next refresh that saw it came 6 s later, and the comparison
-			// pass at 08:45:27Z counted ledger.role on the role-less record.
-			// Holding the first post for tabRoleDeferAttempts poll ticks lets the
-			// next tick find the row already POSTed; after that the record posts
-			// with the unresolved role and the lookup keeps retrying (poll ticks
-			// until tabRolePollRetries, then the 30 s repost tick), so the role
-			// is never frozen empty.
-			if tracked.roleAttempts < tabRoleLookupMaxAttempts {
-				tracked.roleAttempts++
-			}
-			if tracked.roleAttempts > tabRoleDeferAttempts {
-				tracked.roleSettled = true
-			} else {
-				rolePending = true
-			}
-		}
-		role = tracked.role
-		w.mutex.Unlock()
-	}
+	var rolePending bool
+	role, owner, rolePending = w.resolveTabIdentity(ctx, sessionID, tracked, role, owner, roleResolved)
 
 	record := BuildTabObservedRecord(sessionID, TabRecordInputs{
 		Heartbeat:  state.heartbeat,
@@ -578,6 +577,7 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		Close:      state.close,
 		WasTracked: wasTracked,
 		Role:       role,
+		Owner:      owner,
 		Question:   &question,
 	})
 	if rolePending {
@@ -600,6 +600,171 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		}
 		log.Printf("WARNING: tab session %s record post failed: %v", sessionID, err)
 	}
+}
+
+// resolveTabIdentity decides the role and owner a tab's record carries.
+//
+// A manager by a goal/topic page stamp or a fleet-manager registration wins:
+// a running tab can become a manager after its start (the `aceb9457` case), and
+// its record must say so. Next comes the spawn call's own record, so a tab this
+// daemon spawned carries both fields in its first post even while its ledger row
+// does not exist yet. Then the spawn ledger. A tab with no ledger row and no
+// spawn record is a hand-opened tab — a session no manager spawned — and reads
+// `worker` / `operator` once the ledger lookup window is spent.
+//
+// It also owns the ledger deferral: a 404 on the first lookup returns pending so
+// refresh holds the first post for tabRoleDeferAttempts poll ticks while the
+// spawn's ledger write is in flight; after that the record posts and the lookup
+// keeps retrying (poll ticks until tabRolePollRetries, then the 30 s repost
+// tick), so the role is never frozen empty.
+func (w *TabRecordWriter) resolveTabIdentity(
+	ctx context.Context,
+	sessionID string,
+	tracked *tabTracked,
+	role, owner string,
+	roleResolved bool,
+) (string, string, bool) {
+	managerLookupFailed := false
+	if w.owners != nil {
+		ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+		managerOwner, ok, err := w.owners.ManagerOwner(ownerCtx, sessionID)
+		cancel()
+		if err != nil {
+			// A vault-api read error is "cannot tell", not "not a manager": retry
+			// on the next refresh rather than letting the fallbacks below post a
+			// manager tab as worker/operator during a vault outage.
+			managerLookupFailed = true
+			log.Printf("WARNING: tab session %s manager owner lookup failed: %v", sessionID, err)
+		} else if ok {
+			w.mutex.Lock()
+			tracked.owner = managerOwner
+			w.mutex.Unlock()
+			return RoleManager, managerOwner, false
+		}
+	}
+	if w.spawns != nil {
+		if spawnRole, spawnOwner, ok := w.spawns.Lookup(sessionID); ok {
+			if spawnOwner == "" && w.owners != nil {
+				ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+				spawnOwner = w.owners.ResolveOwner(ownerCtx, sessionID)
+				cancel()
+			}
+			w.mutex.Lock()
+			tracked.owner = spawnOwner
+			w.mutex.Unlock()
+			return spawnRole, spawnOwner, false
+		}
+	}
+	lookupFailed := false
+	rolePending := false
+	if !roleResolved && w.ledger != nil {
+		lookupCtx, cancel := context.WithTimeout(ctx, tabRoleLookupTimeout)
+		row, err := w.ledger.Lookup(lookupCtx, sessionID)
+		cancel()
+		if err != nil {
+			// Logged and retried on the next refresh: a store outage must not
+			// freeze the session's role for its whole life. While the lookup
+			// fails the record omits role and owner rather than mislabelling a
+			// spawned tab as a hand-opened one.
+			lookupFailed = true
+			log.Printf("WARNING: tab session %s ledger role lookup failed: %v", sessionID, err)
+		}
+		var resolvedOwner string
+		if err == nil && row != nil {
+			resolvedOwner = w.ownerForRole(ctx, sessionID, row.Role)
+		}
+		w.mutex.Lock()
+		switch {
+		case err != nil:
+			// A failed lookup is not a 404: it does not hold the post, and the
+			// record is posted with the unresolved role, as it was before the
+			// deferral — an outage must not suppress the record. It counts
+			// against the poll retry budget so a failing store costs a bounded
+			// number of lookups.
+			tracked.roleSettled = true
+			if tracked.roleAttempts < tabRoleLookupMaxAttempts {
+				tracked.roleAttempts++
+			}
+		case row != nil:
+			tracked.roleResolved = true
+			tracked.roleSettled = true
+			tracked.role = row.Role
+			tracked.owner = resolvedOwner
+		default:
+			// A 404 right after adoption is the spawn's ledger write still in
+			// flight (the tab registers before its row is posted). In the
+			// measured case (2026-12-24 08:45:24Z) the writer's first lookup
+			// returned 404 and the spawn's ledger POST landed in the same second;
+			// the next refresh that saw it came 6 s later, and the comparison
+			// pass at 08:45:27Z counted ledger.role on the role-less record.
+			// Holding the first post for tabRoleDeferAttempts poll ticks lets the
+			// next tick find the row already POSTed; after that the record posts
+			// with the unresolved role and the lookup keeps retrying (poll ticks
+			// until tabRolePollRetries, then the 30 s repost tick), so the role
+			// is never frozen empty. Once tabRoleLookupMaxAttempts is reached the
+			// window is spent: the tab is a hand-opened one (no ledger row) and
+			// settles on the default below.
+			if tracked.roleAttempts < tabRoleLookupMaxAttempts {
+				tracked.roleAttempts++
+			}
+			if tracked.roleAttempts > tabRoleDeferAttempts {
+				tracked.roleSettled = true
+			} else {
+				rolePending = true
+			}
+			if tracked.roleAttempts >= tabRoleLookupMaxAttempts {
+				tracked.roleResolved = true
+			}
+		}
+		role = tracked.role
+		owner = tracked.owner
+		roleResolved = tracked.roleResolved
+		w.mutex.Unlock()
+	}
+	if role == "" {
+		if rolePending {
+			return "", "", true
+		}
+		if managerLookupFailed || (w.ledger != nil && (lookupFailed || !roleResolved)) {
+			// The manager lookup failed (a vault-api outage), or the ledger has
+			// not settled yet: an early 404 may be a spawned tab's row still in
+			// flight, and a failed lookup is a store outage. Omit both fields and
+			// retry rather than posting worker/operator for a spawned or manager
+			// tab; the spawn directory above already covers tabs this daemon
+			// spawned.
+			return "", "", false
+		}
+		// Settled with no ledger row: a hand-opened tab — a session no manager
+		// spawned (`docs/session-record.md` § The vocabulary).
+		w.mutex.Lock()
+		tracked.owner = ObservedOwnerOperator
+		w.mutex.Unlock()
+		return RoleHuman, ObservedOwnerOperator, false
+	}
+	if owner == "" {
+		owner = w.ownerForRole(ctx, sessionID, role)
+		w.mutex.Lock()
+		tracked.owner = owner
+		w.mutex.Unlock()
+	}
+	return role, owner, false
+}
+
+// ownerForRole maps a ledger role to the record owner: a human tab is the
+// operator's own workspace, any other role walks the owner chain.
+func (w *TabRecordWriter) ownerForRole(
+	ctx context.Context,
+	sessionID, role string,
+) string {
+	if role == RoleHuman {
+		return ObservedOwnerOperator
+	}
+	if w.owners != nil {
+		ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+		defer cancel()
+		return w.owners.ResolveOwner(ownerCtx, sessionID)
+	}
+	return ObservedOwnerFleet
 }
 
 // rebind replaces a token the store refused (403) with a fresh one and re-posts.

@@ -202,6 +202,9 @@ type Session struct {
 	// Role is the resolved role the spawn ran under, recorded so the fleet caps
 	// can tell a manager from a worker without re-reading the request.
 	Role string `json:"role,omitempty"`
+	// Owner is the session record's owner value (`goal:<title>`, `topic:<title>`,
+	// `fleet` or `operator`), resolved at spawn.
+	Owner string `json:"owner,omitempty"`
 	// Launcher is the launcher script the child was exec'd through, or empty for
 	// a bare `claude` child.
 	Launcher string `json:"launcher,omitempty"`
