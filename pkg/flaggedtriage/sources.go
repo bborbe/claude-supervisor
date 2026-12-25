@@ -1,0 +1,202 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package flaggedtriage
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
+	"github.com/bborbe/claude-supervisor/pkg/observablereprobe"
+	"github.com/bborbe/claude-supervisor/pkg/paneclient"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
+	"github.com/bborbe/claude-supervisor/pkg/transcriptage"
+)
+
+// pullRequestFields is everything pullRequestFinding reads, in one call.
+const pullRequestFields = "state,isDraft,headRefOid,mergeable,reviews,statusCheckRollup"
+
+// readCensus fetches the openable census from the daemon.
+func readCensus(ctx context.Context) ([]byte, error) {
+	base := strings.TrimSpace(os.Getenv(paneclient.EnvBaseURL))
+	if base == "" {
+		base = paneclient.DefaultBaseURL
+	}
+	status, body, err := httpGet(ctx, strings.TrimRight(base, "/")+"/api/1.0/openable", "")
+	if err != nil {
+		return nil, err
+	}
+	if status != http.StatusOK {
+		return nil, errors.Errorf(ctx, "openable answered %d", status)
+	}
+	return body, nil
+}
+
+func readCard(ctx context.Context, id string) (map[string]any, bool, error) {
+	var card map[string]any
+	found, err := readStore(ctx, "/api/1.0/attention/"+id, &card)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	if card == nil {
+		return nil, false, errors.Errorf(ctx, "card %s answered no object", id)
+	}
+	return card, true, nil
+}
+
+func readOpenCards(ctx context.Context) ([]map[string]any, error) {
+	var cards []map[string]any
+	found, err := readStore(ctx, "/api/1.0/attention", &cards)
+	if err != nil {
+		return nil, err
+	}
+	if !found || cards == nil {
+		return nil, errors.New(ctx, "attention store served no open-card list")
+	}
+	return cards, nil
+}
+
+// readStore reads one attention-store route; found is false for a 404.
+func readStore(ctx context.Context, path string, out any) (bool, error) {
+	cfg := attentionaskpoll.ConfigFromEnv()
+	status, body, err := httpGet(ctx, cfg.StoreURL+path, cfg.Token)
+	if err != nil {
+		return false, err
+	}
+	if status == http.StatusNotFound {
+		return false, nil
+	}
+	if status != http.StatusOK {
+		return false, errors.Errorf(ctx, "attention store answered %d for %s", status, path)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return false, errors.Wrapf(ctx, err, "decode attention store answer for %s", path)
+	}
+	return true, nil
+}
+
+func httpGet(ctx context.Context, url, token string) (int, []byte, error) {
+	//nolint:gosec // G704: the base URL is the operator's own configuration.
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return 0, nil, errors.Wrapf(ctx, err, "build request for %s", url)
+	}
+	request.Header.Set("Accept", "application/json")
+	if token != "" {
+		request.Header.Set("Authorization", "Bearer "+token)
+	}
+	response, err := http.DefaultClient.Do(request) //nolint:gosec // G704: see above.
+	if err != nil {
+		return 0, nil, errors.Wrapf(ctx, err, "read %s", url)
+	}
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(http.MaxBytesReader(nil, response.Body, 16<<20)) // the largest seen is 150 KB
+	if err != nil {
+		return 0, nil, errors.Wrapf(ctx, err, "read body of %s", url)
+	}
+	return response.StatusCode, body, nil
+}
+
+func pageReader() func(ctx context.Context, key Key) (pkg.VaultWaitPage, bool, error) {
+	client := pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
+	client.Timeout = defaultProbeTimeout
+	return func(ctx context.Context, key Key) (pkg.VaultWaitPage, bool, error) {
+		return client.WaitPage(ctx, key.Vault, key.Kind, key.Name)
+	}
+}
+
+func readPullRequest(ctx context.Context, repo string, number int) (map[string]any, error) {
+	return observablereprobe.ProbePRFields(ctx, repo, number, pullRequestFields)
+}
+
+// holdReader answers from one snapshot of the hold store and the Hold window.
+//
+// ⚠️ Probe runs first: the snapshot itself reads a corrupt store as an empty one,
+// which here would restart a session the operator parked.
+func holdReader() func(ctx context.Context, sessionID string) (string, bool, error) {
+	var snapshot *sessionholds.Snapshot
+	return func(ctx context.Context, sessionID string) (string, bool, error) {
+		if snapshot == nil {
+			deps := sessionholds.DefaultDeps()
+			if err := sessionholds.Probe(ctx, deps); err != nil {
+				return "", false, errors.Wrap(ctx, err, "probe hold store")
+			}
+			snapshot = sessionholds.NewSnapshot(deps)
+		}
+		verdict, reason := snapshot.State(ctx, sessionID)
+		switch verdict {
+		case sessionholds.Held:
+			return reason, true, nil
+		case sessionholds.NotHeld:
+			return "", false, nil
+		}
+		return "", false, errors.Errorf(ctx, "hold state of session %s is unknown", sessionID)
+	}
+}
+
+// sessionReader joins the session registry and the transcripts for the sessions asked about.
+func sessionReader(
+	now libtime.CurrentDateTimeGetter,
+) func(ctx context.Context, ids []string) (map[string]SessionState, error) {
+	return func(ctx context.Context, ids []string) (map[string]SessionState, error) {
+		live, err := pkg.NewSessionRegistry("").Live(ctx)
+		if err != nil {
+			return nil, errors.Wrap(ctx, err, "read session registry")
+		}
+		entries := make(map[string]pkg.RegistryEntry, len(live))
+		for _, entry := range live {
+			// A resumed session can hold two entries; the working one is the session.
+			if held, ok := entries[entry.SessionID]; !ok || held.Status == "idle" {
+				entries[entry.SessionID] = entry
+			}
+		}
+		clock := func() time.Time { return now.Now().Time() }
+		ages := transcriptage.New(transcriptage.Config{Now: clock})
+		transcripts := pkg.NewTranscriptReader(now)
+		states := make(map[string]SessionState, len(ids))
+		for _, id := range ids {
+			entry, ok := entries[id]
+			if !ok {
+				continue
+			}
+			states[id] = sessionState(ctx, entry, ages, transcripts)
+		}
+		return states, nil
+	}
+}
+
+// sessionState reads what one live session's transcript says.
+func sessionState(
+	ctx context.Context,
+	entry pkg.RegistryEntry,
+	ages *transcriptage.Reader,
+	transcripts pkg.TranscriptReader,
+) SessionState {
+	state := SessionState{Live: true, Status: entry.Status}
+	if age, failed := ages.Age(entry.SessionID); !failed {
+		state.TranscriptRead = true
+		state.TranscriptAge = time.Duration(math.MaxInt64)
+		if !math.IsInf(age, 1) {
+			state.TranscriptAge = time.Duration(age * float64(time.Second))
+		}
+	}
+	if entry.Status == "waiting" {
+		read, err := transcripts.State(ctx, entry.SessionID, &entry.Cwd)
+		if err == nil && read.CurrentToolCall != nil {
+			state.PendingCall = read.CurrentToolCall.Name + ": " + read.CurrentToolCall.InputSummary
+		}
+	}
+	return state
+}
