@@ -254,7 +254,8 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		writeTabFile(heartbeatDir, "tab-1.json",
 			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
 
-		lookup := &nilUntilTabLedgerLookup{until: 2, row: &LedgerRow{SessionID: "tab-1", Role: "human"}}
+		// One 404 defers the first post; the next poll tick finds the row.
+		lookup := &nilUntilTabLedgerLookup{until: 1, row: &LedgerRow{SessionID: "tab-1", Role: "human"}}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
 		tabWriter := NewTabRecordWriter(
 			NewSessionRegistry(registryDir), nil, writer,
@@ -346,8 +347,6 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 
 		lookup := &nilUntilTabLedgerLookup{until: 1000000}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
-		// A 20 ms poll keeps the 20-attempt 404 budget (~400 ms) well beyond the
-		// Consistently window below, so the role is still pending at the exit.
 		tabWriter := NewTabRecordWriter(
 			NewSessionRegistry(registryDir), nil, writer,
 			func(context.Context, string) (string, error) { return "tok-1", nil },
@@ -363,8 +362,6 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 
 		gomega.Eventually(lookup.count, time.Second, 5*time.Millisecond).
 			Should(gomega.BeNumerically(">=", 1))
-		gomega.Consistently(func() int { return len(writer.snapshot()) },
-			60*time.Millisecond, 5*time.Millisecond).Should(gomega.Equal(0))
 
 		// SessionEnd removes the activity file; the exited record must post
 		// even though the role is still unresolved.
@@ -434,11 +431,13 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 
 		lookup := &errUntilTabLedgerLookup{until: 1000000}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		// The repost tick is an hour away: only the poll's retryRole runs while
+		// the lookup keeps failing.
 		tabWriter := NewTabRecordWriter(
 			NewSessionRegistry(registryDir), nil, writer,
 			func(context.Context, string) (string, error) { return "tok-1", nil },
 			heartbeatDir, attentionDir,
-			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
 			WithTabRecordLedger(lookup),
 		)
 
@@ -453,6 +452,10 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 			return writer.snapshot()
 		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
 		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.BeEmpty())
+		// And the failed lookup must not turn into a per-tick re-post loop: the
+		// record posts once, the poll retries only the lookup.
+		gomega.Consistently(func() int { return len(writer.snapshot()) },
+			60*time.Millisecond, 5*time.Millisecond).Should(gomega.Equal(1))
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
