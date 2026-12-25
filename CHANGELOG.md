@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.600.2
 
 - perf: **the dtach text endpoint finds a session's transcript through a mtime-refreshed index instead of globbing every project directory.** `dtachTranscriptPath` ran `filepath.Glob(~/.claude/projects/*/<sid>.jsonl)` per `/api/1.0/dtach/text` request, listing all project directories (55 dirs, thousands of entries): measured 4.17 s of the 6.40 s `handler.Dtach` in the v0.600.1 300 s profile (`/tmp/claude-wrapper-v0.600.1-profile-20261225-2234.pb.gz`, 27.52 s total; `handler.Dtach` 23.26% of samples). `dtachTranscriptCache` reuses the flagged tick's `buildProjectTranscriptListing` / `listTranscriptDir` index and rebuilds only when the projects root or a project directory mtime moves; the first existing copy still wins. Tests: `pkg/dtach_transcript_index_test.go`. Change set: `pkg/dtach_transcript_index.go`, `pkg/dtach.go`, `pkg/dtach_transcript_index_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
 
