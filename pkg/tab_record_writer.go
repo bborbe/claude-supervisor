@@ -53,11 +53,13 @@ const (
 	// session's whole life.
 	tabRoleLookupMaxAttempts = 20
 	// tabRoleDeferAttempts is how many 404 answers hold the first post while the
-	// spawn's ledger row is in flight: one poll tick (~1 s), inside the record
-	// contract's 2 s bound, so a hand-opened tab that never gets a ledger row
-	// still posts promptly. The measured spawn race had the ledger row POSTed in
-	// the same second as the writer's first lookup, so the next poll answers.
-	tabRoleDeferAttempts = 1
+	// spawn's ledger row is in flight: two poll ticks (~2 s, the record
+	// contract's bound), so a hand-opened tab that never gets a ledger row still
+	// posts promptly while a spawned tab's row — POSTed in the same second as
+	// the writer's first lookup in the measured case — is found by the next
+	// poll. After it the record posts with the unresolved role and the lookup
+	// keeps retrying, so the role is never frozen empty.
+	tabRoleDeferAttempts = 2
 )
 
 // TabRecordBinder mints and binds a record token for a session this daemon did
@@ -133,12 +135,15 @@ type tabTracked struct {
 	// ledger has no row (or the lookup has not run yet).
 	role string
 	// roleResolved reports whether the ledger lookup has settled the role — a
-	// row was read, or the 404 retry window is spent. A lookup error or an early
-	// 404 leaves it false so the next refresh retries rather than posting a
-	// record with no role for the session's whole life.
+	// row was read. A lookup error or a 404 leaves it false so the lookup keeps
+	// retrying (poll ticks until tabRoleLookupMaxAttempts, then the 30 s repost
+	// tick) rather than freezing an empty role for the session's whole life.
 	roleResolved bool
-	// roleAttempts counts the 404 answers so far; the role settles empty only
-	// once tabRoleLookupMaxAttempts is reached.
+	// roleSettled reports whether the record may post without the role: set once
+	// the lookup failed or the deferral window is spent. The lookup still
+	// retries while roleResolved is false.
+	roleSettled bool
+	// roleAttempts counts the 404 answers so far.
 	roleAttempts int
 }
 
@@ -343,7 +348,8 @@ func (w *TabRecordWriter) poll(ctx context.Context) {
 		w.mutex.Lock()
 		tracked := w.sessions[sessionID]
 		changed := tracked != nil && tracked.signature != signature
-		unresolved := tracked != nil && tracked.token != "" && !tracked.roleResolved
+		unresolved := tracked != nil && tracked.token != "" && !tracked.roleResolved &&
+			tracked.roleAttempts < tabRoleLookupMaxAttempts
 		w.mutex.Unlock()
 		if changed {
 			w.refresh(ctx, sessionID)
@@ -365,7 +371,8 @@ func (w *TabRecordWriter) retryRole(ctx context.Context, sessionID string) {
 	w.mutex.Lock()
 	tracked := w.sessions[sessionID]
 	w.mutex.Unlock()
-	if tracked == nil || tracked.token == "" || tracked.roleResolved {
+	if tracked == nil || tracked.token == "" || tracked.roleResolved ||
+		tracked.roleAttempts >= tabRoleLookupMaxAttempts {
 		return
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, tabRoleLookupTimeout)
@@ -380,10 +387,10 @@ func (w *TabRecordWriter) retryRole(ctx context.Context, sessionID string) {
 		tracked.roleResolved = true
 		tracked.role = row.Role
 	} else {
+		// The poll retries stop at tabRoleLookupMaxAttempts; the 30 s repost
+		// tick keeps retrying afterwards, so a late ledger row still resolves
+		// the role instead of freezing it empty.
 		tracked.roleAttempts++
-		if tracked.roleAttempts >= tabRoleLookupMaxAttempts {
-			tracked.roleResolved = true
-		}
 	}
 	resolved := row != nil
 	w.mutex.Unlock()
@@ -526,22 +533,26 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 			// A failed lookup is not a 404: it does not spend the 404 retry
 			// budget, and the record is posted with the unresolved role, as it
 			// was before the deferral — an outage must not suppress the record.
+			tracked.roleSettled = true
 		case row != nil:
 			tracked.roleResolved = true
 			tracked.role = row.Role
 		default:
 			// A 404 right after adoption is the spawn's ledger write still in
-			// flight (the tab registers before its row is posted); retry until
-			// the window is spent, then settle empty. While the retry window is
-			// open the record is NOT posted with the unresolved role: the
-			// comparison sees an empty record role against the ledger's role on
-			// every pass in the gap (measured 2026-12-24 08:45:27Z, one
-			// ledger.role count on a flagged-tick tab whose ledger row POSTed
-			// 3 s after its first record post).
+			// flight (the tab registers before its row is posted). In the
+			// measured case (2026-12-24 08:45:24Z) the writer's first lookup
+			// returned 404 and the spawn's ledger POST landed in the same second;
+			// the next refresh that saw it came 6 s later, and the comparison
+			// pass at 08:45:27Z counted ledger.role on the role-less record.
+			// Holding the first post for tabRoleDeferAttempts poll ticks lets the
+			// next tick find the row already POSTed; after that the record posts
+			// with the unresolved role and the lookup keeps retrying (poll ticks
+			// until tabRoleLookupMaxAttempts, then the 30 s repost tick), so the
+			// role is never frozen empty.
 			tracked.roleAttempts++
-			if tracked.roleAttempts >= tabRoleLookupMaxAttempts {
-				tracked.roleResolved = true
-			} else if tracked.roleAttempts <= tabRoleDeferAttempts {
+			if tracked.roleAttempts > tabRoleDeferAttempts {
+				tracked.roleSettled = true
+			} else {
 				rolePending = true
 			}
 		}
@@ -558,7 +569,7 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		Question:   &question,
 	})
 	if rolePending && record.Activity != ObservedActivityExited {
-		// Defer the post one poll tick (tabRoleDeferAttempts): neither the
+		// Defer the post for tabRoleDeferAttempts poll ticks: neither the
 		// signature nor the record signature is recorded, so the 1 s poll sees
 		// the tab as changed and re-enters refresh. An exited record is never
 		// deferred: the tab leaves the live set on the next repost and the record

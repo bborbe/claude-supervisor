@@ -473,11 +473,14 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 
 		lookup := &nilUntilTabLedgerLookup{until: tabRoleLookupMaxAttempts + 100}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		// The repost tick is an hour away: only the poll retries, and they stop
+		// at tabRoleLookupMaxAttempts; the record posted with the unresolved
+		// role after the deferral window.
 		tabWriter := NewTabRecordWriter(
 			NewSessionRegistry(registryDir), nil, writer,
 			func(context.Context, string) (string, error) { return "tok-1", nil },
 			heartbeatDir, attentionDir,
-			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
 			WithTabRecordLedger(lookup),
 		)
 
@@ -488,9 +491,11 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 
 		gomega.Eventually(lookup.count, time.Second, 5*time.Millisecond).
 			Should(gomega.Equal(tabRoleLookupMaxAttempts))
-		// Once settled, further refreshes stop calling the ledger.
+		// Once the poll budget is spent, further polls stop calling the ledger.
 		gomega.Consistently(lookup.count, 100*time.Millisecond, 5*time.Millisecond).
 			Should(gomega.Equal(tabRoleLookupMaxAttempts))
+		gomega.Expect(writer.snapshot()).NotTo(gomega.BeEmpty())
+		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.BeEmpty())
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
