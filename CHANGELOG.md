@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.600.0
+
+- **feat** — 1ff64fc fleet-triage checks every flagged row and restarts stale parks
+- **fix** — e15d5da a wake continues only on the page it wrote, and run files are tied to their check, a311564 flagged-triage refuses a reading whose reason holds a pipe, 7fa0c1a flagged-triage wake accepts a yes-spelled flag and keeps its continuation on a failed read, 7f83828 keep the wake/report bullet under Unreleased after the v0.599.0 cut, d9459f6 flagged-triage report and wake parse their arguments by hand, 623d1b8 flagged-triage wake keeps the recorded continuation when it refuses, ce9a1fa keep the wake/report bullet under Unreleased after the v0.599.4 cut, 5686dc1 flagged-triage wake compares the flag by truthiness and continues after a refusal
+
 ## v0.599.6
 
 - **fix** — 076b042 tab record writer defers the post while the ledger role is unresolved, 4f63581 tab role deferral keeps failed lookups, exited records and comments honest, 974f7dd retry the tab ledger lookup on the poll tick while the role is pending, 7e625a6 record the tab signature only once the ledger role is settled, 36e5191 bound the tab role deferral to one poll tick and retry the lookup from poll, 8921069 keep retrying the tab role lookup after the deferral window instead of freezing it, 355db37 one-tick tab role deferral and bounded poll retries
