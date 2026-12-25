@@ -451,7 +451,11 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	if state.hasHeartbeat {
 		tracked.heartbeatSeen = true
 	}
-	tracked.signature = state.signature
+	// tracked.signature is recorded only with the record below, never before
+	// the ledger lookup: while the role is pending the poll must still see the
+	// tab as changed and retry the lookup on its next 1 s tick, not wait for
+	// the 30 s repost tick (which would stretch the 404 retry window to ~10
+	// minutes and suppress the record for up to 30 s).
 	token := tracked.token
 	role := tracked.role
 	roleResolved := tracked.roleResolved
@@ -505,15 +509,16 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		Question:   &question,
 	})
 	if rolePending && record.Activity != ObservedActivityExited {
-		// Defer the post to the next refresh, which retries the lookup. The
-		// record's signature is not recorded, so the next refresh sees the
-		// record as stale and rebuilds it with the resolved role. An exited
-		// record is never deferred: the tab leaves the live set on the next
-		// repost and the record would be dropped with it.
+		// Defer the post to the next refresh, which retries the lookup. Neither
+		// the signature nor the record signature is recorded, so the 1 s poll
+		// still sees the tab as changed and re-enters refresh. An exited record
+		// is never deferred: the tab leaves the live set on the next repost and
+		// the record would be dropped with it.
 		return
 	}
 	w.mutex.Lock()
 	tracked.record = record
+	tracked.signature = state.signature
 	tracked.recordSignature = state.signature
 	w.mutex.Unlock()
 	if err := w.writer.Post(ctx, token, record); err != nil {
