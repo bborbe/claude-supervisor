@@ -88,7 +88,50 @@ var _ = ginkgo.Describe("LoadDueParkIndex", func() {
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(blockers).To(gomega.Equal([]string{"Some Goal"}))
 	})
+
+	// The shared index projection is the same request the flagged tick, the
+	// session census and the close pass make, so the read cache serves all of them
+	// from one unfiltered task download. A vault-api that predates one of those
+	// fields answers 400 unknown_field and the loader falls back to the narrow
+	// due-park projection.
+	ginkgo.It("asks for the shared index projection and falls back on an unknown field", func() {
+		client := &unknownFieldVaultAPI{fakeVaultAPI: fakeVaultAPI{all: map[string][]VaultAPIRow{
+			"task": {
+				{Title: "Gated Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				{Title: "Blocker A", Vault: "private-personal", Status: "in_progress"},
+			},
+		}}}
+
+		index, err := LoadDueParkIndex(ctx, client)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(client.asked).To(gomega.Equal([][]string{
+			VaultIndexFields("task"), dueParkTaskFields,
+		}))
+		blockers, err := index.Blockers("Gated Row")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(blockers).To(gomega.Equal([]string{"Blocker A"}))
+	})
 })
+
+// unknownFieldVaultAPI refuses any projection naming `goals` with
+// ErrVaultAPIUnknownField and serves the rest, standing in for an index that
+// predates one of the shared index fields.
+type unknownFieldVaultAPI struct {
+	fakeVaultAPI
+	asked [][]string
+}
+
+func (u *unknownFieldVaultAPI) ListFields(
+	ctx context.Context, kind string, fields []string,
+) ([]VaultAPIRow, error) {
+	u.asked = append(u.asked, append([]string(nil), fields...))
+	for _, name := range fields {
+		if name == "goals" {
+			return nil, ErrVaultAPIUnknownField
+		}
+	}
+	return u.fakeVaultAPI.ListFields(ctx, kind, fields)
+}
 
 var _ = ginkgo.Describe("DueParkIndex.Blockers", func() {
 	indexOf := func(rows ...VaultAPIRow) DueParkIndex {
