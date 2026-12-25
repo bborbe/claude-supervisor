@@ -136,6 +136,7 @@ const (
 type ObservedRecord struct {
 	SessionID   string            `json:"session_id"`
 	Role        string            `json:"role,omitempty"`
+	Owner       string            `json:"owner,omitempty"`
 	Task        string            `json:"task,omitempty"`
 	Vault       string            `json:"vault,omitempty"`
 	SessionType string            `json:"session_type,omitempty"`
@@ -198,6 +199,7 @@ func buildObservedRecord(session Session, task, vault string) ObservedRecord {
 	return ObservedRecord{
 		SessionID:   session.ID,
 		Role:        ObservedRoleFor(session.Role),
+		Owner:       session.Owner,
 		Task:        task,
 		Vault:       vault,
 		SessionType: ObservedSessionTypeFor(session.Mode),
@@ -334,6 +336,7 @@ func (c *child) publishRecordIfChanged(force bool) {
 func sameObservedRecord(a, b ObservedRecord) bool {
 	if a.SessionID != b.SessionID ||
 		a.Role != b.Role ||
+		a.Owner != b.Owner ||
 		a.Task != b.Task ||
 		a.Vault != b.Vault ||
 		a.SessionType != b.SessionType ||
@@ -440,10 +443,46 @@ func (c *child) runRecordPoster() {
 }
 
 // postRecord writes one record, logging a failure rather than retrying.
+//
+// ⚠️ A record with no owner is resolved here, on the poster goroutine, so a
+// transient ledger read error at spawn is retried on the next post instead of
+// storing `fleet` for the session's whole life.
 func (c *child) postRecord(record ObservedRecord) {
+	if record.Owner == "" && c.ownerResolver != nil {
+		resolveCtx, cancel := context.WithTimeout(c.ctx, ownerResolveTimeout)
+		sourceID := c.ownerSourceID
+		if sourceID == "" {
+			sourceID = c.id
+		}
+		owner := c.resolveRetryOwner(resolveCtx, sourceID)
+		cancel()
+		if owner != "" {
+			record.Owner = owner
+			c.mutex.Lock()
+			c.session.Owner = owner
+			c.mutex.Unlock()
+		}
+	}
 	if err := c.recordWriter.Post(c.ctx, c.recordToken, record); err != nil {
 		log.Printf("WARNING: session %s record post failed: %v", c.id, err)
 	}
+}
+
+// ownerResolveTimeout bounds the poster's owner re-resolution.
+const ownerResolveTimeout = 5 * time.Second
+
+// resolveRetryOwner resolves the owner a spawn could not settle at spawn time.
+//
+// ⚠️ A fresh spawn inherits its SPAWNER's owner only within one vault: the
+// retry must apply the same rule spawn did (`SpawnOwner`), or a transient ledger
+// error at spawn would let the retry attribute a cross-vault spawner's owner.
+func (c *child) resolveRetryOwner(ctx context.Context, sourceID string) string {
+	if c.ownerFromSpawner {
+		if aware, ok := c.ownerResolver.(SpawnOwnerResolver); ok {
+			return aware.SpawnOwner(ctx, sourceID, c.session.Cwd)
+		}
+	}
+	return c.ownerResolver.ResolveOwner(ctx, sourceID)
 }
 
 // drainRecordQueue posts the newest queued record, if any.
@@ -525,6 +564,7 @@ func (s *supervisor) postExitedRecord(ctx context.Context, record SessionRecord)
 	if err := s.recordWriter.Post(ctx, record.RecordToken, ObservedRecord{
 		SessionID:   record.ID,
 		Role:        ObservedRoleFor(RoleOrDefault(record.Options.Role)),
+		Owner:       record.Options.Owner,
 		SessionType: exitedSessionType(record),
 		Activity:    ObservedActivityExited,
 	}); err != nil {

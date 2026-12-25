@@ -94,16 +94,20 @@ func NewTabSpawner(
 	ledger LedgerReader,
 	now libtime.CurrentDateTimeGetter,
 	exitRecord string,
+	spawnDirectory TabSpawnDirectory,
+	ownerResolver OwnerResolver,
 ) TabSpawner {
 	return &tabSpawner{
-		tabs:       tabs,
-		registry:   registry,
-		roleMap:    roleMap,
-		vaults:     vaults,
-		ledger:     ledger,
-		now:        now,
-		sleep:      time.Sleep,
-		exitRecord: exitRecord,
+		tabs:           tabs,
+		registry:       registry,
+		roleMap:        roleMap,
+		vaults:         vaults,
+		ledger:         ledger,
+		now:            now,
+		sleep:          time.Sleep,
+		exitRecord:     exitRecord,
+		spawnDirectory: spawnDirectory,
+		ownerResolver:  ownerResolver,
 	}
 }
 
@@ -131,6 +135,12 @@ type tabSpawner struct {
 	mu         sync.Mutex
 	inFlight   map[string]struct{}
 	exitRecord string
+	// spawnDirectory records the role and owner this spawn knows for the tab, so
+	// the tab record writer's first post carries both before the ledger row
+	// exists.
+	spawnDirectory TabSpawnDirectory
+	// ownerResolver resolves a manager spawn's owner from its spawner.
+	ownerResolver OwnerResolver
 }
 
 // Spawn opens the tab, names it, colours it and files the ledger row.
@@ -248,8 +258,37 @@ func (s *tabSpawner) Spawn(
 
 	result.SessionID = s.awaitRegistration(tailCtx, tabName, preexisting)
 	result.AgentID = result.SessionID
+	// The ledger row lands BEFORE the owner lookup: a slow vault-api read must
+	// not delay the row past the tab writer's 404-retry window.
 	s.postLedger(tailCtx, request.SpawnerSessionID, result, request.Resume)
+	s.recordSpawn(tailCtx, request, result)
 	return result, nil
+}
+
+// recordSpawn remembers the role and owner this spawn knows for the tab, so the
+// tab record writer's first post carries both without waiting for the ledger row.
+//
+// ⚠️ A RESUME records nothing: the resumed session already has its own ledger
+// row and page stamps, and this request's role, kind and spawner describe the
+// restart caller, not the resumed session — recording them would freeze a
+// restarted tab on its caller's owner.
+func (s *tabSpawner) recordSpawn(
+	ctx context.Context,
+	request TabSpawnRequest,
+	result *TabSpawnResult,
+) {
+	if s.spawnDirectory == nil || result.SessionID == "" {
+		return
+	}
+	if strings.TrimSpace(request.Resume) != "" {
+		return
+	}
+	ownerCtx, cancel := context.WithTimeout(ctx, tabOwnerLookupTimeout)
+	defer cancel()
+	owner := tabSpawnOwner(
+		ownerCtx, result.Role, "", "", request.SpawnerSessionID, result.Cwd, s.ownerResolver,
+	)
+	s.spawnDirectory.Record(result.SessionID, result.Role, owner)
 }
 
 // tabChip returns the `/color` chip a tab spawn sends, or "" for none.

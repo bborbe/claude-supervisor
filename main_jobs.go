@@ -921,6 +921,7 @@ func startHeartbeatPoster(
 	heartbeatInterval time.Duration,
 	supervisor pkg.Supervisor,
 	tabRecords pkg.TabRecordOwner,
+	attentionURL string,
 ) {
 	// The lookup is what stops the poster stamping a constant `idle` over a
 	// headless child whose real state the session record carries. It is a type
@@ -936,6 +937,20 @@ func startHeartbeatPoster(
 	// token bind actually succeeded — a failed bind leaves the tab stamped.
 	if tabRecords != nil {
 		opts = append(opts, pkg.WithTabRecords(tabRecords))
+	}
+	// A heartbeat-only session — a live registry entry that is neither a headless
+	// child this daemon holds nor a `cli` tab the tab writer adopts — has no
+	// record writer otherwise. The poster is the component that stamps it, so it
+	// also writes its record, with the same spawner-credential token bind the tab
+	// writer uses.
+	if writer := sessionRecordWriter(attentionURL); writer != nil {
+		opts = append(opts, pkg.WithHeartbeatRecords(
+			writer,
+			func(ctx context.Context, sessionID string) (string, error) {
+				return pkg.BindTabRecordToken(ctx, attentionURL, sessionID)
+			},
+			pkg.NewLedgerLookup(attentionURL, nil, libtime.NewCurrentDateTime()),
+		))
 	}
 	poster := pkg.NewHeartbeatPoster(registry, heartbeats, ledger, heartbeatInterval, opts...)
 	go func() {
@@ -957,6 +972,8 @@ func startTabRecordWriter(
 	supervisor pkg.Supervisor,
 	store pkg.SessionStore,
 	attentionURL string,
+	spawnDirectory pkg.TabSpawnDirectory,
+	ownerResolver pkg.OwnerResolver,
 ) pkg.TabRecordOwner {
 	writer := sessionRecordWriter(attentionURL)
 	if writer == nil {
@@ -980,6 +997,13 @@ func startTabRecordWriter(
 		// A tab permission prompt a live PermissionRequest hook holds has
 		// channel `hook-permission`, so the board keeps its Allow/Deny control.
 		pkg.WithTabRecordHookClaims(pkg.NewAttentionHookClaimLookup(attentionURL, nil)),
+		// The spawn call's own record of role and owner, so the first post
+		// carries both before the ledger row exists.
+		pkg.WithTabSpawnDirectory(spawnDirectory),
+		// Page stamps, the fleet-manager registration and the spawn chain: how a
+		// running tab that became a manager after its start gets its role and
+		// owner.
+		pkg.WithTabRecordOwnerResolver(ownerResolver),
 	)
 	go func() {
 		if err := tabWriter.Run(ctx); err != nil {

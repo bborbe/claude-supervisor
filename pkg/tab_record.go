@@ -514,6 +514,10 @@ type TabRecordInputs struct {
 	// `ObservedRoleFor`, the same mapping the headless writer uses, so the
 	// record carries one role vocabulary for both session types.
 	Role string
+	// Owner is the session record's owner value (`goal:<title>`, `topic:<title>`,
+	// `fleet` or `operator`), resolved from the spawn directory, the spawn
+	// ledger, or the manager page stamps and fleet-manager registration.
+	Owner string
 	// Question is the question state derived from the events log (see
 	// ReadTabQuestionState). When nil or not Found the record falls back to the
 	// open item and the last close line.
@@ -543,6 +547,7 @@ func BuildTabObservedRecord(sessionID string, in TabRecordInputs) ObservedRecord
 	record := ObservedRecord{
 		SessionID:   sessionID,
 		Role:        ObservedRoleFor(in.Role),
+		Owner:       in.Owner,
 		SessionType: ObservedSessionTypeFor("tab"),
 		Activity:    tabActivityFor(in, question),
 		Question:    question,

@@ -513,16 +513,13 @@ func DtachTranscriptText(ctx context.Context, socket string) (string, error) {
 }
 
 // dtachTranscriptPath finds the transcript file for a session id.
+//
+// Served from the process-wide project transcript index (dtach_transcripts.go),
+// rebuilt only when the projects root or a project directory mtime moves: a
+// filepath.Glob here listed every project directory per request (4.17 s of the
+// 6.40 s handler.Dtach in the v0.600.1 300 s profile).
 func dtachTranscriptPath(sessionID string) string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return ""
-	}
-	matches, err := filepath.Glob(filepath.Join(home, ".claude", "projects", "*", sessionID+".jsonl"))
-	if err != nil || len(matches) == 0 {
-		return ""
-	}
-	return matches[0]
+	return dtachTranscripts.path(sessionID)
 }
 
 // dtachReadTranscriptText renders the last text blocks of a transcript's tail.
