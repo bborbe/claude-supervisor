@@ -460,6 +460,40 @@ var _ = ginkgo.Describe("TickRunner event-log snapshot", func() {
 		gomega.Expect(listings).To(gomega.Equal(2), "the TTL expiring re-lists the directory")
 	})
 
+	ginkgo.It("honours the caller's listing bound on a shared fold", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "s1.events.jsonl")
+		tick := time.Date(2026, 12, 10, 18, 0, 0, 0, time.UTC)
+		appendTo(path, openI1+"\n", &tick)
+
+		clock := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+		cache := newEventLogCache()
+		cache.scanTTL = 2 * time.Second // as FeedCache sets it
+		cache.now = func() time.Time { return clock }
+		listings := 0
+		cache.scanDir = func(ctx context.Context, name string) ([]bulkdir.Entry, error) {
+			if name == dir {
+				listings++
+			}
+			return bulkdir.ScanDir(ctx, name)
+		}
+
+		gomega.Expect(cache.itemsWithTTL(context.Background(), dir, eventScanTTL)).To(gomega.HaveLen(1))
+		clock = clock.Add(30 * time.Second)
+		gomega.Expect(cache.itemsWithTTL(context.Background(), dir, eventScanTTL)).To(gomega.HaveLen(1))
+		gomega.Expect(listings).To(gomega.Equal(1), "the tick's bound keeps one listing")
+
+		clock = clock.Add(3 * time.Second)
+		gomega.Expect(cache.items(context.Background(), dir)).To(gomega.HaveLen(1))
+		gomega.Expect(listings).To(gomega.Equal(2), "the board reader's 2 s bound re-lists the same fold")
+	})
+
+	ginkgo.It("gives the production runner the shared feed cache", func() {
+		runner, err := NewTickRunner(Config{})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(runner.(*TickRunner).events).To(gomega.BeIdenticalTo(sharedFeedCache.cache))
+	})
+
 	ginkgo.It("hands ReadFeed and OpenCards the snapshot, not a fresh read", func() {
 		dir := ginkgo.GinkgoT().TempDir() // empty: a fresh read finds nothing
 		cfg := Config{FeedDir: dir, StoreURL: "http://127.0.0.1:1"}

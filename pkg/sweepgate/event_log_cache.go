@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg/bulkdir"
@@ -44,8 +45,14 @@ import (
 // term and no other shape is ever read. The item set and every record's State are
 // unchanged, so the cache still answers exactly what a full fold answers.
 //
-// It is owned by one TickRunner and is not safe for concurrent use.
+// The daemon shares one cache between the tick runner and the board readers
+// (SharedFeedCache): the tick and the read-only callers folded the same feed
+// into two independent caches, measured on the v0.599.0 inuse heap at 17:50 as
+// 142.43 MB (TickRunner.eventSnapshotFor) + 76.95 MB (FeedCache.ReadFeedRecords).
+// mu guards every call; each caller states its own listing TTL through
+// itemsWithTTL (the tick 180 s, the board readers 2 s).
 type eventLogCache struct {
+	mu    sync.Mutex
 	files map[string]*eventLogFile
 	// scanDir lists the feed directory. A test counts listings through it.
 	scanDir func(ctx context.Context, dir string) ([]bulkdir.Entry, error)
@@ -188,7 +195,21 @@ func newEventLogCache() *eventLogCache {
 // The returned slice is the cache's own and a caller must not write to it. It is
 // safe to keep: a rebuild swaps in a new slice rather than overwriting this one.
 func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord {
-	entries, listed, err := c.scan(ctx, feedDir)
+	return c.itemsWithTTL(ctx, feedDir, 0)
+}
+
+// itemsWithTTL is items with an explicit listing TTL: 0 uses the cache's own
+// scanTTL (eventScanTTL when unset).
+//
+// A cache shared between the tick and the board readers needs both bounds: the
+// tick reuses one listing across a pass over many subjects (eventScanTTL), while
+// a board read must see a newly written log promptly (FeedCache's 2 s).
+func (c *eventLogCache) itemsWithTTL(
+	ctx context.Context, feedDir string, ttl time.Duration,
+) []FeedRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entries, listed, err := c.scan(ctx, feedDir, ttl)
 	if err != nil {
 		return []FeedRecord{}
 	}
@@ -223,16 +244,21 @@ func (c *eventLogCache) items(ctx context.Context, feedDir string) []FeedRecord 
 	return c.merged
 }
 
-// scan returns the feed directory listing, reusing one taken less than
-// eventScanTTL ago so a pass over many subjects lists the directory once.
-func (c *eventLogCache) scan(ctx context.Context, feedDir string) ([]bulkdir.Entry, bool, error) {
+// scan returns the feed directory listing, reusing one taken less than ttl ago
+// (the cache's own scanTTL, or eventScanTTL when unset, for ttl 0) so a pass
+// over many subjects lists the directory once.
+func (c *eventLogCache) scan(
+	ctx context.Context, feedDir string, ttl time.Duration,
+) ([]bulkdir.Entry, bool, error) {
 	now := time.Now
 	if c.now != nil {
 		now = c.now
 	}
-	ttl := eventScanTTL
-	if c.scanTTL > 0 {
-		ttl = c.scanTTL
+	if ttl <= 0 {
+		ttl = eventScanTTL
+		if c.scanTTL > 0 {
+			ttl = c.scanTTL
+		}
 	}
 	if !c.scanAt.IsZero() && c.scanFeedDir == feedDir && now().Sub(c.scanAt) < ttl {
 		return c.scanEntries, false, nil
