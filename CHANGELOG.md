@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.597.9
 
 - perf: **the flagged tick reads the child table once per tick instead of twice.** `mergeChildSpawnTimes` and `childLiveness` each called `sessionStore.List(ctx)`, so every tick listed and loaded the session records twice. `childTable` now reads one listing via `childRecords` and builds both answers from it (`mergeChildSpawnTimesFrom`, `childLivenessFrom`); the two existing methods keep their signatures and delegate to the same helpers. Measured on the v0.597.8 300 s profile (`/tmp/claude-wrapper-v0.597.8-profile-20261225-0233.pb.gz`, 24.20 s total): `FlaggedTick.Run` 0.22 s over 4 runs, of which `mergeChildSpawnTimes` 0.05 s (all `sessionStore.List`) and `closeHeldAndDeferredWith` 0.08 s (excluded by the SC5 bar). Tests: `pkg/flagged_child_table_test.go`. Change set: `pkg/flagged_tick_ledger.go`, `pkg/flagged_tick.go`, `pkg/flagged_child_table_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
 
