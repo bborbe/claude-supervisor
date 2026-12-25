@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the due-park liveness check answers from the tick's oracle snapshot instead of a full in-process gather per due watch.** Measured on the v0.599.0 300 s profile (11:02:59–11:08:00 CET, 831 POST, 1 keepalive tick, 1 due watch): the oracle endpoint answers `unknown` for 57 of 595 sessions (the heartbeat store holds no row for them), so `inProcessParkEventLiveness` fell through `livenessoracle.Run --check` to `localCheck` → `InProcessOracleVerdict` → `SnapshotOracleProbes` — 0.83 s for one due watch (transcript snapshot 0.49 s, ps table 0.22 s, registry 0.16 s, holder index 0.11 s). The keepalive tick's pre-step already builds that snapshot (`keepaliveOracleSnapshot`); `inProcessParkEventLiveness` now reads it while it is younger than 60 s and falls back to the fresh `--check` gather outside a tick (the event-wake leg), where a previous tick's snapshot could be stale. An act still re-checks its one session fresh. Tests: `go test -count=1 . -run 'TestInProcessParkEventLivenessAnswersFromFreshTickSnapshot|TestKeepaliveOracleSnapshotGetFreshHonoursAge'` passes. Change set: `park_event_liveness.go`, `main_keepalive.go`, `park_event_liveness_test.go`, `CHANGELOG.md`. Task: c91963e4-0c7c-4df7-b61b-bd96944e4a62
+
 ## v0.599.0
 
 - feat: **`claude-wrapper flagged-triage` reads the waits it left undecided.** It asks GitHub whether a named release contains its commit, reads the wait from the session's `⏰ Ends:`, the census `waiting_on` or `park_event`. It decides such a text only when it understands all of it: known phrases about references, or a window with a dated end; and it calls a wait over only when no second source disagrees. It never decides from `# Progress`. Any other wording needs a reader. A row that needs one carries a `brief` of at most 2,500 characters, and without `--json` the report is a table.
