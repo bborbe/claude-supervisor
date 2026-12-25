@@ -48,8 +48,14 @@ const DefaultVaultReadCacheMaxBytes = 256 << 20
 
 // vaultReadCacheRowBytes is the conservative estimate of one retained
 // VaultAPIRow including its decoded strings and slices (the struct alone is
-// 872 bytes; strings push the average to roughly 1.7 KiB).
-const vaultReadCacheRowBytes = 2048
+// 872 bytes). The v0.597.8 inuse heap (03:05, `/tmp/h5978-inuse-0305.pb.gz`)
+// measured the rows retained under the 256 MiB estimate at 302.2 MB —
+// `fetchListRows.func1` 181.7 MB plus `encoding/json/v2.makeString` 120.5 MB —
+// about 2,415 bytes per retained row at the 131,072-row budget, so 2048 let
+// the real heap run ~13 % past the budget. 2560 keeps the actual retained rows
+// under the 256 MiB budget (measured live heap 708 MB, HeapAlloc 804 MB,
+// NextGC 952 MB against GOMEMLIMIT=1024MiB).
+const vaultReadCacheRowBytes = 2560
 
 // VaultReadCache memoises decoded vault-api row lists for a bounded age and
 // size, collapsing concurrent misses for the same request.
