@@ -8,8 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.600.0
 
+- **feat** — 1ff64fc fleet-triage checks every flagged row and restarts stale parks
+- **fix** — e15d5da a wake continues only on the page it wrote, and run files are tied to their check, a311564 flagged-triage refuses a reading whose reason holds a pipe, 7fa0c1a flagged-triage wake accepts a yes-spelled flag and keeps its continuation on a failed read, 7f83828 keep the wake/report bullet under Unreleased after the v0.599.0 cut, d9459f6 flagged-triage report and wake parse their arguments by hand, 623d1b8 flagged-triage wake keeps the recorded continuation when it refuses, ce9a1fa keep the wake/report bullet under Unreleased after the v0.599.4 cut, 5686dc1 flagged-triage wake compares the flag by truthiness and continues after a refusal
 - feat: **`claude-wrapper flagged-triage wake` un-parks one row of a check, and `flagged-triage report` counts the run.** Rows are addressed by number and reasons come from the run's files, so no page text passes through a shell. `wake` re-checks the row, adds one `# Progress` entry with the reason, releases the row's park watch and, once, the park its session's last closer declares (without that the park gate held the row again and wrote `defer_date` back), clears `defer_date` and `park_event`, and waits for the daemon's flagged tick to open the row. It refuses a live, held, blocked, recurring or agent-flagged row, and a page that changed since the check; after a failure it continues where it stopped. `report` counts every row once and exits 0 only when none is left unsettled. A session the operator holds now counts as a verified reason instead of a question.
 
 ## v0.599.6
