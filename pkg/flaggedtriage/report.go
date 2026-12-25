@@ -84,7 +84,6 @@ func parseArgs(argv []string, values map[string]*string, bools map[string]*bool)
 	return true
 }
 
-// tally counts every row of the check once and says whether the run is green.
 func tally(
 	ctx context.Context,
 	deps Deps,
@@ -145,7 +144,6 @@ func tally(
 	return text, red.Len() == 0, nil
 }
 
-// classify places one row. A row a reader decided counts under the reader's verdict.
 func classify(
 	row Row,
 	read reading,

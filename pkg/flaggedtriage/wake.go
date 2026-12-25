@@ -23,7 +23,6 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
-// The wake verb's own exit codes.
 const (
 	exitRefused = 3
 	exitPending = 4
@@ -106,13 +105,11 @@ func runWake(ctx context.Context, argv []string, stdout, stderr io.Writer, deps 
 	return code
 }
 
-// record appends an outcome under this row and check.
 func (r *wakeRequest) record(ctx context.Context, done wakeOutcome) error {
 	done.Row, done.CheckedAt, done.Page = r.number, r.checkedAt, r.key.page()
 	return appendOutcome(ctx, r.outcomesFile, done)
 }
 
-// load takes the row, its reason and an earlier failed attempt from the run files.
 func (r *wakeRequest) load(ctx context.Context, now time.Time) error {
 	check, err := readCheck(ctx, r.checkFile)
 	if err != nil {
@@ -138,7 +135,8 @@ func (r *wakeRequest) load(ctx context.Context, now time.Time) error {
 		return err
 	}
 	if last, ok := outcomes[r.number]; ok && last.Entry != "" &&
-		(last.Result == resultStarted || last.Result == resultFailed) {
+		(last.Result == resultStarted || last.Result == resultFailed ||
+			last.Result == resultRefused) {
 		r.resume = &last
 	}
 	return nil
@@ -152,7 +150,6 @@ func keepResume(req *wakeRequest, none wakeOutcome) wakeOutcome {
 	return none
 }
 
-// wake re-checks one row, un-parks its page and waits for the daemon to open it.
 func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error) {
 	none := wakeOutcome{}
 	if req.row.Verdict != ShouldRun {
@@ -201,7 +198,6 @@ func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error)
 	return awaitOpen(ctx, req, deps, park.VaultCLI, written)
 }
 
-// begin admits the row and writes the Progress entry, which is the first change.
 func begin(
 	ctx context.Context,
 	req *wakeRequest,
@@ -249,7 +245,6 @@ func begin(
 	return written, sessionID, nil
 }
 
-// errPageChanged refuses a page that is not the one the verdict was reached on.
 var errPageChanged = refusal{CouldNotVerify, "the page changed since it was checked"}
 
 // admitResume lets a failed wake continue: the verdict was reached before the entry was written, so only what forbids any wake is asked again, and the page on disk must be the one the wake wrote.
@@ -360,7 +355,6 @@ func admit(ctx context.Context, req *wakeRequest, deps Deps) (pkg.VaultWaitPage,
 	return page, entry.SessionID, nil
 }
 
-// censusRow reads the census afresh and picks one flagged row.
 func censusRow(ctx context.Context, deps Deps, key Key) (pkg.OpenableEntry, bool, error) {
 	raw, err := bounded(ctx, deps.ProbeTimeout, deps.Census)
 	if err != nil {
@@ -393,7 +387,8 @@ func confirmOnDisk(
 	if err != nil {
 		return err
 	}
-	if disk["claude_session_id"] != page.SessionID || disk["status"] != page.Status || disk["flag"] != page.Flag ||
+	if disk["claude_session_id"] != page.SessionID || disk["status"] != page.Status ||
+		pkg.FlagSet("flag: "+disk["flag"], key.Kind) != page.Flagged ||
 		disk["park_event"] != oneLine(page.ParkEvent) || disk["recurring"] != page.Recurring ||
 		disk["created_by"] != page.CreatedBy || disk["blocked_by"] != listText(page.BlockedBy) ||
 		!slices.Contains(pkg.OpeningActors, disk["flag_set_by"]) ||
@@ -403,7 +398,6 @@ func confirmOnDisk(
 	return nil
 }
 
-// diskFields reads the fields that can forbid a wake from the page itself.
 func diskFields(ctx context.Context, cli parkevent.VaultCLI, key Key) (map[string]string, error) {
 	disk := map[string]string{}
 	for _, field := range []string{
@@ -423,7 +417,6 @@ func diskFields(ctx context.Context, cli parkevent.VaultCLI, key Key) (map[strin
 	return disk, nil
 }
 
-// listText is a list as `vault-cli get` prints it, less the outer brackets.
 func listText(values []string) string { return oneLine(strings.Join(values, " ")) }
 
 func bodyHash(text string) string {
@@ -431,7 +424,6 @@ func bodyHash(text string) string {
 	return hex.EncodeToString(sum[:8])
 }
 
-// bodyOf is a page without its frontmatter.
 func bodyOf(text string) string {
 	rest, ok := strings.CutPrefix(strings.ReplaceAll(text, "\r\n", "\n"), "---\n")
 	if !ok {

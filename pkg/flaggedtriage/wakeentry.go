@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// wakeMarker opens every wake entry.
 const wakeMarker = "fleet-triage: restarting, the wait is over"
 
 // wakeEntry is the one-line record of a wake.

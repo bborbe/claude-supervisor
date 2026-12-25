@@ -25,7 +25,6 @@ import (
 // checkMaxAge is how old a check may be when a row is woken from it.
 const checkMaxAge = time.Hour
 
-// readCheck reads the report `flagged-triage --json` printed.
 func readCheck(ctx context.Context, path string) (*Report, error) {
 	raw, err := os.ReadFile(path) // #nosec G304 -- the operator's own argument
 	if err != nil {
@@ -58,7 +57,6 @@ func (k Key) cardKey() string {
 // needsReader reports whether a row was left to a reader.
 func (r Row) needsReader() bool { return r.Verdict == CouldNotVerify && r.Reason == needsReading }
 
-// reading is a reader's verdict on one row.
 type reading struct {
 	verdict  Verdict
 	reason   string
@@ -148,7 +146,6 @@ type wakeOutcome struct {
 	BodyHash string `json:"body_hash,omitempty"`
 }
 
-// readOutcomes returns the last outcome of each row; an absent file holds none.
 func readOutcomes(ctx context.Context, path string, check *Report) (map[int]wakeOutcome, error) {
 	outcomes := map[int]wakeOutcome{}
 	if path == "" {

@@ -680,6 +680,23 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		code, out, errOut := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
 	})
+	ginkgo.It("wakes a fresh page whose flag is spelled yes", func() {
+		w := newWake(past, jana, wakeBody)
+		w.write(strings.Replace(w.text(), "flag: true", "flag: yes", 1))
+		w.readings = "1 | should-run | here |"
+		code, out, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
+	})
+	ginkgo.It("continues after a refusal once the blocker is gone", func() {
+		w := failed()
+		w.holds = map[string]string{sid: "mine"}
+		code, _, _ := w.wake()
+		gomega.Expect(code).To(gomega.Equal(3))
+		w.holds = nil
+		code, out, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
+		gomega.Expect(strings.Count(w.text(), entryHead)).To(gomega.Equal(1))
+	})
 	ginkgo.It("continues a page whose flag is spelled yes", func() {
 		w := failed()
 		w.write(strings.Replace(w.text(), "flag: true", "flag: yes", 1))
