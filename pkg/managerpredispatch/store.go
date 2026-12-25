@@ -316,7 +316,7 @@ func (e *gateEnv) advanceRecordedAt(subject string, recordedAt *string) error {
 	if !ok {
 		return errorsErrorf(e.ctx, "state file is not a JSON object")
 	}
-	stamp := pyTimeISO(float64(time.Now().UnixNano()) / 1e9)
+	stamp := pyTimeISO(nowSeconds())
 	if recordedAt != nil {
 		stamp = *recordedAt
 	}
