@@ -23,7 +23,7 @@ const (
 	checkboxRegexDriftReader = "pkg/goalclosureread/goalclosureread.go"
 	// checkboxRegexDriftUpstream is vault-cli's storage.CheckboxRegex source, deliberately
 	// `master` (not a tag) so the comparison is against what upstream says now.
-	checkboxRegexDriftUpstream = "https://raw.githubusercontent.com/bborbe/vault-cli/master/pkg/storage/base.go"
+	checkboxRegexDriftUpstream = "https://raw.githubusercontent.com/bborbe/vault/master/pkg/storage/base.go"
 	// checkboxRegexDriftTimeoutSeconds is the curl --max-time value.
 	checkboxRegexDriftTimeoutSeconds = 10
 )

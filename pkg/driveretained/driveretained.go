@@ -499,11 +499,17 @@ func memoAlive(aliveFn AliveFunc) AliveFunc {
 // change-signal gate:
 //
 //   - A row whose stored `probe_inputs` matches this round's inputs is carried
-//     forward with its last verdict and round tag — no liveness probe, no
-//     re-probe. Its unchanged age is computed for the AGED block.
+//     forward with its last verdict and round tag — its probe is not rewritten.
+//     Its unchanged age is computed for the AGED block.
+//   - Every retained row still gets one liveness check, carried or not, so a
+//     dead session surfaces the `orphan` verdict even when its task file and
+//     digest bucket never change (a headless or no-digest row).
+//   - A row whose digest bucket is `unreadable` is never carried: a persistent
+//     unreadable digest must not become a stable fingerprint that hides the
+//     row from probing.
 //   - Any other row is re-probed (a first observation, a legacy entry without
-//     inputs, or a changed input). Only an explicit LIVE session is admitted,
-//     as RetainedEntries does.
+//     inputs, or a changed input). Only an explicit LIVE session is admitted on
+//     the changed path, as RetainedEntries does.
 func EvaluateRetained(
 	ledger *Ledger,
 	roundTag string,
@@ -541,63 +547,90 @@ func EvaluateRetained(
 		}
 		inputs := ReadInputs(entry.TaskFile, bucket, readTask, mtimeFn)
 		fingerprint := inputs.Fingerprint()
-		if entry.ProbeInputs != "" && entry.ProbeInputs == fingerprint && entry.UnchangedSince > 0 {
-			verdict := entry.ReprobeVerdict
-			if verdict == "" {
-				verdict = entry.Verdict
+		alive := memoAlive(aliveFn)
+		liveness := alive(entry.SessionID)
+		unchangedInputs := entry.ProbeInputs != "" &&
+			entry.ProbeInputs == fingerprint &&
+			entry.UnchangedSince > 0
+		if unchangedInputs && bucket != "unreadable" {
+			if liveness == nil || *liveness {
+				rows = append(rows, carriedRow(entry, fingerprint, roundTag, nowUnix, entry.ReprobeVerdict, entry.ReprobeProbe))
+				continue
 			}
-			probeRound := entry.ProbeRound
-			if probeRound == "" {
-				probeRound = roundTag
+			// A dead session is still re-evaluated so an open task surfaces the
+			// orphan verdict and a terminal task still reaches finished. When the
+			// observation is unchanged, the row is carried rather than re-signalled.
+			result := Probe(entry, readTask, alive)
+			if result.Verdict == entry.ReprobeVerdict && result.Probe == entry.ReprobeProbe {
+				rows = append(rows, carriedRow(entry, fingerprint, roundTag, nowUnix, result.Verdict, result.Probe))
+				continue
 			}
-			age := nowUnix - entry.UnchangedSince
-			if age < 0 {
-				age = 0
-			}
-			rows = append(rows, Row{
-				Carried:        true,
-				Name:           entry.Name,
-				PriorVerdict:   entry.Verdict,
-				Probe:          entry.ReprobeProbe,
-				ProbeInputs:    fingerprint,
-				ProbeRound:     probeRound,
-				ReprobeProbe:   entry.ReprobeProbe,
-				ReprobeVerdict: verdict,
-				SessionID:      entry.SessionID,
-				Suppression:    "already signalled",
-				TaskFile:       entry.TaskFile,
-				UnchangedSince: entry.UnchangedSince,
-				Verdict:        verdict,
-				AgeSeconds:     age,
-			})
+			rows = append(rows, changedRow(entry, fingerprint, roundTag, entry.UnchangedSince, result))
 			continue
 		}
-		alive := memoAlive(aliveFn)
-		if liveness := alive(entry.SessionID); liveness == nil || !*liveness {
+		if liveness == nil || !*liveness {
 			continue
 		}
 		result := Probe(entry, readTask, alive)
-		suppression := "already signalled"
-		if result.Verdict != entry.ReprobeVerdict || result.Probe != entry.ReprobeProbe {
-			suppression = "signalled"
-		}
-		rows = append(rows, Row{
-			Carried:        false,
-			Name:           entry.Name,
-			PriorVerdict:   entry.Verdict,
-			Probe:          result.Probe,
-			ProbeInputs:    fingerprint,
-			ProbeRound:     roundTag,
-			ReprobeProbe:   result.Probe,
-			ReprobeVerdict: result.Verdict,
-			SessionID:      entry.SessionID,
-			Suppression:    suppression,
-			TaskFile:       entry.TaskFile,
-			UnchangedSince: nowUnix,
-			Verdict:        result.Verdict,
-		})
+		rows = append(rows, changedRow(entry, fingerprint, roundTag, nowUnix, result))
 	}
 	return rows
+}
+
+// carriedRow renders an unchanged retained row with its last verdict and round
+// tag, keeping its unchanged age for the AGED block.
+func carriedRow(entry Entry, fingerprint, roundTag string, nowUnix int64, verdict, probe string) Row {
+	if verdict == "" {
+		verdict = entry.Verdict
+	}
+	probeRound := entry.ProbeRound
+	if probeRound == "" {
+		probeRound = roundTag
+	}
+	age := nowUnix - entry.UnchangedSince
+	if age < 0 {
+		age = 0
+	}
+	return Row{
+		Carried:        true,
+		Name:           entry.Name,
+		PriorVerdict:   entry.Verdict,
+		Probe:          probe,
+		ProbeInputs:    fingerprint,
+		ProbeRound:     probeRound,
+		ReprobeProbe:   probe,
+		ReprobeVerdict: verdict,
+		SessionID:      entry.SessionID,
+		Suppression:    "already signalled",
+		TaskFile:       entry.TaskFile,
+		UnchangedSince: entry.UnchangedSince,
+		Verdict:        verdict,
+		AgeSeconds:     age,
+	}
+}
+
+// changedRow records a re-probed row with this round's fingerprint and round
+// tag.
+func changedRow(entry Entry, fingerprint, roundTag string, unchangedSince int64, result ProbeResult) Row {
+	suppression := "already signalled"
+	if result.Verdict != entry.ReprobeVerdict || result.Probe != entry.ReprobeProbe {
+		suppression = "signalled"
+	}
+	return Row{
+		Carried:        false,
+		Name:           entry.Name,
+		PriorVerdict:   entry.Verdict,
+		Probe:          result.Probe,
+		ProbeInputs:    fingerprint,
+		ProbeRound:     roundTag,
+		ReprobeProbe:   result.Probe,
+		ReprobeVerdict: result.Verdict,
+		SessionID:      entry.SessionID,
+		Suppression:    suppression,
+		TaskFile:       entry.TaskFile,
+		UnchangedSince: unchangedSince,
+		Verdict:        result.Verdict,
+	}
 }
 
 // Disposition is the entry as this round saw it, with the dedup key already
@@ -721,6 +754,9 @@ func RenderRetained(rows []Row, roundTag string) string {
 			probeLine := fmt.Sprintf("      probe: %s → %s", ProbeCommand, row.Probe)
 			if row.ProbeInputs != "" {
 				probeLine += " · inputs: " + row.ProbeInputs
+				if rowRound != "" {
+					probeLine += " · round " + rowRound
+				}
 			}
 			lines = append(lines, probeLine)
 		}

@@ -369,7 +369,7 @@ var _ = ginkgo.Describe("change-signal gate", func() {
 		}
 	}
 
-	ginkgo.It("carries an unchanged row forward without probing or checking liveness", func() {
+	ginkgo.It("carries an unchanged row forward without re-probing", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		taskFile := writeTask(dir, "task.md", inProgBody)
 		now := time.Unix(pinnedNow, 0)
@@ -388,7 +388,7 @@ var _ = ginkgo.Describe("change-signal gate", func() {
 		}
 		rows := driveretained.EvaluateRetained(ledger, "R-2", now, func(string) string { return "parked" }, deps)
 		gomega.Expect(rows).To(gomega.HaveLen(1))
-		gomega.Expect(aliveCalls).To(gomega.Equal(0), "an unchanged row is not re-probed")
+		gomega.Expect(aliveCalls).To(gomega.Equal(1), "a carried row still gets one liveness check")
 		gomega.Expect(rows[0].Carried).To(gomega.BeTrue())
 		gomega.Expect(rows[0].Verdict).To(gomega.Equal("needs-step-4"))
 		gomega.Expect(rows[0].ProbeRound).To(gomega.Equal("R-1"))
@@ -401,6 +401,42 @@ var _ = ginkgo.Describe("change-signal gate", func() {
 		gomega.Expect(rendered).To(gomega.ContainSubstring("carried: inputs unchanged for 2h — not re-probed"))
 		gomega.Expect(rendered).NotTo(gomega.ContainSubstring("probe:"))
 		gomega.Expect(driveretained.RenderAged(rows)).To(gomega.ContainSubstring("(none)"))
+	})
+
+	ginkgo.It("surfaces the orphan verdict on an unchanged row whose session died", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		taskFile := writeTask(dir, "task.md", inProgBody)
+		now := time.Unix(pinnedNow, 0)
+		fingerprint := "mtime=1700000000 status=in_progress phase=execution open_boxes=3 bucket=parked"
+		entry := newEntry(taskFile, fingerprint, now.Unix()-2*3600)
+		ledger := &driveretained.Ledger{Entries: []driveretained.Entry{entry}}
+		dead := false
+		deps := driveretained.Deps{
+			TaskMTime: func(string) (int64, bool) { return pinnedMTime, true },
+			Alive:     func(string) *bool { return &dead },
+		}
+		rows := driveretained.EvaluateRetained(ledger, "R-2", now, func(string) string { return "parked" }, deps)
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Carried).To(gomega.BeFalse())
+		gomega.Expect(rows[0].Verdict).To(gomega.Equal("blocked"))
+		gomega.Expect(rows[0].Probe).To(gomega.ContainSubstring("orphan: task in_progress with open boxes, session absent from registry"))
+		gomega.Expect(rows[0].Suppression).To(gomega.Equal("signalled"))
+		gomega.Expect(rows[0].ProbeRound).To(gomega.Equal("R-2"))
+		gomega.Expect(rows[0].UnchangedSince).To(gomega.Equal(entry.UnchangedSince))
+
+		// The next round with the same observation carries it instead of re-signalling.
+		next := entry
+		next.ReprobeVerdict = rows[0].ReprobeVerdict
+		next.ReprobeProbe = rows[0].ReprobeProbe
+		next.ProbeInputs = rows[0].ProbeInputs
+		next.ProbeRound = rows[0].ProbeRound
+		next.UnchangedSince = rows[0].UnchangedSince
+		rows = driveretained.EvaluateRetained(&driveretained.Ledger{Entries: []driveretained.Entry{next}},
+			"R-3", now, func(string) string { return "parked" }, deps)
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].Carried).To(gomega.BeTrue())
+		gomega.Expect(rows[0].Verdict).To(gomega.Equal("blocked"))
+		gomega.Expect(rows[0].Suppression).To(gomega.Equal("already signalled"))
 	})
 
 	ginkgo.It("re-probes a row whose mtime changed, and its probe line carries the new inputs", func() {
@@ -431,7 +467,7 @@ var _ = ginkgo.Describe("change-signal gate", func() {
 		rendered := driveretained.RenderRetained(rows, "R-2")
 		gomega.Expect(rendered).To(gomega.ContainSubstring(
 			"probe: claude-wrapper drive-retained reprobe → " + liveProbe +
-				" · inputs: mtime=1700000099 status=in_progress phase=execution open_boxes=3 bucket=parked"))
+				" · inputs: mtime=1700000099 status=in_progress phase=execution open_boxes=3 bucket=parked · round R-2"))
 	})
 
 	ginkgo.It("re-probes a row whose digest bucket changed", func() {
@@ -471,13 +507,12 @@ var _ = ginkgo.Describe("change-signal gate", func() {
 		deps := driveretained.Deps{
 			ReadLedger: func(string) (*driveretained.Ledger, string) { return &ledger, "" },
 			TaskMTime:  func(string) (int64, bool) { return pinnedMTime, true },
-			Alive: func(string) *bool {
-				ginkgo.Fail("carried rows must not call the liveness probe")
-				return nil
+			Alive:      func(string) *bool { live := true; return &live },
+			Now:        func() time.Time { return now },
+			WaitsRunner: func([]string) ([]byte, error) {
+				return []byte("[]"), nil
 			},
-			Now:         func() time.Time { return now },
-			WaitsRunner: func([]string) ([]byte, error) { return []byte("[]"), nil },
-			Probe:       probeFor("merged"),
+			Probe: probeFor("merged"),
 		}
 		var stdout, stderr bytes.Buffer
 		code := driveretained.Run([]string{"render", "--json-out", jsonOut}, &stdout, &stderr, deps)
@@ -539,6 +574,7 @@ var _ = ginkgo.Describe("change-signal gate", func() {
 		deps := driveretained.Deps{
 			ReadLedger:  func(string) (*driveretained.Ledger, string) { return ledger, "" },
 			TaskMTime:   func(string) (int64, bool) { return pinnedMTime, true },
+			Alive:       func(string) *bool { live := true; return &live },
 			Now:         func() time.Time { return now },
 			WaitsRunner: func([]string) ([]byte, error) { return []byte("[]"), nil },
 			Probe:       probeFor("merged"),
@@ -566,6 +602,21 @@ var _ = ginkgo.Describe("change-signal gate", func() {
 		gomega.Expect(stderr.String()).To(gomega.ContainSubstring("digest unreadable"))
 		gomega.Expect(aliveCalls).To(gomega.Equal(1))
 		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("bucket=unreadable"))
+
+		// A persisted bucket=unreadable fingerprint must not become a stable
+		// carried state on the next round: it is re-probed again.
+		persisted := newEntry(taskFile,
+			"mtime=1700000000 status=in_progress phase=execution open_boxes=3 bucket=unreadable",
+			now.Unix()-600)
+		persisted.ProbeRound = "R-2"
+		ledger.Entries = []driveretained.Entry{persisted}
+		stdout.Reset()
+		stderr.Reset()
+		code = driveretained.Run([]string{"render", "--round", "R-3", "--digest", badDigest}, &stdout, &stderr, deps)
+		gomega.Expect(code).To(gomega.Equal(0), stderr.String())
+		gomega.Expect(aliveCalls).To(gomega.Equal(2))
+		gomega.Expect(stdout.String()).NotTo(gomega.ContainSubstring("carried:"))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("bucket=unreadable · round R-3"))
 	})
 
 	ginkgo.It("renders UNKNOWN on an unreadable wait-reprobe input, never (none) or a zero count", func() {
