@@ -464,13 +464,16 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		cancel()
 		if err != nil {
 			// Logged and retried on the next refresh: a store outage must not
-			// freeze the session's role at empty for its whole life. The record
-			// is not posted while the role is unresolved (see rolePending).
+			// freeze the session's role at empty for its whole life.
 			log.Printf("WARNING: tab session %s ledger role lookup failed: %v", sessionID, err)
 		}
 		w.mutex.Lock()
 		switch {
-		case err == nil && row != nil:
+		case err != nil:
+			// A failed lookup is not a 404: it does not spend the 404 retry
+			// budget, and the record is posted with the unresolved role, as it
+			// was before the deferral — an outage must not suppress the record.
+		case row != nil:
 			tracked.roleResolved = true
 			tracked.role = row.Role
 		default:
@@ -492,12 +495,6 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		role = tracked.role
 		w.mutex.Unlock()
 	}
-	if rolePending {
-		// Defer the post to the next refresh, which retries the lookup. The
-		// signature was not recorded, so the next refresh sees the record as
-		// stale and rebuilds it with the resolved role.
-		return
-	}
 
 	record := BuildTabObservedRecord(sessionID, TabRecordInputs{
 		Heartbeat:  state.heartbeat,
@@ -507,6 +504,14 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 		Role:       role,
 		Question:   &question,
 	})
+	if rolePending && record.Activity != ObservedActivityExited {
+		// Defer the post to the next refresh, which retries the lookup. The
+		// record's signature is not recorded, so the next refresh sees the
+		// record as stale and rebuilds it with the resolved role. An exited
+		// record is never deferred: the tab leaves the live set on the next
+		// repost and the record would be dropped with it.
+		return
+	}
 	w.mutex.Lock()
 	tracked.record = record
 	tracked.recordSignature = state.signature

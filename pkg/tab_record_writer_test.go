@@ -111,6 +111,25 @@ func (f *nilUntilTabLedgerLookup) count() int {
 	return f.calls
 }
 
+// errUntilTabLedgerLookup answers with an error for the first `until` calls,
+// then the row: a ledger store outage, distinct from a 404.
+type errUntilTabLedgerLookup struct {
+	mutex sync.Mutex
+	calls int
+	until int
+	row   *LedgerRow
+}
+
+func (f *errUntilTabLedgerLookup) Lookup(_ context.Context, _ string) (*LedgerRow, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.calls++
+	if f.calls <= f.until {
+		return nil, stderrors.New("ledger store unreachable")
+	}
+	return f.row, nil
+}
+
 var _ = ginkgo.Describe("TabRecordWriter", func() {
 	ginkgo.It("posts the role from the spawn ledger", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
@@ -264,6 +283,95 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		for _, post := range writer.snapshot() {
 			gomega.Expect(post.record.Role).To(gomega.Equal("worker"))
 		}
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("does not spend the 404 retry budget on a failed lookup", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &errUntilTabLedgerLookup{
+			until: tabRoleLookupMaxAttempts + 5,
+			row:   &LedgerRow{SessionID: "tab-1", Role: "human"},
+		}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		// More failed lookups than the 404 budget: the role must still resolve
+		// when the store answers, not freeze empty.
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Role == "worker" {
+					return true
+				}
+			}
+			return false
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("posts the exited record while the ledger role is unresolved", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &nilUntilTabLedgerLookup{until: 1000000}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { tabWriter.Run(ctx); done <- nil }()
+
+		gomega.Eventually(lookup.count, time.Second, 5*time.Millisecond).
+			Should(gomega.BeNumerically(">=", 1))
+		gomega.Consistently(func() int { return len(writer.snapshot()) },
+			50*time.Millisecond, 5*time.Millisecond).Should(gomega.Equal(0))
+
+		// SessionEnd removes the activity file; the exited record must post
+		// even though the role is still unresolved.
+		gomega.Expect(os.Remove(filepath.Join(heartbeatDir, "tab-1.json"))).To(gomega.Succeed())
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Activity == ObservedActivityExited {
+					return true
+				}
+			}
+			return false
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
