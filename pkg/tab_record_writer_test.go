@@ -111,6 +111,25 @@ func (f *nilUntilTabLedgerLookup) count() int {
 	return f.calls
 }
 
+// errUntilTabLedgerLookup answers with an error for the first `until` calls,
+// then the row: a ledger store outage, distinct from a 404.
+type errUntilTabLedgerLookup struct {
+	mutex sync.Mutex
+	calls int
+	until int
+	row   *LedgerRow
+}
+
+func (f *errUntilTabLedgerLookup) Lookup(_ context.Context, _ string) (*LedgerRow, error) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.calls++
+	if f.calls <= f.until {
+		return nil, stderrors.New("ledger store unreachable")
+	}
+	return f.row, nil
+}
+
 var _ = ginkgo.Describe("TabRecordWriter", func() {
 	ginkgo.It("posts the role from the spawn ledger", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
@@ -225,7 +244,7 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
 	})
 
-	ginkgo.It("settles an empty role after the 404 retry window is spent", func() {
+	ginkgo.It("posts no role-less record while the spawn's ledger row is in flight", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(registryDir, registryFile{
 			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
@@ -235,7 +254,8 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		writeTabFile(heartbeatDir, "tab-1.json",
 			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
 
-		lookup := &nilUntilTabLedgerLookup{until: tabRoleLookupMaxAttempts + 100}
+		// One 404 defers the first post; the next poll tick finds the row.
+		lookup := &nilUntilTabLedgerLookup{until: 1, row: &LedgerRow{SessionID: "tab-1", Role: "human"}}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
 		tabWriter := NewTabRecordWriter(
 			NewSessionRegistry(registryDir), nil, writer,
@@ -250,11 +270,234 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		done := make(chan error, 1)
 		go func() { done <- tabWriter.Run(ctx) }()
 
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Role == "worker" {
+					return true
+				}
+			}
+			return false
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+		// No record may carry the unresolved (empty) role: the comparison would
+		// count ledger.role for every pass in the gap between the first post and
+		// the spawn's ledger row arriving.
+		for _, post := range writer.snapshot() {
+			gomega.Expect(post.record.Role).To(gomega.Equal("worker"))
+		}
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("resolves the role through the poll tick after a failed lookup", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &errUntilTabLedgerLookup{
+			until: tabRolePollRetries - 2,
+			row:   &LedgerRow{SessionID: "tab-1", Role: "human"},
+		}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		// The repost tick is an hour away: after a failed lookup posts the
+		// record with the unresolved role, only the poll tick can re-enter
+		// refresh, so the role resolves at the poll cadence, not in 30 s.
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		// A failed lookup posts the record at once and the poll keeps retrying
+		// (bounded by tabRolePollRetries): the role resolves when the store
+		// answers, not freeze empty.
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Role == "worker" {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("posts the exited record while the ledger role is unresolved", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &nilUntilTabLedgerLookup{until: 1000000}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(20*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { tabWriter.Run(ctx); done <- nil }()
+
 		gomega.Eventually(lookup.count, time.Second, 5*time.Millisecond).
-			Should(gomega.Equal(tabRoleLookupMaxAttempts))
-		// Once settled, further refreshes stop calling the ledger.
+			Should(gomega.BeNumerically(">=", 1))
+
+		// SessionEnd removes the activity file; the exited record must post
+		// even though the role is still unresolved.
+		gomega.Expect(os.Remove(filepath.Join(heartbeatDir, "tab-1.json"))).To(gomega.Succeed())
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Activity == ObservedActivityExited {
+					return true
+				}
+			}
+			return false
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("retries the ledger lookup on the poll tick, not the repost tick", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &nilUntilTabLedgerLookup{until: 3, row: &LedgerRow{SessionID: "tab-1", Role: "human"}}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		// The repost tick is an hour away: only the 1 s-scale poll can re-enter
+		// refresh, so the role resolves within the poll cadence, not in 30 s.
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Role == "worker" {
+					return true
+				}
+			}
+			return false
+		}, 2*time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("posts the record with the unresolved role while the ledger lookup fails", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &errUntilTabLedgerLookup{until: 1000000}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		// The repost tick is an hour away: only the poll's retryRole runs while
+		// the lookup keeps failing.
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		// An outage must not suppress the record: it posts with the unresolved
+		// role, as before the deferral.
+		gomega.Eventually(func() []recordedPost {
+			return writer.snapshot()
+		}, time.Second, 5*time.Millisecond).ShouldNot(gomega.BeEmpty())
+		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.BeEmpty())
+		// And the failed lookup must not turn into a per-tick re-post loop: the
+		// record posts once, the poll retries only the lookup.
+		gomega.Consistently(func() int { return len(writer.snapshot()) },
+			60*time.Millisecond, 5*time.Millisecond).Should(gomega.Equal(1))
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("settles an empty role after the 404 retry window is spent", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &nilUntilTabLedgerLookup{until: tabRoleLookupMaxAttempts + 100}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		// The repost tick is an hour away: only the poll retries, and they stop
+		// at tabRolePollRetries; the record posted with the unresolved role
+		// after the deferral window.
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(lookup.count, time.Second, 5*time.Millisecond).
+			Should(gomega.Equal(tabRolePollRetries))
+		// Once the poll retry budget is spent, further polls stop calling the
+		// ledger; the 30 s repost tick is what retries after that.
 		gomega.Consistently(lookup.count, 100*time.Millisecond, 5*time.Millisecond).
-			Should(gomega.Equal(tabRoleLookupMaxAttempts))
+			Should(gomega.Equal(tabRolePollRetries))
+		gomega.Expect(writer.snapshot()).NotTo(gomega.BeEmpty())
+		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.BeEmpty())
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
