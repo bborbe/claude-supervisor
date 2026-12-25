@@ -41,6 +41,20 @@ var _ = ginkgo.Describe("eventIndexMemo", func() {
 			"a second call returns the same sorted slice")
 	})
 
+	ginkgo.It("looks up the record a snapshot position names", func() {
+		memo := &eventIndexMemo{}
+		index := memo.get(records)
+
+		rec, ok := index.lookup("a")
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect(rec.ItemID).To(gomega.Equal("a"))
+		gomega.Expect(rec.Kind).To(gomega.Equal("idle"))
+		_, ok = index.lookup("")
+		gomega.Expect(ok).To(gomega.BeFalse(), "a record with no item id is not looked up")
+		_, ok = index.lookup("missing")
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("rebuilds when the snapshot slice is replaced", func() {
 		memo := &eventIndexMemo{}
 		first := memo.get(records)
