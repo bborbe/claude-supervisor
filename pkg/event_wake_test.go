@@ -631,6 +631,14 @@ var _ = ginkgo.Describe("EventWakeJob", func() {
 			gomega.Expect(refreshed).To(gomega.Equal(1))
 		})
 
+		ginkgo.It("releases the row cache at the end of every tick", func() {
+			released := 0
+			w.job.ReleaseRows = func() { released++ }
+			w.tickAfter(0)
+			w.tickAfter(EventWakeInterval)
+			gomega.Expect(released).To(gomega.Equal(2))
+		})
+
 		ginkgo.It("puts the first page back when a second one cannot be written", func() {
 			w.pages["Zweite"] = &wakePage{status: "in_progress", session: "session-2"}
 			w.park("Zweite", "the pr", "--subject", "task:Zweite")

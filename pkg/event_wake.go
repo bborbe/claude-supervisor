@@ -65,6 +65,10 @@ type EventWakeJob struct {
 	// RefreshRows drops cached page rows, so the open reads the `defer_date` a
 	// fire has just written instead of refusing the row as still parked.
 	RefreshRows func()
+	// ReleaseRows drops the row cache when a tick ends, so a wake tick's
+	// full-vault row lists are not held until the next tick (the same ~40 MB
+	// retention the keepalive's post-step releases). Optional.
+	ReleaseRows func()
 	// Due is the due-park procedure; its DueTasks is replaced by this job's own.
 	Due *DueParkWatchProcedure
 	// Logf writes the job's lines. nil means log.Printf.
@@ -84,6 +88,9 @@ func (j *EventWakeJob) Run(ctx context.Context) error {
 
 // Tick runs a probe cycle when one is due, then resumes what has fired.
 func (j *EventWakeJob) Tick(ctx context.Context) {
+	if j.ReleaseRows != nil {
+		defer j.ReleaseRows()
+	}
 	watches := j.watches()
 	now := j.Deps.Now()
 	if now.Sub(j.lastCycle) >= eventWakeProbeInterval {
