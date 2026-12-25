@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the heartbeat poster writes a session record for every heartbeat-only session it stamps.** A live registry entry that is neither a headless child this daemon holds nor a `cli` tab the tab writer adopts (a vault-cli work-on headless run, a direct `claude` probe, a merge-conflict resolver) had a heartbeat row but no session record: the headless writer covers only wrapper-held children and the tab writer only `cli` tabs. The poster now also writes that session's record through `WithHeartbeatRecords` (`pkg/heartbeat.go`), binding a per-session token with the same spawner-credential bind the tab writer uses and re-binding on a 403. The record carries the heartbeat row's activity, the session type from the registry entrypoint (`sdk-cli` → `headless`, else `tab`), and the spawn ledger's role when the ledger has a row for the session; owner is absent because the heartbeat path has no source for it. Wired in `main_jobs.go` `startHeartbeatPoster`. Tests: `pkg/heartbeat_record_test.go` (heartbeat-only sdk-cli record, no record for a cli tab, headless child skipped, ledger role carried, token re-bind on 403, state pruned when the session leaves the registry). Change set: `pkg/heartbeat.go`, `pkg/heartbeat_record_test.go`, `main_jobs.go`, `main.go`, `CHANGELOG.md`. Task: a232ea74-fa76-49fd-bae4-376252b13c21
+
 ## v0.600.1
 
 - **fix** — 0d89a49 move the wake/report bullet back under Unreleased after the v0.599.5 fold
