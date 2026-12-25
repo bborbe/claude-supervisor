@@ -110,4 +110,28 @@ var _ = ginkgo.Describe("drive-ledger argument handling", func() {
 		_, err := os.Stat(ledger)
 		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue())
 	})
+
+	ginkgo.It("preserves the retained-row change-signal fields through merge and read", func() {
+		exit, _, stderr := run([]string{"merge"}, `{"round":"r1","entries":[{
+			"session_id":"aaaaaaaa","verdict":"blocked","task_file":"/vault/a.md",
+			"reprobe_verdict":"needs-step-4","reprobe_probe":"status=in_progress",
+			"probe_inputs":"mtime=1700000000 status=in_progress phase=execution open_boxes=3 bucket=parked",
+			"probe_round":"R-1","unchanged_since":1700000000}]}`)
+		gomega.Expect(exit).To(gomega.Equal(0), stderr)
+		exit, stdout, stderr := run([]string{"read"}, "")
+		gomega.Expect(exit).To(gomega.Equal(0), stderr)
+		gomega.Expect(stdout).To(gomega.ContainSubstring(`"probe_inputs": "mtime=1700000000 status=in_progress phase=execution open_boxes=3 bucket=parked"`))
+		gomega.Expect(stdout).To(gomega.ContainSubstring(`"probe_round": "R-1"`))
+		gomega.Expect(stdout).To(gomega.ContainSubstring(`"unchanged_since": 1700000000`))
+	})
+
+	ginkgo.It("omits the optional change-signal fields for a legacy entry", func() {
+		exit, _, stderr := run([]string{"merge"}, `{"round":"r1","entries":[{"session_id":"aaaaaaaa","verdict":"revive"}]}`)
+		gomega.Expect(exit).To(gomega.Equal(0), stderr)
+		exit, stdout, stderr := run([]string{"read"}, "")
+		gomega.Expect(exit).To(gomega.Equal(0), stderr)
+		gomega.Expect(stdout).NotTo(gomega.ContainSubstring("probe_inputs"))
+		gomega.Expect(stdout).NotTo(gomega.ContainSubstring("probe_round"))
+		gomega.Expect(stdout).NotTo(gomega.ContainSubstring("unchanged_since"))
+	})
 })

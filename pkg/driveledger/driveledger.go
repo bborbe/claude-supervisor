@@ -161,6 +161,12 @@ func streakOf(value any) int {
 	return parsed
 }
 
+// optionalEntryFields are the retained-row change-signal fields added for the
+// change-signal gate. They are preserved only when present and non-falsy, so a
+// legacy entry's canonical shape — and every captured parity fixture — stays
+// byte-identical.
+var optionalEntryFields = []string{"probe_inputs", "probe_round", "unchanged_since"}
+
 // canonical returns one entry in the canonical shape, all fifteen fields present.
 // `open_boxes` is deliberately NOT defaulted to 0: a legacy row never carried it, and
 // 0 means "verified finished" while null means "never counted".
@@ -168,7 +174,7 @@ func canonical(sid string, raw map[string]any) map[string]any {
 	if raw == nil {
 		raw = map[string]any{}
 	}
-	return map[string]any{
+	row := map[string]any{
 		"session_id":               sid,
 		"name":                     orDefault(raw, "name", ""),
 		"verdict":                  orDefault(raw, "verdict", "unverifiable"),
@@ -185,6 +191,12 @@ func canonical(sid string, raw map[string]any) map[string]any {
 		"unverifiable_observation": orDefault(raw, "unverifiable_observation", ""),
 		"transcript_mtime":         get(raw, "transcript_mtime", ""),
 	}
+	for _, key := range optionalEntryFields {
+		if value, present := raw[key]; present && !isFalsy(value) {
+			row[key] = value
+		}
+	}
+	return row
 }
 
 // collect returns every session in the ledger, normalised, keyed on session id.
