@@ -143,8 +143,7 @@ func (r *wakeRequest) load(ctx context.Context, now time.Time) error {
 	return nil
 }
 
-// keepResume returns the continuation a failed wake recorded, so a retry can continue
-// from it rather than losing what was already written.
+// keepResume returns the continuation a failed wake recorded, so a retry can continue.
 func keepResume(req *wakeRequest, none wakeOutcome) wakeOutcome {
 	if req.resume != nil {
 		return *req.resume
@@ -252,9 +251,8 @@ func begin(
 // errPageChanged refuses a page that is not the one the verdict was reached on.
 var errPageChanged = refusal{CouldNotVerify, "the page changed since it was checked"}
 
-// admitResume lets a failed wake continue. The verdict was reached before the entry was
-// written, so only what forbids any wake is asked again, and the page on disk must be
-// the one the wake wrote, with no other park than the one it was clearing.
+// admitResume lets a failed wake continue: the verdict was reached before the entry was
+// written, so only what forbids any wake is asked again, and the page on disk must be the one the wake wrote.
 func admitResume(
 	ctx context.Context,
 	req *wakeRequest,
@@ -301,8 +299,7 @@ func admitResume(
 	return entry.SessionID, nil
 }
 
-// boundedCLI gives every vault-cli call a deadline. A hanging one would otherwise
-// leave the wake half done with nobody told.
+// boundedCLI gives every vault-cli call a deadline, so a hanging one cannot leave the wake half done.
 func boundedCLI(cli parkevent.VaultCLI, timeout time.Duration) parkevent.VaultCLI {
 	return func(ctx context.Context, args ...string) (string, string, int, error) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
