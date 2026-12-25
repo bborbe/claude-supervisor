@@ -303,11 +303,14 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 			row:   &LedgerRow{SessionID: "tab-1", Role: "human"},
 		}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		// The repost tick is an hour away: after a failed lookup posts the
+		// record with the unresolved role, only the poll tick can re-enter
+		// refresh, so the role resolves at the poll cadence, not in 30 s.
 		tabWriter := NewTabRecordWriter(
 			NewSessionRegistry(registryDir), nil, writer,
 			func(context.Context, string) (string, error) { return "tok-1", nil },
 			heartbeatDir, attentionDir,
-			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
 			WithTabRecordLedger(lookup),
 		)
 
@@ -325,7 +328,7 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 				}
 			}
 			return false
-		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+		}, 2*time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
@@ -413,7 +416,7 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 				}
 			}
 			return false
-		}, 300*time.Millisecond, 5*time.Millisecond).Should(gomega.BeTrue())
+		}, 2*time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))

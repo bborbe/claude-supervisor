@@ -518,7 +518,14 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	}
 	w.mutex.Lock()
 	tracked.record = record
-	tracked.signature = state.signature
+	// The poll compares tracked.signature with the live signature: recording it
+	// while the role is still unresolved would make the poll skip the tab and
+	// leave the lookup retry to the 30 s repost tick (~10 min for the 404
+	// budget). Record it only once the role is settled, or when no ledger is
+	// wired.
+	if tracked.roleResolved || w.ledger == nil {
+		tracked.signature = state.signature
+	}
 	tracked.recordSignature = state.signature
 	w.mutex.Unlock()
 	if err := w.writer.Post(ctx, token, record); err != nil {
