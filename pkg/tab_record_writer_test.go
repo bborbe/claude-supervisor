@@ -289,7 +289,7 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
 	})
 
-	ginkgo.It("does not spend the 404 retry budget on a failed lookup", func() {
+	ginkgo.It("resolves the role through the poll tick after a failed lookup", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(registryDir, registryFile{
 			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
@@ -300,7 +300,7 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
 
 		lookup := &errUntilTabLedgerLookup{
-			until: tabRoleLookupMaxAttempts + 5,
+			until: tabRolePollRetries - 2,
 			row:   &LedgerRow{SessionID: "tab-1", Role: "human"},
 		}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
@@ -320,8 +320,9 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		done := make(chan error, 1)
 		go func() { done <- tabWriter.Run(ctx) }()
 
-		// More failed lookups than the 404 budget: the role must still resolve
-		// when the store answers, not freeze empty.
+		// A failed lookup posts the record at once and the poll keeps retrying
+		// (bounded by tabRolePollRetries): the role resolves when the store
+		// answers, not freeze empty.
 		gomega.Eventually(func() bool {
 			for _, post := range writer.snapshot() {
 				if post.record.Role == "worker" {
@@ -474,8 +475,8 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		lookup := &nilUntilTabLedgerLookup{until: tabRoleLookupMaxAttempts + 100}
 		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
 		// The repost tick is an hour away: only the poll retries, and they stop
-		// at tabRoleLookupMaxAttempts; the record posted with the unresolved
-		// role after the deferral window.
+		// at tabRolePollRetries; the record posted with the unresolved role
+		// after the deferral window.
 		tabWriter := NewTabRecordWriter(
 			NewSessionRegistry(registryDir), nil, writer,
 			func(context.Context, string) (string, error) { return "tok-1", nil },
@@ -490,10 +491,11 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		go func() { done <- tabWriter.Run(ctx) }()
 
 		gomega.Eventually(lookup.count, time.Second, 5*time.Millisecond).
-			Should(gomega.Equal(tabRoleLookupMaxAttempts))
-		// Once the poll budget is spent, further polls stop calling the ledger.
+			Should(gomega.Equal(tabRolePollRetries))
+		// Once the poll retry budget is spent, further polls stop calling the
+		// ledger; the 30 s repost tick is what retries after that.
 		gomega.Consistently(lookup.count, 100*time.Millisecond, 5*time.Millisecond).
-			Should(gomega.Equal(tabRoleLookupMaxAttempts))
+			Should(gomega.Equal(tabRolePollRetries))
 		gomega.Expect(writer.snapshot()).NotTo(gomega.BeEmpty())
 		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.BeEmpty())
 
