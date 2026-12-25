@@ -300,6 +300,28 @@ var _ = ginkgo.Describe("Triage unread waits", func() {
 		ginkgo.Entry("a person", "Jana signs off after o/r#2 merged", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a person after a blocker", "Jana signs off after [[B]]", flaggedtriage.CouldNotVerify),
 	)
+	ginkgo.It("does not let a live closer decide against a census wait that holds", func() {
+		w := one(pkg.VaultWaitPage{})
+		w.sessions = live("idle", time.Minute)
+		state := w.sessions[sid]
+		state.Ends = "[[B]]"
+		w.sessions[sid] = state
+		w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+		w.rows[0]["reason"] = "parked-until"
+		w.rows[0]["waiting_on"] = map[string]any{
+			"summary": noDeadline + "soak window closes 2026-12-28T08:00:00Z"}
+		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
+	ginkgo.It("does not let a live closer's wait stand against a park_event that is over", func() {
+		w := one(pkg.VaultWaitPage{DeferDate: future, ParkEvent: "[[B]]"})
+		w.sessions = live("idle", time.Minute)
+		state := w.sessions[sid]
+		state.Ends = "waiting on [[Open]]"
+		w.sessions[sid] = state
+		w.pages["task:B"] = pkg.VaultWaitPage{Status: "completed"}
+		w.pages["task:Open"] = pkg.VaultWaitPage{Status: "in_progress"}
+		gomega.Expect(only(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
+	})
 	ginkgo.It("asks GitHub for the commit as a String, as the schema takes it", func() {
 		gomega.Expect(flaggedtriage.ReleaseQuery).To(gomega.ContainSubstring("$commit:String!"))
 		gomega.Expect(flaggedtriage.ReleaseQuery).NotTo(gomega.ContainSubstring("GitObjectID"))
