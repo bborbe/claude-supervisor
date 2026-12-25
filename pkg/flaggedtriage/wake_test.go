@@ -711,6 +711,7 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 			gomega.Expect(out).To(gomega.ContainSubstring(want))
 			gomega.Expect(w.text()).To(gomega.Equal(before))
 			gomega.Expect(w.calls).To(gomega.BeEmpty())
+			gomega.Expect(w.outcome()["entry"]).NotTo(gomega.BeEmpty())
 		},
 		ginkgo.Entry("hold", func(w *wakeWorld) { w.holds = map[string]string{sid: "mine"} }, "held by the operator"),
 		ginkgo.Entry("older live session", func(w *wakeWorld) { w.sessions = live("idle", time.Hour) }, "session is live"),

@@ -93,7 +93,7 @@ func runWake(ctx context.Context, argv []string, stdout, stderr io.Writer, deps 
 	var refused refusal
 	switch {
 	case stderrors.As(err, &refused):
-		done, code = wakeOutcome{Result: resultRefused, Detail: refused.detail()}, exitRefused
+		done.Result, done.Detail, code = resultRefused, refused.detail(), exitRefused
 	case err != nil:
 		done.Result, done.Detail, code = resultFailed, err.Error(), exitFailed
 		_, _ = fmt.Fprintf(stderr, "flagged-triage wake: %v\n", err)
