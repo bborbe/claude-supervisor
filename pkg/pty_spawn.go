@@ -319,6 +319,7 @@ func (s *supervisor) newPTYChild(
 			Cwd:         options.Cwd,
 			Mode:        SpawnModeInteractive,
 			Role:        options.Role,
+			Owner:       options.Owner,
 			Launcher:    options.Launcher,
 			StartedAt:   startedAt,
 			Multiplexer: record.Multiplexer,

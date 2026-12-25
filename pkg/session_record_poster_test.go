@@ -167,6 +167,29 @@ var _ = ginkgo.Describe("publishRecord", func() {
 		gomega.Expect(record.Question.ID).To(gomega.Equal("tool-1"))
 	})
 
+	// An owner change alone is a real state change: sameObservedRecord compares
+	// Owner, so the poster must not drop the new record as a duplicate.
+	ginkgo.It("queues a record whose owner changed", func() {
+		writer := &recordingSessionRecordWriter{}
+		c := &child{
+			session:      Session{ID: "abc", State: StateIdle, Mode: "headless", Owner: "fleet"},
+			recordWriter: writer,
+			recordToken:  "tok",
+			recordQueue:  make(chan ObservedRecord, 1),
+		}
+		c.publishRecord()
+		<-c.recordQueue
+
+		c.mutex.Lock()
+		c.session.Owner = "goal:Goal One"
+		c.mutex.Unlock()
+		c.publishRecord()
+
+		gomega.Expect(c.recordQueue).To(gomega.HaveLen(1))
+		record := <-c.recordQueue
+		gomega.Expect(record.Owner).To(gomega.Equal("goal:Goal One"))
+	})
+
 	// The forced publish is the 30 s re-post: it queues even an unchanged record.
 	ginkgo.It("queues an unchanged record when forced", func() {
 		writer := &recordingSessionRecordWriter{}

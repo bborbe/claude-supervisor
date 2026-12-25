@@ -63,6 +63,13 @@ type SpawnOptions struct {
 	// it: a record with no role reads as a worker, so a headless manager would be
 	// charged to the worker cap and never to the manager cap.
 	Role string `json:"role,omitempty"`
+	// Owner is the session record's owner value (`goal:<title>`, `topic:<title>`,
+	// `fleet` or `operator`). Empty leaves Spawn to resolve it from
+	// SpawnerSessionID, Resume, or `fleet`.
+	Owner string `json:"owner,omitempty"`
+	// SpawnerSessionID is the session that asked for this spawn, when one did.
+	// It is the start of the owner walk for a fresh spawn.
+	SpawnerSessionID string `json:"spawner_session_id,omitempty"`
 	// Resume continues an existing conversation instead of starting one.
 	//
 	// The session's id is then the RESUMED id, so the record id and the child's
@@ -320,6 +327,9 @@ type supervisor struct {
 	// mints one per spawn for the child's answer arm. Nil is the unchanged path: no
 	// record is written.
 	recordWriter SessionRecordWriter
+	// ownerResolver resolves a session's record owner at spawn (goal:<title>,
+	// topic:<title>, fleet or operator). Nil leaves every spawn on `fleet`.
+	ownerResolver OwnerResolver
 	// store owns the durable half: the child's endpoints and the record that lets
 	// a successor find them.
 	store    SessionStore
@@ -392,6 +402,7 @@ type supervisor struct {
 // the MCP args, which is not worth the argv change for a sub-second window.
 func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session, error) {
 	id := newID()
+	options.Owner = s.resolveSpawnOwner(ctx, options)
 	if options.Resume != "" {
 		id = options.Resume
 		options.Role = s.resumeRole(ctx, id, options.Role)
@@ -1107,25 +1118,28 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 	}
 
 	c := &child{
-		id:              id,
-		pid:             cmd.Process.Pid,
-		procStart:       childStart,
-		now:             s.now,
-		cmd:             cmd,
-		stdin:           files.Stdin,
-		eventsPath:      files.EventsPath,
-		subscribers:     map[int]chan Event{},
-		tailDone:        make(chan struct{}),
-		policy:          policy,
-		ledger:          s.ledger,
-		exitRecorder:    s.exitRecorder,
-		ctx:             s.ctx,
-		taskResolver:    s.policy.TaskResolver,
-		openCards:       s.policy.OpenCards,
-		recordWriter:    s.recordWriter,
-		recordQueue:     make(chan ObservedRecord, 1),
-		recordToken:     recordToken,
-		tokenRegistered: tokenRegistered,
+		id:               id,
+		pid:              cmd.Process.Pid,
+		procStart:        childStart,
+		now:              s.now,
+		cmd:              cmd,
+		stdin:            files.Stdin,
+		eventsPath:       files.EventsPath,
+		subscribers:      map[int]chan Event{},
+		tailDone:         make(chan struct{}),
+		policy:           policy,
+		ledger:           s.ledger,
+		exitRecorder:     s.exitRecorder,
+		ctx:              s.ctx,
+		taskResolver:     s.policy.TaskResolver,
+		openCards:        s.policy.OpenCards,
+		recordWriter:     s.recordWriter,
+		ownerResolver:    s.ownerResolver,
+		ownerSourceID:    ownerSourceID(options),
+		ownerFromSpawner: strings.TrimSpace(options.Resume) == "" && strings.TrimSpace(options.SpawnerSessionID) != "",
+		recordQueue:      make(chan ObservedRecord, 1),
+		recordToken:      recordToken,
+		tokenRegistered:  tokenRegistered,
 		session: Session{
 			ID:        id,
 			State:     StateStarting,
@@ -1134,6 +1148,7 @@ func (s *supervisor) startChild(ctx context.Context, id string, options SpawnOpt
 			Cwd:       options.Cwd,
 			Mode:      sessionMode(options.Mode),
 			Role:      options.Role,
+			Owner:     options.Owner,
 			Launcher:  options.Launcher,
 			StartedAt: s.now.Now().Time().UTC(),
 		},
@@ -1661,6 +1676,19 @@ type child struct {
 	// recordWriter posts this child's observed record. Nil means no record is
 	// written for it.
 	recordWriter SessionRecordWriter
+	// ownerResolver resolves the record's owner when spawn could not settle it
+	// (a transient ledger read error), so the poster retries rather than storing
+	// `fleet` for the session's whole life.
+	ownerResolver OwnerResolver
+	// ownerSourceID is the session id the owner retry resolves from: the spawner
+	// (or resumed id) at spawn, the session itself when adopted. Without it the
+	// retry would resolve the new session id, whose ledger row may not exist yet,
+	// and freeze `fleet`.
+	ownerSourceID string
+	// ownerFromSpawner reports whether ownerSourceID is a SPAWNER session id (a
+	// fresh spawn) rather than a resumed session id. A spawner-inherited owner
+	// must apply the one-vault rule, exactly as spawn did.
+	ownerFromSpawner bool
 	// recordQueue holds the newest record awaiting a post.
 	//
 	// ⚠️ It is size ONE and a publish REPLACES rather than blocks. `apply` folds
