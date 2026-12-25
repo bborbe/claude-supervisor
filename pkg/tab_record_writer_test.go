@@ -225,6 +225,50 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
 	})
 
+	ginkgo.It("posts no role-less record while the spawn's ledger row is in flight", func() {
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(registryDir, registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "busy", Entrypoint: "cli",
+		})
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"busy","at":"2026-12-13T09:41:11.123456Z"}`)
+
+		lookup := &nilUntilTabLedgerLookup{until: 2, row: &LedgerRow{SessionID: "tab-1", Role: "human"}}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, 5*time.Millisecond),
+			WithTabRecordLedger(lookup),
+		)
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() { done <- tabWriter.Run(ctx) }()
+
+		gomega.Eventually(func() bool {
+			for _, post := range writer.snapshot() {
+				if post.record.Role == "worker" {
+					return true
+				}
+			}
+			return false
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+		// No record may carry the unresolved (empty) role: the comparison would
+		// count ledger.role for every pass in the gap between the first post and
+		// the spawn's ledger row arriving.
+		for _, post := range writer.snapshot() {
+			gomega.Expect(post.record.Role).To(gomega.Equal("worker"))
+		}
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
 	ginkgo.It("settles an empty role after the 404 retry window is spent", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(registryDir, registryFile{

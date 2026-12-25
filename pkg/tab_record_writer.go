@@ -457,31 +457,46 @@ func (w *TabRecordWriter) refresh(ctx context.Context, sessionID string) {
 	roleResolved := tracked.roleResolved
 	w.mutex.Unlock()
 
+	rolePending := false
 	if !roleResolved && w.ledger != nil {
 		lookupCtx, cancel := context.WithTimeout(ctx, tabRoleLookupTimeout)
 		row, err := w.ledger.Lookup(lookupCtx, sessionID)
 		cancel()
 		if err != nil {
 			// Logged and retried on the next refresh: a store outage must not
-			// freeze the session's role at empty for its whole life.
+			// freeze the session's role at empty for its whole life. The record
+			// is not posted while the role is unresolved (see rolePending).
 			log.Printf("WARNING: tab session %s ledger role lookup failed: %v", sessionID, err)
-		} else {
-			w.mutex.Lock()
-			if row != nil {
-				tracked.roleResolved = true
-				tracked.role = row.Role
-			} else {
-				// A 404 right after adoption is the spawn's ledger write still in
-				// flight (the tab registers before its row is posted); retry until
-				// the window is spent, then settle empty.
-				tracked.roleAttempts++
-				if tracked.roleAttempts >= tabRoleLookupMaxAttempts {
-					tracked.roleResolved = true
-				}
-			}
-			role = tracked.role
-			w.mutex.Unlock()
 		}
+		w.mutex.Lock()
+		switch {
+		case err == nil && row != nil:
+			tracked.roleResolved = true
+			tracked.role = row.Role
+		default:
+			// A 404 right after adoption is the spawn's ledger write still in
+			// flight (the tab registers before its row is posted); retry until
+			// the window is spent, then settle empty. While the retry window is
+			// open the record is NOT posted with the unresolved role: the
+			// comparison sees an empty record role against the ledger's role on
+			// every pass in the gap (measured 2026-12-24 08:45:27Z, one
+			// ledger.role count on a flagged-tick tab whose ledger row POSTed
+			// 3 s after its first record post).
+			tracked.roleAttempts++
+			if tracked.roleAttempts >= tabRoleLookupMaxAttempts {
+				tracked.roleResolved = true
+			} else {
+				rolePending = true
+			}
+		}
+		role = tracked.role
+		w.mutex.Unlock()
+	}
+	if rolePending {
+		// Defer the post to the next refresh, which retries the lookup. The
+		// signature was not recorded, so the next refresh sees the record as
+		// stale and rebuilds it with the resolved role.
+		return
 	}
 
 	record := BuildTabObservedRecord(sessionID, TabRecordInputs{

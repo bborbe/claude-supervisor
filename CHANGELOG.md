@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the tab record writer no longer posts a role-less record while the spawn's ledger row is in flight.** `TabRecordWriter.refresh` (`pkg/tab_record_writer.go`) now defers the post (and retries the ledger lookup on the next refresh) when the lookup answers 404 or fails and the role is unresolved, instead of posting the record with the empty role and correcting it a refresh later; after `tabRoleLookupMaxAttempts` it still settles empty and posts. Measured 2026-12-24T08:45:27Z: a flagged-tick tab's ledger row POSTed 3 s after its first record post, and the session-record comparison counted `ledger.role` on the pass in that gap. Tests: `pkg/tab_record_writer_test.go` (no role-less post while the ledger row is in flight). Change set: `pkg/tab_record_writer.go`, `pkg/tab_record_writer_test.go`, `CHANGELOG.md`. Task: eb608dc9-9bd8-483d-ad9d-798cfc7c0434
+
 ## v0.599.0
 
 - feat: **`claude-wrapper flagged-triage` reads the waits it left undecided.** It asks GitHub whether a named release contains its commit, reads the wait from the session's `⏰ Ends:`, the census `waiting_on` or `park_event`. It decides such a text only when it understands all of it: known phrases about references, or a window with a dated end; and it calls a wait over only when no second source disagrees. It never decides from `# Progress`. Any other wording needs a reader. A row that needs one carries a `brief` of at most 2,500 characters, and without `--json` the report is a table.
