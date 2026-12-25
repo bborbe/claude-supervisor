@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.599.3
+
+- **fix** — 31c4e8b move the due-park liveness perf bullet into v0.599.2
+
 ## v0.599.2
 
 - **perf** — 71f87d9 answer due-park liveness from the tick's oracle snapshot
