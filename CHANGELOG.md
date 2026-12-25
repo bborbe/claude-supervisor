@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **the flagged tick reads each session's closer text once per tick.** The parked gate (`parkedHold` → `parkedGate.Hold` → `cachedLastCloser`) and the row-state pass (`classifyRowStatesWithInFlight` → `sessionCloser` → `cachedLastCloser`) both read the same session event tail, so every held row paid two `os.Stat` + cache-lock reads per tick. `tickFromRowsWith` now installs a tick-local memo on `FlaggedTick.closerMemo` (cleared on exit; nil outside a tick, so the read endpoint keeps its own stat) and `cachedLastCloser` serves a path already read this tick from it. Measured on the v0.599.0 300 s profile (`/tmp/claude-wrapper-v0.599.0-profile-20261225-1116.pb.gz`, 75.77 s total): `FlaggedTick.Run` 0.39 s over 5 runs, `parkedHold` 0.07 s (`parkedGate.Hold`) and `sessionCloser` 0.03 s. Tests: `pkg/flagged_state_cache_test.go` (memo answers within a tick, nil memo stats again). Change set: `pkg/flagged_tick.go`, `pkg/flagged_state_cache.go`, `pkg/flagged_state_cache_test.go`, `CHANGELOG.md`. Task: 1ef0c86b-081b-4c2b-acea-614fe12ea975
+
 ## v0.599.0
 
 - feat: **`claude-wrapper flagged-triage` reads the waits it left undecided.** It asks GitHub whether a named release contains its commit, reads the wait from the session's `⏰ Ends:`, the census `waiting_on` or `park_event`. It decides such a text only when it understands all of it: known phrases about references, or a window with a dated end; and it calls a wait over only when no second source disagrees. It never decides from `# Progress`. Any other wording needs a reader. A row that needs one carries a `brief` of at most 2,500 characters, and without `--json` the report is a table.
