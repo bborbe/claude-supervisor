@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"io"
 	"log"
 	"net/http"
@@ -262,6 +263,51 @@ func WithTabRecords(owner TabRecordOwner) HeartbeatPosterOption {
 	}
 }
 
+// WithHeartbeatRecords makes the poster also write the session record for every
+// heartbeat-only session it stamps — a live registry entry that is neither a
+// headless child this daemon holds nor an interactive tab the tab writer adopts
+// (the registry entrypoint is not `cli`).
+//
+// ⚠️ **The poster is the only component that sees this class.** The headless
+// record writer posts only for a child in this daemon's session map, and the tab
+// writer adopts only `entrypoint: cli` entries; a session started outside
+// claude-wrapper (a vault-cli work-on headless run, a direct `claude` probe, a
+// merge-conflict resolver) is in the registry but in neither writer's set. The
+// poster already stamps its heartbeat row, so it is also what can write its
+// record: the row supplies the activity, the registry entry supplies the session
+// type, and the spawn ledger supplies the role when it has a row for the
+// session.
+//
+// The writer posts with a token the binder mints for the session — the same
+// spawner-credential bind the tab writer uses for a tab the daemon did not
+// spawn, because the store accepts an observed write only from the session's
+// own writer.
+func WithHeartbeatRecords(
+	writer SessionRecordWriter,
+	binder TabRecordBinder,
+	ledger LedgerLookup,
+) HeartbeatPosterOption {
+	return func(p *heartbeatPoster) {
+		p.recordWriter = writer
+		p.recordBinder = binder
+		p.ledgerLookup = ledger
+	}
+}
+
+// heartbeatRecordState is the per-session state the poster keeps for a
+// heartbeat-only session's record: the token it bound and the ledger role it
+// resolved.
+type heartbeatRecordState struct {
+	token        string
+	role         string
+	roleResolved bool
+}
+
+// heartbeatRoleLookupTimeout bounds one ledger lookup for a heartbeat-only
+// session's role, so a stalled ledger store costs one heartbeat round rather
+// than blocking it.
+const heartbeatRoleLookupTimeout = 5 * time.Second
+
 type heartbeatPoster struct {
 	registry SessionRegistry
 	client   HeartbeatClient
@@ -276,7 +322,16 @@ type heartbeatPoster struct {
 	// a tab only when the writer owns it — see WithTabRecords. Nil keeps the old
 	// behaviour: every tab is stamped.
 	tabRecords TabRecordOwner
-	interval   time.Duration
+	// recordWriter, recordBinder and ledgerLookup are the heartbeat-only record
+	// path — see WithHeartbeatRecords. All three nil keeps the poster heartbeat-only.
+	recordWriter SessionRecordWriter
+	recordBinder TabRecordBinder
+	ledgerLookup LedgerLookup
+	// recordStates is the per-session token and resolved role of each
+	// heartbeat-only session the poster has written a record for. Only the
+	// poster's single Run goroutine touches it.
+	recordStates map[string]*heartbeatRecordState
+	interval     time.Duration
 }
 
 // terminalLedgerStatuses is the ledger's terminal vocabulary — the statuses that
@@ -329,12 +384,14 @@ func (p *heartbeatPoster) round(ctx context.Context) {
 	// than once per entry: the store serves this from a snapshot, and one list read
 	// beats one request per live session.
 	ended := p.endedSessions(ctx)
+	recorded := make(map[string]bool)
 	for _, entry := range entries {
 		// One POST per live session against a 15 s client timeout, so a stalled
 		// store turns this loop into a long wait. Stop at the first cancellation
 		// instead of grinding through every remaining entry.
 		select {
 		case <-ctx.Done():
+			p.pruneHeartbeatRecords(recorded)
 			return
 		default:
 		}
@@ -372,14 +429,173 @@ func (p *heartbeatPoster) round(ctx context.Context) {
 			p.tabRecords.Owns(entry.SessionID) {
 			continue
 		}
-		if err := p.client.Post(ctx, HeartbeatRow{
+		// A non-`cli` entry the tab writer will never adopt and the headless
+		// writer does not hold is a heartbeat-only session — the poster owns its
+		// record (see WithHeartbeatRecords).
+		heartbeatOnly := p.recordWriter != nil && entry.Entrypoint != "cli"
+		if heartbeatOnly {
+			recorded[entry.SessionID] = true
+		}
+		row := HeartbeatRow{
 			SessionID: entry.SessionID,
 			Location:  "local",
 			State:     "idle",
 			Source:    "mcp-timer",
-		}); err != nil {
-			log.Printf("WARNING: heartbeat for session %s failed: %v", entry.SessionID, err)
 		}
+		if err := p.client.Post(ctx, row); err != nil {
+			log.Printf("WARNING: heartbeat for session %s failed: %v", entry.SessionID, err)
+			continue
+		}
+		if heartbeatOnly {
+			p.postHeartbeatRecord(ctx, entry, row)
+		}
+	}
+	p.pruneHeartbeatRecords(recorded)
+}
+
+// postHeartbeatRecord writes the session record for one heartbeat-only session.
+//
+// The record carries what the heartbeat path can supply: the activity the
+// heartbeat row carries, the session type the registry entrypoint names, and the
+// role the spawn ledger holds for the session when it has a row. Owner is left
+// absent — the heartbeat path has no source for it.
+func (p *heartbeatPoster) postHeartbeatRecord(
+	ctx context.Context,
+	entry RegistryEntry,
+	row HeartbeatRow,
+) {
+	if p.recordStates == nil {
+		p.recordStates = make(map[string]*heartbeatRecordState)
+	}
+	state, ok := p.recordStates[entry.SessionID]
+	if !ok {
+		state = &heartbeatRecordState{}
+		p.recordStates[entry.SessionID] = state
+	}
+	if state.token == "" {
+		if p.recordBinder == nil {
+			return
+		}
+		token, err := p.recordBinder(ctx, entry.SessionID)
+		if err != nil {
+			// A failed bind means the store will refuse the write with 403, so
+			// posting would only fill the log. The next round retries.
+			log.Printf(
+				"WARNING: heartbeat-only session %s record token not bound: %v",
+				entry.SessionID, err,
+			)
+			return
+		}
+		state.token = token
+	}
+	if !state.roleResolved && p.ledgerLookup != nil {
+		lookupCtx, cancel := context.WithTimeout(ctx, heartbeatRoleLookupTimeout)
+		ledgerRow, err := p.ledgerLookup.Lookup(lookupCtx, entry.SessionID)
+		cancel()
+		if err != nil {
+			log.Printf(
+				"WARNING: heartbeat-only session %s ledger role lookup failed: %v",
+				entry.SessionID, err,
+			)
+		} else {
+			state.roleResolved = true
+			if ledgerRow != nil {
+				state.role = ledgerRow.Role
+			}
+		}
+	}
+	record := ObservedRecord{
+		SessionID:   entry.SessionID,
+		Role:        ObservedRoleFor(state.role),
+		SessionType: ObservedSessionTypeForEntrypoint(entry.Entrypoint),
+		Activity:    ObservedActivityForHeartbeatState(row.State),
+	}
+	if err := p.recordWriter.Post(ctx, state.token, record); err != nil {
+		if stderrors.Is(err, ErrNotSessionWriter) {
+			p.rebindHeartbeatRecord(ctx, entry.SessionID, state, record)
+			return
+		}
+		log.Printf(
+			"WARNING: heartbeat-only session %s record post failed: %v",
+			entry.SessionID, err,
+		)
+	}
+}
+
+// rebindHeartbeatRecord replaces a token the store refused (403) with a fresh
+// one and re-posts, the same heal the tab writer applies to its own token.
+func (p *heartbeatPoster) rebindHeartbeatRecord(
+	ctx context.Context,
+	sessionID string,
+	state *heartbeatRecordState,
+	record ObservedRecord,
+) {
+	log.Printf(
+		"WARNING: heartbeat-only session %s record post refused (403) — re-binding token",
+		sessionID,
+	)
+	if p.recordBinder == nil {
+		return
+	}
+	token, err := p.recordBinder(ctx, sessionID)
+	if err != nil {
+		log.Printf(
+			"WARNING: heartbeat-only session %s record token re-bind failed: %v",
+			sessionID, err,
+		)
+		return
+	}
+	state.token = token
+	if err := p.recordWriter.Post(ctx, token, record); err != nil {
+		log.Printf(
+			"WARNING: heartbeat-only session %s record post failed after re-bind: %v",
+			sessionID, err,
+		)
+	}
+}
+
+// pruneHeartbeatRecords drops the cached token and role of every session the
+// poster no longer owns a record for, so a session that exited (or one a
+// dedicated writer took over) does not keep a stale token in memory.
+func (p *heartbeatPoster) pruneHeartbeatRecords(active map[string]bool) {
+	for sessionID := range p.recordStates {
+		if !active[sessionID] {
+			delete(p.recordStates, sessionID)
+		}
+	}
+}
+
+// ObservedSessionTypeForEntrypoint maps a session-registry entrypoint onto the
+// record's session type.
+//
+// The registry's own word is `cli` for an interactive tab and `sdk-cli` for a
+// headless session. An entry older than the field carries an empty entrypoint,
+// which falls back to `tab` the way ObservedSessionTypeFor falls back on the
+// spawn mode.
+func ObservedSessionTypeForEntrypoint(entrypoint string) string {
+	if entrypoint == "sdk-cli" {
+		return "headless"
+	}
+	return "tab"
+}
+
+// ObservedActivityForHeartbeatState maps a heartbeat row's state onto the
+// record's activity word.
+//
+// `waiting-on-operator` is `busy` on the record, because the contract defines
+// `busy` as a turn in progress including a session blocked on an open question.
+func ObservedActivityForHeartbeatState(state string) ObservedActivity {
+	switch state {
+	case "starting":
+		return ObservedActivityStarting
+	case "busy", "waiting-on-operator":
+		return ObservedActivityBusy
+	case "idle":
+		return ObservedActivityIdle
+	case "exited":
+		return ObservedActivityExited
+	default:
+		return ""
 	}
 }
 

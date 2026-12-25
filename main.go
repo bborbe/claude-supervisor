@@ -1501,6 +1501,7 @@ func startFleetFaces(
 	tabRecords := startTabRecordWriter(ctx, registry, supervisor, sessions, attentionURL)
 	startHeartbeatPoster(
 		ctx, registry, heartbeats, ledgerSnapshot, heartbeatInterval, supervisor, tabRecords,
+		attentionURL,
 	)
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
