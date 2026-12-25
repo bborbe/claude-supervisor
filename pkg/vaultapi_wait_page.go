@@ -21,6 +21,8 @@ type VaultWaitPage struct {
 	DeferDate string
 	ParkEvent string
 	Recurring string
+	// CreatedBy names the page's producer, "" when unrecorded.
+	CreatedBy string
 	// Flag is the page's own `flag` scalar, "" when absent; Flagged is its reading
 	// under the kind's truthiness rule (see FlagSet).
 	Flag      string
@@ -82,6 +84,7 @@ func (c HTTPVaultAPIClient) WaitPage(
 		DeferDate: recordScalarString(payload.Fields["defer_date"]),
 		ParkEvent: recordScalarString(payload.Fields["park_event"]),
 		Recurring: recordScalarString(payload.Fields["recurring"]),
+		CreatedBy: recordScalarString(payload.Fields["created_by"]),
 		Flag:      recordScalarString(payload.Fields["flag"]),
 		Flagged:   recordFlagSet(payload.Fields["flag"], kind),
 		BlockedBy: blockedBy,

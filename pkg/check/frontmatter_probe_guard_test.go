@@ -135,6 +135,14 @@ var frontmatterExemptions = []frontmatterExemption{
 		owner:      "nextfocus Reads Task Frontmatter Through vault-api",
 		removeWhen: "remove when the nextfocus conversion merges",
 	},
+	{
+		kind: fpgKindBaseline,
+		path: "pkg/flaggedtriage/wake.go",
+		reason: "dated baseline entry (2026-12-25): the wake hashes the page body from " +
+			"the raw file before writing",
+		owner:      "fleet-triage Checks Every Flagged Task, Not Only Live Sessions",
+		removeWhen: "remove when the wake reads the page body through vault-api",
+	},
 }
 
 // frontmatterHit is one probe match.
@@ -483,6 +491,7 @@ var _ = ginkgo.Describe("frontmatter probe guard", func() {
 			"exemption|pkg/managerpredispatch/vault.go|0|",
 			`disposition|pkg/rebaseagent/delta.go|25|strings.HasPrefix(line, "---")`,
 			"baseline|pkg/nextfocus/rank_pure.go|0|",
+			"baseline|pkg/flaggedtriage/wake.go|0|",
 		}
 		gomega.Expect(frontmatterExemptionKeys(frontmatterExemptions)).To(
 			gomega.ConsistOf(expected))

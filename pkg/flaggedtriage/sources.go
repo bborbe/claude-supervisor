@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/observablereprobe"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 	"github.com/bborbe/claude-supervisor/pkg/transcriptage"
 )
 
@@ -232,6 +235,15 @@ func holdReader() func(ctx context.Context, sessionID string) (string, bool, err
 	}
 }
 
+// releasePark writes the release into the daemon's own park store.
+func releasePark(ctx context.Context, sessionID string, now time.Time) error {
+	sessionsDir, parkedDir, err := pkg.StateDirs("")
+	if err != nil {
+		return errors.Wrap(ctx, err, "resolve daemon state directories")
+	}
+	return pkg.ReleasePark(ctx, sessionsDir, parkedDir, sessionID, now)
+}
+
 // sessionReader joins the session registry, the transcripts and the declared
 // waits for the sessions asked about.
 func sessionReader(
@@ -264,6 +276,37 @@ func sessionReader(
 	}
 }
 
+// sessionStart reads when a session's process started from its registry file, which
+// Claude Code names after the pid. Zero means unknown, which never counts as new.
+func sessionStart(pid int) time.Time {
+	home, err := statehome.HomeDir()
+	if err != nil {
+		return time.Time{}
+	}
+	raw, err := os.ReadFile(filepath.Join(home, ".claude", "sessions", strconv.Itoa(pid)+".json"))
+	if err != nil {
+		return time.Time{}
+	}
+	var record struct {
+		StartedAt int64 `json:"startedAt"`
+	}
+	if err := json.Unmarshal(raw, &record); err != nil || record.StartedAt <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMilli(record.StartedAt)
+}
+
+func sleep(ctx context.Context, d time.Duration) error {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return errors.Wrap(ctx, ctx.Err(), "wait")
+	case <-timer.C:
+		return nil
+	}
+}
+
 // sessionState reads what one live session's transcript and closer say.
 func sessionState(
 	ctx context.Context,
@@ -272,7 +315,7 @@ func sessionState(
 	ages *transcriptage.Reader,
 	transcripts pkg.TranscriptReader,
 ) SessionState {
-	state := SessionState{Live: true, Status: entry.Status}
+	state := SessionState{Live: true, Status: entry.Status, StartedAt: sessionStart(entry.PID)}
 	if age, failed := ages.Age(entry.SessionID); !failed {
 		state.TranscriptRead = true
 		state.TranscriptAge = time.Duration(math.MaxInt64)

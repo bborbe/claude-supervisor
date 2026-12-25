@@ -162,9 +162,9 @@ the probe timeout and the TCP dial timeout are constants too.
 ## Releasing a park early
 
 The closer outlives the park, so clearing the page's `defer_date` alone frees nothing: the gate reads
-the same closer, holds the row and writes the date back. `pkg.ReleasePark` therefore
-writes a release record for the session, a file of its own beside the row's baseline, so the tick's
-baseline write cannot overwrite it. While the session id and the closer hash
+the same closer, holds the row and writes the date back. `claude-wrapper flagged-triage wake`
+therefore writes a release record for the session (`pkg.ReleasePark`), a file of its own beside the row's
+baseline, so the tick's baseline write cannot overwrite it. While the session id and the closer hash
 match and the stamp is under one hour old, neither a declared wait nor `held-no-park` holds the row, and
 no `defer_date` is written. The open that follows deletes the release and the baseline, so the release counts once: a
 session that parks again, even on the identical closer, is held as usual. `parked-on-card` is not

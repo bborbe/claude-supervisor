@@ -11,9 +11,10 @@
 // census instead and probes the wait itself: the blocker page, the pull request,
 // the release, the attention card, the date.
 //
-// ⚠️ It is READ-ONLY. It writes no page, posts no card and opens no session; a
-// `should-run` verdict is a finding the caller acts on through the open path,
-// where holds, the worker cap and flag provenance still refuse.
+// ⚠️ The check is READ-ONLY. It writes no page, posts no card and opens no session.
+// `wake` is the only writer: it un-parks one row the check says should run, and
+// leaves the opening to the daemon's flagged tick, where holds, the worker cap and
+// flag provenance still refuse.
 //
 // ⚠️ A probe that failed is `could-not-verify`, never `reason-verified`.
 package flaggedtriage
@@ -33,6 +34,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/parkevent"
 )
 
 // Verdict is the one answer a flagged row gets.
@@ -78,6 +80,8 @@ type Key struct {
 
 // Row is one flagged row's verdict.
 type Row struct {
+	// Number addresses the row in `wake` and in the readers' answers, from 1.
+	Number int `json:"row"`
 	Key
 	SessionID string `json:"session_id"`
 	// SessionLive and SessionStatus are the registry's reading, "" when not live.
@@ -93,8 +97,12 @@ type Row struct {
 	CardID string `json:"card_id,omitempty"`
 	// CardOpen says CardID is open, so the operator can already answer it.
 	CardOpen bool `json:"card_open"`
+	// CardKey is the dedup key for the card of a row that has no session.
+	CardKey string `json:"card_key,omitempty"`
 	// Brief is set on every row whose reason is "needs reading".
 	Brief *Brief `json:"brief,omitempty"`
+	// PageHash is the page the verdict was reached on, "" when none was read.
+	PageHash string `json:"page_hash,omitempty"`
 }
 
 // FlagOff is a census row whose page no longer carries a true `flag`.
@@ -118,6 +126,8 @@ type Census struct {
 
 // Report is the whole answer.
 type Report struct {
+	// CheckedAt is when the check started.
+	CheckedAt   time.Time       `json:"checked_at"`
 	Census      Census          `json:"census"`
 	Counts      map[Verdict]int `json:"counts"`
 	Green       bool            `json:"green"`
@@ -134,6 +144,8 @@ type SessionState struct {
 	Live bool
 	// Status is the registry status: idle, busy, waiting or shell.
 	Status string
+	// StartedAt is when the session's process started, zero when unreadable.
+	StartedAt time.Time
 	// TranscriptAge is the time since the transcript was last written; it is only
 	// a reading when TranscriptRead is true.
 	TranscriptAge  time.Duration
@@ -167,6 +179,14 @@ type Deps struct {
 	// Held reports whether the operator holds a session, and the hold's reason. It
 	// is called from one goroutine at a time.
 	Held func(ctx context.Context, sessionID string) (reason string, held bool, err error)
+
+	// Park is the park-watch store and the vault-cli runner. Only `wake` uses it.
+	Park func(ctx context.Context) (*parkevent.Deps, error)
+	// ReleasePark frees the row from the park its session's last closer declares.
+	// Only `wake` uses it.
+	ReleasePark func(ctx context.Context, sessionID string, now time.Time) error
+	// Sleep waits between two polls of `wake`.
+	Sleep func(ctx context.Context, d time.Duration) error
 
 	ProbeTimeout time.Duration
 	TotalTimeout time.Duration
@@ -202,6 +222,15 @@ func (d Deps) withDefaults() Deps {
 	if d.Held == nil {
 		d.Held = holdReader()
 	}
+	if d.Park == nil {
+		d.Park = parkevent.DefaultDeps
+	}
+	if d.ReleasePark == nil {
+		d.ReleasePark = releasePark
+	}
+	if d.Sleep == nil {
+		d.Sleep = sleep
+	}
 	if d.ProbeTimeout <= 0 {
 		d.ProbeTimeout = defaultProbeTimeout
 	}
@@ -214,17 +243,32 @@ func (d Deps) withDefaults() Deps {
 	return d
 }
 
-const usage = "usage: claude-wrapper flagged-triage [-h] [--json]\n"
+const usage = "usage: claude-wrapper flagged-triage [-h] [--json]\n" +
+	"       claude-wrapper flagged-triage wake --check FILE --row N [--readings FILE]" +
+	" [--outcomes FILE] [--timeout 180s]\n" +
+	"       claude-wrapper flagged-triage report --check FILE [--readings FILE]" +
+	" [--outcomes FILE] [--dry-run]\n"
 
 // Run is the CLI entry point.
 func Run(ctx context.Context, argv []string, stdout, stderr io.Writer, deps Deps) int {
+	if len(argv) > 0 && argv[0] == "wake" {
+		return runWake(ctx, argv[1:], stdout, stderr, deps)
+	}
+	if len(argv) > 0 && argv[0] == "report" {
+		return runReport(ctx, argv[1:], stdout, stderr, deps)
+	}
 	asJSON := false
 	for _, arg := range argv {
 		switch arg {
 		case "-h", "--help":
 			_, _ = io.WriteString(stdout, usage+"\n"+
 				"One verdict per flagged row of the daemon's openable census. Read-only.\n"+
-				"Exit: 0 report printed (read `green`) · 1 no report · 2 usage.\n")
+				"Exit: 0 report printed (read `green`) · 1 no report · 2 usage.\n\n"+
+				"wake re-checks one row of a check, records the reason on its page, clears its\n"+
+				"park and waits for the daemon to open it. After a failure it continues.\n"+
+				"Exit: 0 opened · 1 failed · 2 usage · 3 refused · 4 pending.\n\n"+
+				"report counts every row of a check once. Read-only.\n"+
+				"Exit: 0 green · 1 no report · 2 usage · 5 not green.\n")
 			return exitOK
 		case "--json":
 			asJSON = true
@@ -291,6 +335,7 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 		rows = append(rows, res.row)
 	}
 	report := &Report{
+		CheckedAt:   start,
 		Census:      census,
 		Counts:      make(map[Verdict]int, len(Verdicts)),
 		Green:       true,
@@ -311,6 +356,12 @@ func Triage(ctx context.Context, deps Deps) (*Report, error) {
 	sort.SliceStable(report.Rows, func(i, j int) bool {
 		return verdictRank(report.Rows[i].Verdict) < verdictRank(report.Rows[j].Verdict)
 	})
+	for i := range report.Rows {
+		report.Rows[i].Number = i + 1
+		if report.Rows[i].SessionID == "" {
+			report.Rows[i].CardKey = report.Rows[i].cardKey()
+		}
+	}
 	return report, nil
 }
 
