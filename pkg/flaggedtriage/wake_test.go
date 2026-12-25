@@ -683,6 +683,19 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		code, out, errOut := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
 	})
+	ginkgo.It("continues a page whose flag is spelled yes", func() {
+		w := failed()
+		w.write(strings.Replace(w.text(), "flag: true", "flag: yes", 1))
+		code, out, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
+	})
+	ginkgo.It("keeps the continuation when the page cannot be read on a resume", func() {
+		w := failed()
+		gomega.Expect(os.Remove(w.path)).To(gomega.Succeed())
+		code, _, _ := w.wake()
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(w.outcome()["entry"]).NotTo(gomega.BeEmpty())
+	})
 	ginkgo.It("reports a session that started meanwhile", func() {
 		w := failed()
 		w.startSession(now.Add(time.Second))

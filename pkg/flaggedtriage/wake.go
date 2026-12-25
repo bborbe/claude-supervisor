@@ -143,6 +143,15 @@ func (r *wakeRequest) load(ctx context.Context, now time.Time) error {
 	return nil
 }
 
+// keepResume returns the continuation a failed wake recorded, so a retry can continue
+// from it rather than losing what was already written.
+func keepResume(req *wakeRequest, none wakeOutcome) wakeOutcome {
+	if req.resume != nil {
+		return *req.resume
+	}
+	return none
+}
+
 // wake re-checks one row, un-parks its page and waits for the daemon to open it.
 func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error) {
 	none := wakeOutcome{}
@@ -151,17 +160,17 @@ func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error)
 	}
 	park, err := deps.Park(ctx)
 	if err != nil {
-		return none, errors.Wrap(ctx, err, "open park watch store")
+		return keepResume(req, none), errors.Wrap(ctx, err, "open park watch store")
 	}
 	park.VaultCLI = boundedCLI(park.VaultCLI, deps.ProbeTimeout)
 	path, err := parkevent.PagePath(ctx, park.VaultCLI, req.key.Kind, req.key.Name, req.key.Vault)
 	if err != nil {
-		return none, errors.Wrap(ctx, err, "resolve page")
+		return keepResume(req, none), errors.Wrap(ctx, err, "resolve page")
 	}
 	// Read before the evaluation, so any edit from here on fails the write.
 	before, err := os.ReadFile(path) // #nosec G304 -- vault-cli resolved it
 	if err != nil {
-		return none, errors.Wrap(ctx, err, "read page")
+		return keepResume(req, none), errors.Wrap(ctx, err, "read page")
 	}
 	if req.resume != nil && req.resume.Result == resultStarted && !strings.Contains(string(before), req.resume.Entry) {
 		// It was stopped before the page was written, so there is nothing to continue.
@@ -282,7 +291,8 @@ func admitResume(
 		return "", err
 	}
 	if bodyHash(text) != req.resume.BodyHash || disk["claude_session_id"] != entry.SessionID ||
-		disk["status"] != "in_progress" || disk["flag"] != "true" || disk["blocked_by"] != req.resume.BlockedBy ||
+		disk["status"] != "in_progress" || !pkg.FlagSet("flag: "+disk["flag"], req.key.Kind) ||
+		disk["blocked_by"] != req.resume.BlockedBy ||
 		!slices.Contains(pkg.OpeningActors, disk["flag_set_by"]) ||
 		(disk["defer_date"] != "" && !sameInstant(ctx, disk["defer_date"], req.resume.DeferDate)) ||
 		(disk["park_event"] != "" && disk["park_event"] != req.resume.ParkEvent) {
