@@ -70,11 +70,15 @@ type TickRunner struct {
 // tick starts. It is per subject, not per pass, so every subject reads the feed
 // as fresh as it did before the cache: a pass over a dozen subjects runs for
 // minutes, and a pass-wide snapshot would hand the last subject a feed that old.
+//
+// The tick states its own listing bound (eventScanTTL) so a shared cache keeps
+// one listing across a pass over many subjects while the board readers' 2 s
+// bound still applies to them.
 func (r *TickRunner) eventSnapshotFor(ctx context.Context, feedDir string) *eventSnapshot {
 	if r.events == nil {
 		r.events = newEventLogCache()
 	}
-	return &eventSnapshot{records: r.events.items(ctx, feedDir)}
+	return &eventSnapshot{records: r.events.itemsWithTTL(ctx, feedDir, eventScanTTL)}
 }
 
 // Run ticks immediately, then waits one interval between passes.
@@ -350,6 +354,11 @@ func (r *TickRunner) logfFor(cfg Config) func(format string, args ...any) {
 
 // NewTickRunner expands cfg.Subjects into one Config per subject and keeps cfg
 // as the base the armed subjects are expanded from on every pass.
+//
+// The runner shares the process-wide event-log cache with the board readers
+// (SharedFeedCache): the tick and the read-only callers folded the same feed into
+// two independent caches, 142.43 MB + 76.95 MB of the v0.599.0 inuse heap at
+// 17:50. One fold serves both, each caller keeping its own listing TTL.
 func NewTickRunner(cfg Config) (Runner, error) {
 	configs := make([]Config, 0, len(cfg.Subjects))
 	for _, subject := range cfg.Subjects {
@@ -361,6 +370,7 @@ func NewTickRunner(cfg Config) (Runner, error) {
 		Tasks:    cfg.Tasks,
 		Interval: cfg.Interval,
 		Logf:     cfg.Logf,
+		events:   sharedFeedCache.cache,
 	}, nil
 }
 
