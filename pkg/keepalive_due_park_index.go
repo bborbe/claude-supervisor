@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 	"strings"
 
 	"github.com/bborbe/errors"
@@ -110,10 +111,9 @@ func listAllCalls(client VaultAPIClient) (int64, bool) {
 	return counter.ListAllCalls(), true
 }
 
-// dueParkTaskFields is the projection LoadDueParkIndex asks vault-api for: the
-// fields TaskStatus and Blockers read (title, status, vault, blocked_by). The
-// unfiltered full task rows cost 0.33 s of the v0.584.0 300 s profile in
-// HTTPVaultAPIClient.get (JSON decode of every field).
+// dueParkTaskFields is the fallback projection LoadDueParkIndex asks vault-api
+// for when the shared index projection names a field the index does not serve:
+// the fields TaskStatus and Blockers read (title, status, vault, blocked_by).
 //
 // ⚠️ Only the task list is projected: vault-api's goalTopicQuery refuses
 // `fields` with 400 unknown_filter (it accepts only flag and status), so a goal
@@ -124,9 +124,15 @@ var dueParkTaskFields = []string{"title", "status", "vault", "blocked_by"}
 //
 // Two kinds, two downloads, whatever the due depth. The task list is read
 // unfiltered because a blocker's status is asked of rows that are not themselves
-// due, and the goal list because a blocker may name an open goal; the task list
-// asks for the projection the index reads, the goal list stays full rows because
-// vault-api refuses `fields` on that route.
+// due, and the goal list because a blocker may name an open goal.
+//
+// The task read asks for VaultIndexFields("task") — the same field list the
+// flagged tick, the session census and the close pass ask for — so the read
+// cache serves it from the one unfiltered task list already downloaded per TTL
+// instead of paying a separate 11.2 MB download (measured 2026-12-25 on the
+// running index; 1.99 GB of the v0.597.4 1.7 h allocation profile). A vault-api
+// that predates one of those fields answers 400 unknown_field and falls back to
+// the narrow dueParkTaskFields projection.
 func LoadDueParkIndex(
 	ctx context.Context,
 	client VaultAPIClient,
@@ -135,7 +141,10 @@ func LoadDueParkIndex(
 		return DueParkIndex{}, errors.New(ctx, "due-park index has no vault-api client")
 	}
 	before, counted := listAllCalls(client)
-	tasks, err := client.ListFields(ctx, "task", dueParkTaskFields)
+	tasks, err := client.ListFields(ctx, "task", VaultIndexFields("task"))
+	if err != nil && stderrors.Is(err, ErrVaultAPIUnknownField) {
+		tasks, err = client.ListFields(ctx, "task", dueParkTaskFields)
+	}
 	if err != nil {
 		return DueParkIndex{}, errors.Wrap(ctx, err, "list tasks failed")
 	}
