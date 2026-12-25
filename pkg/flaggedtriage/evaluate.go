@@ -6,6 +6,8 @@ package flaggedtriage
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"slices"
 	"strings"
@@ -122,8 +124,12 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 			evidence: []string{"page: claude_session_id " + answer.page.SessionID}}
 	default:
 		d = e.decide(ctx, entry, session, answer.page)
-		if d.verdict == ShouldRun {
+		switch {
+		case d.verdict == ShouldRun:
 			d = e.respectHold(ctx, entry, session, d)
+		case d.reason == needsReading:
+			// A hold answers the row already, so no reader has to.
+			d = e.askHold(ctx, entry, d)
 		}
 	}
 	row := Row{
@@ -137,6 +143,7 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 		Question:      d.question,
 		CardID:        d.cardID,
 		CardOpen:      d.cardOpen,
+		PageHash:      pageHash(answer.page),
 	}
 	if d.reason == needsReading {
 		row.Brief = newBrief(d.wait, answer.page)
@@ -144,8 +151,17 @@ func (e *evaluator) row(ctx context.Context, entry pkg.OpenableEntry) result {
 	return result{row: row}
 }
 
+// pageHash identifies the page a verdict was reached on, "" for no page.
+func pageHash(page pkg.VaultWaitPage) string {
+	if page.Status == "" {
+		return ""
+	}
+	sum := sha256.Sum256(fmt.Appendf(nil, "%#v", page))
+	return hex.EncodeToString(sum[:8])
+}
+
 // respectHold keeps a row from being restarted that the daemon or the operator
-// holds. The hold reader is not safe for concurrent use, hence the lock.
+// holds.
 func (e *evaluator) respectHold(
 	ctx context.Context,
 	entry pkg.OpenableEntry,
@@ -157,6 +173,12 @@ func (e *evaluator) respectHold(
 			reason:   fmt.Sprintf("the daemon holds it as %q", entry.Reason),
 			evidence: append(d.evidence, "without that: "+d.reason)}
 	}
+	return e.askHold(ctx, entry, d)
+}
+
+// askHold replaces d with the operator's hold on the row's session, if there is one.
+// The hold reader is not safe for concurrent use, hence the lock.
+func (e *evaluator) askHold(ctx context.Context, entry pkg.OpenableEntry, d decision) decision {
 	if entry.SessionID == "" {
 		return d
 	}
@@ -177,10 +199,10 @@ func (e *evaluator) respectHold(
 	if !state.held {
 		return d
 	}
-	return decision{verdict: NeedsOperator, reason: "session is held by the operator",
-		evidence: append(d.evidence, "session hold: "+state.reason, "without the hold: "+d.reason),
-		question: fmt.Sprintf("Release the hold on session %s (%s) so %q can run, or leave it held?",
-			clip(entry.SessionID, 8), state.reason, entry.Name)}
+	// The operator set it, so it is an answer already and not a question.
+	return decision{verdict: ReasonVerified,
+		reason:   fmt.Sprintf("session is held by the operator (%s)", clip(oneLine(state.reason), 100)),
+		evidence: append(d.evidence, "without the hold: "+d.reason)}
 }
 
 // decide applies the rules in order, cheapest first. The order is the policy: an

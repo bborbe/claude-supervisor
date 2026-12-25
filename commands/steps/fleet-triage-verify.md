@@ -93,6 +93,8 @@ Fleet triage — <YYYY-MM-DD HH:MM>
   managers 7 · working 4 · wait-operator 1 · wait-external 1 · ready-close 1 · unresolved 0
   driven 1 · parked 1 · short-wait 0 · harmed 0 · restore-failed 0
   wakes measured 18 · unmeasured 0 · stale misses 0
+  flagged 60 · running 23 · verified 32 · restarted 2 · needs you 3 (uncarded 0) · not restarted 0 · unverified 0
+  flag off 2 · unflagged 95
 
   RESULT: ✅ ALL GOOD — every session is working, closed, or waiting with a named reason.
 ```
@@ -123,7 +125,15 @@ here instead of repeating a count:
   session is a hole in the sweep, not a clean bill);
 - **the managers census verified** — both Step 4m reads parsed; `managers unverified` is not green;
 - `unresolved == 0`, `harmed == 0` and `restore-failed == 0` on the managers lines —
-  `harmed unverified` is not `harmed 0`.
+  `harmed unverified` is not `harmed 0`;
+- **every flagged row settled** — `claude-wrapper flagged-triage report` exited 0
+  (`commands/steps/fleet-triage-flagged.md` § 4).
+
+**The flagged lines are that report's output, copied unchanged.** It counts the rows, checks that the
+parts add up and lists each red row (`NOT-RESTARTED`, `UNVERIFIED`, `UNCARDED`) with its reason; those
+lines join the failure list. Exit 5 is not green. Any other exit means the flagged rows are
+unverified, which is not green either. On `--dry-run` nothing is restarted, so a run with a
+`should-run` row is not green by design.
 
 **The two census lines are Step 4m's.** The first is the wrapper's `manager_census` fold,
 `working + wait-operator + wait-external + ready-close + unresolved = managers`; the second

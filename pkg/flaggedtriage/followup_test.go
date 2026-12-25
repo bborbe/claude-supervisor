@@ -159,16 +159,22 @@ var _ = ginkgo.Describe("Triage census waiting_on", func() {
 })
 
 var _ = ginkgo.Describe("Triage session holds", func() {
-	ginkgo.It("asks about a held session instead of restarting it", func() {
+	ginkgo.It("takes the operator's hold as the reason", func() {
 		w := one(pkg.VaultWaitPage{DeferDate: past})
 		w.holds = map[string]string{sid: "operator hand-resume"}
 		report := triage(w)
 		got := report.Rows[0]
-		gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.NeedsOperator))
-		gomega.Expect(got.Reason).To(gomega.Equal("session is held by the operator"))
-		gomega.Expect(got.Question).To(gomega.MatchRegexp("Release the hold.*operator hand-resume|operator hand-resume.*Release the hold"))
-		gomega.Expect(got.SessionLive).To(gomega.BeFalse())
-		gomega.Expect(report.Green).To(gomega.BeFalse())
+		gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.ReasonVerified))
+		gomega.Expect(got.Reason).To(gomega.Equal("session is held by the operator (operator hand-resume)"))
+		gomega.Expect(got.Question).To(gomega.BeEmpty())
+		gomega.Expect(report.Green).To(gomega.BeTrue())
+	})
+	ginkgo.It("takes the hold for a wait nobody has read, too", func() {
+		w := parked("Jana signs")
+		w.holds = map[string]string{sid: "mine"}
+		got := only(w)
+		gomega.Expect(got.Verdict).To(gomega.Equal(flaggedtriage.ReasonVerified))
+		gomega.Expect(got.Brief).To(gomega.BeNil())
 	})
 	ginkgo.It("leaves another session's hold and a verified wait alone", func() {
 		w := one(pkg.VaultWaitPage{DeferDate: past})
@@ -182,7 +188,7 @@ var _ = ginkgo.Describe("Triage session holds", func() {
 		store := writeStore(`{"version":1,"holds":{"` + sid + `":{"reason":"mine"}}}`)
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_SESSION_HOLDS", store)
 		w := one(pkg.VaultWaitPage{DeferDate: past})
-		gomega.Expect(productionHold(w).Verdict).To(gomega.Equal(flaggedtriage.NeedsOperator))
+		gomega.Expect(productionHold(w).Verdict).To(gomega.Equal(flaggedtriage.ReasonVerified))
 		ginkgo.GinkgoT().Setenv("SUPERVISOR_SESSION_HOLDS", writeStore(`{"holds":`))
 		gomega.Expect(productionHold(w).Verdict).To(gomega.Equal(flaggedtriage.CouldNotVerify))
 	})

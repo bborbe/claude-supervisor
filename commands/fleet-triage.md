@@ -1,8 +1,10 @@
 ---
-description: One pass over every live Claude Code session — classify each into CLOSED / OPERATOR / EXTERNAL / LIVE-IDLE HEADLESS / STUCK / WORKING, close the finished (headless workers included, via `close-worker`), drive everything that is not genuinely blocked on something outside the fleet, post a card for every question that has none, and hand the operator only what only they can release. Folds every manager into four lifecycle buckets from the wrapper's census, driving a waiting one before it is ever parked. Ends by re-sweeping and asserting the green set — zero stuck, zero uncarded, zero finished-but-open, zero no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed.
+description: One pass over every live Claude Code session and every flagged task, goal and topic — classify each into CLOSED / OPERATOR / EXTERNAL / LIVE-IDLE HEADLESS / STUCK / WORKING, close the finished (headless workers included, via `close-worker`), drive everything that is not genuinely blocked on something outside the fleet, post a card for every question that has none, and hand the operator only what only they can release. Folds every manager into four lifecycle buckets from the wrapper's census, driving a waiting one before it is ever parked. Checks why each flagged row without a working session is not running, and restarts the ones whose wait is over. Ends by re-sweeping and asserting the green set — zero stuck, zero uncarded, zero finished-but-open, zero no-loop, every live session accounted for, and a verified managers census with nothing unresolved, harmed or restore-failed.
 allowed-tools:
   - Read
+  - Write
   - Skill
+  - Task
   - ListAgents
   - SendMessage
   - mcp__supervisor__agent_status
@@ -65,6 +67,11 @@ shape live in the 4b step, which is what keeps this outcome from becoming a stan
 That is the whole point. A good-looking table with three idle workers on it is a failed
 run. The stuck list is the deliverable, and the target is zero.
 
+**Flagged work is covered even when it has no session.** The sweep lists live sessions, so a flagged
+task whose worker exited is invisible to it, and a future `defer_date` only says when somebody looks
+again. Step 4f reads every flagged row and checks its reason: a row whose wait is over is restarted,
+and a row nobody could check keeps the run from ending green.
+
 **The same invariant applies to managers, and it is checked separately.** A manager with a live,
 non-terminal subject carrying runnable work and no loop is a failure of this command — its whole
 subject is unmanaged and every worker under it is waiting on a loop that will never tick. But a
@@ -121,12 +128,13 @@ moving or with a card.
 | 3 | State | every session in the sweep — derive exactly one state | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-state.md` |
 | 4 | Act | every row whose state is not WORKING, unless `--dry-run` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-act.md` |
 | 4m | Managers | every run — after the act phase; the census always, its actions unless `--dry-run` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-managers.md` |
+| 4f | Flagged rows | every run — after the managers step; the check always, its actions unless `--dry-run` | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-flagged.md` |
 | 5 | Render | every run — after the act phase | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-render.md` |
 | 6 | Verify | every run — the last step, always | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-verify.md` |
 | 7 | Rules | not already in this session's context | `${CLAUDE_PLUGIN_ROOT}/commands/steps/fleet-triage-rules.md` |
 
-Steps 0–6 run in order on every pass, `4m` between 4 and 5; step 7 is read once. `--dry-run`
-changes step 4 to a no-op and step 4m to its census alone, and it also changes step 6's rendering — the verdict block prints its buckets as
+Steps 0–6 run in order on every pass, `4m` then `4f` between 4 and 5; step 7 is read once. `--dry-run`
+changes step 4 to a no-op, step 4m to its census alone and step 4f to its check alone, and it also changes step 6's rendering — the verdict block prints its buckets as
 *would-be* (`0 (n closable)`), because a dry run has nothing to report as done.
 
 ## INLINE — the hard rules
@@ -151,5 +159,6 @@ the step that owns each.
 - **A card is not a ping** — it carries the question verbatim and a recommended answer; if you cannot state both, the honest output is a STUCK row naming what is missing.
 - **A `STALE` manager reading is arithmetic, not proof of a lapsed loop**, and **`claude-wrapper liveness-oracle --check` returning `ABSENT` is not a death verdict** — both are `commands/steps/rules.md` rules; corroborate against a registry pid, a transcript mtime or pane text before either reaches a report or an action.
 - **A manager is closed only by Step 4m** — on READY-CLOSE or a park, after an unblock was tried; a WORKING manager is never touched. A result this step does not name is no action taken.
+- **A flagged row is restarted only by `claude-wrapper flagged-triage wake`** (Step 4f) — it re-checks the row and leaves the open to the daemon's flagged tick. Never `/supervisor:open` it from here, and never read a future `defer_date` as proof that the wait still holds.
 - **Never recommend OPENING a manager** — the only subject this fleet opens is one carrying `flag: true` with no loop armed (`commands/steps/rules.md` § No manager-proposal row).
 - **Prove a card does not already exist before posting one** — `ls ~/.claude/state/attention/<session-id>*.open.json`, then **read each matched file's `item_id` and poll that** — `ls` prints paths, not ids.
