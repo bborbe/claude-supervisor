@@ -1,0 +1,27 @@
+{
+  "round": "R-AGED",
+  "entries": [
+    {
+      "session_id": "aaaa0025-0000-0000-0000-000000000025",
+      "name": "Aged Twenty Five Hours",
+      "verdict": "blocked",
+      "task_file": "__TMP__/aged25.md",
+      "reprobe_verdict": "needs-step-4",
+      "reprobe_probe": "status=in_progress phase=execution open_boxes=2, session live",
+      "probe_inputs": "mtime=1700000000 status=in_progress phase=execution open_boxes=2 bucket=none",
+      "probe_round": "R-AGED",
+      "unchanged_since": 1700010000
+    },
+    {
+      "session_id": "bbbb0001-0000-0000-0000-000000000001",
+      "name": "Aged One Hour",
+      "verdict": "unverifiable",
+      "task_file": "__TMP__/aged1.md",
+      "reprobe_verdict": "needs-step-4",
+      "reprobe_probe": "status=in_progress phase=execution open_boxes=2, session live",
+      "probe_inputs": "mtime=1700000000 status=in_progress phase=execution open_boxes=2 bucket=none",
+      "probe_round": "R-AGED",
+      "unchanged_since": 1700096400
+    }
+  ]
+}

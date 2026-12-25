@@ -334,4 +334,50 @@ var _ = ginkgo.Describe("drive-escalate seams", func() {
 		gomega.Expect(badErr.String()).To(gomega.ContainSubstring("argument --no-post: ignored explicit argument 'x'"))
 	})
 
+	ginkgo.It("cards a 25 h stale wait once and dedups the second run", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		storePath := filepath.Join(dir, "waits.json")
+		const now = 1794336000.0
+		records := []map[string]any{{
+			"session_id": "aaaaaaaa-0000-0000-0000-000000000001",
+			"ts":         now - 90000,
+			"ends":       "PR #12 merged",
+		}}
+		posts := 0
+		deps := driveescalate.Deps{
+			ReadWaits: func() ([]map[string]any, string) { return records, "" },
+			LiveSessions: func() (map[string]bool, string) {
+				return map[string]bool{"aaaaaaaa-0000-0000-0000-000000000001": true}, ""
+			},
+			PostCard: func(map[string]any, int, string) string {
+				posts++
+				return "ITEM7"
+			},
+		}
+		argv := []string{"render", "--now", "1794336000", "--store", storePath, "--round", "test"}
+
+		var firstOut, firstErr bytes.Buffer
+		code := driveescalate.Run(argv, &firstOut, &firstErr, deps)
+		gomega.Expect(code).To(gomega.Equal(0), firstErr.String())
+		gomega.Expect(posts).To(gomega.Equal(1))
+		gomega.Expect(firstOut.String()).To(gomega.ContainSubstring("card: ITEM7"))
+		newCardLines := func(out string) int {
+			count := 0
+			for _, line := range strings.Split(out, "\n") {
+				if strings.Contains(line, "card: ") && !strings.Contains(line, "already carded") {
+					count++
+				}
+			}
+			return count
+		}
+		gomega.Expect(newCardLines(firstOut.String())).To(gomega.Equal(1), "the 25 h wait prints one stale-wait card line")
+
+		var secondOut, secondErr bytes.Buffer
+		code = driveescalate.Run(argv, &secondOut, &secondErr, deps)
+		gomega.Expect(code).To(gomega.Equal(0), secondErr.String())
+		gomega.Expect(posts).To(gomega.Equal(1), "the second run posts nothing")
+		gomega.Expect(newCardLines(secondOut.String())).To(gomega.Equal(0), "dedup: no second card line")
+		gomega.Expect(secondOut.String()).To(gomega.ContainSubstring("already carded"))
+	})
+
 })

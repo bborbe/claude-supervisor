@@ -209,3 +209,38 @@ var _ = ginkgo.Describe("ReadWaits refusals", func() {
 		gomega.Expect(records[0].Ends).To(gomega.Equal("y"))
 	})
 })
+
+var _ = ginkgo.Describe("expired waits are dropped before probing", func() {
+	ginkgo.It("does not probe an expired record and keeps every declared one", func() {
+		records := []waitreprobe.Record{
+			{SessionID: "aaaa1111-0000-0000-0000-000000000001", Ends: "bborbe/nuke#1", Verdict: "expired"},
+			{SessionID: "bbbb2222-0000-0000-0000-000000000002", Ends: "bborbe/nuke#2", Verdict: "expired"},
+			{SessionID: "cccc3333-0000-0000-0000-000000000003", Ends: "bborbe/nuke#3", Verdict: "declared"},
+		}
+		probed := make([]int, 0)
+		rows, dropped := waitreprobe.ReprobeWithDropped(records, func(repo string, pr int) (map[string]any, error) {
+			probed = append(probed, pr)
+			return map[string]any{"state": "MERGED", "reviewDecision": "APPROVED", "mergeStateStatus": "UNKNOWN"}, nil
+		})
+		gomega.Expect(dropped).To(gomega.Equal(2))
+		gomega.Expect(probed).To(gomega.Equal([]int{3}), "expired records are not probed")
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].SessionID).To(gomega.Equal("cccc3333-0000-0000-0000-000000000003"))
+		block := waitreprobe.RenderBlockWithDropped(rows, dropped)
+		gomega.Expect(block).To(gomega.ContainSubstring("[cccc3333-000] declared · resumed"))
+		gomega.Expect(block).NotTo(gomega.ContainSubstring(" expired · "))
+		gomega.Expect(block).To(gomega.ContainSubstring("2 expired dropped"))
+	})
+
+	ginkgo.It("renders (none) with the dropped count when every record is expired", func() {
+		rows, dropped := waitreprobe.ReprobeWithDropped([]waitreprobe.Record{
+			{SessionID: "aaaa1111-0000-0000-0000-000000000001", Ends: "bborbe/nuke#1", Verdict: "expired"},
+		}, probeFor("merged"))
+		gomega.Expect(rows).To(gomega.BeEmpty())
+		gomega.Expect(dropped).To(gomega.Equal(1))
+		block := waitreprobe.RenderBlockWithDropped(rows, dropped)
+		gomega.Expect(block).To(gomega.ContainSubstring("(none)"))
+		gomega.Expect(block).To(gomega.ContainSubstring("1 expired dropped"))
+		gomega.Expect(block).NotTo(gomega.ContainSubstring(" expired · "))
+	})
+})
