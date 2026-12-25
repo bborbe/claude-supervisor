@@ -192,7 +192,6 @@ func distinct(values []string) []string {
 }
 
 // pullRequestRefs is observablereprobe's parse with its bare `#N` entries settled.
-//
 // A bare number repeating a qualified one is dropped. One beside references to a
 // single repo belongs to that repo ("owner/repo#65 and #66"). Without any
 // qualified reference it counts only in a text that says "PR", so "nightly

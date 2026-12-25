@@ -44,20 +44,26 @@ type scopedFieldsVaultReader interface {
 // goal/topic rows, which are small.
 var vaultIndexRowFields = []string{"id", "vault", "path", "title", "goals", "managed_by"}
 
-// sortRows orders rows by vault then path, so a duplicate title resolves the
-// same way every read (the old disk walk sorted paths too).
+// sortedRowOrder returns the indices of rows in vault then path order, so a
+// duplicate title resolves the same way every read (the old disk walk sorted
+// paths too).
 //
-// It sorts a copy: the vault-api read cache hands out shared row slices, and
-// sorting one in place would reorder another caller's rows under it.
-func sortVaultRows(rows []pkg.VaultAPIRow) []pkg.VaultAPIRow {
-	sorted := slices.Clone(rows)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		if sorted[i].Vault != sorted[j].Vault {
-			return sorted[i].Vault < sorted[j].Vault
+// Sorting indices instead of cloning the row slice leaves the vault-api read
+// cache's shared slice untouched without copying every 872-byte row: the
+// v0.597.4 allocation profile (pid 84075, ~1.7 h, 79.5 GB total) held 1.54 GB
+// in slices.Clone here and another 1.54 GB in the per-vault append.
+func sortedRowOrder(rows []pkg.VaultAPIRow) []int {
+	order := make([]int, len(rows))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int {
+		if rows[a].Vault != rows[b].Vault {
+			return strings.Compare(rows[a].Vault, rows[b].Vault)
 		}
-		return sorted[i].Path < sorted[j].Path
+		return strings.Compare(rows[a].Path, rows[b].Path)
 	})
-	return sorted
+	return order
 }
 
 // VaultIndexFromVaultAPI builds the vault index from the vault-api row
@@ -108,6 +114,25 @@ func VaultIndexFromVaultAPI(
 			}
 			sort.Strings(names)
 			if scoped, ok := reader.(scopedFieldsVaultReader); ok {
+				// The cache serves one vault at a time: hand back the cached rows
+				// directly instead of copying them into a fresh slice first.
+				if len(names) == 1 {
+					rows, listErr := scoped.ListVaultFields(ctx, kind, names[0], vaultIndexRowFields)
+					if listErr == nil {
+						return rows, nil
+					}
+					if !stderrors.Is(listErr, pkg.ErrVaultAPIUnknownField) {
+						return nil, listErr
+					}
+					if scopedFull, ok := reader.(scopedVaultReader); ok {
+						rows, fullErr := scopedFull.ListVault(ctx, kind, names[0])
+						if fullErr != nil {
+							return nil, fullErr
+						}
+						return rows, nil
+					}
+					return reader.ListAll(ctx, kind)
+				}
 				var out []pkg.VaultAPIRow
 				fallback := false
 				for _, name := range names {
@@ -167,16 +192,17 @@ func VaultIndexFromVaultAPI(
 	if err != nil {
 		return nil
 	}
-	topicRows = sortVaultRows(topicRows)
-	goalRows = sortVaultRows(goalRows)
-	taskRows = sortVaultRows(taskRows)
+	topicOrder := sortedRowOrder(topicRows)
+	goalOrder := sortedRowOrder(goalRows)
+	taskOrder := sortedRowOrder(taskRows)
 
 	var topics, goals, taskTitles []string
 	type topicRef struct {
 		id, vault, title string
 	}
 	var topicRefs []topicRef
-	for _, row := range topicRows {
+	for _, i := range topicOrder {
+		row := topicRows[i]
 		if !wanted[row.Vault] {
 			continue
 		}
@@ -187,7 +213,8 @@ func VaultIndexFromVaultAPI(
 		topics = append(topics, title)
 		topicRefs = append(topicRefs, topicRef{id: row.ID, vault: row.Vault, title: title})
 	}
-	for _, row := range goalRows {
+	for _, i := range goalOrder {
+		row := goalRows[i]
 		if !wanted[row.Vault] {
 			continue
 		}
@@ -198,7 +225,8 @@ func VaultIndexFromVaultAPI(
 	taskGoals := map[string][]string{}
 	taskManagedBy := map[string]string{}
 	taskPaths := map[string]string{}
-	for _, row := range taskRows {
+	for _, i := range taskOrder {
+		row := taskRows[i]
 		if !wanted[row.Vault] {
 			continue
 		}

@@ -230,14 +230,15 @@ func writeTaskKey(
 	ctx context.Context,
 	cli VaultCLI,
 	task string,
+	record *Watch,
 	key string,
 	previousKey string,
-	recheck string,
 	vault string,
 	action string,
 	now time.Time,
 ) error {
-	if err := setField(ctx, cli, task, "park_event", key, vault); err != nil {
+	recheck := record.RecheckAt
+	if err := setField(ctx, cli, task, "park_event", parkEventField(record, key), vault); err != nil {
 		return err
 	}
 	if err := setField(ctx, cli, task, "defer_date", recheck, vault); err != nil {
@@ -304,6 +305,57 @@ func advanceMembers(
 		moved = append(moved, task)
 	}
 	return moved, nil
+}
+
+// followEarlierRecheck moves the peers' pages to a re-check a joining session
+// brought forward on a watch that wakes on an event. Fire refuses a page whose
+// `defer_date` is not the watch's re-check, so a page left behind would block it.
+//
+// A page that no longer carries the previous re-check was moved on purpose, or is
+// finished, and is left alone. A page that cannot be written is named, not an
+// error: the caller's own park is already registered.
+func followEarlierRecheck(
+	ctx context.Context,
+	deps *Deps,
+	record *Watch,
+	previous string,
+	vault string,
+	skip string,
+) (moved []string, notMoved []string) {
+	for _, task := range memberTasks(record) {
+		if task == skip {
+			continue
+		}
+		if err := followPage(ctx, deps, record, previous, vault, task); err != nil {
+			notMoved = append(notMoved, task+" ("+strings.Join(strings.Fields(err.Error()), " ")+")")
+			continue
+		}
+		moved = append(moved, task)
+	}
+	return moved, notMoved
+}
+
+func followPage(ctx context.Context, deps *Deps, record *Watch, previous string, vault string, task string) error {
+	page, err := ReadTaskPage(ctx, deps.VaultCLI, task, vault)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "read page of '%s'", task)
+	}
+	if page.Name != task {
+		return errors.Errorf(ctx, "'%s' resolved to another page '%s'", task, page.Name)
+	}
+	if isFinished(page) {
+		return errors.Errorf(ctx, "status %s", page.Status)
+	}
+	if err := sameInstant(ctx, page.DeferDate, previous); err != nil {
+		return errors.Wrapf(ctx, err, "page of '%s'", task)
+	}
+	if err := setField(ctx, deps.VaultCLI, task, "defer_date", record.RecheckAt, vault); err != nil {
+		return errors.Wrapf(ctx, err, "move page of '%s'", task)
+	}
+	if !IsFuture(record.RecheckAt, deps.Now()) {
+		return nil
+	}
+	return writeParkRecord(ctx, deps.VaultCLI, task, record.Event, "", DefaultAction(record.RecheckAt), vault)
 }
 
 func writeAtomicFile(path string, payload []byte) error {

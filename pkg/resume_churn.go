@@ -96,6 +96,25 @@ func (p *resumeChurnTracker) Record(key, fingerprint string, now time.Time) int 
 	return p.mem[key].Consecutive
 }
 
+// Clear forgets the counts of keys and returns how many were counted.
+func (p *resumeChurnTracker) Clear(keys []string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.loadLocked()
+	cleared := 0
+	for _, key := range keys {
+		if _, ok := p.mem[key]; !ok {
+			continue
+		}
+		delete(p.mem, key)
+		cleared++
+	}
+	if cleared > 0 {
+		p.persistLocked()
+	}
+	return cleared
+}
+
 func (p *resumeChurnTracker) loadLocked() {
 	if p.loaded {
 		return
@@ -160,6 +179,15 @@ func (t *FlaggedTick) resumeChurnFor(ctx context.Context) *resumeChurnTracker {
 		t.resumeChurn = newResumeChurnTracker(t.flaggedCacheDir(ctx))
 	})
 	return t.resumeChurn
+}
+
+// ClearResumeChurn lifts the resume-churn hold of the rows with these keys. The
+// event wake calls it when the event a row waited for has happened: the earlier
+// resumes found nothing to do because of that wait, which is now over.
+func (t *FlaggedTick) ClearResumeChurn(ctx context.Context, keys []string) {
+	if cleared := t.resumeChurnFor(ctx).Clear(keys); cleared > 0 {
+		t.logf("flagged-tick: %s cleared rows=%d — the awaited event happened", reasonResumeChurn, cleared)
+	}
 }
 
 // resumeChurnHold reports whether row has been resumed resumeChurnLimit times in
