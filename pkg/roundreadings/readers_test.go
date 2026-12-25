@@ -1241,7 +1241,7 @@ var _ = ginkgo.Describe("round-readings", func() {
 				Now:            computeNow,
 				RoundStartedAt: 0,
 				MCPProbe:       test.MCP,
-				Liveness:       func([]string) string { return LivenessUnknown },
+				Liveness:       func([]string, string) string { return LivenessUnknown },
 				TranscriptAge:  transcriptAge,
 			})
 
@@ -1394,6 +1394,80 @@ var _ = ginkgo.Describe("round-readings", func() {
 		// The temporary file must not survive the rename.
 		_, err = os.Stat(target + ".tmp")
 		gomega.Expect(os.IsNotExist(err)).To(gomega.BeTrue(), "no .tmp left behind")
+	})
+})
+
+var _ = ginkgo.Describe("finished-row liveness status threading", func() {
+	ginkgo.It("classifies only completed and aborted as finished", func() {
+		for _, status := range []string{"completed", "aborted", " Completed ", "ABORTED"} {
+			gomega.Expect(IsFinishedStatus(status)).To(gomega.BeTrue(), status)
+		}
+		for _, status := range []string{
+			"", "in_progress", "next", "todo", "hold", "backlog", "done", "weird",
+		} {
+			gomega.Expect(IsFinishedStatus(status)).To(gomega.BeFalse(), status)
+		}
+	})
+
+	// The seam receives each row's own status: a finished row's seam call carries
+	// `completed` / `aborted` (so it skips the per-id probe), and an open row — or
+	// one carrying no status — carries its status unchanged (so its lookups run).
+	ginkgo.It("threads the task status into the liveness seam", func() {
+		type seamCall struct {
+			ids    []string
+			status string
+		}
+		calls := make([]seamCall, 0, 4)
+		doc := Compute(context.Background(), ComputeInput{
+			Subject:        "subject",
+			Members:        []string{"Goal A"},
+			MatchedMembers: []string{"Goal A"},
+			AttentionDir:   ginkgo.GinkgoT().TempDir(),
+			ProjectsDir:    ginkgo.GinkgoT().TempDir(),
+			Interval:       900,
+			Now:            computeNow,
+			Tracked: []TrackedRow{
+				{Name: "Finished Task", Status: "completed", Sessions: []string{"sid-finished"}},
+				{Name: "Aborted Task", Status: "aborted", Sessions: []string{"sid-aborted"}},
+				{Name: "Open Task", Status: "in_progress", Sessions: []string{"sid-open"}},
+				{Name: "No Status Task", Sessions: []string{"sid-nostatus"}},
+			},
+			Liveness: func(sessionIDs []string, status string) string {
+				calls = append(calls, seamCall{ids: sessionIDs, status: status})
+				if IsFinishedStatus(status) {
+					return LivenessAbsent
+				}
+				return LivenessLive
+			},
+		})
+		gomega.Expect(doc.Rows["Finished Task"].Liveness).To(gomega.Equal(LivenessAbsent))
+		gomega.Expect(doc.Rows["Aborted Task"].Liveness).To(gomega.Equal(LivenessAbsent))
+		gomega.Expect(doc.Rows["Open Task"].Liveness).To(gomega.Equal(LivenessLive))
+		gomega.Expect(doc.Rows["No Status Task"].Liveness).To(gomega.Equal(LivenessLive))
+		statusByID := map[string]string{}
+		for _, call := range calls {
+			gomega.Expect(call.ids).To(gomega.HaveLen(1))
+			statusByID[call.ids[0]] = call.status
+		}
+		gomega.Expect(statusByID["sid-finished"]).To(gomega.Equal("completed"))
+		gomega.Expect(statusByID["sid-aborted"]).To(gomega.Equal("aborted"))
+		gomega.Expect(statusByID["sid-open"]).To(gomega.Equal("in_progress"))
+		gomega.Expect(statusByID["sid-nostatus"]).To(gomega.Equal(""))
+	})
+
+	ginkgo.It("carries the row's status through ReadTask and ResolveTrackedByMember", func() {
+		task := ReadTask(SourceRow{Name: "Done Task", Status: "completed"}, "", 1.0)
+		gomega.Expect(task.Status).To(gomega.Equal("completed"))
+		reader := &fakeReader{rows: []SourceRow{
+			{Name: "Done Task", Status: "completed", Goals: []string{"Goal A"}},
+			{Name: "Open Task", Status: "in_progress", Goals: []string{"Goal A"}},
+		}}
+		tracked, _ := ResolveTrackedByMember(context.Background(), reader, []string{"Goal A"})
+		gomega.Expect(tracked).To(gomega.HaveLen(2))
+		gomega.Expect(tracked[0].Name).To(gomega.Equal("Done Task"))
+		gomega.Expect(tracked[0].Status).To(gomega.Equal("completed"))
+		gomega.Expect(tracked[1].Name).To(gomega.Equal("Open Task"))
+		gomega.Expect(tracked[1].Status).To(gomega.Equal("in_progress"))
 	})
 })
 

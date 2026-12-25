@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- perf: **`claude-wrapper round-readings` makes zero per-id session-heartbeat GETs for sessions of finished tasks, keeping every finished row's verdict from the batched heartbeat list and every open row's verdict unchanged.** `pkg/roundreadings.TrackedRow` now carries the task's `status`, `computeRow` passes it to the liveness seam, and the readings leg routes a `completed` / `aborted` row to `NewInProcessFinishedSessionLivenessProbe` (`OracleProbeSnapshot.VerdictFinished` / `OracleInput.RowUnconfirmed`), which skips the per-id confirmation GET on a heartbeat-list miss and runs the same `absentLicensed` path a 404 takes — so a finished row still reads LIVE from the list or ABSENT only when the registry, holder scan and transcript license it, with no per-id request. An open row (or a row with a missing, unreadable or empty status) keeps `NewInProcessSessionLivenessProbe` and its per-id confirmation, so a skipped lookup can never manufacture ABSENT for a row that is not finished. The finished row's liveness verdict stays consumed by the goal-sweep-reader Session cell and the close-me candidate path's caller-owned `liveness-oracle --check`, both unchanged. Measured 2026-12-25: ~97 % of a round's per-id heartbeat 404s belong to completed/aborted rows. Change set: `pkg/roundreadings/{compute.go,liveness.go}`, `pkg/liveness_oracle.go`, `pkg/liveness_probe_inprocess.go`, `main_subcmd_round_readings.go`, `CHANGELOG.md`. Tests: `pkg/liveness_probe_inprocess_test.go`, `pkg/roundreadings/readers_test.go`, `main_round_readings_finished_test.go`. Task: e97f904e-fce9-4fb9-a8b8-3a9e6069073a
+
 ## v0.600.1
 
 - **fix** — 0d89a49 move the wake/report bullet back under Unreleased after the v0.599.5 fold
