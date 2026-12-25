@@ -5,12 +5,15 @@
 package flaggedtriage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"math"
 	"net/http"
 	"os"
+	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 
@@ -19,6 +22,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
+	"github.com/bborbe/claude-supervisor/pkg/declaredwait"
 	"github.com/bborbe/claude-supervisor/pkg/observablereprobe"
 	"github.com/bborbe/claude-supervisor/pkg/paneclient"
 	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
@@ -26,7 +30,19 @@ import (
 )
 
 // pullRequestFields is everything pullRequestFinding reads, in one call.
-const pullRequestFields = "state,isDraft,headRefOid,mergeable,reviews,statusCheckRollup"
+const pullRequestFields = "state,isDraft,labels,headRefOid,mergeable,reviews,statusCheckRollup"
+
+// releaseQuery compares the commit with the newest tags in one call. GitHub
+// compares tag → commit, so a commit the tag contains is BEHIND or IDENTICAL.
+const releaseQuery = `query($owner:String!,$name:String!,$commit:String!){` +
+	`repository(owner:$owner,name:$name){refs(refPrefix:"refs/tags/",first:20,` +
+	`orderBy:{field:TAG_COMMIT_DATE,direction:DESC}){nodes{name compare(headRef:$commit){status}}}}}`
+
+// releaseTagRe is a released version and preReleaseTagRe one that is not out yet.
+var (
+	releaseTagRe    = regexp.MustCompile(`^v?\d+\.\d+\.\d+$`)
+	preReleaseTagRe = regexp.MustCompile(`^v?\d+\.\d+\.\d+-`)
+)
 
 // readCensus fetches the openable census from the daemon.
 func readCensus(ctx context.Context) ([]byte, error) {
@@ -121,6 +137,76 @@ func readPullRequest(ctx context.Context, repo string, number int) (map[string]a
 	return observablereprobe.ProbePRFields(ctx, repo, number, pullRequestFields)
 }
 
+func readReleaseTag(ctx context.Context, repo, commit string) (string, error) {
+	owner, name, _ := strings.Cut(repo, "/")
+	//nolint:gosec // fixed argv; the values are GraphQL variables, never shell text.
+	cmd := exec.CommandContext(ctx, "gh", "api", "graphql", "-f", "query="+releaseQuery,
+		"-f", "owner="+owner, "-f", "name="+name, "-f", "commit="+commit)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	// See observablereprobe.ProbePRFields.
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return "", errors.Wrapf(ctx, err, "gh api graphql: %s", strings.TrimSpace(stderr.String()))
+	}
+	return parseReleaseTag(ctx, out)
+}
+
+// parseReleaseTag picks the first release tag that contains the commit. "" means that
+// the commit is ahead of a release. Anything that does not show that is an error: a
+// missing repo, no release tag, a failed comparison, or only tags of other branches.
+func parseReleaseTag(ctx context.Context, raw []byte) (string, error) {
+	var body struct {
+		Data struct {
+			Repository *struct {
+				Refs *struct {
+					Nodes []struct {
+						Name    string `json:"name"`
+						Compare *struct {
+							Status string `json:"status"`
+						} `json:"compare"`
+					} `json:"nodes"`
+				} `json:"refs"`
+			} `json:"repository"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return "", errors.Wrap(ctx, err, "decode tag comparison")
+	}
+	if body.Data.Repository == nil || body.Data.Repository.Refs == nil {
+		return "", errors.New(ctx, "tag comparison names no repository")
+	}
+	// Newest first. Only the newest release can show that a commit is not out yet: a
+	// commit it diverged from may have reached it squashed.
+	newest := ""
+	for _, node := range body.Data.Repository.Refs.Nodes {
+		if preReleaseTagRe.MatchString(node.Name) {
+			continue
+		}
+		if node.Compare == nil {
+			return "", errors.Errorf(ctx, "tag %s could not be compared with the commit", node.Name)
+		}
+		release := releaseTagRe.MatchString(node.Name)
+		switch status := node.Compare.Status; {
+		case status != "BEHIND" && status != "IDENTICAL" && status != "AHEAD" && status != "DIVERGED":
+			return "", errors.Errorf(ctx, "tag %s compares as %q", node.Name, status)
+		case release && newest == "":
+			newest = status
+		}
+		if node.Compare.Status == "BEHIND" || node.Compare.Status == "IDENTICAL" {
+			if !release {
+				return "", errors.Errorf(ctx, "tag %s contains the commit and is no plain version", node.Name)
+			}
+			return node.Name, nil
+		}
+	}
+	if newest != "AHEAD" {
+		return "", errors.New(ctx, "the newest release tag is not on the commit's branch")
+	}
+	return "", nil
+}
+
 // holdReader answers from one snapshot of the hold store and the Hold window.
 //
 // ⚠️ Probe runs first: the snapshot itself reads a corrupt store as an empty one,
@@ -146,7 +232,8 @@ func holdReader() func(ctx context.Context, sessionID string) (string, bool, err
 	}
 }
 
-// sessionReader joins the session registry and the transcripts for the sessions asked about.
+// sessionReader joins the session registry, the transcripts and the declared
+// waits for the sessions asked about.
 func sessionReader(
 	now libtime.CurrentDateTimeGetter,
 ) func(ctx context.Context, ids []string) (map[string]SessionState, error) {
@@ -171,16 +258,17 @@ func sessionReader(
 			if !ok {
 				continue
 			}
-			states[id] = sessionState(ctx, entry, ages, transcripts)
+			states[id] = sessionState(ctx, entry, clock(), ages, transcripts)
 		}
 		return states, nil
 	}
 }
 
-// sessionState reads what one live session's transcript says.
+// sessionState reads what one live session's transcript and closer say.
 func sessionState(
 	ctx context.Context,
 	entry pkg.RegistryEntry,
+	now time.Time,
 	ages *transcriptage.Reader,
 	transcripts pkg.TranscriptReader,
 ) SessionState {
@@ -197,6 +285,11 @@ func sessionState(
 		if err == nil && read.CurrentToolCall != nil {
 			state.PendingCall = read.CurrentToolCall.Name + ": " + read.CurrentToolCall.InputSummary
 		}
+	}
+	record, ok, err := declaredwait.ReadWait(declaredwait.Config{Now: now}, entry.SessionID)
+	state.EndsFailed = err != nil
+	if ok && record.Verdict == declaredwait.VerdictDeclared {
+		state.Ends = record.Ends
 	}
 	return state
 }

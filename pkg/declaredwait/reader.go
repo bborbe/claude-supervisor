@@ -113,6 +113,26 @@ func WaitRecord(cfg Config, sid string) (Record, bool) {
 	return defaultReader.WaitRecord(cfg, sid)
 }
 
+// ReadWait is WaitRecord for a caller that acts on "no wait": a log that exists but
+// cannot be read is an error, never an absent declaration.
+func ReadWait(cfg Config, sid string) (Record, bool, error) {
+	if sid == "" || strings.ContainsAny(sid, `/\`) {
+		return Record{}, false, nil
+	}
+	data, err := os.ReadFile(filepath.Join(StateDir(cfg.StateDir), sid+".events.jsonl"))
+	if os.IsNotExist(err) {
+		return Record{}, false, nil
+	}
+	if err != nil {
+		return Record{}, false, err
+	}
+	candidate, found := candidateFromLog(data)
+	if !found {
+		return Record{}, false, nil
+	}
+	return candidate.record(sid, cfg), true, nil
+}
+
 // DeclaredWait is Reader.DeclaredWait: whether sid declares a live wait.
 func (r *Reader) DeclaredWait(cfg Config, sid string) bool {
 	record, ok := r.WaitRecord(cfg, sid)
