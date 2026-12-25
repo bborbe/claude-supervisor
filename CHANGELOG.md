@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.597.11
+
+- **fix** — b98eb07 move retained-heap bullet under Unreleased after v0.597.9 cut
+
 ## v0.597.10
 
 - **perf** — 50e7c70 retain one list buffer and size the read-cache estimate from the measured heap
