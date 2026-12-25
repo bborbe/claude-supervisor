@@ -230,7 +230,7 @@ var _ = ginkgo.Describe("Triage briefs", func() {
 			WaitText: "Jana hands it over", WaitSource: "park_event", DeferDate: future,
 			ParkEvent: "Jana hands it over", OpenGatingBoxes: []string{"SC1 open"}, OpenTasks: []string{"T1"},
 			Progress:      []string{"- 2026-12-22 d", "- 2026-12-21 c more", "- 2026-12-20 b"},
-			ProgressOrder: "newest first",
+			ProgressOrder: "newest first", Omitted: 1,
 		}))
 		gomega.Expect(report.BriefChars).To(gomega.BeNumerically(">", 0))
 	})
@@ -300,6 +300,10 @@ var _ = ginkgo.Describe("Triage unread waits", func() {
 		ginkgo.Entry("a person", "Jana signs off after o/r#2 merged", flaggedtriage.CouldNotVerify),
 		ginkgo.Entry("a person after a blocker", "Jana signs off after [[B]]", flaggedtriage.CouldNotVerify),
 	)
+	ginkgo.It("asks GitHub for the commit as a String, as the schema takes it", func() {
+		gomega.Expect(flaggedtriage.ReleaseQuery).To(gomega.ContainSubstring("$commit:String!"))
+		gomega.Expect(flaggedtriage.ReleaseQuery).NotTo(gomega.ContainSubstring("GitObjectID"))
+	})
 	ginkgo.It("does not let a cleared blocker decide a release wait it cannot read", func() {
 		w := one(pkg.VaultWaitPage{})
 		w.rows[0]["reason"] = "blocked"

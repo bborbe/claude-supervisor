@@ -44,7 +44,7 @@ type Brief struct {
 // newBrief cuts the page to its limits. What still exceeds the total goes in the
 // order a reader misses it least: tasks, then gating boxes, then older entries.
 func newBrief(wait waitText, page pkg.VaultWaitPage) *Brief {
-	entries, order := briefProgress(progressEntries(page.Body))
+	entries, order, omitted := briefProgress(progressEntries(page.Body))
 	brief := &Brief{
 		WaitText:   clip(oneLine(wait.Text), briefWaitLimit),
 		WaitSource: wait.Source,
@@ -65,7 +65,7 @@ func newBrief(wait waitText, page pkg.VaultWaitPage) *Brief {
 	brief.OpenGatingBoxes = take(gating, briefBoxes, briefBoxLimit)
 	brief.OpenTasks = take(tasks, briefBoxes, briefBoxLimit)
 	brief.Progress = take(entries, len(entries), briefEntryLimit)
-	brief.Omitted = len(gating) + len(tasks) -
+	brief.Omitted = omitted + len(gating) + len(tasks) -
 		len(brief.OpenGatingBoxes) - len(brief.OpenTasks)
 	for _, list := range []*[]string{&brief.OpenTasks, &brief.OpenGatingBoxes, &brief.Progress} {
 		for brief.size() > briefLimit && len(*list) > 1 {
@@ -76,8 +76,10 @@ func newBrief(wait waitText, page pkg.VaultWaitPage) *Brief {
 	return brief
 }
 
-// briefProgress picks the entries a reader sees, and says how they are ordered.
-func briefProgress(entries []entry) (texts []string, order string) {
+// briefProgress picks the entries a reader sees, says how they are ordered, and
+// counts the entries it dropped.
+func briefProgress(entries []entry) (texts []string, order string, omitted int) {
+	total := len(entries)
 	order = "newest first"
 	if count := len(entries); count > 1 {
 		first, last := entries[0], entries[count-1]
@@ -97,7 +99,7 @@ func briefProgress(entries []entry) (texts []string, order string) {
 	for _, e := range entries {
 		texts = append(texts, e.text)
 	}
-	return texts, order
+	return texts, order, total - len(entries)
 }
 
 // size is the brief's text length in characters, without the JSON around it.
