@@ -21,11 +21,15 @@ type stubProcedure struct {
 	name   string
 	effect KeepaliveEffect
 	err    error
+	onRun  func()
 }
 
 func (s stubProcedure) Name() string { return s.name }
 
 func (s stubProcedure) Run(context.Context) (KeepaliveEffect, error) {
+	if s.onRun != nil {
+		s.onRun()
+	}
 	return s.effect, s.err
 }
 
@@ -86,6 +90,30 @@ var _ = ginkgo.Describe("KeepaliveJob", func() {
 			gomega.Expect(*lines).To(gomega.HaveLen(2))
 			gomega.Expect((*lines)[0]).To(gomega.ContainSubstring("result=error"))
 			gomega.Expect((*lines)[1]).To(gomega.ContainSubstring("action=dead-worker result=resumed"))
+		})
+
+		// A post-step runs AFTER the procedures and a failing post-step is logged
+		// as result=error without changing the tick's outcome — the row cache
+		// release must not turn a good tick into a failed one.
+		ginkgo.It("runs post-steps after the procedures and logs a post-step failure", func() {
+			order := &[]string{}
+			j, lines := job(stubProcedure{
+				name:   "dead-worker",
+				effect: KeepaliveEffect{Result: KeepaliveResultResumed, SessionID: "abc123"},
+				onRun:  func() { *order = append(*order, "proc") },
+			})
+			j.PostSteps = []func(context.Context) error{
+				func(context.Context) error { *order = append(*order, "post-1"); return nil },
+				func(context.Context) error { *order = append(*order, "post-2"); return errors.New(ctx, "release failed") },
+			}
+
+			j.TickAndLog(ctx)
+
+			gomega.Expect(*order).To(gomega.Equal([]string{"proc", "post-1", "post-2"}))
+			gomega.Expect(*lines).To(gomega.HaveLen(2))
+			gomega.Expect((*lines)[0]).To(gomega.ContainSubstring("action=dead-worker result=resumed"))
+			gomega.Expect((*lines)[1]).To(gomega.ContainSubstring("post-step"))
+			gomega.Expect((*lines)[1]).To(gomega.ContainSubstring("result=error"))
 		})
 
 		ginkgo.It("renders a quiet procedure as result=none and no id", func() {

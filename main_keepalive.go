@@ -379,7 +379,16 @@ func newKeepaliveJob(
 			newRestartDeferralDrain(act, store, now, logf),
 		},
 		Procedures: procedures,
-		Logf:       logf,
+		// Drop the tick's row lists when the tick ends instead of holding them
+		// until the next tick's pre-step (v0.599.0 inuse heap: 81.63 MB under
+		// keepaliveRowCache.ListVault).
+		PostSteps: []func(context.Context) error{
+			func(context.Context) error {
+				rowCache.Reset()
+				return nil
+			},
+		},
+		Logf: logf,
 	}, wake, nil
 }
 
@@ -416,6 +425,7 @@ func newEventWakeJob(params eventWakeParams) *pkg.EventWakeJob {
 			pkg.RefreshVaultReads()
 			rowCache.Reset()
 		},
+		ReleaseRows: rowCache.Reset,
 		Due: newDueParkWatchProcedure(
 			params.filtered, params.registry, params.act, params.now, params.vaultAPI, rowCache, params.guard,
 		),
@@ -960,6 +970,7 @@ var newTopicKeepaliveSessionProbe = func() pkg.SessionLivenessProbe {
 type keepaliveOracleSnapshotHolder struct {
 	mu   sync.RWMutex
 	snap *pkg.OracleProbeSnapshot
+	at   time.Time
 }
 
 // Set replaces the current tick's snapshot.
@@ -967,12 +978,27 @@ func (h *keepaliveOracleSnapshotHolder) Set(snap *pkg.OracleProbeSnapshot) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.snap = snap
+	h.at = time.Now()
 }
 
 // Get returns the current tick's snapshot, or nil outside a tick.
 func (h *keepaliveOracleSnapshotHolder) Get() *pkg.OracleProbeSnapshot {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
+	return h.snap
+}
+
+// GetFresh returns the current tick's snapshot only while it is younger than
+// maxAge. A tick's procedures run within seconds of the pre-step that builds
+// the snapshot; a caller outside that window (the event-wake leg runs the
+// due-park procedure between ticks) reads a fresh gather instead of the
+// snapshot a previous tick left behind.
+func (h *keepaliveOracleSnapshotHolder) GetFresh(maxAge time.Duration) *pkg.OracleProbeSnapshot {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.snap == nil || time.Since(h.at) > maxAge {
+		return nil
+	}
 	return h.snap
 }
 
