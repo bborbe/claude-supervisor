@@ -661,7 +661,15 @@ var vaultAPIListBodies struct {
 }
 
 // vaultAPIListBodySlots is how many oversized buffers the free list retains.
-const vaultAPIListBodySlots = 2
+//
+// One, not two: the v0.597.8 inuse heap (03:05, `/tmp/h5978-inuse-0305.pb.gz`)
+// showed `bytes.growSlice` 136 MB retained under `fetchListRows.func1` — two
+// ~64 MB buffers the free list kept after the 33.5 MB unfiltered index read grew
+// them. Under GOMEMLIMIT=1024MiB that live heap is what GC marks every cycle
+// (the 02:50 window ran gcBgMarkWorker 65.80 s, 59.83 % of samples), so the
+// second slot is a 68 MB permanent tax for an overlap that rarely happens; a
+// concurrent second fetch allocates its own buffer and drops it.
+const vaultAPIListBodySlots = 1
 
 // vaultAPIListMaxPooledBuffer bounds the capacity a retained body buffer may
 // keep. vault-api answers a 20 MB task list with a buffer that grows to 32 MiB
