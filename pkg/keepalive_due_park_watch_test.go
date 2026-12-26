@@ -41,7 +41,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	// indexOf builds a one-run subject index over the given rows. The procedure
 	// reads status and blockers from it, so a test states the vault's answer once
 	// instead of faking two readers.
-	indexOf := func(rows ...VaultAPIRow) func(context.Context) (DueParkIndex, error) {
+	indexOf := func(rows ...IndexRow) func(context.Context) (DueParkIndex, error) {
 		return func(context.Context) (DueParkIndex, error) {
 			return DueParkIndex{TaskRows: rows, GoalStatus: map[string]string{}}, nil
 		}
@@ -49,9 +49,9 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 	// statusOf builds a one-run index in which every named task carries one status
 	// and no blockers.
 	statusOf := func(statuses map[string]string) func(context.Context) (DueParkIndex, error) {
-		rows := make([]VaultAPIRow, 0, len(statuses))
+		rows := make([]IndexRow, 0, len(statuses))
 		for title, status := range statuses {
-			rows = append(rows, VaultAPIRow{Title: title, Status: status})
+			rows = append(rows, IndexRow{Title: title, Status: status})
 		}
 		return indexOf(rows...)
 	}
@@ -262,9 +262,9 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks: func(context.Context) ([]DueParkTask, error) { return dueTasks("gated", "free"), nil },
 			Index: indexOf(
-				VaultAPIRow{Title: "gated", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
-				VaultAPIRow{Title: "Blocker A", Status: "in_progress"},
-				VaultAPIRow{Title: "free", Status: "in_progress"},
+				IndexRow{Title: "gated", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				IndexRow{Title: "Blocker A", Status: "in_progress"},
+				IndexRow{Title: "free", Status: "in_progress"},
 			),
 			Release: func(context.Context, string) error { return nil },
 			Resume: func(_ context.Context, task string) error {
@@ -289,10 +289,10 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 				return dueTasks("gated-a", "gated-b"), nil
 			},
 			Index: indexOf(
-				VaultAPIRow{Title: "gated-a", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
-				VaultAPIRow{Title: "Blocker A", Status: "in_progress"},
-				VaultAPIRow{Title: "gated-b", Status: "in_progress", BlockedBy: []string{"[[Blocker B]]"}},
-				VaultAPIRow{Title: "Blocker B", Status: "in_progress"},
+				IndexRow{Title: "gated-a", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				IndexRow{Title: "Blocker A", Status: "in_progress"},
+				IndexRow{Title: "gated-b", Status: "in_progress", BlockedBy: []string{"[[Blocker B]]"}},
+				IndexRow{Title: "Blocker B", Status: "in_progress"},
 			),
 			Release: func(context.Context, string) error { return nil },
 			Resume:  func(context.Context, string) error { return nil },
@@ -313,8 +313,8 @@ var _ = ginkgo.Describe("DueParkWatchProcedure", func() {
 		procedure := &DueParkWatchProcedure{
 			DueTasks: func(context.Context) ([]DueParkTask, error) { return dueTasks("freed"), nil },
 			Index: indexOf(
-				VaultAPIRow{Title: "freed", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
-				VaultAPIRow{Title: "Blocker A", Status: "completed"},
+				IndexRow{Title: "freed", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+				IndexRow{Title: "Blocker A", Status: "completed"},
 			),
 			Release: func(context.Context, string) error { return nil },
 			Resume:  func(context.Context, string) error { return nil },
@@ -675,7 +675,7 @@ var _ = ginkgo.Describe("DueParkWatchProcedure drain budget", func() {
 			DueTasks: func(context.Context) ([]DueParkTask, error) { return dueTasks(tasks(12)...), nil },
 			Index: func(context.Context) (DueParkIndex, error) {
 				return DueParkIndex{
-					TaskRows: []VaultAPIRow{
+					TaskRows: []IndexRow{
 						{Title: "t0", Status: "completed"},
 						{Title: "t1", Status: "completed"},
 						{Title: "t2", Status: "in_progress"},

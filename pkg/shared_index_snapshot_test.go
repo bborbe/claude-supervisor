@@ -24,7 +24,7 @@ var _ = ginkgo.Describe("SharedIndexSnapshot", func() {
 
 	ginkgo.It("serves a fresh snapshot and rejects a stale one", func() {
 		shared := NewSharedIndexSnapshot()
-		index := map[string][]VaultAPIRow{"task": {{ID: "t1", Title: "Alpha"}}}
+		index := map[string][]IndexRow{"task": {{ID: "t1", Title: "Alpha"}}}
 		rows := []FlaggedRow{{Kind: "task", Name: "Alpha"}}
 		shared.Publish(index, rows, at)
 
@@ -40,14 +40,14 @@ var _ = ginkgo.Describe("SharedIndexSnapshot", func() {
 
 	ginkgo.It("accepts a published snapshot for any maxAge when the bound is zero", func() {
 		shared := NewSharedIndexSnapshot()
-		shared.Publish(map[string][]VaultAPIRow{}, nil, at)
+		shared.Publish(map[string][]IndexRow{}, nil, at)
 		_, _, _, ok := shared.Load(0, at.Add(24*time.Hour))
 		gomega.Expect(ok).To(gomega.BeTrue())
 	})
 
 	ginkgo.It("treats a nil holder as a no-op", func() {
 		var shared *SharedIndexSnapshot
-		shared.Publish(map[string][]VaultAPIRow{}, nil, at)
+		shared.Publish(map[string][]IndexRow{}, nil, at)
 		_, _, _, ok := shared.Load(DefaultSharedIndexSnapshotMaxAge, at)
 		gomega.Expect(ok).To(gomega.BeFalse())
 	})

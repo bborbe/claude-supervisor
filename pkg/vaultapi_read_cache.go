@@ -6,10 +6,7 @@ package pkg
 
 import (
 	"context"
-	"sync"
 	"time"
-
-	"github.com/bborbe/errors"
 )
 
 // VaultReadCacheTTL is how long one vault-api row-list answer is reused by the
@@ -57,6 +54,14 @@ const DefaultVaultReadCacheMaxBytes = 256 << 20
 // NextGC 952 MB against GOMEMLIMIT=1024MiB).
 const vaultReadCacheRowBytes = 2560
 
+// vaultReadCacheIndexRowBytes is the conservative estimate of one retained
+// IndexRow including its decoded strings and slices. The struct carries 15
+// fields (about 280 bytes) against VaultAPIRow's 872, and the decoded strings
+// are the same handful the projection names (title, id, vault, path), so 512
+// keeps the actual retained rows under the same 256 MiB budget with room to
+// spare.
+const vaultReadCacheIndexRowBytes = 512
+
 // VaultReadCache memoises decoded vault-api row lists for a bounded age and
 // size, collapsing concurrent misses for the same request.
 //
@@ -65,25 +70,7 @@ const vaultReadCacheRowBytes = 2560
 // task list per hit would allocate more than the download it replaces, so the
 // immutability is the contract rather than an implementation detail.
 type VaultReadCache struct {
-	ttl        time.Duration
-	maxEntries int
-	maxBytes   int64
-	now        func() time.Time
-
-	mu       sync.Mutex
-	entries  map[string]vaultReadCacheEntry
-	inflight map[string]chan struct{}
-	// clearedAt is the last Clear: a fetch that started before it must not be
-	// stored after it, or the rows Clear dropped would come straight back.
-	clearedAt time.Time
-}
-
-type vaultReadCacheEntry struct {
-	rows []VaultAPIRow
-	// at is the fetch's start; it is what RowsAt returns for freshness and what
-	// the TTL is measured from. lastUsed is only for LRU eviction.
-	at       time.Time
-	lastUsed time.Time
+	*rowListCache[VaultAPIRow]
 }
 
 // NewVaultReadCache returns an empty cache. A nil now means time.Now. A ttl <= 0
@@ -96,19 +83,41 @@ func NewVaultReadCache(
 	if ttl <= 0 {
 		return nil
 	}
-	if now == nil {
-		now = time.Now
-	}
-	if maxEntries <= 0 {
-		maxEntries = DefaultVaultReadCacheMaxEntries
-	}
 	return &VaultReadCache{
-		ttl:        ttl,
-		maxEntries: maxEntries,
-		maxBytes:   DefaultVaultReadCacheMaxBytes,
-		now:        now,
-		entries:    map[string]vaultReadCacheEntry{},
-		inflight:   map[string]chan struct{}{},
+		rowListCache: newRowListCache[VaultAPIRow](
+			ttl,
+			maxEntries,
+			DefaultVaultReadCacheMaxBytes,
+			vaultReadCacheRowBytes,
+			now,
+		),
+	}
+}
+
+// IndexRowCache is VaultReadCache over the compact IndexRow lists: same TTL,
+// bounds, single-flight and Clear semantics, a smaller per-row estimate.
+type IndexRowCache struct {
+	*rowListCache[IndexRow]
+}
+
+// NewIndexRowCache returns an empty compact-row cache. A nil now means time.Now.
+// A ttl <= 0 returns nil, which disables caching at every caller.
+func NewIndexRowCache(
+	ttl time.Duration,
+	maxEntries int,
+	now func() time.Time,
+) *IndexRowCache {
+	if ttl <= 0 {
+		return nil
+	}
+	return &IndexRowCache{
+		rowListCache: newRowListCache[IndexRow](
+			ttl,
+			maxEntries,
+			DefaultVaultReadCacheMaxBytes,
+			vaultReadCacheIndexRowBytes,
+			now,
+		),
 	}
 }
 
@@ -121,20 +130,30 @@ var defaultVaultReadCache = NewVaultReadCache(
 	nil,
 )
 
+// defaultVaultIndexReadCache backs the compact index reads of
+// VaultAPIClientFromEnv clients, so the flagged tick, the session census and
+// the due-park index share one compact list per TTL.
+var defaultVaultIndexReadCache = NewIndexRowCache(
+	VaultReadCacheTTL,
+	DefaultVaultReadCacheMaxEntries,
+	nil,
+)
+
 // RefreshVaultReads drops every cached row list, so the next read downloads the
 // rows. It is for a caller that has just written a page and is about to act on
-// the row it changed.
-func RefreshVaultReads() { defaultVaultReadCache.Clear() }
+// the row it changed. Both the full-row and the compact caches are cleared, so
+// a caller of either read shape never sees a pre-write list.
+func RefreshVaultReads() {
+	defaultVaultReadCache.Clear()
+	defaultVaultIndexReadCache.Clear()
+}
 
 // Clear drops every entry. A fetch already in flight is not stored.
 func (c *VaultReadCache) Clear() {
-	if c == nil {
+	if c == nil || c.rowListCache == nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.entries = map[string]vaultReadCacheEntry{}
-	c.clearedAt = c.now()
+	c.rowListCache.clear()
 }
 
 // Rows returns the cached rows for key, fetching them through fetch on a miss.
@@ -164,98 +183,33 @@ func (c *VaultReadCache) RowsAt(
 	key string,
 	fetch func(context.Context) ([]VaultAPIRow, error),
 ) ([]VaultAPIRow, time.Time, error) {
-	if c == nil {
+	if c == nil || c.rowListCache == nil {
 		started := time.Now()
 		rows, err := fetch(ctx)
 		return rows, started, err
 	}
-	for {
-		c.mu.Lock()
-		if entry, ok := c.entries[key]; ok && c.now().Sub(entry.at) < c.ttl {
-			rows, at := entry.rows, entry.at
-			entry.lastUsed = c.now()
-			c.entries[key] = entry
-			c.mu.Unlock()
-			return rows, at, nil
-		}
-		if ch, ok := c.inflight[key]; ok {
-			c.mu.Unlock()
-			select {
-			case <-ch:
-				continue
-			case <-ctx.Done():
-				return nil, time.Time{}, errors.Wrapf(ctx, ctx.Err(), "waiting for vault-api read %s", key)
-			}
-		}
-		ch := make(chan struct{})
-		c.inflight[key] = ch
-		c.mu.Unlock()
+	return c.rowListCache.rowsAt(ctx, key, fetch)
+}
 
-		started := c.now()
+// Clear drops every entry. A fetch already in flight is not stored.
+func (c *IndexRowCache) Clear() {
+	if c == nil || c.rowListCache == nil {
+		return
+	}
+	c.rowListCache.clear()
+}
+
+// RowsAt returns the cached compact rows for key, fetching them through fetch
+// on a miss. It carries the same contract as VaultReadCache.RowsAt.
+func (c *IndexRowCache) RowsAt(
+	ctx context.Context,
+	key string,
+	fetch func(context.Context) ([]IndexRow, error),
+) ([]IndexRow, time.Time, error) {
+	if c == nil || c.rowListCache == nil {
+		started := time.Now()
 		rows, err := fetch(ctx)
-
-		c.mu.Lock()
-		if err == nil {
-			c.storeLocked(key, rows, started)
-		}
-		delete(c.inflight, key)
-		close(ch)
-		c.mu.Unlock()
-		if err != nil {
-			return nil, time.Time{}, err
-		}
-		return rows, started, nil
+		return rows, started, err
 	}
-}
-
-// storeLocked records one fetched row list with the fetch's START time,
-// dropping expired entries and then the least-recently-used entry until both
-// the entry cap and the retained-bytes budget fit.
-func (c *VaultReadCache) storeLocked(key string, rows []VaultAPIRow, at time.Time) {
-	if at.Before(c.clearedAt) {
-		return
-	}
-	now := c.now()
-	for k, entry := range c.entries {
-		if now.Sub(entry.at) >= c.ttl {
-			delete(c.entries, k)
-		}
-	}
-	newBytes := int64(len(rows)) * vaultReadCacheRowBytes
-	if c.maxBytes > 0 && newBytes > c.maxBytes {
-		// One row list larger than the whole budget is not cached: retaining it
-		// would evict every other entry and still exceed the budget.
-		delete(c.entries, key)
-		return
-	}
-	delete(c.entries, key)
-	for len(c.entries) >= c.maxEntries ||
-		(c.maxBytes > 0 && c.retainedBytesLocked()+newBytes > c.maxBytes) {
-		oldestKey := ""
-		var oldest time.Time
-		for k, entry := range c.entries {
-			used := entry.lastUsed
-			if used.IsZero() {
-				used = entry.at
-			}
-			if oldestKey == "" || used.Before(oldest) {
-				oldestKey, oldest = k, used
-			}
-		}
-		if oldestKey == "" {
-			break
-		}
-		delete(c.entries, oldestKey)
-	}
-	c.entries[key] = vaultReadCacheEntry{rows: rows, at: at, lastUsed: now}
-}
-
-// retainedBytesLocked estimates the memory held by cached row lists. The
-// caller must hold c.mu.
-func (c *VaultReadCache) retainedBytesLocked() int64 {
-	var total int64
-	for _, entry := range c.entries {
-		total += int64(len(entry.rows)) * vaultReadCacheRowBytes
-	}
-	return total
+	return c.rowListCache.rowsAt(ctx, key, fetch)
 }

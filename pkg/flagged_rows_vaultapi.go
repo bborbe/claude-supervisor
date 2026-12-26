@@ -200,7 +200,7 @@ func (s VaultAPIFlaggedRowsSource) Snapshot(ctx context.Context) (FlaggedRowSnap
 	// dropping the terminal rows. The rows themselves stay local: the index is the
 	// only thing retained from them, so the unfiltered task projection is not
 	// pinned in the tick's row cache between refreshes.
-	s.TaskIndex.Set(NewTaskIndexFromRows(allByKind["task"]))
+	s.TaskIndex.Set(NewTaskIndexFromIndexRows(allByKind["task"]))
 	// A close-pass read failure is recorded, never returned: the eligible read is
 	// the tick's primary answer and a liveness-store outage must not blind it. The
 	// tick logs the error and skips the close pass, exactly as it did when it called
@@ -261,7 +261,7 @@ func (s VaultAPIFlaggedRowsSource) liveVerdictIndex(ctx context.Context) (
 }
 
 func (s VaultAPIFlaggedRowsSource) rowsFrom(
-	ctx context.Context, allByKind map[string][]VaultAPIRow,
+	ctx context.Context, allByKind map[string][]IndexRow,
 ) ([]FlaggedRow, error) {
 	liveByID, liveByName, verdictErr, err := s.liveVerdictIndex(ctx)
 	if err != nil {
@@ -364,7 +364,7 @@ func (s VaultAPIFlaggedRowsSource) DeferredRows(ctx context.Context) ([]FlaggedR
 
 // deferredRowsFrom is DeferredRows against a list already read, so the tick's
 // snapshot and a single-shot caller cannot disagree about the deferred set.
-func deferredRowsFrom(allByKind map[string][]VaultAPIRow) []FlaggedRow {
+func deferredRowsFrom(allByKind map[string][]IndexRow) []FlaggedRow {
 	rows := make([]FlaggedRow, 0)
 	for _, kind := range kindDirs {
 		for _, item := range allByKind[kind.Kind] {
@@ -415,7 +415,7 @@ func (s VaultAPIFlaggedRowsSource) ClosableRows(ctx context.Context) ([]Closable
 // snapshot pays for the download once and the close pass still fails closed on an
 // unreadable liveness store.
 func (s VaultAPIFlaggedRowsSource) closableRowsFrom(
-	ctx context.Context, allByKind map[string][]VaultAPIRow,
+	ctx context.Context, allByKind map[string][]IndexRow,
 ) ([]ClosableRow, error) {
 	liveByID, _, verdictErr, err := s.liveVerdictIndex(ctx)
 	if err != nil {
@@ -447,7 +447,7 @@ func (s VaultAPIFlaggedRowsSource) closableRowsFrom(
 
 // sessionsWithUnfinishedPages is every session recorded on a page of any kind that
 // is neither completed nor aborted.
-func sessionsWithUnfinishedPages(allByKind map[string][]VaultAPIRow) map[string]bool {
+func sessionsWithUnfinishedPages(allByKind map[string][]IndexRow) map[string]bool {
 	sessions := map[string]bool{}
 	for _, items := range allByKind {
 		for _, item := range items {
@@ -464,7 +464,7 @@ func sessionsWithUnfinishedPages(allByKind map[string][]VaultAPIRow) map[string]
 func (s VaultAPIFlaggedRowsSource) closableRow(
 	ctx context.Context,
 	kind string,
-	item VaultAPIRow,
+	item IndexRow,
 	index subjectIndex,
 	liveByID map[string]LivenessState,
 ) (ClosableRow, bool) {
@@ -598,7 +598,7 @@ func VaultIndexFields(kind string) []string {
 // would cost five extra list requests per tick.
 func (s VaultAPIFlaggedRowsSource) allRows(
 	ctx context.Context,
-) (map[string][]VaultAPIRow, error) {
+) (map[string][]IndexRow, error) {
 	rows, _, err := s.allRowsAt(ctx)
 	return rows, err
 }
@@ -610,30 +610,57 @@ type listFieldsAtReader interface {
 	ListFieldsAt(ctx context.Context, kind string, fields []string) ([]VaultAPIRow, time.Time, error)
 }
 
+// indexFieldsAtReader is the compact sibling of listFieldsAtReader: the same
+// unfiltered projected read decoded into IndexRow instead of VaultAPIRow, so
+// the all-vaults index does not allocate 872 bytes per row.
+type indexFieldsAtReader interface {
+	ListIndexFieldsAt(ctx context.Context, kind string, fields []string) ([]IndexRow, time.Time, error)
+}
+
 // allRowsAt is allRows plus the oldest fetch instant among the kinds read: a
 // cached row list can be up to the read cache's TTL old, so the snapshot's
 // freshness stamp is the oldest instant a row list was fetched, never the
 // instant this call ran.
+//
+// The production client decodes into the compact IndexRow shape; a client that
+// only serves the full-row projection (a test fake, an older client) is
+// projected onto IndexRow after the read.
 func (s VaultAPIFlaggedRowsSource) allRowsAt(
 	ctx context.Context,
-) (map[string][]VaultAPIRow, time.Time, error) {
-	out := make(map[string][]VaultAPIRow, len(kindDirs))
-	reader, hasAt := s.Client.(listFieldsAtReader)
+) (map[string][]IndexRow, time.Time, error) {
+	out := make(map[string][]IndexRow, len(kindDirs))
+	indexReader, hasIndex := s.Client.(indexFieldsAtReader)
+	fullReader, hasFull := s.Client.(listFieldsAtReader)
 	var oldest time.Time
 	for _, kind := range kindDirs {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, time.Time{}, ctxErr
 		}
-		var items []VaultAPIRow
+		var items []IndexRow
 		var err error
-		if hasAt {
+		switch {
+		case hasIndex:
 			var at time.Time
-			items, at, err = reader.ListFieldsAt(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+			items, at, err = indexReader.ListIndexFieldsAt(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
 			if err == nil && (oldest.IsZero() || at.Before(oldest)) {
 				oldest = at
 			}
-		} else {
-			items, err = s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+		case hasFull:
+			var at time.Time
+			var full []VaultAPIRow
+			full, at, err = fullReader.ListFieldsAt(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+			if err == nil {
+				items = IndexRowsFromVaultRows(full)
+				if oldest.IsZero() || at.Before(oldest) {
+					oldest = at
+				}
+			}
+		default:
+			var full []VaultAPIRow
+			full, err = s.Client.ListFields(ctx, kind.Kind, indexFieldsByKind[kind.Kind])
+			if err == nil {
+				items = IndexRowsFromVaultRows(full)
+			}
 		}
 		if err != nil {
 			return nil, time.Time{}, err
@@ -645,7 +672,7 @@ func (s VaultAPIFlaggedRowsSource) allRowsAt(
 
 // subjectIndexFrom builds the index from lists already read, so the tick does not
 // list every kind twice.
-func subjectIndexFrom(all map[string][]VaultAPIRow) subjectIndex {
+func subjectIndexFrom(all map[string][]IndexRow) subjectIndex {
 	index := subjectIndex{
 		TopicOf:     map[string]string{},
 		Sessions:    map[string]string{},
@@ -813,7 +840,7 @@ func (s VaultAPIFlaggedRowsSource) blockerStatuses(ctx context.Context) (blocker
 }
 
 // blockerStatusesFrom builds the three status maps from lists already read.
-func blockerStatusesFrom(all map[string][]VaultAPIRow) blockerStatus {
+func blockerStatusesFrom(all map[string][]IndexRow) blockerStatus {
 	return blockerStatus{
 		tasks:  statusIndexFromRows(all["task"], "task"),
 		goals:  statusIndexFromRows(all["goal"], "goal"),
@@ -822,7 +849,7 @@ func blockerStatusesFrom(all map[string][]VaultAPIRow) blockerStatus {
 }
 
 // statusIndexFromRows maps one kind's rows onto vault+kind+lower(title) → status.
-func statusIndexFromRows(items []VaultAPIRow, kind string) map[string]string {
+func statusIndexFromRows(items []IndexRow, kind string) map[string]string {
 	statuses := make(map[string]string, len(items))
 	for _, item := range items {
 		statuses[vaultSubjectKey(item.Vault, kind, strings.ToLower(item.Title))] = item.Status

@@ -10,7 +10,7 @@ import (
 )
 
 var _ = ginkgo.Describe("DueParkIndex precomputed task maps", func() {
-	rows := []VaultAPIRow{
+	rows := []IndexRow{
 		{Title: "Task", Status: "completed", Vault: "v1", BlockedBy: []string{"[[Other]]"}},
 		{Title: "Task", Status: "in_progress", Vault: "v2"},
 		{Title: "Task", Status: "next", Vault: "v3"},
