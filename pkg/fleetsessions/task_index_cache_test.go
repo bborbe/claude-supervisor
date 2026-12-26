@@ -447,3 +447,120 @@ claude_session_id: `+sid+`
 		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
 	})
 })
+
+var _ = ginkgo.Describe("TaskIndexCache persisted fingerprint cache", func() {
+	const sid = "589ae29d-8ae3-4007-9c0b-65f11ff3355d"
+
+	newConfig := func(root string) fleetsessions.Config {
+		return fleetsessions.Config{
+			ObsidianDir: root,
+			VaultDirs: map[string][]string{
+				filepath.Join(root, "private-personal"): {"25 Tasks"},
+			},
+		}
+	}
+
+	pageBody := `---
+status: in_progress
+phase: execution
+defer_date: "2026-12-26"
+claude_session_id: ` + sid + `
+---
+# Body
+- [ ] one
+- [x] two
+- [ ] three
+`
+
+	ginkgo.It("seeds a cold rebuild from the persisted cache without opening an unchanged page", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", pageBody)
+		cachePath := filepath.Join(ginkgo.GinkgoT().TempDir(), "task-index-cache.tsv")
+
+		first := fleetsessions.NewTaskIndexCache()
+		first.IndexCachePath = cachePath
+		built := first.Index(context.Background(), newConfig(root))
+		gomega.Expect(built.Meta[sid].Status).To(gomega.Equal("in_progress"))
+
+		// Make the page unreadable while its stat stays unchanged: a cold cache
+		// seeded from the persisted file must answer without opening it.
+		page := filepath.Join(dir, "Ship the Thing.md")
+		gomega.Expect(os.Chmod(page, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(page, 0o600) })
+
+		second := fleetsessions.NewTaskIndexCache()
+		second.IndexCachePath = cachePath
+		index := second.Index(context.Background(), newConfig(root))
+		gomega.Expect(index.Meta).To(gomega.HaveKey(sid))
+		gomega.Expect(index.Meta[sid].Title).To(gomega.Equal("Ship the Thing"))
+		gomega.Expect(index.Meta[sid].Status).To(gomega.Equal("in_progress"))
+		gomega.Expect(index.Meta[sid].Phase).To(gomega.Equal("execution"))
+		gomega.Expect(index.Meta[sid].OpenBoxes).To(gomega.Equal(2))
+		gomega.Expect(index.Meta[sid].DeferDate).To(gomega.Equal("2026-12-26"))
+		gomega.Expect(index.Titles[sid]).To(gomega.Equal([]string{"Ship the Thing"}))
+		gomega.Expect(index.TitleStampedIn("Ship the Thing", dir)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("rereads a page whose size changed since the persisted cache was written", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", `---
+status: next
+claude_session_id: `+sid+`
+---
+`)
+		cachePath := filepath.Join(ginkgo.GinkgoT().TempDir(), "task-index-cache.tsv")
+		first := fleetsessions.NewTaskIndexCache()
+		first.IndexCachePath = cachePath
+		gomega.Expect(first.Index(context.Background(), newConfig(root)).Meta[sid].Status).To(gomega.Equal("next"))
+
+		writePage(dir, "Ship the Thing.md", `---
+status: in_progress
+phase: execution
+claude_session_id: `+sid+`
+---
+`)
+		second := fleetsessions.NewTaskIndexCache()
+		second.IndexCachePath = cachePath
+		index := second.Index(context.Background(), newConfig(root))
+		gomega.Expect(index.Meta[sid].Status).To(gomega.Equal("in_progress"))
+		gomega.Expect(index.Meta[sid].Phase).To(gomega.Equal("execution"))
+	})
+
+	ginkgo.It("does not persist a page that could not be read", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", pageBody)
+		page := filepath.Join(dir, "Ship the Thing.md")
+		cachePath := filepath.Join(ginkgo.GinkgoT().TempDir(), "task-index-cache.tsv")
+		gomega.Expect(os.Chmod(page, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(page, 0o600) })
+
+		first := fleetsessions.NewTaskIndexCache()
+		first.IndexCachePath = cachePath
+		_, failure := first.IndexChecked(context.Background(), newConfig(root))
+		gomega.Expect(failure).NotTo(gomega.BeEmpty())
+
+		gomega.Expect(os.Chmod(page, 0o600)).To(gomega.Succeed())
+		second := fleetsessions.NewTaskIndexCache()
+		second.IndexCachePath = cachePath
+		index := second.Index(context.Background(), newConfig(root))
+		gomega.Expect(index.Meta).To(gomega.HaveKey(sid))
+	})
+
+	ginkgo.It("keeps the cache in memory only when no path is set", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", pageBody)
+		page := filepath.Join(dir, "Ship the Thing.md")
+		first := fleetsessions.NewTaskIndexCache()
+		gomega.Expect(first.Index(context.Background(), newConfig(root)).Meta).To(gomega.HaveKey(sid))
+
+		gomega.Expect(os.Chmod(page, 0o000)).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = os.Chmod(page, 0o600) })
+		second := fleetsessions.NewTaskIndexCache()
+		index := second.Index(context.Background(), newConfig(root))
+		gomega.Expect(index.Meta).NotTo(gomega.HaveKey(sid))
+	})
+})
