@@ -29,8 +29,13 @@ const (
 )
 
 // TrackedRow is one task a tracked member resolved to.
+//
+// Status is the task's status as read (`completed`, `aborted`, `in_progress`, …);
+// an empty or unreadable status is NOT finished and keeps the full liveness
+// lookups.
 type TrackedRow struct {
 	Name     string
+	Status   string
 	Sessions []string
 	MTime    *float64
 }
@@ -109,8 +114,12 @@ type ComputeInput struct {
 	Now            float64
 	RoundStartedAt float64
 	// MCPProbe nil carries `unread` with the reason — never silently absent.
-	MCPProbe      map[string]interface{}
-	Liveness      func([]string) string
+	MCPProbe map[string]interface{}
+	// Liveness answers a row's liveness verdict. status is the row's task
+	// status: the seam skips the per-id heartbeat lookups for a finished status
+	// (`completed` / `aborted`) and keeps the full probe for every other value,
+	// including an empty one.
+	Liveness      func(sessionIDs []string, status string) string
 	TranscriptAge func(string) float64
 }
 
@@ -132,7 +141,7 @@ func Compute(ctx context.Context, in ComputeInput) Document {
 	// wired the probe yet — and the honest answer there is "cannot tell", which is what
 	// the liveness family already carries for an unreadable store.
 	if in.Liveness == nil {
-		in.Liveness = func([]string) string { return LivenessUnknown }
+		in.Liveness = func([]string, string) string { return LivenessUnknown }
 	}
 	if in.TranscriptAge == nil {
 		in.TranscriptAge = func(string) float64 { return math.Inf(1) }
@@ -213,7 +222,7 @@ func computeRow(
 	attentionDir string,
 ) Row {
 	ids := tracked.Sessions
-	live := in.Liveness(ids)
+	live := in.Liveness(ids, tracked.Status)
 	flight, limb := InFlight(ids, in.Registry, attentionDir, in.Now, in.TranscriptAge)
 	verdict := FeedVerdict(ids, gated, feedState)
 	stuck, reason := StuckVerdict(StuckInput{
@@ -254,7 +263,9 @@ func unrecordedRow(
 	attentionDir string,
 ) Row {
 	ids := []string{sessionID}
-	live := in.Liveness(ids)
+	// An unrecorded row is a LIVE registry session with no tracked page — never a
+	// finished task, so it always takes the full probe (empty status).
+	live := in.Liveness(ids, "")
 	flight, limb := InFlight(ids, in.Registry, attentionDir, in.Now, in.TranscriptAge)
 	verdict := FeedVerdict(ids, gated, feedState)
 	stuck, reason := StuckVerdict(StuckInput{

@@ -109,6 +109,121 @@ func TestInProcessSessionLivenessProbeSkipsPerIDWhenListMatches(t *testing.T) {
 	}
 }
 
+// fakeTranscriptSnapshot answers transcript idle durations from a fixed map; a
+// missing id has no transcript (nil), the same as the real snapshot.
+type fakeTranscriptSnapshot map[string]time.Duration
+
+func (f fakeTranscriptSnapshot) Idle(sid string) *time.Duration {
+	idle, ok := f[sid]
+	if !ok {
+		return nil
+	}
+	return &idle
+}
+
+// fakeTranscriptSource serves one fakeTranscriptSnapshot.
+type fakeTranscriptSource struct{ idle fakeTranscriptSnapshot }
+
+func (f fakeTranscriptSource) Snapshot(context.Context) OracleTranscriptSnapshot {
+	return f.idle
+}
+
+// A finished task's session skips the per-id confirmation GET on a heartbeat-list
+// miss, and the verdict matches what the per-id 404 would have produced: ABSENT
+// when the registry, holder scan and transcript licence it.
+func TestInProcessFinishedSessionLivenessProbeSkipsPerIDAndMatchesNormalVerdict(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+	sources := func(heartbeats *fakeHeartbeatReader) OracleProbeSources {
+		return OracleProbeSources{
+			Registry:   fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+			Heartbeats: heartbeats,
+			PS:         fakePsReader{table: PsTable{}},
+			Transcript: fakeTranscriptSource{idle: fakeTranscriptSnapshot{
+				sid: 2 * time.Hour,
+			}},
+		}
+	}
+
+	finishedHeartbeats := &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false}
+	finished, err := NewInProcessFinishedSessionLivenessProbe(sources(finishedHeartbeats))(ctx, sid)
+	if err != nil {
+		t.Fatalf("finished probe errored: %v", err)
+	}
+	if finished != SessionVerdictAbsent {
+		t.Fatalf("finished probe verdict = %q, want %q", finished, SessionVerdictAbsent)
+	}
+	if finishedHeartbeats.rowCalls != 0 {
+		t.Fatalf("finished probe per-id calls = %d, want 0", finishedHeartbeats.rowCalls)
+	}
+
+	// The same session read by the open-row probe still confirms per id and gives
+	// the identical verdict.
+	openHeartbeats := &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false}
+	open, err := NewInProcessSessionLivenessProbe(sources(openHeartbeats))(ctx, sid)
+	if err != nil {
+		t.Fatalf("open probe errored: %v", err)
+	}
+	if open != finished {
+		t.Fatalf("open verdict = %q, finished verdict = %q, want identical", open, finished)
+	}
+	if openHeartbeats.rowCalls != 1 {
+		t.Fatalf("open probe per-id calls = %d, want 1", openHeartbeats.rowCalls)
+	}
+}
+
+// The finished-row probe still answers LIVE for a live process holding the id,
+// with no per-id GET — and never manufactures ABSENT when nothing licenses it.
+func TestInProcessFinishedSessionLivenessProbeNeverManufacturesAbsentWithoutLicence(t *testing.T) {
+	ctx := context.Background()
+	sid := "f76d94b3-4c45-49d9-9fd8-1737d03d8608"
+
+	// No transcript resolves: absentLicensed's startup shape must stay UNKNOWN.
+	heartbeats := &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false}
+	got, _ := NewInProcessFinishedSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+		Heartbeats: heartbeats,
+		PS:         fakePsReader{table: PsTable{}},
+	})(ctx, sid)
+	if got != SessionVerdictUnknown {
+		t.Fatalf("finished probe with no transcript = %q, want %q", got, SessionVerdictUnknown)
+	}
+	if heartbeats.rowCalls != 0 {
+		t.Fatalf("finished probe per-id calls = %d, want 0", heartbeats.rowCalls)
+	}
+
+	// A live holder outranks the list miss: LIVE, still with no per-id GET.
+	heartbeats = &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false}
+	got, _ = NewInProcessFinishedSessionLivenessProbe(OracleProbeSources{
+		Registry:   fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{}},
+		Heartbeats: heartbeats,
+		PS:         fakePsReader{table: PsTable{{"17105", "claude --resume " + sid}}},
+	})(ctx, sid)
+	if got != SessionVerdictLive {
+		t.Fatalf("finished probe with live holder = %q, want %q", got, SessionVerdictLive)
+	}
+	if heartbeats.rowCalls != 0 {
+		t.Fatalf("finished probe per-id calls = %d, want 0", heartbeats.rowCalls)
+	}
+
+	// A registry entry still held non-dead keeps the verdict UNKNOWN, never ABSENT.
+	alive := true
+	heartbeats = &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false}
+	got, _ = NewInProcessFinishedSessionLivenessProbe(OracleProbeSources{
+		Registry: fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{
+			sid: {Alive: &alive},
+		}},
+		Heartbeats: heartbeats,
+		PS:         fakePsReader{table: PsTable{}},
+	})(ctx, sid)
+	if got != SessionVerdictUnknown {
+		t.Fatalf("finished probe with non-dead registry entry = %q, want %q", got, SessionVerdictUnknown)
+	}
+	if heartbeats.rowCalls != 0 {
+		t.Fatalf("finished probe per-id calls = %d, want 0", heartbeats.rowCalls)
+	}
+}
+
 func TestInProcessLivenessWordByStateCoversEveryState(t *testing.T) {
 	for _, state := range AllLivenessStates {
 		if word := livenessWordByState[state]; word == "" {

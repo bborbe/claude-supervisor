@@ -146,6 +146,7 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		mtime := task.MTime
 		trackedRows = append(trackedRows, roundreadings.TrackedRow{
 			Name:     task.Name,
+			Status:   task.Status,
 			Sessions: task.Sessions,
 			MTime:    &mtime,
 		})
@@ -170,6 +171,11 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 	oracleSources := pkg.DefaultOracleProbeSources(*endpoint, libtime.NewCurrentDateTime())
 	oracleSources = pkg.CachedOracleProbeSources(oracleSources)
 	livenessProbe := pkg.NewInProcessSessionLivenessProbe(oracleSources)
+	// A finished task (`completed` / `aborted`) is never resumed, so its row skips
+	// the per-id heartbeat confirmation GET on a list miss — the batched list read
+	// still answers LIVE / ABSENT for it. Every open row keeps livenessProbe, so
+	// a skipped lookup can never produce ABSENT for a row that is not finished.
+	finishedLivenessProbe := pkg.NewInProcessFinishedSessionLivenessProbe(oracleSources)
 	// One snapshot of the transcript tree serves every session id: TranscriptAgeFunc
 	// globs projectsDir/*/<sid>.jsonl per id, measured 2026-12-21 at ~20 ms CPU per
 	// glob (a 166-id invocation paid ~3.3 s). The oracle's own transcript source is
@@ -188,13 +194,17 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		}
 		return idle.Seconds()
 	}
-	livenessSeam := func(sessionIDs []string) string {
+	livenessSeam := func(sessionIDs []string, status string) string {
 		if len(sessionIDs) == 0 {
 			return roundreadings.LivenessUnknown
 		}
+		probe := livenessProbe
+		if roundreadings.IsFinishedStatus(status) {
+			probe = finishedLivenessProbe
+		}
 		live, absent := false, true
 		for _, sessionID := range sessionIDs {
-			verdict, _ := livenessProbe(context.Background(), sessionID)
+			verdict, _ := probe(context.Background(), sessionID)
 			switch verdict {
 			case pkg.SessionVerdictLive:
 				live, absent = true, false

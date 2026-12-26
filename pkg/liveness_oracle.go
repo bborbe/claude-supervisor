@@ -161,6 +161,14 @@ type OracleInput struct {
 	Row        OracleRow
 	RowFound   bool
 	RowMissing bool
+	// RowUnconfirmed is true when the per-id route was deliberately NOT consulted
+	// because the session belongs to a FINISHED task (`completed` / `aborted`),
+	// which is never resumed. A readable list with no matching row is then taken
+	// as the store holding no row — the same absentLicensed path a 404 takes — so
+	// the verdict matches what the per-id 404 would have produced, with no per-id
+	// request. It must never be set for an open row: ABSENT authorises a resume,
+	// and only a finished row may skip the confirmation.
+	RowUnconfirmed bool
 
 	Registry OracleRegistry
 	Holder   OracleHolderState
@@ -235,11 +243,14 @@ func OracleVerdict(in OracleInput) OracleResult {
 
 	// The list was readable and matched nothing. Confirm against the per-id
 	// route before licensing ABSENT — the one verdict a caller acts on by
-	// starting a second writer.
+	// starting a second writer. RowUnconfirmed is the finished-row case: the
+	// per-id route was deliberately skipped, so the readable list's miss is the
+	// store holding no row and the same absentLicensed path decides whether
+	// ABSENT is licensed.
 	switch {
 	case in.RowFound:
 		return verdictForRow(in, sid, in.Row)
-	case in.RowMissing:
+	case in.RowMissing, in.RowUnconfirmed:
 		return absentLicensed(in, sid, "holds no row for it", "not-registered", true, OracleRow{})
 	default:
 		return OracleResult{
