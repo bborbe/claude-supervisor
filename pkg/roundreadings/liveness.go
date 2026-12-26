@@ -4,6 +4,8 @@
 
 package roundreadings
 
+import "strings"
+
 // The three liveness answers a reading can carry.
 const (
 	// LivenessLive means at least one id in the set is alive.
@@ -34,6 +36,21 @@ var livenessByExit = map[int]string{
 // errors is treated as exit 2 (UNKNOWN) by the caller — an exception escaping the
 // probe is never ABSENT.
 type LivenessProbe func(sessionID string) (int, error)
+
+// IsFinishedStatus reports whether a task status names a finished task:
+// `completed` or `aborted`. Anything else — including an empty, missing or
+// unreadable status — is NOT finished, so its liveness lookups run as before.
+//
+// Only a finished task may skip the per-id heartbeat confirmation: ABSENT
+// authorises a resume, and a finished task is never resumed. An open row keeps
+// the full probe.
+func IsFinishedStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "completed", "aborted":
+		return true
+	}
+	return false
+}
 
 // Liveness answers LIVE if ANY id in the set is alive, ABSENT only when every id
 // was read and none is, and UNKNOWN otherwise.

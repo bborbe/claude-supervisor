@@ -172,6 +172,33 @@ func SnapshotOracleProbes(ctx context.Context, s OracleProbeSources) *OracleProb
 
 // Verdict answers one session's liveness from the snapshot's inputs.
 func (p *OracleProbeSnapshot) Verdict(ctx context.Context, sessionID string) OracleResult {
+	return p.verdict(ctx, sessionID, true)
+}
+
+// VerdictFinished answers one session's liveness from the snapshot's inputs for
+// a session whose task is FINISHED (`completed` / `aborted`).
+//
+// It is Verdict without the per-id confirmation GET on a heartbeat-list miss: a
+// finished task is never resumed, so ABSENT for it authorises nothing, and the
+// readable list — one batched read for the whole invocation — is the source that
+// answers it. The verdict still goes through the oracle's absentLicensed path,
+// so a finished row's list miss reads ABSENT only when the registry, process
+// table and transcript license it and UNKNOWN otherwise — the same answer a
+// per-id 404 produces, with no per-id request.
+//
+// ⚠️ Never use this for an open row: a skipped lookup must never manufacture
+// ABSENT for a row that is not finished.
+func (p *OracleProbeSnapshot) VerdictFinished(ctx context.Context, sessionID string) OracleResult {
+	return p.verdict(ctx, sessionID, false)
+}
+
+// verdict is the shared body: confirmPerID decides whether a readable-list miss
+// is confirmed against the per-id route before the oracle may licence ABSENT.
+func (p *OracleProbeSnapshot) verdict(
+	ctx context.Context,
+	sessionID string,
+	confirmPerID bool,
+) OracleResult {
 	// The list route was readable and matched nothing for this id: confirm
 	// against the per-id route before the oracle may licence ABSENT — the
 	// same second look the Python `--check` pays. Without it
@@ -179,10 +206,14 @@ func (p *OracleProbeSnapshot) Verdict(ctx context.Context, sessionID string) Ora
 	// not answer") and never reaches absentLicensed, whose holder scan is
 	// what answers LIVE for a live process holding an id the store holds no
 	// row for.
-	var rowFound, rowMissing bool
+	var rowFound, rowMissing, rowUnconfirmed bool
 	var row OracleRow
 	if p.rowsReadable && IsSessionID(sessionID) && !oracleListMatches(p.rows, sessionID) {
-		row, rowFound, rowMissing = confirmHeartbeatRowByID(ctx, p.heartbeats, sessionID)
+		if confirmPerID {
+			row, rowFound, rowMissing = confirmHeartbeatRowByID(ctx, p.heartbeats, sessionID)
+		} else {
+			rowUnconfirmed = true
+		}
 	}
 	holder := OracleHolderUnreadable
 	detail := "the process table could not be read"
@@ -208,6 +239,7 @@ func (p *OracleProbeSnapshot) Verdict(ctx context.Context, sessionID string) Ora
 		Row:              row,
 		RowFound:         rowFound,
 		RowMissing:       rowMissing,
+		RowUnconfirmed:   rowUnconfirmed,
 	})
 }
 
@@ -234,6 +266,28 @@ func InProcessOracleVerdict(
 	sessionID string,
 ) OracleResult {
 	return SnapshotOracleProbes(ctx, s).Verdict(ctx, sessionID)
+}
+
+// InProcessOracleVerdictFinished is InProcessOracleVerdict for a session whose
+// task is finished: no per-id confirmation GET on a heartbeat-list miss. See
+// OracleProbeSnapshot.VerdictFinished for why that is safe only for a finished
+// row.
+func InProcessOracleVerdictFinished(
+	ctx context.Context,
+	s OracleProbeSources,
+	sessionID string,
+) OracleResult {
+	return SnapshotOracleProbes(ctx, s).VerdictFinished(ctx, sessionID)
+}
+
+// NewInProcessFinishedSessionLivenessProbe answers one FINISHED task's session
+// liveness word from the in-process oracle without the per-id confirmation GET.
+// Use it only for sessions belonging to `completed` or `aborted` tasks; every
+// open row keeps NewInProcessSessionLivenessProbe.
+func NewInProcessFinishedSessionLivenessProbe(s OracleProbeSources) SessionLivenessProbe {
+	return func(ctx context.Context, sessionID string) (string, error) {
+		return livenessWordOf(InProcessOracleVerdictFinished(ctx, s, sessionID)), nil
+	}
 }
 
 // inProcessRegistry reads the identity registry; an unwired or unreadable
