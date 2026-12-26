@@ -71,6 +71,43 @@ var _ = ginkgo.Describe("BuildTabObservedRecord", func() {
 		gomega.Expect(record.Question.OpenedAt).NotTo(gomega.BeNil())
 	})
 
+	ginkgo.It("carries hook-permission for a permission prompt a live hook holds", func() {
+		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
+			Heartbeat: &TabHeartbeat{State: "waiting-on-operator"},
+			Open: &TabOpenItem{
+				ItemID:    "hash-1",
+				Kind:      "permission",
+				Detail:    "Bash: git push",
+				ToolName:  "Bash",
+				ToolUseID: "toolu_1",
+				Event:     "PermissionRequest",
+				TS:        1765500000.5,
+			},
+			HookHeld: true,
+		})
+		gomega.Expect(record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(record.Question.Kind).To(gomega.Equal(ObservedQuestionPermission))
+		gomega.Expect(record.Question.Channel).To(gomega.Equal(ObservedChannelHookPermission))
+	})
+
+	ginkgo.It("keeps a held hook from changing a choice prompt's pane channel", func() {
+		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
+			Heartbeat: &TabHeartbeat{State: "busy"},
+			Open: &TabOpenItem{
+				Kind:      "question",
+				Detail:    "Which one?",
+				ToolUseID: "toolu_2",
+				Event:     "PermissionRequest",
+				ToolName:  "AskUserQuestion",
+				Options:   []TabOption{{Label: "A"}},
+			},
+			HookHeld: true,
+		})
+		gomega.Expect(record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(record.Question.Kind).To(gomega.Equal(ObservedQuestionChoice))
+		gomega.Expect(record.Question.Channel).To(gomega.Equal(ObservedChannelPane))
+	})
+
 	ginkgo.It("maps an AskUserQuestion onto a choice with its options", func() {
 		record := BuildTabObservedRecord("sid-1", TabRecordInputs{
 			Heartbeat: &TabHeartbeat{State: "busy"},
