@@ -39,8 +39,8 @@ const taskIndexCacheHeader = "fleet-task-index-cache v1"
 
 // DefaultTaskIndexCachePath resolves the TaskIndexCache fingerprint cache file:
 // CLAUDE_WRAPPER_TASK_INDEX_CACHE, else
-// $XDG_STATE_HOME/claude-supervisor/task-index-cache.tsv (XDG default
-// ~/.local/state). "" disables the cache (home unresolvable or env "off").
+// $XDG_STATE_HOME/claude-supervisor/task-index-cache.tsv (XDG's default user
+// state dir when unset). "" disables the cache (home unresolvable or env "off").
 func DefaultTaskIndexCachePath() string {
 	if fromEnv := os.Getenv("CLAUDE_WRAPPER_TASK_INDEX_CACHE"); fromEnv != "" {
 		if fromEnv == "off" {
@@ -164,9 +164,22 @@ func saveTaskIndexCache(path string, entries map[string]taskIndexCacheEntry) {
 		body.WriteString(entryPath)
 		body.WriteString("\n")
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, []byte(body.String()), 0o600); err != nil {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".fleet-task-index-cache-*.tmp")
+	if err != nil {
 		return
 	}
-	_ = os.Rename(tmp, path)
+	tmpPath := tmp.Name()
+	if _, err := tmp.WriteString(body.String()); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return
+	}
+	_ = os.Chmod(tmpPath, 0o600)
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+	}
 }

@@ -563,4 +563,48 @@ claude_session_id: `+sid+`
 		index := second.Index(context.Background(), newConfig(root))
 		gomega.Expect(index.Meta).NotTo(gomega.HaveKey(sid))
 	})
+
+	ginkgo.It("rereads a page rewritten to the same size when its mtime moved", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", `---
+status: next
+claude_session_id: `+sid+`
+---
+`)
+		cachePath := filepath.Join(ginkgo.GinkgoT().TempDir(), "task-index-cache.tsv")
+		first := fleetsessions.NewTaskIndexCache()
+		first.IndexCachePath = cachePath
+		gomega.Expect(first.Index(context.Background(), newConfig(root)).Meta[sid].Status).To(gomega.Equal("next"))
+
+		// Same byte length ("next" and "done" are both 4), distinct mtime: only the
+		// mtime half of the fingerprint can see this change.
+		page := filepath.Join(dir, "Ship the Thing.md")
+		writePage(dir, "Ship the Thing.md", `---
+status: done
+claude_session_id: `+sid+`
+---
+`)
+		info, err := os.Stat(page)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.Chtimes(page, info.ModTime(), info.ModTime().Add(2*time.Second))).To(gomega.Succeed())
+
+		second := fleetsessions.NewTaskIndexCache()
+		second.IndexCachePath = cachePath
+		gomega.Expect(second.Index(context.Background(), newConfig(root)).Meta[sid].Status).To(gomega.Equal("done"))
+	})
+
+	ginkgo.It("degrades to memory only when the cache path is unwritable", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "private-personal", "25 Tasks")
+		writePage(dir, "Ship the Thing.md", pageBody)
+		blocker := filepath.Join(ginkgo.GinkgoT().TempDir(), "not-a-dir")
+		gomega.Expect(os.WriteFile(blocker, []byte("x"), 0o600)).To(gomega.Succeed())
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cache.IndexCachePath = filepath.Join(blocker, "task-index-cache.tsv")
+		index := cache.Index(context.Background(), newConfig(root))
+		gomega.Expect(index.Meta).To(gomega.HaveKey(sid))
+		gomega.Expect(index.Meta[sid].Status).To(gomega.Equal("in_progress"))
+	})
 })
