@@ -1353,6 +1353,9 @@ func startFleetFaces(
 	// ParkWake, the roster server and board delivery resolve the same vault
 	// pages, so they read one index instead of building one each.
 	taskIndexCache := fleetsessions.NewTaskIndexCache()
+	// Seed the cold rebuild from the persisted fingerprint cache so a page
+	// unchanged since the last run is not opened again after a restart.
+	taskIndexCache.IndexCachePath = fleetsessions.DefaultTaskIndexCachePath()
 	// One shared vault-index cache for the same answer-tier callers: the index
 	// answers "which goal/topic owns this task" and moves only when a page changes,
 	// so a short TTL serves a burst of question registrations from one build.

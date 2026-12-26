@@ -56,8 +56,21 @@ type TaskIndexCache struct {
 	// Config is the walk configuration TaskOf falls back to. The zero value
 	// resolves the operator's own vault root.
 	Config Config
+	// IndexCachePath is the persisted fingerprint cache the rebuild is seeded
+	// from and written back to, so a page unchanged since the last rebuild is
+	// not opened again after a daemon restart (the in-memory entries do not
+	// survive a restart; the first rebuild reads every page — 20,092 pages on
+	// this machine, 15.21 s CPU in the v0.602.0 300 s profile). Empty disables
+	// persistence (tests, one-shot callers); the daemon sets
+	// DefaultTaskIndexCachePath(). It is a separate file from the TaskStamps
+	// cache because that cache carries no parsed page state.
+	IndexCachePath string
 	// now is the clock the shared snapshot age is read with; nil means time.Now.
 	now func() time.Time
+
+	// persisted is the fingerprint cache loaded from IndexCachePath on the
+	// first rebuild; nil until loaded.
+	persisted map[string]taskIndexCacheEntry
 }
 
 // TaskRef is the pair a task page's lookup answers: the page's title and its
@@ -217,7 +230,10 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	if c.built && complete && c.matches(pages) {
 		return c.index, ""
 	}
-	entries, readsOK := c.readEntries(pages)
+	if c.persisted == nil {
+		c.persisted = loadTaskIndexCache(c.IndexCachePath)
+	}
+	entries, readsOK, opened := c.readEntries(pages)
 	next := make(map[string]cachedPage, len(pages))
 	index := Index{
 		Titles:    map[string][]string{},
@@ -254,6 +270,23 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	c.index = index
 	c.built = true
 	c.rebuilds.Add(1)
+	if c.IndexCachePath != "" && (opened > 0 || len(c.persisted) != len(next)) {
+		persisted := make(map[string]taskIndexCacheEntry, len(next))
+		for path, entry := range next {
+			persisted[path] = taskIndexCacheEntry{
+				Size:      entry.size,
+				ModTime:   entry.modTime.UnixNano(),
+				SessionID: entry.sessionID,
+				Stamped:   entry.stamped,
+				Status:    entry.state.Status,
+				Phase:     entry.state.Phase,
+				OpenBoxes: entry.state.OpenBoxes,
+				DeferDate: entry.state.DeferDate,
+			}
+		}
+		saveTaskIndexCache(c.IndexCachePath, persisted)
+		c.persisted = persisted
+	}
 	if !complete {
 		// The readable vaults are kept for the non-checked callers, and the checked
 		// caller is told the listing was incomplete so it answers cannot-tell
@@ -269,11 +302,14 @@ func (c *TaskIndexCache) IndexChecked(ctx context.Context, cfg Config) (Index, s
 	return index, ""
 }
 
-// readEntries returns one cached entry per listed page, in page order, and
-// whether every changed page was read without error. Pages already cached under
-// the same (name, size, mtime) are reused; the added or changed pages are read in
-// parallel by up to rebuildWorkers goroutines.
-func (c *TaskIndexCache) readEntries(pages []pageFile) ([]cachedPage, bool) {
+// readEntries returns one cached entry per listed page, in page order, whether
+// every changed page was read without error, and how many pages were opened.
+// Pages already cached in memory under the same (name, size, mtime) are reused;
+// a page the in-memory cache does not know (a cold rebuild) is answered from the
+// persisted fingerprint cache when its size and mtime match, so an unchanged
+// page is not opened again after a daemon restart; the added or changed pages
+// are read in parallel by up to rebuildWorkers goroutines.
+func (c *TaskIndexCache) readEntries(pages []pageFile) ([]cachedPage, bool, int) {
 	entries := make([]cachedPage, len(pages))
 	pending := make([]int, 0, len(pages))
 	for i, file := range pages {
@@ -282,10 +318,27 @@ func (c *TaskIndexCache) readEntries(pages []pageFile) ([]cachedPage, bool) {
 			entries[i] = entry
 			continue
 		}
+		if seeded, ok := c.persisted[file.path]; ok &&
+			seeded.Size == file.size && seeded.ModTime == file.modTime.UnixNano() {
+			entries[i] = cachedPage{
+				name:      file.name,
+				size:      file.size,
+				modTime:   file.modTime,
+				sessionID: seeded.SessionID,
+				stamped:   seeded.Stamped,
+				state: pageState{
+					Status:    seeded.Status,
+					Phase:     seeded.Phase,
+					OpenBoxes: seeded.OpenBoxes,
+					DeferDate: seeded.DeferDate,
+				},
+			}
+			continue
+		}
 		pending = append(pending, i)
 	}
 	if len(pending) == 0 {
-		return entries, true
+		return entries, true, 0
 	}
 	workers := min(runtime.GOMAXPROCS(0), rebuildWorkers, len(pending))
 	jobs := make(chan int)
@@ -318,7 +371,7 @@ func (c *TaskIndexCache) readEntries(pages []pageFile) ([]cachedPage, bool) {
 	}
 	close(jobs)
 	wg.Wait()
-	return entries, !failed.Load()
+	return entries, !failed.Load(), len(pending)
 }
 
 // rebuildWorkers caps the parallel page reads of one rebuild.
