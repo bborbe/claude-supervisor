@@ -405,6 +405,14 @@ func (w *TabRecordWriter) adopt(ctx context.Context) {
 // is excluded twice over — by the entrypoint, and by the wrapper's own
 // `Headless` answer, which catches a headless spawn resumed under a `cli`
 // launcher.
+//
+// ⚠️ A session moved to the background (registry kind `bg`) is still adopted
+// here: it registers under the same `cli` entrypoint and keeps the tab hook
+// files, so this writer posts its observed-state record. The heartbeat poster
+// stamps it anyway (see `heartbeatPoster.round`), because the heartbeat row is
+// its liveness channel. Do not exclude kind `bg` here: the heartbeat-only record
+// path covers only non-`cli` entrypoints, so excluding it would leave the
+// session with no record at all.
 func (w *TabRecordWriter) isTab(ctx context.Context, entry RegistryEntry) bool {
 	if entry.Entrypoint != "cli" || entry.SessionID == "" {
 		return false

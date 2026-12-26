@@ -44,6 +44,16 @@ type RegistryEntry struct {
 	// an interactive tab, "sdk-cli" for a headless session, empty when the entry
 	// is older than the field.
 	Entrypoint string
+	// Kind is the registry's session kind — "interactive" for a tab, "bg" for a
+	// session moved to the background, empty when the entry is older than the
+	// field.
+	//
+	// It is what separates a backgrounded session from an interactive tab: both
+	// register under entrypoint "cli", but the heartbeat poster must keep stamping
+	// a bg session (the heartbeat row is its only liveness channel — the holder
+	// scan cannot see the bg-spare process), while it skips an interactive tab the
+	// tab record writer owns. See heartbeatPoster.round.
+	Kind string
 }
 
 // SessionRegistry reads Claude Code's own session registry.
@@ -269,6 +279,7 @@ type registryFile struct {
 	Cwd        string `json:"cwd"`
 	Name       string `json:"name"`
 	Entrypoint string `json:"entrypoint"`
+	Kind       string `json:"kind"`
 	// path is the file the entry was read from, recorded so Location can report
 	// the real registry file rather than deriving a name the registry never used.
 	path string
@@ -565,6 +576,7 @@ func registryEntryOf(entry registryFile) RegistryEntry {
 		Cwd:        entry.Cwd,
 		Name:       entry.Name,
 		Entrypoint: entry.Entrypoint,
+		Kind:       entry.Kind,
 	}
 }
 

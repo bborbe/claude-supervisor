@@ -668,6 +668,29 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		gomega.Expect(writer.snapshot()[2].record.Closed.By).To(gomega.Equal("exit"))
 	})
 
+	ginkgo.It("still owns a backgrounded session (kind bg) so its record stays", func() {
+		// ⚠️ The record requirement this pins: a bg session registers kind `bg`
+		// under the same `cli` entrypoint and keeps its hook files, so the tab
+		// record writer posts its observed-state record. Excluding kind `bg` here
+		// would leave the session with no record — the heartbeat-only record path
+		// covers only non-`cli` entrypoints. The heartbeat poster stamps a bg
+		// session anyway (see the poster spec below).
+		registryDir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntryNamed(registryDir, "bg", registryFile{
+			PID: os.Getpid(), SessionID: "bg-1", Status: "idle", Entrypoint: "cli", Kind: "bg",
+		})
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			NewSessionRegistry(registryDir), nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			ginkgo.GinkgoT().TempDir(), ginkgo.GinkgoT().TempDir(),
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+		)
+
+		tabWriter.adopt(context.Background())
+		gomega.Expect(tabWriter.Owns("bg-1")).To(gomega.BeTrue())
+	})
+
 	ginkgo.It("never adopts a headless child the wrapper holds", func() {
 		registryDir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(registryDir, registryFile{
@@ -749,6 +772,49 @@ var _ = ginkgo.Describe("HeartbeatPoster with tab records", func() {
 			return client.snapshot()
 		}, time.Second, 5*time.Millisecond).Should(gomega.HaveLen(1))
 		gomega.Expect(client.snapshot()[0].SessionID).To(gomega.Equal("tab-1"))
+
+		cancel()
+		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
+	})
+
+	ginkgo.It("keeps stamping a backgrounded session the tab record writer owns while skipping the tab it owns", func() {
+		// The regression this covers: the tab writer owns both an interactive tab
+		// and a backgrounded session (kind bg, same cli entrypoint), so the poster
+		// skipped both. A tab's record carries its state; a bg session's only
+		// liveness channel is the heartbeat row — the holder scan cannot see the
+		// bg-spare process (its argv carries no session id) — so the poster must
+		// stamp the bg session and still skip the interactive tab.
+		dir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntryNamed(dir, "bg", registryFile{
+			PID: os.Getpid(), SessionID: "bg-1", Status: "idle", Entrypoint: "cli", Kind: "bg",
+		})
+		writeRegistryEntryNamed(dir, "tab", registryFile{
+			PID: os.Getpid(), SessionID: "tab-1", Status: "idle", Entrypoint: "cli", Kind: "interactive",
+		})
+		registry := NewSessionRegistry(dir)
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			registry, nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			ginkgo.GinkgoT().TempDir(), ginkgo.GinkgoT().TempDir(),
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+		)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go func() { _ = tabWriter.Run(ctx) }()
+		gomega.Eventually(func() bool {
+			return tabWriter.Owns("bg-1") && tabWriter.Owns("tab-1")
+		}, time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+
+		client := &recordingHeartbeatClient{seen: make(chan struct{}, 8)}
+		poster := NewHeartbeatPoster(registry, client, nil, time.Hour, WithTabRecords(tabWriter))
+		done := make(chan error, 1)
+		go func() { done <- poster.Run(ctx) }()
+
+		gomega.Eventually(func() []HeartbeatRow {
+			return client.snapshot()
+		}, time.Second, 5*time.Millisecond).Should(gomega.HaveLen(1))
+		gomega.Expect(client.snapshot()[0].SessionID).To(gomega.Equal("bg-1"))
 
 		cancel()
 		gomega.Eventually(done, time.Second).Should(gomega.Receive(gomega.BeNil()))
