@@ -345,7 +345,7 @@ claude_session_id: `+sid+`
 ---
 `)
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{
+		shared.Publish(map[string][]pkg.IndexRow{
 			"task": {{
 				Title: "Ship the Thing", Status: "in_progress", Vault: "private-personal",
 				Path: "25 Tasks/Ship the Thing.md", SessionID: sid,
@@ -380,7 +380,7 @@ claude_session_id: `+sid+`
 ---
 `)
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{
+		shared.Publish(map[string][]pkg.IndexRow{
 			"task": {{
 				Title: "Stale Title", Status: "next", Vault: "private-personal",
 				Path: "25 Tasks/Ship the Thing.md", SessionID: sid,
@@ -408,7 +408,7 @@ claude_session_id: `+sid+`
 ---
 `)
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{
+		shared.Publish(map[string][]pkg.IndexRow{
 			"task": {{Title: "Other", Vault: "private-personal", Path: "25 Tasks/Other.md"}},
 		}, nil, time.Now().Add(time.Second))
 
@@ -430,7 +430,7 @@ claude_session_id: `+sid+`
 ---
 `)
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{
+		shared.Publish(map[string][]pkg.IndexRow{
 			"task": {
 				{Title: "A", Vault: "private-personal", Path: "25 Tasks/A.md", SessionID: sid},
 				{Title: "B", Vault: "private-personal", Path: "25 Tasks/B.md", SessionID: sid},

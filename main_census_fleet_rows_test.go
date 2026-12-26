@@ -226,7 +226,7 @@ var _ = ginkgo.Describe("censusFleetRows: the shared flagged snapshot", func() {
 
 	ginkgo.It("serves the eligible rows from the shared snapshot and applies the declared wait", func() {
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{
+		shared.Publish(map[string][]pkg.IndexRow{
 			"task": {{Title: "Good Task"}},
 		}, []pkg.FlaggedRow{
 			{Kind: "task", Name: "Good Task", SessionID: "sess-parked", Branch: "resume", Flag: true, Role: "worker"},
@@ -253,7 +253,7 @@ var _ = ginkgo.Describe("censusFleetRows: the shared flagged snapshot", func() {
 
 	ginkgo.It("falls back to the vault read when the shared snapshot is stale", func() {
 		shared := pkg.NewSharedIndexSnapshot()
-		shared.Publish(map[string][]pkg.VaultAPIRow{}, []pkg.FlaggedRow{
+		shared.Publish(map[string][]pkg.IndexRow{}, []pkg.FlaggedRow{
 			{Kind: "task", Name: "Stale Task", Branch: "skip", Flag: true},
 		}, time.Now().Add(-2*time.Hour))
 		rows := censusFleetRows{

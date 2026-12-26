@@ -749,10 +749,12 @@ type taskIndexFromRows struct {
 // silent behaviour change on the one path this guard exists for. A duplicated id
 // is therefore an index MISS and the scan decides, exactly as it does today.
 func NewTaskIndexFromRows(rows []VaultAPIRow) TaskIndex {
-	// Size the map by the rows that actually carry a session id. Most task rows
-	// are never opened, so a capacity of len(rows) allocates buckets for entries
-	// the loop then skips: measured 9.11 MiB retained by this index on the
-	// 2026-12-17 01:03:01 profile of pid 53635 (v0.514.0, inuse_space 97.83 MiB).
+	return NewTaskIndexFromIndexRows(IndexRowsFromVaultRows(rows))
+}
+
+// NewTaskIndexFromIndexRows is NewTaskIndexFromRows over the compact IndexRow
+// shape the unfiltered index read decodes into.
+func NewTaskIndexFromIndexRows(rows []IndexRow) TaskIndex {
 	withSession := 0
 	for _, row := range rows {
 		if strings.TrimSpace(row.SessionID) != "" {
