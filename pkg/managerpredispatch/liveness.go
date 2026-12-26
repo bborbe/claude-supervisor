@@ -66,6 +66,10 @@ type gateEnv struct {
 
 	declaredLoaded bool
 	declaredIDs    []string
+
+	// pages caches the task pages the retry checks fetch when the row read
+	// served ProgressHash and Met and so never read the page.
+	pages map[string]taskPage
 }
 
 func newGateEnv(ctx context.Context) *gateEnv {

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -141,8 +142,17 @@ Tags: [[Task]]
 		writeFile(root, ".claude/sessions/1.json", body)
 	}
 
+	// addClosedTranscript writes a closed-clean closer so the finished live row has
+	// no reap notice due: an OPEN or UNREADABLE closer is reaped as before and
+	// reads NOT-FROZEN.
+	addClosedTranscript := func(root, sid string) {
+		line := `{"type": "assistant", "timestamp": "2026-12-26T00:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "👤 You: nothing — session closed"}]}}`
+		writeFile(root, ".claude/projects/project-1/"+sid+".jsonl", line+"\n")
+	}
+
 	It("stays FROZEN when a completed row's liveness flips live", func() {
 		root := setupRoot(finishedTaskBody)
+		addClosedTranscript(root, "finished-session")
 		prime(root, "Finished")
 		addLiveRegistry(root, "finished-session")
 		predicated := runGate(root, "", "--predicate")
@@ -161,7 +171,12 @@ Tags: [[Task]]
 	})
 
 	It("reads NOT-FROZEN when an active row's liveness flips live", func() {
-		root := setupRoot(activeTaskBody)
+		// A recent last_auto_resume keeps the dead row inside the crash-loop cap,
+		// so the flip to live is what moves the live digest.
+		recent := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
+		body := strings.Replace(activeTaskBody,
+			"goals:\n", "last_auto_resume: \""+recent+"\"\ngoals:\n", 1)
+		root := setupRoot(body)
 		prime(root, "Finished")
 		addLiveRegistry(root, "active-session")
 		predicated := runGate(root, "", "--predicate")

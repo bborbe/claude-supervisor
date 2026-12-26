@@ -24,7 +24,7 @@ var modeFlags = []string{
 	"check", "print", "save", "write-tracked", "write-buckets",
 	"write-verdicts", "content-keys", "predicate", "write-payload",
 	"compare-tracked", "blocked-verdicts", "staged-divergence", "api",
-	"content-key-constants",
+	"content-key-constants", "retry-inputs",
 }
 
 type cliOptions struct {
@@ -98,7 +98,7 @@ func parseCLI(ctx context.Context, argv []string) (cliOptions, error) {
 	if options.help {
 		return options, nil
 	}
-	if options.mode == "api" || options.mode == "content-key-constants" {
+	if options.mode == "api" || options.mode == "content-key-constants" || options.mode == "retry-inputs" {
 		return options, nil
 	}
 	if options.subject == "" {
@@ -144,6 +144,13 @@ func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.
 	if options.mode == "content-key-constants" {
 		fmt.Fprintf(stdout,
 			"{\"excluded\":[\"mode\",\"last_auto_resume\",\"claude_session_id\",\"metrics_sessions\"],\"hex\":16}\n")
+		return 0
+	}
+	if options.mode == "retry-inputs" {
+		// The capability marker the topic act leg's gate reads before honouring a
+		// FROZEN verdict: a wrapper without these inputs cannot answer FROZEN for a
+		// due crash-loop auto-resume or reap notice, so the leg must dispatch anyway.
+		fmt.Fprintln(stdout, "retry-inputs: crash-loop-auto-resume,reap-notice-open")
 		return 0
 	}
 	if vaultError := vaultRootError(options.vault); vaultError != "" {

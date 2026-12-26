@@ -440,6 +440,24 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient", func() {
 		gomega.Expect(*page.Running).To(gomega.BeFalse())
 	})
 
+	ginkgo.It("decodes the record's typed last_auto_resume from the frontmatter map", func() {
+		serve(http.StatusOK, `{"frontmatter":{"last_auto_resume":"2026-12-26T04:00:00+01:00"},
+			"body":"# Progress\n"}`)
+
+		page, err := client.Page(ctx, "task", "abc", "")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.LastAutoResume).To(gomega.Equal("2026-12-26T04:00:00+01:00"))
+		gomega.Expect(page.Body).To(gomega.Equal("# Progress\n"))
+	})
+
+	ginkgo.It("leaves last_auto_resume empty when the frontmatter carries none", func() {
+		serve(http.StatusOK, `{"frontmatter":{"status":"in_progress"},"body":"# Progress\n"}`)
+
+		page, err := client.Page(ctx, "task", "abc", "")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(page.LastAutoResume).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("decodes the frontmatter wikilink targets from the typed wikilink_targets field", func() {
 		serve(http.StatusOK, `{"frontmatter":{"goals":["[[A]]","[[B]]"]},
 			"body":"Body\n","wikilink_targets":["A","B"]}`)

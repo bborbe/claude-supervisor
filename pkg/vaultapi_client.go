@@ -420,6 +420,12 @@ type VaultAPIPage struct {
 	// what a manager approved it for. It is the typed read for the manager-approval decision, so that caller does not reach into
 	// the untyped Frontmatter map. A field the page does not carry is empty.
 	Approval VaultAPIApproval `json:"-"`
+	// LastAutoResume is the record's `last_auto_resume:` frontmatter value — the
+	// stamp the crash-loop auto-resume cap reads. The record body carries no
+	// frontmatter, so the frozen-tree predicate's retry check reads this typed
+	// field instead of the untyped Frontmatter map or the body. Empty when the
+	// page carries none.
+	LastAutoResume string `json:"-"`
 }
 
 // VaultAPIApproval is the approval part of one record's frontmatter.
@@ -1218,6 +1224,7 @@ func (c HTTPVaultAPIClient) Page(
 		Created:          pageScalarString(payload.Fm["created"]),
 		ManagerSessionID: pageScalarString(payload.Fm["manager_session_id"]),
 		WikilinkLinks:    payload.WikilinkTargets,
+		LastAutoResume:   pageScalarString(payload.Fm["last_auto_resume"]),
 		Approval: VaultAPIApproval{
 			At:      pageScalarString(payload.Fm["approved_at"]),
 			By:      pageScalarString(payload.Fm["approved_by"]),

@@ -116,6 +116,9 @@ func taskFromRow(
 	vaultName := vaultNameOf(vault)
 	hash := ""
 	met := ""
+	body := ""
+	lastAutoResume := ""
+	pageLoaded := false
 	if row.ProgressHash != nil && row.Met != nil {
 		hash = *row.ProgressHash
 		met = *row.Met
@@ -126,6 +129,9 @@ func taskFromRow(
 		}
 		hash = progressHash(page.Body)
 		met = checkboxCount(page.Body, "")
+		body = page.Body
+		lastAutoResume = page.LastAutoResume
+		pageLoaded = true
 	}
 	// A page file that cannot be stat-ed is an unreadable page: false, the same
 	// answer the disk reader gave for an unreadable file. A zero mtime would read
@@ -139,21 +145,26 @@ func taskFromRow(
 	}
 	mtime := float64(info.ModTime().UnixNano()) / 1e9
 	return &task{
-		Name:         taskNameFromRow(row),
-		Status:       row.Status,
-		Phase:        row.Phase,
-		DeferDate:    row.DeferDate,
-		Session:      strings.Trim(row.SessionID, `'"`),
-		Sessions:     sessionIDSetFromRow(row),
-		Goals:        goalsdeclaration.GoalNamesFromEntries(row.Goals),
-		ProgressHash: hash,
-		BlockedBy:    blockedByText(row.BlockedBy),
-		Met:          met,
-		Flag:         flagText(row.Flag),
-		FlagSetBy:    row.FlagSetBy,
-		ApprovedAt:   row.ApprovedAt,
-		Assignee:     row.Assignee,
-		Mtime:        mtime,
+		ID:             row.ID,
+		Name:           taskNameFromRow(row),
+		Status:         row.Status,
+		Phase:          row.Phase,
+		DeferDate:      row.DeferDate,
+		Session:        strings.Trim(row.SessionID, `'"`),
+		Sessions:       sessionIDSetFromRow(row),
+		Goals:          goalsdeclaration.GoalNamesFromEntries(row.Goals),
+		ProgressHash:   hash,
+		BlockedBy:      blockedByText(row.BlockedBy),
+		Met:            met,
+		Flag:           flagText(row.Flag),
+		FlagSetBy:      row.FlagSetBy,
+		ApprovedAt:     row.ApprovedAt,
+		Assignee:       row.Assignee,
+		Mtime:          mtime,
+		Stopped:        row.Stopped,
+		Body:           body,
+		LastAutoResume: lastAutoResume,
+		PageLoaded:     pageLoaded,
 	}, true
 }
 
