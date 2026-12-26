@@ -25,8 +25,9 @@ import (
 // is resumed or released on this answer, so a stale status could release a watch
 // that has since reopened. `Run` loads a fresh index on every tick.
 type DueParkIndex struct {
-	// TaskRows is the unfiltered task projection this run read.
-	TaskRows []VaultAPIRow
+	// TaskRows is the unfiltered task projection this run read, in the compact
+	// IndexRow shape (it carries blocked_by, which the blocker rule reads).
+	TaskRows []IndexRow
 	// GoalStatus maps vault+kind+lower(title) to status, for the blocker rule.
 	GoalStatus map[string]string
 	// Calls is how many ListAll calls this load issued, read from the client's
@@ -47,7 +48,7 @@ type DueParkIndex struct {
 	taskStatusByKey   map[string]string
 	// taskByTitle is the first row for a trimmed lower-case title, which is the
 	// row Blockers reads its vault and blocked_by from.
-	taskByTitle map[string]VaultAPIRow
+	taskByTitle map[string]IndexRow
 }
 
 // taskStatusSummary is the per-title answer TaskStatus returns: the first
@@ -67,7 +68,7 @@ func (i *DueParkIndex) ensureTaskMaps() {
 	}
 	byTitle := make(map[string]taskStatusSummary, len(i.TaskRows))
 	byKey := make(map[string]string, len(i.TaskRows))
-	rowByTitle := make(map[string]VaultAPIRow, len(i.TaskRows))
+	rowByTitle := make(map[string]IndexRow, len(i.TaskRows))
 	for _, item := range i.TaskRows {
 		title := strings.ToLower(item.Title)
 		byKey[vaultSubjectKey(item.Vault, "task", title)] = item.Status
@@ -141,26 +142,67 @@ func LoadDueParkIndex(
 		return DueParkIndex{}, errors.New(ctx, "due-park index has no vault-api client")
 	}
 	before, counted := listAllCalls(client)
-	tasks, err := client.ListFields(ctx, "task", VaultIndexFields("task"))
-	if err != nil && stderrors.Is(err, ErrVaultAPIUnknownField) {
-		tasks, err = client.ListFields(ctx, "task", dueParkTaskFields)
-	}
+	tasks, err := loadDueParkTaskRows(ctx, client)
 	if err != nil {
 		return DueParkIndex{}, errors.Wrap(ctx, err, "list tasks failed")
 	}
-	goals, err := client.ListAll(ctx, "goal")
+	goals, err := loadDueParkGoalRows(ctx, client)
 	if err != nil {
 		return DueParkIndex{}, errors.Wrap(ctx, err, "list goals failed")
 	}
 	after, _ := listAllCalls(client)
 	index := DueParkIndex{
 		TaskRows:   tasks,
-		GoalStatus: statusIndexFromRows(IndexRowsFromVaultRows(goals), "goal"),
+		GoalStatus: statusIndexFromRows(goals, "goal"),
 		Calls:      after - before,
 		Counted:    counted,
 	}
 	index.ensureTaskMaps()
 	return index, nil
+}
+
+// loadDueParkTaskRows reads the unfiltered task list the due-park index answers
+// from. A client with the compact reader shares the flagged tick's compact
+// IndexRow list (same path and projection, one download per TTL) instead of
+// paying a separate full-row download through VaultReadCache. A client without
+// it, and a vault-api that predates one of the shared index fields
+// (ErrVaultAPIUnknownField), falls back exactly as before: the narrow
+// dueParkTaskFields projection, projected onto IndexRow.
+func loadDueParkTaskRows(ctx context.Context, client VaultAPIClient) ([]IndexRow, error) {
+	if compact, ok := client.(indexFieldsAtReader); ok {
+		rows, _, err := compact.ListIndexFieldsAt(ctx, "task", VaultIndexFields("task"))
+		if err != nil && stderrors.Is(err, ErrVaultAPIUnknownField) {
+			rows, _, err = compact.ListIndexFieldsAt(ctx, "task", dueParkTaskFields)
+		}
+		return rows, err
+	}
+	full, err := client.ListFields(ctx, "task", VaultIndexFields("task"))
+	if err != nil && stderrors.Is(err, ErrVaultAPIUnknownField) {
+		full, err = client.ListFields(ctx, "task", dueParkTaskFields)
+	}
+	return IndexRowsFromVaultRows(full), err
+}
+
+// loadDueParkGoalRows reads the goal list the blocker rule answers from. It
+// uses the compact reader when the client has one (the same cached list the
+// census and tick share); a client without it, or a vault-api that refuses the
+// goal projection, falls back to the full ListAll list.
+func loadDueParkGoalRows(ctx context.Context, client VaultAPIClient) ([]IndexRow, error) {
+	if compact, ok := client.(indexFieldsAtReader); ok {
+		rows, _, err := compact.ListIndexFieldsAt(ctx, "goal", VaultIndexFields("goal"))
+		if err == nil {
+			return rows, nil
+		}
+		if !stderrors.Is(err, ErrVaultAPIUnknownField) &&
+			!stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
+	}
+	goals, err := client.ListAll(ctx, "goal")
+	if err != nil {
+		return nil, err
+	}
+	return IndexRowsFromVaultRows(goals), nil
 }
 
 // TaskStatus answers a task's status from the index, with the rule the per-row

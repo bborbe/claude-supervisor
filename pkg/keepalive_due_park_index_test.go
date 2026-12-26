@@ -134,14 +134,14 @@ func (u *unknownFieldVaultAPI) ListFields(
 }
 
 var _ = ginkgo.Describe("DueParkIndex.Blockers", func() {
-	indexOf := func(rows ...VaultAPIRow) DueParkIndex {
+	indexOf := func(rows ...IndexRow) DueParkIndex {
 		return DueParkIndex{TaskRows: rows, GoalStatus: map[string]string{}}
 	}
 
 	ginkgo.It("returns the unresolved blocker of a gated task", func() {
 		index := indexOf(
-			VaultAPIRow{Title: "Gated Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
-			VaultAPIRow{Title: "Blocker A", Vault: "private-personal", Status: "in_progress"},
+			IndexRow{Title: "Gated Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+			IndexRow{Title: "Blocker A", Vault: "private-personal", Status: "in_progress"},
 		)
 
 		blockers, err := index.Blockers("Gated Row")
@@ -155,8 +155,8 @@ var _ = ginkgo.Describe("DueParkIndex.Blockers", func() {
 	// gate every row forever once its blocker had closed.
 	ginkgo.It("returns nothing when every blocker is completed", func() {
 		index := indexOf(
-			VaultAPIRow{Title: "Freed Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
-			VaultAPIRow{Title: "Blocker A", Vault: "private-personal", Status: "completed"},
+			IndexRow{Title: "Freed Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Blocker A]]"}},
+			IndexRow{Title: "Blocker A", Vault: "private-personal", Status: "completed"},
 		)
 
 		blockers, err := index.Blockers("Freed Row")
@@ -167,7 +167,7 @@ var _ = ginkgo.Describe("DueParkIndex.Blockers", func() {
 
 	ginkgo.It("keeps a row gated by an open goal", func() {
 		index := DueParkIndex{
-			TaskRows: []VaultAPIRow{
+			TaskRows: []IndexRow{
 				{Title: "Gated Row", Vault: "private-personal", Status: "in_progress", BlockedBy: []string{"[[Some Goal]]"}},
 			},
 			GoalStatus: map[string]string{
@@ -183,7 +183,7 @@ var _ = ginkgo.Describe("DueParkIndex.Blockers", func() {
 
 	ginkgo.It("returns nothing for a task the index does not carry", func() {
 		index := indexOf(
-			VaultAPIRow{Title: "Some Other Row", Vault: "private-personal", Status: "in_progress"},
+			IndexRow{Title: "Some Other Row", Vault: "private-personal", Status: "in_progress"},
 		)
 
 		blockers, err := index.Blockers("Unknown Row")
@@ -194,29 +194,29 @@ var _ = ginkgo.Describe("DueParkIndex.Blockers", func() {
 })
 
 var _ = ginkgo.Describe("DueParkIndex.TaskStatus", func() {
-	indexOf := func(rows ...VaultAPIRow) DueParkIndex {
+	indexOf := func(rows ...IndexRow) DueParkIndex {
 		return DueParkIndex{TaskRows: rows}
 	}
 
 	ginkgo.DescribeTable("answers the status the per-row reader answered",
-		func(rows []VaultAPIRow, task, want string) {
+		func(rows []IndexRow, task, want string) {
 			status, err := indexOf(rows...).TaskStatus(task)
 
 			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
 			gomega.Expect(status).To(gomega.Equal(want))
 		},
 		ginkgo.Entry("an open row",
-			[]VaultAPIRow{{Title: "Row", Status: "in_progress"}}, "Row", "in_progress"),
+			[]IndexRow{{Title: "Row", Status: "in_progress"}}, "Row", "in_progress"),
 		ginkgo.Entry("a completed row",
-			[]VaultAPIRow{{Title: "Row", Status: "completed"}}, "Row", "completed"),
+			[]IndexRow{{Title: "Row", Status: "completed"}}, "Row", "completed"),
 		ginkgo.Entry("a held row",
-			[]VaultAPIRow{{Title: "Row", Status: "hold"}}, "Row", "hold"),
+			[]IndexRow{{Title: "Row", Status: "hold"}}, "Row", "hold"),
 		ginkgo.Entry("a row the index does not carry",
-			[]VaultAPIRow{{Title: "Other", Status: "in_progress"}}, "Row", ""),
+			[]IndexRow{{Title: "Other", Status: "in_progress"}}, "Row", ""),
 		// ⚠️ A same-titled row in another vault that is NOT terminal answers its own
 		// status: releasing on this one's behalf would drop a live watch.
 		ginkgo.Entry("a same-titled row in another vault that is open",
-			[]VaultAPIRow{
+			[]IndexRow{
 				{Title: "Row", Vault: "other", Status: "completed"},
 				{Title: "Row", Vault: "private-personal", Status: "in_progress"},
 			}, "Row", "in_progress"),

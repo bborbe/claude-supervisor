@@ -530,6 +530,11 @@ type HTTPVaultAPIClient struct {
 	// within VaultReadCacheTTL. nil means "uncached" — a zero-value client and
 	// every literal in a test keep working.
 	readCache *VaultReadCache
+	// indexReadCache shares the compact IndexRow lists (ListIndexFieldsAt) with
+	// the same TTL, bounds and RefreshVaultReads clearing as readCache. It is
+	// only consulted when readCache is non-nil, so a client that opted out of
+	// caching opts out of both shapes.
+	indexReadCache *IndexRowCache
 }
 
 // ListAllCalls reports how many ListAll downloads this client issued.
@@ -574,6 +579,7 @@ func VaultAPIClientFromEnv(baseURL string) HTTPVaultAPIClient {
 		listAllCalls:   &atomic.Int64{},
 		listVaultCalls: &atomic.Int64{},
 		readCache:      defaultVaultReadCache,
+		indexReadCache: defaultVaultIndexReadCache,
 	}
 }
 

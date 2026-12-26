@@ -8,10 +8,10 @@ import (
 	"context"
 	stderrors "errors"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 )
 
 // IndexRow is the compact decoded form of the unfiltered index list read.
@@ -21,7 +21,7 @@ import (
 // v0.600.1 inuse heap at 19:46 under FlaggedTick.readRows -> ListFieldsAt, and
 // that live heap is what GC marks every cycle. The index consumers
 // (VaultAPIFlaggedRowsSource, the shared snapshot, sessioncensus anchors and
-// fleetsessions.TaskIndexCache) read only the fourteen fields below, so the
+// fleetsessions.TaskIndexCache) read only the fifteen fields below, so the
 // same payload decoded into this struct holds the same values at a fraction of
 // the row footprint.
 type IndexRow struct {
@@ -39,6 +39,7 @@ type IndexRow struct {
 	Running    bool     `json:"running"`
 	RunningSet bool     `json:"running_set"`
 	Path       string   `json:"path"`
+	BlockedBy  []string `json:"blocked_by"`
 }
 
 // IndexRowsFromVaultRows projects full rows onto the compact index shape. It is
@@ -65,24 +66,11 @@ func IndexRowsFromVaultRows(rows []VaultAPIRow) []IndexRow {
 			Running:    row.Running,
 			RunningSet: row.RunningSet,
 			Path:       row.Path,
+			BlockedBy:  row.BlockedBy,
 		}
 	}
 	return out
 }
-
-type indexRowsEntry struct {
-	rows []IndexRow
-	at   time.Time
-}
-
-// indexRowsReadCache memoises the compact unfiltered index lists for the read
-// cache TTL, collapsing the two family ticks' reads of the same list into one
-// download. Entries are keyed by base URL and path, like VaultReadCache.
-var indexRowsReadCache = struct {
-	sync.Mutex
-	entries  map[string]indexRowsEntry
-	inflight map[string]chan struct{}
-}{entries: map[string]indexRowsEntry{}, inflight: map[string]chan struct{}{}}
 
 // ListIndexFieldsAt returns the unfiltered list of kind decoded into IndexRow,
 // plus the fetch's start instant.
@@ -104,47 +92,31 @@ func (c HTTPVaultAPIClient) ListIndexFieldsAt(
 	if len(fields) > 0 {
 		path = segment + "?fields=" + strings.Join(fields, ",")
 	}
-	key := c.cacheKey(path)
-	for {
-		indexRowsReadCache.Lock()
-		if entry, ok := indexRowsReadCache.entries[key]; ok && time.Since(entry.at) < VaultReadCacheTTL {
-			rows, at := entry.rows, entry.at
-			indexRowsReadCache.Unlock()
-			return rows, at, nil
+	fetch := func(ctx context.Context) ([]IndexRow, error) {
+		if c.listAllCalls != nil {
+			c.listAllCalls.Add(1)
 		}
-		if ch, ok := indexRowsReadCache.inflight[key]; ok {
-			indexRowsReadCache.Unlock()
-			select {
-			case <-ch:
-				continue
-			case <-ctx.Done():
-				return nil, time.Time{}, errors.Wrapf(ctx, ctx.Err(), "waiting for vault-api index read %s", key)
-			}
-		}
-		ch := make(chan struct{})
-		indexRowsReadCache.inflight[key] = ch
-		indexRowsReadCache.Unlock()
-
-		started := time.Now()
 		rows, err := fetchListPayload[IndexRow](ctx, c, path)
-		if err != nil && len(fields) > 0 &&
-			(stderrors.Is(err, ErrVaultAPIFilterUnsupported) || stderrors.Is(err, ErrVaultAPIUnknownField)) {
-			// Same rollout fallback as ListFieldsAt: a vault-api that refuses the
-			// projection serves the unfiltered list, decoded into the same compact
-			// shape.
+		if err != nil && len(fields) > 0 && stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			// Same rollout fallback as ListFieldsAt, and for the same reason: only
+			// a vault-api that says the projection is not implemented falls back to
+			// the unfiltered list, decoded into the same compact shape. A timeout,
+			// a 5xx or an unknown-field refusal is returned to the caller.
+			glog.V(2).Infof(
+				"vault-api compact projection unsupported for %s, falling back to the full list: %v",
+				kind,
+				err,
+			)
 			rows, err = fetchListPayload[IndexRow](ctx, c, segment)
 		}
-
-		indexRowsReadCache.Lock()
-		if err == nil {
-			indexRowsReadCache.entries[key] = indexRowsEntry{rows: rows, at: started}
-		}
-		delete(indexRowsReadCache.inflight, key)
-		close(ch)
-		indexRowsReadCache.Unlock()
-		if err != nil {
-			return nil, time.Time{}, err
-		}
-		return rows, started, nil
+		return rows, err
 	}
+	// A client without a read cache is uncached, matching ListFieldsAt: the
+	// zero-value client and test literals keep fetching every read.
+	if c.readCache == nil || c.indexReadCache == nil {
+		started := time.Now()
+		rows, err := fetch(ctx)
+		return rows, started, err
+	}
+	return c.indexReadCache.RowsAt(ctx, c.cacheKey(path), fetch)
 }

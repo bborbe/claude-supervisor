@@ -355,3 +355,44 @@ var _ = ginkgo.Describe("shared index snapshot: the census reuses the flagged ti
 		gomega.Expect(index.calls).To(gomega.Equal(3))
 	})
 })
+
+// compactIndex answers ListIndexFieldsAt and records the calls; ListFields
+// fails loudly so a spec proves the census takes the compact path when the
+// client has one.
+type compactIndex struct {
+	rows  map[string][]pkg.IndexRow
+	calls int
+}
+
+func (c *compactIndex) ListFields(
+	ctx context.Context, kind string, fields []string,
+) ([]pkg.VaultAPIRow, error) {
+	return nil, errors.New(ctx, "full-row read must not be called when the compact reader exists")
+}
+
+func (c *compactIndex) ListIndexFieldsAt(
+	_ context.Context, kind string, _ []string,
+) ([]pkg.IndexRow, time.Time, error) {
+	c.calls++
+	return c.rows[kind], time.Now(), nil
+}
+
+var _ = ginkgo.Describe("compact index: the census reads IndexRow when the client has it", func() {
+	ctx := context.Background()
+
+	ginkgo.It("resolves anchors through the compact reader and never the full-row list", func() {
+		index := &compactIndex{rows: map[string][]pkg.IndexRow{
+			"task": {{Title: "Compact Task", Status: "in_progress", SessionID: "sess-1", Role: "agent", Mode: "headless"}},
+		}}
+		source := Source{
+			Registry: fakeRegistry{entries: []pkg.RegistryEntry{{SessionID: "sess-1", Entrypoint: "cli"}}},
+			Index:    index,
+			Now:      libtime.NewCurrentDateTime(),
+		}
+		snap, err := source.Snapshot(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(index.calls).To(gomega.Equal(3))
+		gomega.Expect(snap.Anchors).To(gomega.HaveKey("sess-1"))
+		gomega.Expect(snap.Anchors["sess-1"].Title).To(gomega.Equal("Compact Task"))
+	})
+})
