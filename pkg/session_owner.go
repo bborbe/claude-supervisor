@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	stderrors "errors"
 	"strings"
 )
 
@@ -243,6 +244,35 @@ func (r *SessionOwnerResolver) subjectOwner(
 	return "", nil
 }
 
+// listOwnerRows returns one kind's unfiltered rows in the compact IndexRow
+// shape. A client with the compact reader answers from the projected list the
+// flagged tick already keeps cached (ListIndexFieldsAt, same field list, shared
+// read cache) instead of downloading and decoding the 872-byte full rows
+// through ListAll — the owner walk reads only session id, title and goals. A
+// client without the compact reader, and a vault-api that refuses a projection
+// field (ErrVaultAPIUnknownField), fall back to ListAll projected onto
+// IndexRow.
+func (r *SessionOwnerResolver) listOwnerRows(
+	ctx context.Context,
+	kind string,
+) ([]IndexRow, error) {
+	if compact, ok := r.pages.(indexFieldsAtReader); ok {
+		rows, _, err := compact.ListIndexFieldsAt(ctx, kind, VaultIndexFields(kind))
+		if err == nil {
+			return rows, nil
+		}
+		if !stderrors.Is(err, ErrVaultAPIUnknownField) &&
+			!stderrors.Is(err, ErrVaultAPIFilterUnsupported) {
+			return nil, err
+		}
+	}
+	rows, err := r.pages.ListAll(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	return IndexRowsFromVaultRows(rows), nil
+}
+
 // pageOwner returns the owner of the goal or topic page whose
 // `claude_session_id` is sessionID, or "".
 func (r *SessionOwnerResolver) pageOwner(
@@ -252,7 +282,7 @@ func (r *SessionOwnerResolver) pageOwner(
 	if r == nil || r.pages == nil || sessionID == "" {
 		return "", nil
 	}
-	rows, err := r.pages.ListAll(ctx, kind)
+	rows, err := r.listOwnerRows(ctx, kind)
 	if err != nil {
 		return "", err
 	}
@@ -273,7 +303,7 @@ func (r *SessionOwnerResolver) taskGoalOwner(
 	if r == nil || r.pages == nil || sessionID == "" {
 		return "", nil
 	}
-	rows, err := r.pages.ListAll(ctx, OpenKindTask)
+	rows, err := r.listOwnerRows(ctx, OpenKindTask)
 	if err != nil {
 		return "", err
 	}
