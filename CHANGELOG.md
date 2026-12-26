@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.602.2
 
 - perf: **the session-owner resolver reads the task, goal and topic lists through the compact index reader instead of the full-row `ListAll`.** In a 30 s claude-wrapper CPU profile at 12:40:05 CET (1.72 s samples = 5.72 % of one core) `SessionOwnerResolver.taskGoalOwner` → `HTTPVaultAPIClient.ListAll` cost 0.21 s = 12.21 % of samples (`VaultReadCache.RowsAt` 0.33 s / `getDecoded` 0.37 s / `encoding/json/v2.unmarshalDecode` 0.41 s) — the unfiltered all-vaults task list decoded into 872-byte `VaultAPIRow` structs and retained in `VaultReadCache` for the read TTL. `SessionOwnerResolver.listOwnerRows` now prefers the compact reader (`ListIndexFieldsAt` with `VaultIndexFields(kind)`, the same projected list and shared compact read cache the flagged tick uses) for `pageOwner` (goal/topic) and `taskGoalOwner` (task), reading only session id, title and goals; a client without the compact reader, and a vault-api that refuses a projection field (`ErrVaultAPIUnknownField`), fall back to `ListAll` projected onto `IndexRow`. Tests: `pkg/session_owner_test.go` (`SessionOwnerResolver compact index read`: task and goal stamps resolved through the compact reader with no `ListAll`, unknown-field fallback, compact read error returns empty rather than fleet). Change set: `pkg/session_owner.go`, `pkg/session_owner_test.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
 
