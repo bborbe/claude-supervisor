@@ -257,6 +257,15 @@ func WithHeadlessLookup(lookup HeadlessSessionLookup) HeartbeatPosterOption {
 // skipping it on the entrypoint alone would make it invisible. A nil owner skips
 // nothing, which is the safe direction: a tab with no writer keeps its heartbeat
 // row as its only published state.
+//
+// ⚠️ **A backgrounded session (registry kind `bg`) is never skipped, even when
+// the tab record writer owns it.** A bg session registers under the same `cli`
+// entrypoint and keeps its hook files, so the tab writer posts its record — but
+// its only liveness channel is this heartbeat row: the liveness oracle reads the
+// session-heartbeat store, and the holder scan cannot see the bg-spare process
+// because its argv carries no session id. Skipping it left the bg topic manager
+// reading `UNKNOWN (cause: not-registered)` and every takeover leg holding its
+// goals (measured 2026-12-25).
 func WithTabRecords(owner TabRecordOwner) HeartbeatPosterOption {
 	return func(p *heartbeatPoster) {
 		p.tabRecords = owner
@@ -425,7 +434,16 @@ func (p *heartbeatPoster) round(ctx context.Context) {
 		// stamping, so the tab always has one published state. An entry with an
 		// empty entrypoint (older than the field) is still stamped, which is the
 		// pre-existing behaviour for it.
+		//
+		// ⚠️ A backgrounded session (registry kind `bg`) is NOT skipped: the tab
+		// record writer owns it (its hook files give it a record), but this
+		// heartbeat row is its only liveness channel — the liveness oracle reads the
+		// session-heartbeat store, and the holder scan cannot see the bg-spare
+		// process because its argv carries no session id. Skipping it made
+		// `liveness-oracle --check` answer UNKNOWN (cause: not-registered) and every
+		// takeover leg hold its goals (measured 2026-12-25).
 		if p.tabRecords != nil && entry.Entrypoint == "cli" &&
+			entry.Kind != "bg" &&
 			p.tabRecords.Owns(entry.SessionID) {
 			continue
 		}
