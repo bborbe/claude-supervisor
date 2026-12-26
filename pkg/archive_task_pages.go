@@ -6,7 +6,6 @@ package pkg
 
 import (
 	"io/fs"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -30,7 +29,7 @@ type TaskPageEntry struct {
 // Callers that resolve a name to a page use the order as priority: a live page
 // wins over an archived page of the same name.
 func TaskPageEntries(tasksDir string) []TaskPageEntry {
-	entries, err := os.ReadDir(tasksDir)
+	entries, err := resolveReadDir(tasksDir)
 	if err != nil {
 		return nil
 	}
@@ -44,11 +43,18 @@ func TaskPageEntries(tasksDir string) []TaskPageEntry {
 		}
 		out = append(out, TaskPageEntry{RelPath: entry.Name(), Base: entry.Name()})
 	}
+	return append(out, archivePageEntries(tasksDir)...)
+}
+
+// archivePageEntries lists the markdown task pages under tasksDir/archive/ in
+// lexical path order — the archive half of TaskPageEntries, without the live
+// top-folder listing.
+func archivePageEntries(tasksDir string) []TaskPageEntry {
 	archiveDir := filepath.Join(tasksDir, "archive")
 	var archived []TaskPageEntry
 	// WalkDir's error is ignored on purpose: an unreadable archive subtree must
 	// not hide the live pages already collected.
-	_ = filepath.WalkDir(archiveDir, func(path string, d fs.DirEntry, walkErr error) error {
+	_ = resolveWalkDir(archiveDir, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return nil
 		}
@@ -71,12 +77,12 @@ func TaskPageEntries(tasksDir string) []TaskPageEntry {
 	sort.Slice(archived, func(i, j int) bool {
 		return archived[i].RelPath < archived[j].RelPath
 	})
-	return append(out, archived...)
+	return archived
 }
 
 // isRegularFile reports whether path is a regular file, following symlinks the
 // way Python's os.path.isfile does.
 func isRegularFile(path string) bool {
-	info, err := os.Stat(path)
+	info, err := resolveStat(path)
 	return err == nil && info.Mode().IsRegular()
 }
