@@ -535,14 +535,14 @@ var _ = ginkgo.Describe("TabRecordWriter", func() {
 		done := make(chan error, 1)
 		go func() { done <- tabWriter.Run(ctx) }()
 
-		gomega.Eventually(func() bool {
+		gomega.Eventually(func() string {
 			for _, post := range writer.snapshot() {
 				if post.record.Role == "manager" {
-					return true
+					return post.record.Owner
 				}
 			}
-			return false
-		}, 2*time.Second, 5*time.Millisecond).Should(gomega.BeTrue())
+			return ""
+		}, 2*time.Second, 5*time.Millisecond).Should(gomega.Equal("fleet"))
 		gomega.Expect(writer.snapshot()[0].record.Role).To(gomega.Equal("worker"))
 		gomega.Expect(writer.snapshot()[0].record.Owner).To(gomega.Equal("operator"))
 

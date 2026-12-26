@@ -541,6 +541,11 @@ func (w *TabRecordWriter) retryRole(ctx context.Context, sessionID string) {
 	if err == nil && row != nil {
 		tracked.roleResolved = true
 		tracked.role = row.Role
+		// Drop any owner already resolved for another role (the hand-opened
+		// `operator` default): the refresh below resolves the owner for the
+		// ledger's role, so a spawned manager/worker tab is not recorded as
+		// operator-owned for its whole life.
+		tracked.owner = ""
 	} else if tracked.roleAttempts < tabRoleLookupMaxAttempts {
 		// The poll retries stop at tabRolePollRetries; the 30 s repost tick
 		// keeps retrying afterwards, so a late ledger row still resolves the
