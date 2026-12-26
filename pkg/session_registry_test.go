@@ -77,6 +77,18 @@ var _ = ginkgo.Describe("SessionRegistry", func() {
 		gomega.Expect(names).To(gomega.BeNil())
 	})
 
+	ginkgo.It("reads the session kind from the registry entry", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		writeRegistryEntry(dir, registryFile{
+			PID: os.Getpid(), SessionID: "bg-1", Status: "idle", Entrypoint: "cli", Kind: "bg",
+		})
+
+		live, err := NewSessionRegistry(dir).Live(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(live).To(gomega.HaveLen(1))
+		gomega.Expect(live[0].Kind).To(gomega.Equal("bg"))
+	})
+
 	ginkgo.It("returns nil status for an unlisted session rather than a value", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		writeRegistryEntry(dir, registryFile{PID: os.Getpid(), SessionID: "listed", Status: "idle"})
