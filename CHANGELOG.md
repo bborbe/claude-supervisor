@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.602.4
 
 - fix: **a hand-opened tab's first record carries `role: worker` and `owner: operator` instead of a role-less record.** `TabRecordWriter.resolveTabIdentity` (`pkg/tab_record_writer.go`) now settles the hand-opened default when the ledger lookup answers 404 past the one-tick deferral window (`tabRoleDeferAttempts`) instead of at `tabRoleLookupMaxAttempts` (~10 minutes of role-less records on the 30 s repost tick); the ledger lookup keeps retrying on the poll ticks and the 30 s repost tick, so a late ledger row still replaces the default (the default owner is dropped and re-resolved for the ledger's role, so a spawned manager/worker tab is not left operator-owned), and a failed lookup (a store outage) still posts with the unresolved role rather than mislabelling the tab as hand-opened. Measured 2026-12-26 22:43 CET on v0.602.3: a hand-opened tab (`53514bcb`) posted its first upsert without `role`/`owner` (ledger 404). Tests: `pkg/tab_record_writer_test.go` (the 404 retry-window spec now asserts the first post is worker/operator; a late ledger row replaces the default), `pkg/session_owner_test.go` (the hand-opened spec asserts the first post carries both fields). Task: 0b79c313-4e22-414e-bd56-c4198dde350a
 
