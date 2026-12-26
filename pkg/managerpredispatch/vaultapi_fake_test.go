@@ -119,8 +119,9 @@ func (d *diskVaultAPI) Page(
 		}
 		text := string(raw)
 		return pkg.VaultAPIPage{
-			Body:    text,
-			Members: fixtureMembers(text),
+			Body:           text,
+			Members:        fixtureMembers(text),
+			LastAutoResume: fixtureScalar(fixtureBlock(text), "last_auto_resume"),
 		}, nil
 	}
 	return pkg.VaultAPIPage{}, nil

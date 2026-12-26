@@ -48,14 +48,15 @@ func (e *gateEnv) retryReasons(vault string, tracked []*task, now time.Time) []s
 }
 
 // crashLoopRetryReason reports a dead orphan whose crash-loop window has
-// expired: a task whose last_auto_resume is at least 30 minutes old, still
-// in_progress in planning or execution, with no live session. A task whose
-// last_auto_resume is younger than the window is withheld by the crash-loop cap
-// and is not due. A task with no last_auto_resume (never auto-resumed) or an
-// unparseable one is due: the cap cannot hold without a stamp, so the gate's
-// first auto-resume is owed. A newly dead worker also moves the live digest
-// through the liveness input; this covers the retry that fires once the stored
-// dead state has settled.
+// expired: a task whose last_auto_resume (the page's typed field, read from
+// vault-api's frontmatter object) is at least 30 minutes old, still in_progress
+// in planning or execution, with no live session. A task whose last_auto_resume
+// is younger than the window is withheld by the crash-loop cap and is not due.
+// A task with no last_auto_resume (never auto-resumed) or an unparseable one is
+// due: the cap cannot hold without a stamp, so the gate's first auto-resume is
+// owed. A newly dead worker also moves the live digest through the liveness
+// input; this covers the retry that fires once the stored dead state has
+// settled.
 //
 // The check deliberately over-approximates the auto-resume gate's other
 // clauses (blocked_by, shared ids, roster, transcript staleness, mode, remote):
@@ -82,17 +83,11 @@ func (e *gateEnv) crashLoopRetryReason(vault string, item *task, now time.Time) 
 	if state, _, err := pkg.DeferState(e.ctx, item.DeferDate, now); err == nil && state == pkg.DeferDeferred {
 		return "", false
 	}
-	body, ok := e.taskPageBody(vault, item)
+	page, ok := e.taskPage(vault, item)
 	if !ok {
 		return retryInputsUnreadableReason(item), true
 	}
-	fm, has := splitFrontmatter(body)
-	if !has {
-		return fmt.Sprintf(
-			"crash-loop auto-resume due for %s (no readable frontmatter — last_auto_resume unknown)",
-			pyRepr(item.Name)), true
-	}
-	stamp := strings.TrimSpace(fmScalar(fm, "last_auto_resume"))
+	stamp := strings.TrimSpace(page.lastAutoResume)
 	if stamp == "" {
 		return fmt.Sprintf(
 			"crash-loop auto-resume due for %s (no last_auto_resume — never auto-resumed)",
@@ -136,11 +131,11 @@ func (e *gateEnv) reapRetryReason(vault string, item *task) (string, bool) {
 	if sid == "" {
 		return "", false
 	}
-	body, ok := e.taskPageBody(vault, item)
+	page, ok := e.taskPage(vault, item)
 	if !ok {
 		return retryInputsUnreadableReason(item), true
 	}
-	if openGatingBoxes(body) != 0 {
+	if openGatingBoxes(page.body) != 0 {
 		return "", false
 	}
 	verdict, line := reapcloser.Classify(sid, e.projectsDir())
@@ -160,24 +155,33 @@ func retryInputsUnreadableReason(item *task) string {
 	)
 }
 
-// taskPageBody returns the task page text: from the task when the row read
-// already fetched it, otherwise fetched once and cached for the run.
-func (e *gateEnv) taskPageBody(vault string, item *task) (string, bool) {
-	if item.Body != "" {
-		return item.Body, true
+// taskPage is the part of the vault-api page the retry checks read: the body
+// (gating boxes) and the typed last_auto_resume stamp. The stamp comes from
+// the page's typed field because vault-api's record body is the markdown after
+// the closing frontmatter fence and carries no frontmatter.
+type taskPage struct {
+	body           string
+	lastAutoResume string
+}
+
+// taskPage returns the task page: from the task when the row read already
+// fetched it, otherwise fetched once and cached for the run.
+func (e *gateEnv) taskPage(vault string, item *task) (taskPage, bool) {
+	if item.PageLoaded {
+		return taskPage{body: item.Body, lastAutoResume: item.LastAutoResume}, true
 	}
-	if body, ok := e.pageBodies[item.Name]; ok {
-		return body, true
+	if page, ok := e.pages[item.Name]; ok {
+		return page, true
 	}
 	page, err := vaultAPIClient().Page(e.ctx, "task", item.ID, vaultNameOf(vault))
 	if err != nil {
-		return "", false
+		return taskPage{}, false
 	}
-	if e.pageBodies == nil {
-		e.pageBodies = map[string]string{}
+	if e.pages == nil {
+		e.pages = map[string]taskPage{}
 	}
-	e.pageBodies[item.Name] = page.Body
-	return page.Body, true
+	e.pages[item.Name] = taskPage{body: page.Body, lastAutoResume: page.LastAutoResume}
+	return e.pages[item.Name], true
 }
 
 // projectsDir is the transcript root reapcloser reads: the same override and

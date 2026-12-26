@@ -500,13 +500,17 @@ func (r *Runner) gated(ctx context.Context, topic, branch string) (int, error) {
 		return 1, err
 	}
 	now := r.epoch()
-	started, _, _ := r.window(ctx, s, now)
-	if started == nil {
+	// The gate window is the round start to now: only the receipt's
+	// round_started_at is needed, so the liveness probe the other readers run
+	// is skipped.
+	d := r.readReceipt(s)
+	started, ok := asFloat(d["round_started_at"])
+	if !ok || !truthy(d["round_started_at"]) {
 		return 0, nil
 	}
 	for _, entry := range r.readGated(s) {
 		ts := entry[0].(float64)
-		if float64(int(*started)) <= ts && ts <= now+1 {
+		if float64(int(started)) <= ts && ts <= now+1 {
 			fmt.Fprintln(r.Out, entry[1].(string))
 		}
 	}

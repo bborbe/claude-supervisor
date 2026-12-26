@@ -54,10 +54,14 @@ type task struct {
 	Mtime        float64  `json:"mtime"`
 	Stopped      bool     `json:"stopped,omitempty"`
 
-	// Body is the page text when the row read already fetched it; the retry
-	// checks read last_auto_resume and the gating boxes from it, fetching it
-	// lazily through taskPageBody when the row served ProgressHash and Met.
-	Body string `json:"-"`
+	// Body is the page text when the row read already fetched it, and
+	// LastAutoResume the page's typed last_auto_resume stamp (vault-api's
+	// record body carries no frontmatter); the retry checks read the gating
+	// boxes from Body and the stamp from LastAutoResume, fetching the page
+	// lazily through taskPage when the row served ProgressHash and Met.
+	Body           string `json:"-"`
+	LastAutoResume string `json:"-"`
+	PageLoaded     bool   `json:"-"`
 
 	Liveness string `json:"liveness,omitempty"`
 	Stuck    bool   `json:"stuck,omitempty"`
