@@ -219,6 +219,7 @@ type frozenVerdict struct {
 	statePath        string
 	deferredMoved    []string
 	deferMap         map[string]any
+	retryDue         []string
 	now              float64
 }
 
@@ -301,8 +302,9 @@ func (e *gateEnv) frozenTree(vault, subject string, now float64, snapshot *gateS
 	for _, item := range asks {
 		askTexts = append(askTexts, jsonStringField(item, "text"))
 	}
+	retryDue := e.retryReasons(vault, tracked, time.Unix(int64(now), 0))
 	return &frozenVerdict{
-		frozen:           actionableStable && len(asks) == 0 && liveStable && deferredStable,
+		frozen:           actionableStable && len(asks) == 0 && liveStable && deferredStable && len(retryDue) == 0,
 		tracked:          len(tracked),
 		newestMtime:      newest,
 		quietSeconds:     quietSeconds,
@@ -318,6 +320,7 @@ func (e *gateEnv) frozenTree(vault, subject string, now float64, snapshot *gateS
 		statePath:        recordPath,
 		deferredMoved:    deferredMoved,
 		deferMap:         deferMap,
+		retryDue:         retryDue,
 		now:              now,
 	}, nil
 }
@@ -378,6 +381,9 @@ func runPredicate(ctx context.Context, vault, subject string, stdout, stderr io.
 		stamp := pyTimeISO(verdict.now)
 		why = append(why, fmt.Sprintf("defer moved for %s (defer_date %s, now %s)",
 			pyRepr(name), pyReprValue(verdict.deferMap[name]), stamp))
+	}
+	for _, reason := range verdict.retryDue {
+		why = append(why, reason)
 	}
 	joined := strings.Join(why, "; ")
 	if joined == "" {

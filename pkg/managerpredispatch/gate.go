@@ -35,6 +35,8 @@ var (
 // task carries the frontmatter-derived fields `read_task` returns, plus the
 // enrichment fields the gate sets.
 type task struct {
+	// ID is the vault-api row id the retry checks fetch the page body with.
+	ID           string   `json:"id,omitempty"`
 	Name         string   `json:"name"`
 	Status       string   `json:"status"`
 	Phase        string   `json:"phase"`
@@ -50,6 +52,12 @@ type task struct {
 	ApprovedAt   string   `json:"approved_at"`
 	Assignee     string   `json:"assignee"`
 	Mtime        float64  `json:"mtime"`
+	Stopped      bool     `json:"stopped,omitempty"`
+
+	// Body is the page text when the row read already fetched it; the retry
+	// checks read last_auto_resume and the gating boxes from it, fetching it
+	// lazily through taskPageBody when the row served ProgressHash and Met.
+	Body string `json:"-"`
 
 	Liveness string `json:"liveness,omitempty"`
 	Stuck    bool   `json:"stuck,omitempty"`

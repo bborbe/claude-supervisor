@@ -20,7 +20,7 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 		writeFixture(root, "agents/topic-drive-act.md",
 			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
 				"     `claude-wrapper manager-predispatch --vault \"<vault-root>\" --subject \"<goal>\" --predicate`\n\n"+
-				"     - **exit 0 (`FROZEN`)** — skip the sweep, still dispatch the `goal-drive` leg, report `gated`.\n"+
+				"     - **exit 0 (`FROZEN`)** — run `--retry-inputs` first; skip the sweep and the drive, report `gated`.\n"+
 				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n"+
 				"     - **any other exit** — dispatch anyway and say so in the report.\n\n"+
 				"   - **Tracked set** — write the set with `--write-tracked`.\n\n"+
@@ -34,8 +34,22 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 			"topic-act-predicate-gate ok: pkg/managerpredispatch/run.go exists, " +
 				"agents/topic-drive-act.md passes `--predicate` before the " +
 				"`supervisor:goal-sweep-reader` dispatch, all 3 branch tokens survive, " +
-				"the gate is per `--subject`, it carries no age bound, it still names the " +
-				"`goal-drive` dispatch, and the report carries `gated`\n"))
+				"the gate is per `--subject`, it carries no age bound, it names the " +
+				"`retry-inputs` check, and the report carries `gated`\n"))
+	})
+
+	ginkgo.It("fails when the gate clause names no retry-inputs check", func() {
+		writeFixture(root, "agents/topic-drive-act.md",
+			"   - **Gate — ask the frozen-tree predicate for THIS goal, before anything is read.**\n"+
+				"     `claude-wrapper manager-predispatch --vault \"<vault-root>\" --subject \"<goal>\" --predicate`\n\n"+
+				"     - **exit 0 (`FROZEN`)** — skip the sweep and the drive, report `gated`.\n"+
+				"     - **exit 1 (`NOT-FROZEN`)** — run the block as written.\n"+
+				"     - **any other exit** — dispatch anyway and say so in the report.\n\n"+
+				"   - **Tracked set** — write the set with `--write-tracked`.\n\n"+
+				"   - **Sweep** — dispatch `supervisor:goal-sweep-reader` for the goal.\n")
+		_, stderr, code := runCheck(runTopicActPredicateGate, root)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("never names the `retry-inputs` check"))
 	})
 
 	ginkgo.It("fails when the gate carries an age bound", func() {

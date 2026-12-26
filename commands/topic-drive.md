@@ -60,7 +60,7 @@ three tiers). A worker row is reported upward to this topic manager.
 | 4c | Closure — close what the evidence already finished | every tick, after the sweep | `${CLAUDE_PLUGIN_ROOT}/commands/steps/goal-closure.md` |
 | 4f | Approve the goals and tasks the topic's criteria need | an unflagged `phase: todo` row, before row 5 | `${CLAUDE_PLUGIN_ROOT}/commands/steps/manager-approve.md` |
 | 4g | Recommend scope | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/manager-recommend.md` |
-| 5 | Drive — dispatch the act leg for every declared goal | every tick, after the sweep | `${CLAUDE_PLUGIN_ROOT}/commands/steps/topic-drive-act.md` |
+| 5 | Drive — dispatch the act leg for every declared goal | every tick, after the sweep — gated on the frozen-tree predicate | `${CLAUDE_PLUGIN_ROOT}/commands/steps/topic-drive-act.md` |
 | 5d | Own parks | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/own-parks.md` |
 | 6 | Start — retired with the per-goal-manager slot | never | *inline — § Start below* |
 | 12 | Tail — re-arm the `Monitor` channels | end of every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-tail.md` |

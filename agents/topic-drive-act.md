@@ -106,6 +106,14 @@ tier down. The sweep is the product; everything else is delegated.
        --vault "<vault-root>" --subject "<goal>" --predicate
      ```
 
+     ⚠️ **A wrapper whose predicate lacks the retry inputs cannot answer `FROZEN` for a
+     gated goal:** run `claude-wrapper manager-predispatch --retry-inputs` first. Exit 0
+     (it prints `retry-inputs: crash-loop-auto-resume,reap-notice-open`) means the
+     predicate reads a tree with either the 30-minute crash-loop auto-resume or the
+     repeated reap notice for a finished worker whose closer is still OPEN as
+     `NOT-FROZEN`; any other exit means an older binary — **dispatch anyway** (run the
+     block as written) and say so in the report.
+
      ⚠️ **No age bound, deliberately.** `digest_of` hashes the four inputs that create work
      without changing anything a sweep classifies — `flag`, `flag_set_by`, `approved_at`
      and `assignee` — so a newly-flagged or newly-approved row un-freezes its goal on the
@@ -117,20 +125,19 @@ tier down. The sweep is the product; everything else is delegated.
      Act on its exit code, never on its prose:
 
      - **exit 0 (`FROZEN`)** — the goal's classification digest is unchanged since the last
-       `--save`, so this round's table would render identically. **Skip the sweep, never
-       the drive:** run the tracked-set write (a local script, no subagent), then skip
-       the **Readings** and the **Sweep** dispatch and the **Save** (nothing changed, so
-       the stored classification still describes this goal), and **still dispatch the
-       goal-drive act leg** with that tracked-set path and the stored buckets. Report the
-       goal in `Sweep` as `gated`.
-       ⚠️ **The drive dispatch is NOT optional on a gated goal, and the reason is a
-       production regression this clause would otherwise cause.** `agents/goal-drive.md`
-       carries two **time-based** retries that no digest input re-triggers: the 30-minute
-       crash-loop auto-resume, and the repeated reap notice for a finished worker whose
-       closer is still OPEN. Once `--save` has stored the settled dead/closed state, the
-       digest is identical on every later tick, so a skipped drive would never retry them —
-       the fleet's self-healing path would go quiet exactly on the goals that most need it.
-       The saving is the ~524 s reader dispatch; the drive leg is cheap beside it.
+       `--save`, so this round's table would render identically. **Skip the sweep and the
+       drive:** run the tracked-set write (a local script, no subagent), then skip the
+       **Readings**, the **Sweep** dispatch, the **Save** and the **goal-drive act leg**
+       dispatch (nothing changed, so the stored classification still describes this goal,
+       and no retry is due). Report the goal in `Sweep` as `gated`.
+       ⚠️ **The drive dispatch is optional on a gated goal since the predicate carries the
+       two retries as inputs (2026-12-26).** This clause used to require the drive on every
+       gated goal: `agents/goal-drive.md` carries two retries that no digest input
+       re-triggered — the 30-minute crash-loop auto-resume, and the repeated reap notice
+       for a finished worker whose closer is still OPEN — so a skipped drive would have
+       silenced them once `--save` had stored the settled dead/closed state. The
+       frozen-tree predicate now reads a tree with either retry due as `NOT-FROZEN`, so a
+       `FROZEN` goal cannot hide a due retry and the drive is skipped with the readers.
        Count the goal as swept for the budget check (`--swept` includes it): a gated goal
        dispatched no reader, so it cannot exhaust the bound.
      - **exit 1 (`NOT-FROZEN`)** — run the block as written.
