@@ -522,6 +522,11 @@ type TabRecordInputs struct {
 	// ReadTabQuestionState). When nil or not Found the record falls back to the
 	// open item and the last close line.
 	Question *TabQuestionState
+	// HookHeld reports whether a live PermissionRequest hook invocation holds
+	// the open permission prompt. It is what tells the record the prompt's
+	// channel is `hook-permission` rather than `pane`: the board can release a
+	// held prompt through the hook's claim, and must not lose that control.
+	HookHeld bool
 }
 
 // BuildTabObservedRecord derives a tab's record from the hook files.
@@ -530,13 +535,13 @@ type TabRecordInputs struct {
 // the record without a store, a clock or a network — the same property
 // `buildObservedRecord` has for a headless child.
 func BuildTabObservedRecord(sessionID string, in TabRecordInputs) ObservedRecord {
-	question := tabQuestionFor(sessionID, in.Open)
+	question := tabQuestionFor(sessionID, in.Open, in.HookHeld)
 	closed := in.Close
 	if in.Question != nil && in.Question.Found {
 		// The events-log walk knows whether the newest question was legitimately
 		// ended: a machine-message close keeps it open, and an ending after it
 		// names the close that ended it.
-		question = tabQuestionFor(sessionID, in.Question.Open)
+		question = tabQuestionFor(sessionID, in.Question.Open, in.HookHeld)
 		closed = in.Question.Closed
 	}
 	record := ObservedRecord{
@@ -606,7 +611,12 @@ func tabActivityForState(state string) ObservedActivity {
 }
 
 // tabQuestionFor derives the open question, or nil when nothing is open.
-func tabQuestionFor(sessionID string, open *TabOpenItem) *ObservedQuestion {
+//
+// A permission prompt a live PermissionRequest hook holds has channel
+// `hook-permission`: the board can release it through the hook's claim. Every
+// other tab question — a permission prompt no hook holds, a choice, a closer —
+// is answered in the pane and carries `pane`.
+func tabQuestionFor(sessionID string, open *TabOpenItem, hookHeld bool) *ObservedQuestion {
 	if open == nil {
 		return nil
 	}
@@ -614,7 +624,11 @@ func tabQuestionFor(sessionID string, open *TabOpenItem) *ObservedQuestion {
 	if !ok {
 		return nil
 	}
-	question := &ObservedQuestion{Kind: kind, Channel: ObservedChannelPane}
+	channel := ObservedChannelPane
+	if kind == ObservedQuestionPermission && hookHeld {
+		channel = ObservedChannelHookPermission
+	}
+	question := &ObservedQuestion{Kind: kind, Channel: channel}
 	switch {
 	case open.ToolUseID != "":
 		question.ID = open.ToolUseID
