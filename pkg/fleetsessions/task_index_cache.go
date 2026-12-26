@@ -142,15 +142,35 @@ func (c *TaskIndexCache) sharedTask(sessionID string) (TaskRef, bool) {
 	path := filepath.Join(obsidianDir(c.Config.ObsidianDir), matched.Vault, matched.Path)
 	info, err := os.Stat(path)
 	if err != nil || info.ModTime().After(at) {
-		// A page written after the snapshot's read may already carry a different
-		// session or state; the walk re-reads it.
+		// The page changed after the snapshot's read — a freshly stamped or
+		// edited page. Verify THIS one page instead of walking every vault page
+		// directory: the walk lists all 20,092 task and goal pages and cost
+		// 0.58 s of a 300 s profile when the answer-tier lookup fell through to
+		// it. A page that no longer carries this session's stamp, or cannot be
+		// read, still falls back to the walk.
+		if err == nil && pageStampedFor(path, sessionID) {
+			// The snapshot's title may predate the edit; the page's filename is
+			// what the walk names the page by.
+			return TaskRef{Title: strings.TrimSuffix(filepath.Base(path), ".md"), Path: path}, true
+		}
 		return TaskRef{}, false
 	}
-	title := matched.Title
-	if title == "" {
-		title = strings.TrimSuffix(filepath.Base(path), ".md")
+	return TaskRef{Title: taskPageTitle(path, matched.Title), Path: path}, true
+}
+
+// pageStampedFor reports whether the page at path carries sessionID's stamp.
+func pageStampedFor(path, sessionID string) bool {
+	got, _, stamped, readErr := readStamped(path)
+	return !readErr && stamped && got == sessionID
+}
+
+// taskPageTitle is the page's title: the snapshot row's title when it names one,
+// else the filename without `.md`, as the walk names it.
+func taskPageTitle(path, snapshotTitle string) string {
+	if snapshotTitle != "" {
+		return snapshotTitle
 	}
-	return TaskRef{Title: title, Path: path}, true
+	return strings.TrimSuffix(filepath.Base(path), ".md")
 }
 
 // clock reads the injected clock, defaulting to the wall clock.

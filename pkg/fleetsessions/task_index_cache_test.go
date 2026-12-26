@@ -372,7 +372,7 @@ claude_session_id: `+sid+`
 		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(0)))
 	})
 
-	ginkgo.It("falls back to the walk when the page changed after the snapshot read", func() {
+	ginkgo.It("verifies a page changed after the snapshot read without walking the vault", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
 status: in_progress
@@ -387,9 +387,15 @@ claude_session_id: `+sid+`
 			}},
 		}, nil, time.Now().Add(-time.Minute))
 
+		walks := 0
+		cfg := newConfig(root)
+		cfg.ReadVaultDirs = func(context.Context) map[string][]string {
+			walks++
+			return cfg.VaultDirs
+		}
 		cache := fleetsessions.NewTaskIndexCache()
 		cache.Shared = shared
-		cache.Config = newConfig(root)
+		cache.Config = cfg
 
 		task, ok := cache.TaskOf(context.Background(), sid)
 		gomega.Expect(ok).To(gomega.BeTrue())
@@ -397,6 +403,31 @@ claude_session_id: `+sid+`
 		gomega.Expect(task.Path).To(gomega.Equal(
 			filepath.Join(root, "private-personal", "25 Tasks", "Ship the Thing.md"),
 		))
+		gomega.Expect(walks).To(gomega.Equal(0))
+		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(0)))
+	})
+
+	ginkgo.It("falls back to the walk when the changed page no longer carries the session", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		writePage(filepath.Join(root, "private-personal", "25 Tasks"), "Ship the Thing.md", `---
+status: in_progress
+claude_session_id: 11111111-2222-3333-4444-555555555555
+---
+`)
+		shared := pkg.NewSharedIndexSnapshot()
+		shared.Publish(map[string][]pkg.IndexRow{
+			"task": {{
+				Title: "Ship the Thing", Status: "in_progress", Vault: "private-personal",
+				Path: "25 Tasks/Ship the Thing.md", SessionID: sid,
+			}},
+		}, nil, time.Now().Add(-time.Minute))
+
+		cache := fleetsessions.NewTaskIndexCache()
+		cache.Shared = shared
+		cache.Config = newConfig(root)
+
+		_, ok := cache.TaskOf(context.Background(), sid)
+		gomega.Expect(ok).To(gomega.BeFalse())
 		gomega.Expect(cache.Rebuilds()).To(gomega.Equal(int64(1)))
 	})
 
