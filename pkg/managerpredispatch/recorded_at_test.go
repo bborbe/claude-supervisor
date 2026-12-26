@@ -170,6 +170,7 @@ func TestNoChangeSaveCreatesMovedStateDirForLegacyStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
 	if err := os.Unsetenv("MANAGER_PREDISPATCH_STATE_DIR"); err != nil {
 		t.Fatal(err)
 	}
