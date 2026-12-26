@@ -133,6 +133,7 @@ four classes.
 | `progressing` | runnable | an agent is on it, or it is in progress with nobody on it |
 | `ready` | runnable | approved and not started |
 | `problem` | runnable | a stalled worker is the manager's to nudge, respawn or escalate |
+| `orphaned` | runnable | an ownerless in_progress row with a dead owner — the manager's to resume or hold |
 | `unregistered` | runnable | a live worker parked on a gate nobody registered — the manager has to go and look |
 | `other` | runnable | a status or phase the sweep gate itself could not place |
 | `waiting` | operator | a raised review gate (`phase: human_review`) |

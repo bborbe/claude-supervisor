@@ -204,6 +204,7 @@ var keyTable = map[string]managerfleet.Class{
 	"progressing":  managerfleet.ClassRunnable,
 	"ready":        managerfleet.ClassRunnable,
 	"problem":      managerfleet.ClassRunnable,
+	"orphaned":     managerfleet.ClassRunnable,
 	"unregistered": managerfleet.ClassRunnable,
 	"other":        managerfleet.ClassRunnable,
 	"waiting":      managerfleet.ClassOperator,
