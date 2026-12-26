@@ -1091,6 +1091,48 @@ var _ = ginkgo.Describe("TabRecordWriter question state wiring", func() {
 		gomega.Expect(posts[0].record.Closed).To(gomega.BeNil())
 	})
 
+	ginkgo.It("posts hook-permission while a live hook holds the prompt and pane after release", func() {
+		heartbeatDir := ginkgo.GinkgoT().TempDir()
+		attentionDir := ginkgo.GinkgoT().TempDir()
+		writeTabFile(heartbeatDir, "tab-1.json",
+			`{"session_id":"tab-1","state":"waiting-on-operator","at":"2026-12-13T09:41:11.123456Z"}`)
+		writeTabFile(attentionDir, "tab-1.open.json",
+			`{"item_id":"hash-1","kind":"permission","detail":"Bash: git push","tool_name":"Bash","tool_use_id":"toolu_1","event":"PermissionRequest","ts":1765500000.5}`)
+
+		var held atomic.Bool
+		held.Store(true)
+		var claimedItem string
+		lookup := func(_ context.Context, itemID string) bool {
+			claimedItem = itemID
+			return held.Load()
+		}
+		writer := &recordingRecordWriter{seen: make(chan struct{}, 8)}
+		tabWriter := NewTabRecordWriter(
+			nil, nil, writer,
+			func(context.Context, string) (string, error) { return "tok-1", nil },
+			heartbeatDir, attentionDir,
+			WithTabRecordIntervals(5*time.Millisecond, 10*time.Millisecond, time.Hour),
+			WithTabRecordHookClaims(lookup),
+		)
+		ctx := context.Background()
+		tabWriter.ensure(ctx, "tab-1")
+
+		posts := writer.snapshot()
+		gomega.Expect(posts).NotTo(gomega.BeEmpty())
+		gomega.Expect(posts[0].record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(posts[0].record.Question.Channel).To(gomega.Equal(ObservedChannelHookPermission))
+		gomega.Expect(claimedItem).To(gomega.Equal("hash-1"))
+
+		// The claim is released without any hook file changing; the poll sees it
+		// and re-posts the prompt with the pane channel.
+		held.Store(false)
+		tabWriter.poll(ctx)
+		posts = writer.snapshot()
+		gomega.Expect(posts).To(gomega.HaveLen(2))
+		gomega.Expect(posts[1].record.Question).NotTo(gomega.BeNil())
+		gomega.Expect(posts[1].record.Question.Channel).To(gomega.Equal(ObservedChannelPane))
+	})
+
 	ginkgo.It("ends the question when an operator prompt preceded a supersede-by-idle close", func() {
 		heartbeatDir := ginkgo.GinkgoT().TempDir()
 		attentionDir := ginkgo.GinkgoT().TempDir()
