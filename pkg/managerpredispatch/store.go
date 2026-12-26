@@ -296,6 +296,55 @@ func (e *gateEnv) saveStored(
 	return nil
 }
 
+// advanceRecordedAt rewrites only the store's recorded_at stamp, keeping every
+// other field as stored. A no-change `--save` uses it: the provenance gate
+// (agents/goal-drive.md clause (0)(b)) compares a handed recorded_at with the
+// store's own, and a stamp left at the prior tick holds a correct row on a
+// mismatch. A full saveStored rewrite would drop a stored bucket_sets when
+// this tick staged none, so only the stamp moves.
+func (e *gateEnv) advanceRecordedAt(subject string, recordedAt *string) error {
+	path := e.statePath(subject)
+	data, err := readFileWithLegacy(path)
+	if err != nil {
+		return err
+	}
+	parsed, err := parseJSONValue(e.ctx, data)
+	if err != nil {
+		return err
+	}
+	object, ok := parsed.(*jsonObject)
+	if !ok {
+		return errorsErrorf(e.ctx, "state file is not a JSON object")
+	}
+	stamp := pyTimeISO(nowSeconds())
+	if recordedAt != nil {
+		stamp = *recordedAt
+	}
+	object.set("recorded_at", stamp)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	file, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := file.WriteString(encodePythonJSON(object, 2)); err != nil {
+		_ = file.Close()
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
 func (e *gateEnv) snapshotTasks(tracked []*task) *jsonObject {
 	tasks := newJSONObject()
 	for _, item := range tracked {
