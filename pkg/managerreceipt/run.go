@@ -30,13 +30,18 @@ var modeFlags = []string{
 	"--snapshot", "--count", "--record-verdict", "--record-outcome",
 }
 
-// modeFlagsReference is the reference helper's verb list, printed verbatim in the
-// "one of the arguments … is required" usage error so the parity fixture stays
-// exact; --gated is Go-only and absent from the captured help.
-var modeFlagsReference = []string{
-	"--start", "--finish", "--record", "--sweep-seconds", "--handback", "--check",
-	"--budget", "--debt", "--abandon", "--gate", "--render-cached", "--tokens",
-	"--snapshot", "--count", "--record-verdict", "--record-outcome",
+// referenceModes is the reference helper's verb list — modeFlags without the
+// Go-only --gated verb — printed verbatim in the "one of the arguments … is
+// required" usage error so the parity fixture stays exact.
+func referenceModes() []string {
+	out := make([]string, 0, len(modeFlags))
+	for _, name := range modeFlags {
+		if name == "--gated" {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
 }
 
 // options is the parsed CLI surface.
@@ -155,7 +160,7 @@ func parseArgs(args []string) (*options, error) {
 		return nil, &usageError{"unrecognized arguments: " + strings.Join(unrecognized, " ")}
 	}
 	if len(opts.modes) == 0 {
-		return nil, &usageError{"one of the arguments " + strings.Join(modeFlagsReference, " ") + " is required"}
+		return nil, &usageError{"one of the arguments " + strings.Join(referenceModes(), " ") + " is required"}
 	}
 	return opts, nil
 }

@@ -51,9 +51,11 @@ func (e *gateEnv) retryReasons(vault string, tracked []*task, now time.Time) []s
 // expired: a task whose last_auto_resume is at least 30 minutes old, still
 // in_progress in planning or execution, with no live session. A task whose
 // last_auto_resume is younger than the window is withheld by the crash-loop cap
-// and is not due. A newly dead worker already moves the live digest through the
-// liveness input; this covers the retry that fires once the stored dead state
-// has settled.
+// and is not due. A task with no last_auto_resume (never auto-resumed) or an
+// unparseable one is due: the cap cannot hold without a stamp, so the gate's
+// first auto-resume is owed. A newly dead worker also moves the live digest
+// through the liveness input; this covers the retry that fires once the stored
+// dead state has settled.
 //
 // The check deliberately over-approximates the auto-resume gate's other
 // clauses (blocked_by, shared ids, roster, transcript staleness, mode, remote):
@@ -86,15 +88,21 @@ func (e *gateEnv) crashLoopRetryReason(vault string, item *task, now time.Time) 
 	}
 	fm, has := splitFrontmatter(body)
 	if !has {
-		return "", false
+		return fmt.Sprintf(
+			"crash-loop auto-resume due for %s (no readable frontmatter — last_auto_resume unknown)",
+			pyRepr(item.Name)), true
 	}
 	stamp := strings.TrimSpace(fmScalar(fm, "last_auto_resume"))
 	if stamp == "" {
-		return "", false
+		return fmt.Sprintf(
+			"crash-loop auto-resume due for %s (no last_auto_resume — never auto-resumed)",
+			pyRepr(item.Name)), true
 	}
 	parsed, hasStamp, err := pkg.ParseDeferDate(e.ctx, stamp)
 	if err != nil || !hasStamp {
-		return "", false
+		return fmt.Sprintf(
+			"crash-loop auto-resume due for %s (unreadable last_auto_resume %s)",
+			pyRepr(item.Name), pyRepr(stamp)), true
 	}
 	if now.Sub(parsed) < crashLoopWindow {
 		return "", false

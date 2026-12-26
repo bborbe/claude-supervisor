@@ -111,8 +111,8 @@ tier down. The sweep is the product; everything else is delegated.
      (it prints `retry-inputs: crash-loop-auto-resume,reap-notice-open`) means the
      predicate reads a tree with either the 30-minute crash-loop auto-resume or the
      repeated reap notice for a finished worker whose closer is still OPEN as
-     `NOT-FROZEN`; any other exit means an older binary — **dispatch anyway** (run the
-     block as written) and say so in the report.
+     `NOT-FROZEN`; a non-zero exit of that `--retry-inputs` call means an older binary —
+     **dispatch anyway** (run the block as written) and say so in the report.
 
      ⚠️ **No age bound, deliberately.** `digest_of` hashes the four inputs that create work
      without changing anything a sweep classifies — `flag`, `flag_set_by`, `approved_at`

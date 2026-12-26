@@ -49,7 +49,7 @@ var _ = ginkgo.Describe("topic-act-predicate-gate", func() {
 				"   - **Sweep** — dispatch `supervisor:goal-sweep-reader` for the goal.\n")
 		_, stderr, code := runCheck(runTopicActPredicateGate, root)
 		gomega.Expect(code).To(gomega.Equal(1))
-		gomega.Expect(stderr).To(gomega.ContainSubstring("never names the `retry-inputs` check"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("never names the `--retry-inputs` check"))
 	})
 
 	ginkgo.It("fails when the gate carries an age bound", func() {

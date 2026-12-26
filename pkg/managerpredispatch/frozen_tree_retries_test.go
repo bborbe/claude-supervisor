@@ -20,7 +20,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/managerpredispatch"
 )
 
-// The frozen-tree predicate's time-based retry inputs (SC3): the 30-minute
+// The frozen-tree predicate's time-based retry inputs: the 30-minute
 // crash-loop auto-resume and the repeated reap notice for a finished worker
 // whose closer is still OPEN must read NOT-FROZEN; the same tree without either
 // reads FROZEN. A newly dead or parked worker already moves the live digest and
@@ -182,6 +182,24 @@ Tags: [[Task]]
 		predicated := runGate(root, "", "--predicate")
 		Expect(predicated.exit).To(Equal(0), predicated.stdout+predicated.stderr)
 		Expect(predicated.stdout).To(HavePrefix("FROZEN"))
+	})
+
+	It("reads NOT-FROZEN when a dead row has no last_auto_resume", func() {
+		root := setupRoot("Orphan", orphanBody)
+		prime(root)
+		predicated := runGate(root, "", "--predicate")
+		Expect(predicated.exit).To(Equal(1), predicated.stdout+predicated.stderr)
+		Expect(predicated.stdout).To(ContainSubstring("no last_auto_resume — never auto-resumed"))
+	})
+
+	It("reads NOT-FROZEN when last_auto_resume is unparseable", func() {
+		body := strings.Replace(orphanBody,
+			"goals:\n", "last_auto_resume: \"not-a-date\"\ngoals:\n", 1)
+		root := setupRoot("Orphan", body)
+		prime(root)
+		predicated := runGate(root, "", "--predicate")
+		Expect(predicated.exit).To(Equal(1), predicated.stdout+predicated.stderr)
+		Expect(predicated.stdout).To(ContainSubstring("unreadable last_auto_resume"))
 	})
 
 	It("reads NOT-FROZEN when a finished worker's closer is still OPEN", func() {

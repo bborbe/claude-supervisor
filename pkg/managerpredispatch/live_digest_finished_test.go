@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -170,7 +171,12 @@ Tags: [[Task]]
 	})
 
 	It("reads NOT-FROZEN when an active row's liveness flips live", func() {
-		root := setupRoot(activeTaskBody)
+		// A recent last_auto_resume keeps the dead row inside the crash-loop cap,
+		// so the flip to live is what moves the live digest.
+		recent := time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339)
+		body := strings.Replace(activeTaskBody,
+			"goals:\n", "last_auto_resume: \""+recent+"\"\ngoals:\n", 1)
+		root := setupRoot(body)
 		prime(root, "Finished")
 		addLiveRegistry(root, "active-session")
 		predicated := runGate(root, "", "--predicate")

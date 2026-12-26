@@ -148,9 +148,9 @@ func runTopicActPredicateGate(root string, _ []string, stdout, stderr io.Writer)
 	// OPEN. The predicate carries them as inputs only in a wrapper that answers the
 	// `--retry-inputs` marker, so the gate clause must name that check: a `FROZEN` verdict
 	// from a binary whose predicate lacks the retry inputs would silence a due retry.
-	if !strings.Contains(clause, "retry-inputs") {
+	if !strings.Contains(clause, "--retry-inputs") {
 		failures = append(failures, fmt.Sprintf(
-			"%s's gate clause never names the `retry-inputs` check -- a `FROZEN` verdict "+
+			"%s's gate clause never names the `--retry-inputs` check -- a `FROZEN` verdict "+
 				"from a wrapper whose predicate lacks the crash-loop auto-resume and the "+
 				"repeated reap notice would silence a due retry",
 			topicActGateAct))

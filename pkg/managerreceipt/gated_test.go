@@ -7,6 +7,7 @@ package managerreceipt
 import (
 	"bytes"
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -66,5 +67,23 @@ func TestGatedIsEmptyWithoutAReceipt(t *testing.T) {
 	code, out := runReceipt(t, "--gated", "--topic", "Topic One")
 	if code != 0 || strings.TrimSpace(out) != "" {
 		t.Fatalf("gated without receipt: exit %d out %q", code, out)
+	}
+}
+
+func TestGatedIgnoresAnEarlierRoundsGateEntry(t *testing.T) {
+	root := gatedTestEnv(t)
+	if code, out := runReceipt(t, "--start", "--topic", "Topic One", "--tier", "topic"); code != 0 {
+		t.Fatalf("start: exit %d: %s", code, out)
+	}
+	// An entry written before round_started_at belongs to an earlier round and must
+	// not be listed.
+	stateDir := filepath.Join(root, "state")
+	if err := os.WriteFile(filepath.Join(stateDir, "topic-one.gated"),
+		[]byte("1000000000.000 readings\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out := runReceipt(t, "--gated", "--topic", "Topic One")
+	if code != 0 || strings.TrimSpace(out) != "" {
+		t.Fatalf("gated with an earlier entry: exit %d out %q", code, out)
 	}
 }
