@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.602.3
 
 - perf: **a single-session task lookup verifies the one page the shared index snapshot names instead of walking every vault page directory when that page changed after the snapshot read.** In the v0.602.0 300 s SC4 profile `TaskIndexCache.TaskOfChecked` cost 0.68 s = 2.37 % of samples: the answer-tier lookup's snapshot fast path rejected a page whose mtime was after the snapshot's read time and fell through to `IndexChecked`, which lists all 20,092 task and goal pages (`listPageFilesChecked` 0.58 s). `sharedTask` now re-reads that single page (`readStamped`) and answers the lookup when the page still carries the session's `claude_session_id` stamp; a page that no longer carries the stamp, or cannot be read, still falls back to the walk. Tests: `pkg/fleetsessions/task_index_cache_test.go` (changed page verified without a walk; changed page without the stamp falls back to the walk). Change set: `pkg/fleetsessions/task_index_cache.go`, `pkg/fleetsessions/task_index_cache_test.go`, `CHANGELOG.md`. Task: ca79ca06-ba3c-435d-8415-750d06b59f29
 
