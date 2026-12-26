@@ -321,6 +321,9 @@ func (e *gateEnv) advanceRecordedAt(subject string, recordedAt *string) error {
 		stamp = *recordedAt
 	}
 	object.set("recorded_at", stamp)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
 	tmp := path + ".tmp"
 	file, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
