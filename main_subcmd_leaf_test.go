@@ -204,6 +204,44 @@ var _ = ginkgo.Describe("the ported leaf subcommands", func() {
 			gomega.Expect(errOut.String()).To(gomega.ContainSubstring(`resolve-task-file: no page named "Missing Name"`))
 		})
 
+		ginkgo.It("emits one JSON object per name with --json, candidates included on ambiguity", func() {
+			root, err := os.MkdirTemp("", "leafport-json-")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			ginkgo.DeferCleanup(func() { gomega.Expect(os.RemoveAll(root)).To(gomega.Succeed()) })
+			for _, rel := range []string{
+				"vault-a/25 Tasks/Alpha.md",
+				"vault-b/25 Tasks/Alpha.md",
+				"vault-a/24 Goals/Goal One.md",
+			} {
+				full := filepath.Join(root, rel)
+				gomega.Expect(os.MkdirAll(filepath.Dir(full), 0o755)).To(gomega.Succeed())
+				gomega.Expect(os.WriteFile(full, []byte("---\n---\n"), 0o600)).To(gomega.Succeed())
+			}
+
+			previous := leafVaultRefs
+			leafVaultRefs = func(context.Context) ([]pkg.VaultRef, error) {
+				return []pkg.VaultRef{
+					{Path: filepath.Join(root, "vault-a"), TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+					{Path: filepath.Join(root, "vault-b"), TasksDir: "25 Tasks", GoalsDir: "24 Goals"},
+				}, nil
+			}
+			ginkgo.DeferCleanup(func() { leafVaultRefs = previous })
+			previousStdin := leafStdin
+			leafStdin = strings.NewReader("Alpha\nGoal One\nMissing Name\n")
+			ginkgo.DeferCleanup(func() { leafStdin = previousStdin })
+
+			var out, errOut bytes.Buffer
+			code := runResolveTaskFile([]string{"--stdin", "--json"}, &out, &errOut)
+
+			gomega.Expect(code).To(gomega.Equal(0))
+			gomega.Expect(out.String()).To(gomega.Equal(strings.Join([]string{
+				`{"path":"","candidates":["` + filepath.Join(root, "vault-a", "25 Tasks", "Alpha.md") + `","` + filepath.Join(root, "vault-b", "25 Tasks", "Alpha.md") + `"]}`,
+				`{"path":"` + filepath.Join(root, "vault-a", "24 Goals", "Goal One.md") + `"}`,
+				`{"path":""}`,
+				"",
+			}, "\n")))
+		})
+
 		ginkgo.It("refuses with a usage error when given no name at all", func() {
 			previous := leafStdin
 			leafStdin = strings.NewReader("")

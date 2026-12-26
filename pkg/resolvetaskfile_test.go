@@ -200,6 +200,24 @@ var _ = ginkgo.Describe("resolve task file — the rule the Python pinned", func
 		gomega.Expect(got).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("resolves a symlinked page as a regular file and ignores a symlink to a directory", func() {
+		gomega.Expect(os.Symlink(
+			filepath.Join(root, "25 Tasks", "Some Task.md"),
+			filepath.Join(root, "25 Tasks", "Linked Task.md"),
+		)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(
+			filepath.Join(root, "25 Tasks"),
+			filepath.Join(root, "25 Tasks", "Linked Dir.md"),
+		)).To(gomega.Succeed())
+
+		got, candidates := Resolve("Linked Task", vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/Linked Task.md")))
+		gomega.Expect(candidates).To(gomega.BeEmpty())
+
+		got, _ = Resolve("Linked Dir", vaults)
+		gomega.Expect(got).To(gomega.BeEmpty(), "a symlink to a directory is not a page")
+	})
+
 	ginkgo.It("announces only the tasks tier when that tier is ambiguous, never the goals", func() {
 		// The tier condition is `not tasks`, not "tasks had no unique hit": a caller given
 		// a goal path here would attribute the session to the wrong page entirely. The
