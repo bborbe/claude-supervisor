@@ -596,3 +596,76 @@ var _ = ginkgo.Describe("headless spawn record identity", func() {
 		gomega.Expect(first.Owner).To(gomega.Equal("goal:Goal One"))
 	})
 })
+
+// compactOwnerPages adds the compact index reader to fakeOwnerPages and counts
+// both read shapes, so a spec can prove the compact reader is preferred.
+type compactOwnerPages struct {
+	fakeOwnerPages
+	compactCalls int
+	listAllCalls int
+	compactErr   error
+}
+
+func (c *compactOwnerPages) ListAll(ctx context.Context, kind string) ([]VaultAPIRow, error) {
+	c.listAllCalls++
+	return c.fakeOwnerPages.ListAll(ctx, kind)
+}
+
+func (c *compactOwnerPages) ListIndexFieldsAt(
+	_ context.Context, kind string, _ []string,
+) ([]IndexRow, time.Time, error) {
+	c.compactCalls++
+	if c.compactErr != nil {
+		return nil, time.Time{}, c.compactErr
+	}
+	return IndexRowsFromVaultRows(c.rows[kind]), time.Now(), nil
+}
+
+var _ = ginkgo.Describe("SessionOwnerResolver compact index read", func() {
+	ginkgo.It("resolves a task page stamp through the compact reader without ListAll", func() {
+		pages := &compactOwnerPages{fakeOwnerPages: fakeOwnerPages{rows: map[string][]VaultAPIRow{
+			"task": {{Title: "Some Task", SessionID: "worker-1", Goals: []string{"[[Goal One]]"}}},
+		}}}
+		resolver := NewSessionOwnerResolver(pages, nil)
+
+		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.Equal("goal:Goal One"))
+		gomega.Expect(pages.compactCalls).To(gomega.Equal(1))
+		gomega.Expect(pages.listAllCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("resolves a goal page stamp through the compact reader without ListAll", func() {
+		pages := &compactOwnerPages{fakeOwnerPages: fakeOwnerPages{rows: map[string][]VaultAPIRow{
+			"goal": {{Title: "Goal One", SessionID: "mgr-1"}},
+		}}}
+		resolver := NewSessionOwnerResolver(pages, nil)
+
+		gomega.Expect(resolver.ResolveOwner(context.Background(), "mgr-1")).To(gomega.Equal("goal:Goal One"))
+		gomega.Expect(pages.compactCalls).To(gomega.Equal(2))
+		gomega.Expect(pages.listAllCalls).To(gomega.Equal(0))
+	})
+
+	ginkgo.It("falls back to ListAll on an unknown projection field", func() {
+		pages := &compactOwnerPages{
+			fakeOwnerPages: fakeOwnerPages{rows: map[string][]VaultAPIRow{
+				"task": {{Title: "Some Task", SessionID: "worker-1", Goals: []string{"[[Goal One]]"}}},
+			}},
+			compactErr: ErrVaultAPIUnknownField,
+		}
+		resolver := NewSessionOwnerResolver(pages, nil)
+
+		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.Equal("goal:Goal One"))
+		gomega.Expect(pages.compactCalls).To(gomega.Equal(1))
+		gomega.Expect(pages.listAllCalls).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("returns empty on a compact read error rather than falling back to fleet", func() {
+		pages := &compactOwnerPages{
+			fakeOwnerPages: fakeOwnerPages{},
+			compactErr:     os.ErrClosed,
+		}
+		resolver := NewSessionOwnerResolver(pages, &fakeOwnerLedger{rows: map[string]*LedgerRow{}})
+
+		gomega.Expect(resolver.ResolveOwner(context.Background(), "worker-1")).To(gomega.BeEmpty())
+		gomega.Expect(pages.listAllCalls).To(gomega.Equal(0))
+	})
+})
