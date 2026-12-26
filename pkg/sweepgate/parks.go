@@ -268,12 +268,43 @@ func parkGateContext(ctx context.Context, tasks []Task, records []FeedRecord) Ga
 	return gc
 }
 
-// ApplyExternalWaits sets ExternalWait from the row's current owner.
-func ApplyExternalWaits(tasks []Task, feed map[string]FeedRecord) {
+// ApplyExternalWaits sets ExternalWait from the row's current owner's newest Stop
+// record.
+//
+// records is a session-id → newest Stop record map (NewestStopRecords over the
+// event-log fold), never the collapsed one-record-per-session feed: the fold's
+// collapse keeps the first record (or a raised gate), so an older Stop carrying
+// `⏰ Ends:` would file a row external forever and a newer Stop declaring one
+// would be missed (the reader's `roundreadings/wait.go` `EndsSlot` tie-break).
+//
+// A row with an open gate (FeedGate) is never an external wait: a raised gate is
+// the worker asking the human, not a machine-watched wait. ApplyUnregisteredParks
+// runs before this and sets FeedGate.
+func ApplyExternalWaits(tasks []Task, records map[string]FeedRecord) {
 	for i := range tasks {
 		sid := tasks[i].Session
-		tasks[i].ExternalWait = sid != "" && IsExternalWait(feed[sid])
+		tasks[i].ExternalWait = sid != "" && !tasks[i].FeedGate && IsExternalWait(records[sid])
 	}
+}
+
+// NewestStopRecords picks each session's newest Stop record from the event-log
+// fold.
+//
+// The attention log is append-only, so every Stop record a session ever wrote
+// stays in the fold; the declaration is the NEWEST one only. Ties keep the first
+// seen (the fold is ordered by item id, so the choice is stable).
+func NewestStopRecords(records []FeedRecord) map[string]FeedRecord {
+	out := make(map[string]FeedRecord)
+	for _, rec := range records {
+		if rec.Event != "Stop" || rec.SessionID == "" {
+			continue
+		}
+		prev, ok := out[rec.SessionID]
+		if !ok || rec.TS > prev.TS {
+			out[rec.SessionID] = rec
+		}
+	}
+	return out
 }
 
 // ApplyDeclaredWaits sets DeclaredWaitActive from the row's own declared_wait.

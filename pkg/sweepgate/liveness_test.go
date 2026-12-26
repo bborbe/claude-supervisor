@@ -283,9 +283,12 @@ var _ = ginkgo.Describe("resolves liveness", func() {
 			To(gomega.Equal(LivenessLive))
 	})
 
-	ginkgo.It("reports a waiting registry record parked", func() {
+	ginkgo.It("reports a waiting registry record live — the roster status is not a raised gate", func() {
+		// The registry's `waiting` status is the transient turn-ended state; the
+		// runbook's waiting-on-human says to confirm the gate. A turn that ended
+		// with a machine-watched wait is waiting-external, not waiting-on-human.
 		gomega.Expect(LivenessOf(context.Background(), "waiting", registry, feed, noBeat)).
-			To(gomega.Equal(LivenessParked))
+			To(gomega.Equal(LivenessLive))
 	})
 
 	ginkgo.It("reports a gated registry record parked", func() {
@@ -301,7 +304,7 @@ var _ = ginkgo.Describe("resolves liveness", func() {
 	})
 
 	ginkgo.It("prefers live over parked over none across the id set", func() {
-		ids := []string{"dead", "waiting"}
+		ids := []string{"dead", "gated"}
 		gomega.Expect(LivenessOfSet(context.Background(), ids, registry, feed, noBeat)).
 			To(gomega.Equal(LivenessParked))
 		ids = []string{"dead", "live"}

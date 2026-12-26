@@ -50,6 +50,7 @@ var Glyphs = map[string]string{
 	"declared":     "⌛",
 	"hold":         "⏸️",
 	"problem":      "⚠️",
+	"orphaned":     "⚠️",
 	"ready":        "🚀",
 	"yours":        "👤",
 	"done":         "✅",
@@ -69,6 +70,7 @@ var BucketOrder = []string{
 	"declared",
 	"hold",
 	"problem",
+	"orphaned",
 	"ready",
 	"yours",
 	"done",
@@ -127,12 +129,18 @@ func Classify(now time.Time, t Task) (string, string) {
 	if pair, ok := buckets[t.Status]; ok {
 		return pair[0], pair[1]
 	}
-	// A raised gate IS the worker asking the human.
-	if t.Phase == "human_review" {
+	// A raised gate IS the worker asking the human. The open gate is read
+	// regardless of liveness: a gate left open by a dead session still waits on
+	// the operator (the reader's waiting-on-human is liveness-independent).
+	if t.Phase == "human_review" || t.FeedGate {
 		return "⌛ waiting-on-human", "waiting"
 	}
-	// A parked worker is waiting on a human, sharper than any work state.
-	if t.Liveness == LivenessParked {
+	// A parked worker is waiting on a human, sharper than any work state — but a
+	// row whose turn ended with a machine-watched wait declaration is
+	// waiting-external, not waiting-on-human: the registry's transient `waiting`
+	// status is not a raised gate (the runbook: confirm the gate). A genuinely
+	// gated row has ExternalWait false (ApplyExternalWaits clears it on FeedGate).
+	if t.Liveness == LivenessParked && !t.ExternalWait {
 		return "⌛ waiting-on-human", "waiting"
 	}
 	// `todo` is the operator's approval boundary: unapproved work is not ready.
@@ -159,6 +167,15 @@ func Classify(now time.Time, t Task) (string, string) {
 	if isYours(t) {
 		return "👤 YOURS", "yours"
 	}
+	// An ownerless in_progress row with a recorded session id is orphaned: the
+	// worker died mid-work. It is never progressing and never stuck (the reader's
+	// rule: "an ownerless in_progress row is NEVER progressing"), so this arm
+	// sits before the stuck check and before the progressing fallthrough. An
+	// empty id set is NOT orphaned — that row never had an owner (the runbook's
+	// Orphaned exemption); a role'd row was claimed by the carve-out above.
+	if isOrphaned(t) {
+		return "⚠️ ORPHANED", "orphaned"
+	}
 	// Stuck is suppressed for a row held from outside: waiting is not stalled.
 	if t.Stuck && !IsWaiting(now, t) {
 		return "⚠️ problem", "problem"
@@ -176,6 +193,30 @@ func Classify(now time.Time, t Task) (string, string) {
 // so it keeps `progressing`; a genuinely blocked row is named better as blocked.
 func isYours(t Task) bool {
 	return nonSpawableRoles[t.Role] && !t.BlockedUpstream && t.Liveness != LivenessLive
+}
+
+// isOrphaned reports the runbook's Orphaned cell: `status: in_progress` with at
+// least one recorded session id and no live owner.
+//
+// ⚠️ The recorded-id half is load-bearing. An EMPTY id set is NOT this bucket: an
+// approved row that has never been started carries no id at all, and "no id"
+// is not "a session that died" — an empty-id `in_progress` row at `phase:
+// planning` is the ready-to-start offer, and one at `phase: execution` is not an
+// orphan either (the runbook's Orphaned exemption). Only a row that records an
+// owner and has none live is orphaned.
+func isOrphaned(t Task) bool {
+	if t.Status != "in_progress" || t.Liveness != LivenessNone {
+		return false
+	}
+	if t.Session != "" {
+		return true
+	}
+	for _, id := range t.SessionIDs {
+		if id != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // isOffer reports the approved-and-not-yet-started arm. `next` is kept because

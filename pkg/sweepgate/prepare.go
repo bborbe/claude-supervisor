@@ -85,7 +85,10 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	EnrichLiveness(ctx, cfg, tasks, registry, feed, nil)
 	parkSeconds, parkBasis, _ := ParkThreshold(cfg, branch, cfg.Subject, now)
 	ApplyUnregisteredParks(ctx, cfg, tasks, feed, records, registry, now, parkSeconds)
-	ApplyExternalWaits(tasks, feed)
+	// The newest Stop record per session, from the full event-log fold — not the
+	// collapsed feed — so a stale older `⏰ Ends:` record cannot paint the row
+	// external and a newer one is never missed.
+	ApplyExternalWaits(tasks, NewestStopRecords(cfg.eventLogItems()))
 	ApplyDeclaredWaits(tasks)
 
 	statePath, err := statePathForLoad(ctx, cfg, cfg.Subject)

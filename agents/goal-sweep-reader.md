@@ -71,6 +71,8 @@ If the tracked set is empty, say so and stop. Do not widen it by globbing, `goal
 
 Per task file, read the frontmatter (`status` / `phase` / `role` / `claude_session_id` / `metrics_sessions` / `flag` / `blocked_by` / `defer_date` / `declared_wait` / `last_auto_resume`) and the tail of `# Progress`. Report only what is on disk this run — never infer progress from a session's status, and never carry a reading forward from the prior snapshot.
 
+⚠️ **The task's NAME is its filename with exactly ONE trailing `.md` removed — never strip a second `.md`.** The bucket map and every table row key on that name, and the gate's row name comes from the vault index with one `.md` stripped, so a row whose title itself ends in `.md` (a page named `…docs-session-record.md.md`) is named `…docs-session-record.md`. Stripping `.md` twice (or taking the title from a wikilink or a heading) produced `…docs-session-record` and a name-mismatch disagreement against the gate on 10 of 11 ticks measured 2026-12-26 — the gate was right and the reader's name was wrong. Use the basename minus its single `.md` suffix, e.g. `basename "$path" .md` or `os.path.basename(path)[:-3]`.
+
 ⚠️ **Every list-valued key in that read list is a LIST — multi-valued, never a scalar on the `key:` line.** `blocked_by` and `metrics_sessions` are the two this sweep consumes, and in this vault both are written as a multi-line YAML block (the inline form is also valid — read whichever is present):
 
 ```yaml
