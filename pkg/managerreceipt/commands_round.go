@@ -491,6 +491,28 @@ func (r *Runner) gate(ctx context.Context, topic, branch, step string) (int, err
 	return 0, nil
 }
 
+// gated prints the steps the frozen-tree predicate suppressed in this round, one
+// per line. A topic round reads it at row 5 to learn the round's head verdict
+// without re-running the predicate after the sweep's own `--save`.
+func (r *Runner) gated(ctx context.Context, topic, branch string) (int, error) {
+	s, err := slug(ctx, topic, branch)
+	if err != nil {
+		return 1, err
+	}
+	now := r.epoch()
+	started, _, _ := r.window(ctx, s, now)
+	if started == nil {
+		return 0, nil
+	}
+	for _, entry := range r.readGated(s) {
+		ts := entry[0].(float64)
+		if float64(int(*started)) <= ts && ts <= now+1 {
+			fmt.Fprintln(r.Out, entry[1].(string))
+		}
+	}
+	return 0, nil
+}
+
 // debt prints the open debt and exits 12 while any step is unpaid.
 func (r *Runner) debt(
 	ctx context.Context, topic, branch string, only []string, session string,

@@ -26,6 +26,15 @@ const usageLine = `usage: manager-receipt [-h] (--start | --finish | --record |
 // modeFlags are the mutually exclusive verbs, in the reference's group order.
 var modeFlags = []string{
 	"--start", "--finish", "--record", "--sweep-seconds", "--handback", "--check",
+	"--budget", "--debt", "--abandon", "--gate", "--gated", "--render-cached", "--tokens",
+	"--snapshot", "--count", "--record-verdict", "--record-outcome",
+}
+
+// modeFlagsReference is the reference helper's verb list, printed verbatim in the
+// "one of the arguments … is required" usage error so the parity fixture stays
+// exact; --gated is Go-only and absent from the captured help.
+var modeFlagsReference = []string{
+	"--start", "--finish", "--record", "--sweep-seconds", "--handback", "--check",
 	"--budget", "--debt", "--abandon", "--gate", "--render-cached", "--tokens",
 	"--snapshot", "--count", "--record-verdict", "--record-outcome",
 }
@@ -44,6 +53,7 @@ type options struct {
 	debt          bool
 	abandon       bool
 	gate          bool
+	gated         bool
 	renderCached  bool
 	tokens        bool
 	snapshot      bool
@@ -99,8 +109,8 @@ func parseArgs(args []string) (*options, error) {
 		isMode := false
 		switch name {
 		case "--start", "--finish", "--record", "--handback", "--check", "--budget",
-			"--debt", "--abandon", "--gate", "--render-cached", "--tokens", "--snapshot",
-			"--count", "--record-verdict", "--record-outcome":
+			"--debt", "--abandon", "--gate", "--gated", "--render-cached", "--tokens",
+			"--snapshot", "--count", "--record-verdict", "--record-outcome":
 			takesValue = false
 			isMode = true
 		case "--sweep-seconds":
@@ -145,7 +155,7 @@ func parseArgs(args []string) (*options, error) {
 		return nil, &usageError{"unrecognized arguments: " + strings.Join(unrecognized, " ")}
 	}
 	if len(opts.modes) == 0 {
-		return nil, &usageError{"one of the arguments " + strings.Join(modeFlags, " ") + " is required"}
+		return nil, &usageError{"one of the arguments " + strings.Join(modeFlagsReference, " ") + " is required"}
 	}
 	return opts, nil
 }
@@ -177,6 +187,8 @@ func (o *options) addMode(name string) error {
 		o.abandon = true
 	case "--gate":
 		o.gate = true
+	case "--gated":
+		o.gated = true
 	case "--render-cached":
 		o.renderCached = true
 	case "--tokens":
@@ -320,6 +332,8 @@ func (r *Runner) dispatchMode(ctx context.Context, a *options, subject string) (
 			return 0, &usageError{"--gate needs --step"}
 		}
 		return r.gate(ctx, subject, a.branch, a.step)
+	case a.gated:
+		return r.gated(ctx, subject, a.branch)
 	case a.sweepSeconds != nil:
 		if a.branch != "fleet" {
 			return 0, &usageError{"--sweep-seconds is fleet-only: the sweep leg is the fleet round's, " +

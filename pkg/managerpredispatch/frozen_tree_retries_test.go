@@ -16,6 +16,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerpredispatch"
 )
 
@@ -147,6 +148,19 @@ Tags: [[Task]]
 		writeFile(root, ".claude/projects/project-1/"+sid+".jsonl", line+"\n")
 	}
 
+	// useListFieldsAPI swaps the vault-api fake for one whose task rows serve
+	// ProgressHash and Met, the way vault-api's list projection does, so
+	// taskFromRow reads no page body and the retry checks must fetch it lazily.
+	// failPageFor makes one task's page read fail.
+	useListFieldsAPI := func(root, failPageFor string) {
+		previous := managerpredispatch.VaultAPIClient
+		managerpredispatch.VaultAPIClient = &listFieldsVaultAPI{
+			inner:       &diskVaultAPI{root: root},
+			failPageFor: failPageFor,
+		}
+		DeferCleanup(func() { managerpredispatch.VaultAPIClient = previous })
+	}
+
 	orphanWithResume := func(resumeAgo time.Duration) string {
 		stamp := time.Now().Add(-resumeAgo).UTC().Format(time.RFC3339)
 		return strings.Replace(orphanBody,
@@ -191,6 +205,43 @@ Tags: [[Task]]
 		Expect(predicated.stdout).To(HavePrefix("FROZEN"))
 	})
 
+	It("reads NOT-FROZEN when a finished worker's closer is UNREADABLE", func() {
+		root := setupRoot("Finished", finishedBody)
+		addLiveRegistry(root, "finished-session")
+		prime(root)
+		predicated := runGate(root, "", "--predicate")
+		Expect(predicated.exit).To(Equal(1), predicated.stdout+predicated.stderr)
+		Expect(predicated.stdout).To(ContainSubstring("NOT-FROZEN"))
+		Expect(predicated.stdout).To(ContainSubstring("reap notice due for 'Finished'"))
+	})
+
+	It("reads the page lazily when the row serves ProgressHash and Met", func() {
+		root := setupRoot("Orphan", orphanWithResume(40*time.Minute))
+		useListFieldsAPI(root, "")
+		prime(root)
+		predicated := runGate(root, "", "--predicate")
+		Expect(predicated.exit).To(Equal(1), predicated.stdout+predicated.stderr)
+		Expect(predicated.stdout).To(ContainSubstring("crash-loop auto-resume due for 'Orphan'"))
+	})
+
+	It("reads FROZEN when the row serves ProgressHash and Met and no retry is due", func() {
+		root := setupRoot("Orphan", orphanWithResume(10*time.Minute))
+		useListFieldsAPI(root, "")
+		prime(root)
+		predicated := runGate(root, "", "--predicate")
+		Expect(predicated.exit).To(Equal(0), predicated.stdout+predicated.stderr)
+		Expect(predicated.stdout).To(HavePrefix("FROZEN"))
+	})
+
+	It("reads NOT-FROZEN when the retry page read fails", func() {
+		root := setupRoot("Orphan", orphanWithResume(40*time.Minute))
+		useListFieldsAPI(root, "Orphan")
+		prime(root)
+		predicated := runGate(root, "", "--predicate")
+		Expect(predicated.exit).To(Equal(1), predicated.stdout+predicated.stderr)
+		Expect(predicated.stdout).To(ContainSubstring("retry inputs unreadable for 'Orphan'"))
+	})
+
 	It("reads FROZEN when the finished worker's closer is PARKED", func() {
 		root := setupRoot("Finished", finishedBody)
 		addLiveRegistry(root, "finished-session")
@@ -222,6 +273,40 @@ Tags: [[Task]]
 		Expect(predicated.stdout).To(ContainSubstring("NOT-FROZEN"))
 	})
 })
+
+// listFieldsVaultAPI serves the list projection's body-derived fields
+// (ProgressHash, Met) the way vault-api does, so taskFromRow never reads the
+// page and the retry checks must fetch it lazily through taskPageBody.
+type listFieldsVaultAPI struct {
+	inner       *diskVaultAPI
+	failPageFor string
+}
+
+func (a *listFieldsVaultAPI) ListVault(
+	ctx context.Context, kind, vault string,
+) ([]pkg.VaultAPIRow, error) {
+	rows, err := a.inner.ListVault(ctx, kind, vault)
+	if err != nil {
+		return nil, err
+	}
+	if kind == "task" {
+		for i := range rows {
+			hash, met := "served-hash", "—"
+			rows[i].ProgressHash = &hash
+			rows[i].Met = &met
+		}
+	}
+	return rows, nil
+}
+
+func (a *listFieldsVaultAPI) Page(
+	ctx context.Context, kind, id, vault string,
+) (pkg.VaultAPIPage, error) {
+	if a.failPageFor != "" && id == a.failPageFor {
+		return pkg.VaultAPIPage{}, fmt.Errorf("vault-api page read failed")
+	}
+	return a.inner.Page(ctx, kind, id, vault)
+}
 
 // The topic act leg's gate reads this marker before honouring a FROZEN verdict: a
 // wrapper without the retry inputs cannot answer FROZEN for a due crash-loop

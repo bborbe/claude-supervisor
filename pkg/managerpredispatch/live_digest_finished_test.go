@@ -141,8 +141,17 @@ Tags: [[Task]]
 		writeFile(root, ".claude/sessions/1.json", body)
 	}
 
+	// addClosedTranscript writes a closed-clean closer so the finished live row has
+	// no reap notice due: an OPEN or UNREADABLE closer is reaped as before and
+	// reads NOT-FROZEN.
+	addClosedTranscript := func(root, sid string) {
+		line := `{"type": "assistant", "timestamp": "2026-12-26T00:00:00.000Z", "message": {"role": "assistant", "content": [{"type": "text", "text": "👤 You: nothing — session closed"}]}}`
+		writeFile(root, ".claude/projects/project-1/"+sid+".jsonl", line+"\n")
+	}
+
 	It("stays FROZEN when a completed row's liveness flips live", func() {
 		root := setupRoot(finishedTaskBody)
+		addClosedTranscript(root, "finished-session")
 		prime(root, "Finished")
 		addLiveRegistry(root, "finished-session")
 		predicated := runGate(root, "", "--predicate")

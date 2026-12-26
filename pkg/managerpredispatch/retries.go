@@ -54,6 +54,11 @@ func (e *gateEnv) retryReasons(vault string, tracked []*task, now time.Time) []s
 // and is not due. A newly dead worker already moves the live digest through the
 // liveness input; this covers the retry that fires once the stored dead state
 // has settled.
+//
+// The check deliberately over-approximates the auto-resume gate's other
+// clauses (blocked_by, shared ids, roster, transcript staleness, mode, remote):
+// a false NOT-FROZEN costs one sweep, while a false FROZEN would silence a due
+// retry.
 func (e *gateEnv) crashLoopRetryReason(vault string, item *task, now time.Time) (string, bool) {
 	if item.Liveness != livenessNone {
 		return "", false
@@ -77,7 +82,7 @@ func (e *gateEnv) crashLoopRetryReason(vault string, item *task, now time.Time) 
 	}
 	body, ok := e.taskPageBody(vault, item)
 	if !ok {
-		return "", false
+		return retryInputsUnreadableReason(item), true
 	}
 	fm, has := splitFrontmatter(body)
 	if !has {
@@ -101,10 +106,11 @@ func (e *gateEnv) crashLoopRetryReason(vault string, item *task, now time.Time) 
 }
 
 // reapRetryReason reports a finished worker whose last closer is still OPEN:
-// status completed, phase done, zero open gating boxes, a live session, and the
-// session's last closer OPEN (reapcloser). The reap notice repeats until the
-// session closes clean or parks on the operator; a closed, parked or unreadable
-// closer is not this retry.
+// status completed, phase done, zero open gating boxes, a live session, and a
+// closer the canonical reap rule still reaps — OPEN, or UNREADABLE, because a
+// failed closer read never suppresses a reap (agents/goal-drive.md § fourth
+// read). Only CLOSED (closed clean) and PARKED (parked on the operator)
+// withhold the notice.
 func (e *gateEnv) reapRetryReason(vault string, item *task) (string, bool) {
 	if strings.ToLower(strings.TrimSpace(item.Status)) != "completed" {
 		return "", false
@@ -124,16 +130,26 @@ func (e *gateEnv) reapRetryReason(vault string, item *task) (string, bool) {
 	}
 	body, ok := e.taskPageBody(vault, item)
 	if !ok {
-		return "", false
+		return retryInputsUnreadableReason(item), true
 	}
 	if openGatingBoxes(body) != 0 {
 		return "", false
 	}
 	verdict, line := reapcloser.Classify(sid, e.projectsDir())
-	if verdict != reapcloser.Open {
+	if verdict != reapcloser.Open && verdict != reapcloser.Unreadable {
 		return "", false
 	}
 	return fmt.Sprintf("reap notice due for %s (%s)", pyRepr(item.Name), line), true
+}
+
+// retryInputsUnreadableReason is the fail-open reason when the page a retry
+// check reads cannot be fetched: an unreadable read is never evidence that no
+// retry is due, so the predicate answers NOT-FROZEN and the drive runs.
+func retryInputsUnreadableReason(item *task) string {
+	return fmt.Sprintf(
+		"retry inputs unreadable for %s (task page read failed) — cannot confirm no retry is due",
+		pyRepr(item.Name),
+	)
 }
 
 // taskPageBody returns the task page text: from the task when the row read
