@@ -78,6 +78,10 @@ type TabSpawnResult struct {
 
 // TabSpawner opens a named WezTerm tab for a worker.
 type TabSpawner interface {
+	// Preflight runs every refusal Spawn decides before its first side effect, and
+	// nothing else. A caller that must destroy something before it spawns — a
+	// restart kills the session it resumes — asks here first.
+	Preflight(ctx context.Context, request TabSpawnRequest) error
 	Spawn(ctx context.Context, request TabSpawnRequest) (*TabSpawnResult, error)
 }
 
@@ -143,17 +147,22 @@ type tabSpawner struct {
 	ownerResolver OwnerResolver
 }
 
-// Spawn opens the tab, names it, colours it and files the ledger row.
-//
-// The order is load-bearing and follows the node server: every refusal is
-// decided BEFORE the first side effect, because a spawn that fails after opening
-// a tab leaves an orphan pane the caller never learns about. An agent role is
-// refused first, so an agent never reaches the vault list, the role map, a tab
-// name reservation, a pane, a colour or a ledger row.
-func (s *tabSpawner) Spawn(
-	ctx context.Context,
-	request TabSpawnRequest,
-) (*TabSpawnResult, error) {
+// tabSpawnPlan is everything the refusals resolved, before any side effect.
+type tabSpawnPlan struct {
+	prompt string
+	vaults []Vault
+	target *WorkerTarget
+	role   *RoleResolution
+}
+
+// Preflight reports the refusal Spawn would answer for the request, or nil.
+func (s *tabSpawner) Preflight(ctx context.Context, request TabSpawnRequest) error {
+	_, err := s.plan(ctx, request)
+	return err
+}
+
+// plan resolves the request, running every refusal before the first side effect.
+func (s *tabSpawner) plan(ctx context.Context, request TabSpawnRequest) (*tabSpawnPlan, error) {
 	if err := refuseAgentTabUnlessOverridden(ctx, request); err != nil {
 		return nil, err
 	}
@@ -183,10 +192,39 @@ func (s *tabSpawner) Spawn(
 		}
 		target.Launcher, target.Source = launcher, request.LauncherSource
 	}
-	role, err := ResolveRole(ctx, s.roleMap, request.Role)
+	role, err := s.resolveRole(ctx, request)
 	if err != nil {
 		return nil, err
 	}
+	return &tabSpawnPlan{prompt: prompt, vaults: vaults, target: target, role: role}, nil
+}
+
+// resolveRole resolves the request's window and chip. The override that lifted
+// Rule 2's refusal must also choose the window: ResolveRole refuses an agent on
+// its own, so a resume that reached it was refused after its session was killed.
+func (s *tabSpawner) resolveRole(ctx context.Context, request TabSpawnRequest) (*RoleResolution, error) {
+	if request.AllowAgentTab && RefuseAgentTab(ctx, request.Role) != nil {
+		return ResolveOverriddenAgentRole(ctx, s.roleMap)
+	}
+	return ResolveRole(ctx, s.roleMap, request.Role)
+}
+
+// Spawn opens the tab, names it, colours it and files the ledger row.
+//
+// The order is load-bearing and follows the node server: every refusal is
+// decided BEFORE the first side effect, because a spawn that fails after opening
+// a tab leaves an orphan pane the caller never learns about. An agent role is
+// refused first, so an agent never reaches the vault list, the role map, a tab
+// name reservation, a pane, a colour or a ledger row.
+func (s *tabSpawner) Spawn(
+	ctx context.Context,
+	request TabSpawnRequest,
+) (*TabSpawnResult, error) {
+	plan, err := s.plan(ctx, request)
+	if err != nil {
+		return nil, err
+	}
+	prompt, vaults, target, role := plan.prompt, plan.vaults, plan.target, plan.role
 	model := LauncherModel(target.Launcher)
 
 	label := strings.TrimSpace(request.Label)
@@ -295,10 +333,14 @@ func (s *tabSpawner) recordSpawn(
 //
 // A manager's chip follows its kind — a topic manager is pink, goal and fleet
 // managers stay orange — resolved from the label against the vault's topic/goal
-// pages. Every other role keeps the role-map chip.
+// pages. An agent the operator pulled into a tab sits in the human window, so it
+// takes the human chip. Every other role keeps the role-map chip.
 func tabChip(role *RoleResolution, label, vault string, vaults []Vault) string {
 	if role.Role == RoleManager {
 		return ManagerChip(ManagerKindForLabel(label, vaultRootsFrom(vaults), FileExists))
+	}
+	if role.Role == RoleAgent {
+		return ChipForRole(&RoleResolution{Role: RoleHuman, Purpose: role.Purpose, Chip: role.Chip}, vault)
 	}
 	return ChipForRole(role, vault)
 }
