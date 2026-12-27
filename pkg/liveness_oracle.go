@@ -101,6 +101,19 @@ func (r OracleRow) Remote() bool {
 	return strings.HasPrefix(strings.ToLower(r.Source), "a2a") || r.Cluster()
 }
 
+// OracleRecord is one row of the session-record store's read view.
+//
+// Live is the store's own freshness verdict (observed_at inside its 60 s
+// window), and Activity is its PROJECTED activity word: a stale record reads
+// `unknown` rather than its last written word. Unlike OracleRow.Live, Live is a
+// plain bool — the store always answers the field, and a missing record is a
+// miss in the list, never a row with an absent flag.
+type OracleRecord struct {
+	SessionID string
+	Live      bool
+	Activity  string
+}
+
 // OracleRegistry is the identity registry, already read.
 //
 // Readable distinguishes an unreadable registry (nil on disk) from an empty one.
@@ -190,6 +203,12 @@ type OracleInput struct {
 	// TranscriptIdle is how long since the session's transcript was written.
 	// nil means no transcript resolved — no evidence either way.
 	TranscriptIdle *time.Duration
+
+	// Records is the session-record store's list route — the read view of every
+	// record, live and stale alike. RecordsReadable is false when the store
+	// could not be read at all, which is never "no record".
+	Records         []OracleRecord
+	RecordsReadable bool
 }
 
 // OracleResult is one verdict plus the source it turned on and why.
@@ -221,6 +240,10 @@ func OracleVerdict(in OracleInput) OracleResult {
 		}
 	}
 	sid := strings.ToLower(strings.TrimSpace(in.SessionID))
+
+	if verdict, ok := sessionRecordVerdict(in, sid); ok {
+		return verdict
+	}
 
 	if !in.Readable {
 		return localVerdict(in, sid, "the session-heartbeat endpoint could not be read")
@@ -259,6 +282,73 @@ func OracleVerdict(in OracleInput) OracleResult {
 			Message: "the endpoint listed no row for " + sid + " and the per-id route did not answer",
 		}
 	}
+}
+
+// sessionRecordVerdict answers LIVE from the session-record store when it holds
+// a fresh record for this session whose activity is not `exited`.
+//
+// ⚠️ The record is a POSITIVE source only. A stale record, an `exited` record
+// and an unreadable store all fall through to the heartbeat paths unchanged:
+// the record must never be the reason a session is declared ABSENT, because
+// ABSENT is the one verdict that authorises a resume.
+func sessionRecordVerdict(in OracleInput, sid string) (OracleResult, bool) {
+	if !in.RecordsReadable {
+		return OracleResult{}, false
+	}
+	matches := matchOracleRecords(in.Records, sid)
+	if len(matches) == 0 {
+		return OracleResult{}, false
+	}
+	if len(matches) > 1 {
+		return OracleResult{
+			State:   LivenessAmbiguous,
+			Source:  LivenessSourceSessionRecord,
+			Message: ambiguousMessage(len(matches), sid, recordIDs(matches)),
+		}, true
+	}
+	record := matches[0]
+	if !record.Live || record.Activity == string(ObservedActivityExited) {
+		return OracleResult{}, false
+	}
+	return OracleResult{
+		State:   LivenessLive,
+		Source:  LivenessSourceSessionRecord,
+		Message: record.SessionID + " (session record live, activity " + record.Activity + ")",
+	}, true
+}
+
+// matchOracleRecords resolves sid to records: an exact case-folded match wins,
+// otherwise every record sid is a prefix of — the same precedence exactRow and
+// prefixRows apply to heartbeat rows.
+func matchOracleRecords(records []OracleRecord, sid string) []OracleRecord {
+	var exact []OracleRecord
+	var prefixed []OracleRecord
+	for _, record := range records {
+		if record.SessionID == "" {
+			continue
+		}
+		lower := strings.ToLower(record.SessionID)
+		if lower == sid {
+			exact = append(exact, record)
+			continue
+		}
+		if strings.HasPrefix(lower, sid) {
+			prefixed = append(prefixed, record)
+		}
+	}
+	if len(exact) > 0 {
+		return exact
+	}
+	return prefixed
+}
+
+// recordIDs projects records to their ids.
+func recordIDs(records []OracleRecord) []string {
+	ids := make([]string, 0, len(records))
+	for _, record := range records {
+		ids = append(ids, record.SessionID)
+	}
+	return ids
 }
 
 // verdictForRow decides one session from its heartbeat row.

@@ -24,6 +24,10 @@ import (
 type OracleProbeSources struct {
 	Registry   SessionIdentityReader
 	Heartbeats HeartbeatReader
+	// Records is the session-record store. Nil leaves the record source
+	// unreadable, which is safe: the oracle then answers from the other sources
+	// and never manufactures ABSENT from a source it could not read.
+	Records    SessionRecordReader
 	PS         PsReader
 	Cluster    OracleClusterSource
 	Transcript OracleTranscriptSource
@@ -46,6 +50,7 @@ func DefaultOracleProbeSources(
 	return OracleProbeSources{
 		Registry:   sessionidentity.NewRegistry(""),
 		Heartbeats: NewHeartbeatClient(base, nil),
+		Records:    NewSessionRecordReader(base, nil),
 		PS:         NewPsReader(OraclePsTimeout),
 		Cluster:    NewClusterSource(ClusterHeartbeatDir(), ClusterReachabilityTTL, now),
 		Transcript: NewTranscriptSource(DefaultProjectsDir(), now),
@@ -111,16 +116,18 @@ func livenessWordOf(result OracleResult) string {
 // session the snapshot called ABSENT may be LIVE by the time the act runs, and
 // resuming onto a live session would start a second writer.
 type OracleProbeSnapshot struct {
-	rows         []OracleRow
-	rowsReadable bool
-	storeLiveIDs []string
-	registry     OracleRegistry
-	reachable    *bool
-	table        PsTable
-	holderIndex  *HolderIndex
-	transcript   OracleTranscriptSnapshot
-	heartbeats   HeartbeatReader
-	registryDir  string
+	rows            []OracleRow
+	rowsReadable    bool
+	records         []OracleRecord
+	recordsReadable bool
+	storeLiveIDs    []string
+	registry        OracleRegistry
+	reachable       *bool
+	table           PsTable
+	holderIndex     *HolderIndex
+	transcript      OracleTranscriptSnapshot
+	heartbeats      HeartbeatReader
+	registryDir     string
 }
 
 // SnapshotOracleProbes reads the in-process oracle's inputs once.
@@ -136,6 +143,14 @@ func SnapshotOracleProbes(ctx context.Context, s OracleProbeSources) *OracleProb
 	for _, row := range rows {
 		if row.Live != nil && *row.Live {
 			storeLiveIDs = append(storeLiveIDs, row.SessionID)
+		}
+	}
+	var records []OracleRecord
+	recordsReadable := false
+	if s.Records != nil {
+		if read, recordsErr := s.Records.Records(ctx); recordsErr == nil {
+			records = OracleRecords(read)
+			recordsReadable = true
 		}
 	}
 	var reachable *bool
@@ -157,16 +172,18 @@ func SnapshotOracleProbes(ctx context.Context, s OracleProbeSources) *OracleProb
 		transcript = s.Transcript.Snapshot(ctx)
 	}
 	return &OracleProbeSnapshot{
-		rows:         rows,
-		rowsReadable: rowsReadable,
-		storeLiveIDs: storeLiveIDs,
-		registry:     inProcessRegistry(s),
-		reachable:    reachable,
-		table:        table,
-		holderIndex:  holderIndex,
-		transcript:   transcript,
-		heartbeats:   s.Heartbeats,
-		registryDir:  s.RegistryDir,
+		rows:            rows,
+		rowsReadable:    rowsReadable,
+		records:         records,
+		recordsReadable: recordsReadable,
+		storeLiveIDs:    storeLiveIDs,
+		registry:        inProcessRegistry(s),
+		reachable:       reachable,
+		table:           table,
+		holderIndex:     holderIndex,
+		transcript:      transcript,
+		heartbeats:      s.Heartbeats,
+		registryDir:     s.RegistryDir,
 	}
 }
 
@@ -240,6 +257,8 @@ func (p *OracleProbeSnapshot) verdict(
 		RowFound:         rowFound,
 		RowMissing:       rowMissing,
 		RowUnconfirmed:   rowUnconfirmed,
+		Records:          p.records,
+		RecordsReadable:  p.recordsReadable,
 	})
 }
 

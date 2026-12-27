@@ -31,6 +31,8 @@ type OracleRequest struct {
 	Rows             []OracleRow
 	RowsReadable     bool
 	Registry         OracleRegistry
+	Records          []OracleRecord
+	RecordsReadable  bool
 	StoreLiveIDs     []string
 	StoreReadable    bool
 	ClusterReachable *bool
@@ -62,6 +64,8 @@ func OracleVerdicts(req OracleRequest) []OracleVerdictResult {
 			Rows:             req.Rows,
 			Readable:         req.RowsReadable,
 			Registry:         req.Registry,
+			Records:          req.Records,
+			RecordsReadable:  req.RecordsReadable,
 			StoreLiveIDs:     req.StoreLiveIDs,
 			StoreReadable:    req.StoreReadable,
 			Holder:           holder,
@@ -98,6 +102,51 @@ func dedupeSorted(ids []string) []string {
 	return out
 }
 
+// readOracleRecords reads the session-record store's list route for the oracle
+// request. A nil reader or a failed read is reported as not-readable and logged
+// — never as an empty list — so the oracle answers from the other sources
+// instead of treating every session as having no record.
+func readOracleRecords(
+	ctx context.Context,
+	records SessionRecordReader,
+) ([]OracleRecord, bool) {
+	if records == nil {
+		return nil, false
+	}
+	read, err := records.Records(ctx)
+	if err != nil {
+		log.Printf("WARNING: liveness oracle — the session-record store could not "+
+			"be read, answering from the other sources: %v", err)
+		return nil, false
+	}
+	return OracleRecords(read), true
+}
+
+// oracleRequestIDs unions the ids the sources named, in the order the oracle
+// has always listed them: the identity registry, the heartbeat rows, the
+// session records, then the supervisor's children.
+func oracleRequestIDs(
+	live []RegistryEntry,
+	rows []OracleRow,
+	records []OracleRecord,
+	children []Session,
+) []string {
+	ids := make([]string, 0, len(live)+len(rows)+len(records)+len(children))
+	for _, entry := range live {
+		ids = append(ids, entry.SessionID)
+	}
+	for _, row := range rows {
+		ids = append(ids, row.SessionID)
+	}
+	for _, record := range records {
+		ids = append(ids, record.SessionID)
+	}
+	for _, child := range children {
+		ids = append(ids, child.ID)
+	}
+	return ids
+}
+
 // NewOracleRequest gathers the sources an oracle verdict needs, once per call,
 // and returns the request plus the session ids the sources named. The handler
 // calls this gather; the CLI's local fallback shares the verdict logic
@@ -110,6 +159,7 @@ func NewOracleRequest(
 	registry SessionRegistry,
 	supervisor Supervisor,
 	heartbeats HeartbeatReader,
+	records SessionRecordReader,
 	psReader PsReader,
 	cluster OracleClusterSource,
 	transcript OracleTranscriptSource,
@@ -131,24 +181,20 @@ func NewOracleRequest(
 		storeRows = nil
 	}
 	rows := OracleRows(storeRows)
+	oracleRecords, recordsReadable := readOracleRecords(ctx, records)
 	oracleRegistry := OracleRegistry{Readable: true, Entries: make(map[string]OracleEntry, len(live))}
-	var ids []string
 	for _, entry := range live {
 		alive := true
 		pid := entry.PID
 		oracleRegistry.Entries[entry.SessionID] = OracleEntry{Alive: &alive, PID: &pid}
-		ids = append(ids, entry.SessionID)
 	}
 	var storeLiveIDs []string
 	for _, row := range rows {
-		ids = append(ids, row.SessionID)
 		if row.Live != nil && *row.Live {
 			storeLiveIDs = append(storeLiveIDs, row.SessionID)
 		}
 	}
-	for _, child := range children {
-		ids = append(ids, child.ID)
-	}
+	ids := oracleRequestIDs(live, rows, oracleRecords, children)
 	var reachable *bool
 	if cluster != nil {
 		reachable = cluster.Reachable(ctx)
@@ -176,6 +222,8 @@ func NewOracleRequest(
 		Rows:             rows,
 		RowsReadable:     rowsReadable,
 		Registry:         oracleRegistry,
+		Records:          oracleRecords,
+		RecordsReadable:  recordsReadable,
 		StoreLiveIDs:     storeLiveIDs,
 		StoreReadable:    rowsReadable,
 		ClusterReachable: reachable,
