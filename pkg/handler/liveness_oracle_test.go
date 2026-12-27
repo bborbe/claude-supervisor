@@ -56,6 +56,16 @@ func (s *stubTranscript) Idle(sid string) *time.Duration {
 	return nil
 }
 
+// stubRecords answers a fixed session-record list.
+type stubRecords struct {
+	rows []pkg.SessionRecordLiveness
+	err  error
+}
+
+func (s *stubRecords) Records(context.Context) ([]pkg.SessionRecordLiveness, error) {
+	return s.rows, s.err
+}
+
 // countingLister counts per-directory reads and returns no files.
 type countingLister struct {
 	calls atomic.Int32
@@ -126,7 +136,7 @@ func serveOracleURL(
 ) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, url, nil)
 	rec := httptest.NewRecorder()
-	handler.LivenessOracle(registry, supervisor, heartbeats, psReader, cluster, transcript).
+	handler.LivenessOracle(registry, supervisor, heartbeats, nil, psReader, cluster, transcript).
 		ServeHTTP(rec, req)
 	return rec
 }
@@ -213,7 +223,7 @@ var _ = Describe("LivenessOracle", func() {
 		rows := []pkg.HeartbeatRow{{SessionID: "s1", Live: false, Source: "mcp-timer"}}
 		ps := &countingPs{}
 		h := handler.LivenessOracle(&stubRegistry{}, &fakeSupervisor{},
-			&stubHeartbeats{rows: rows}, ps, &stubCluster{}, &stubTranscript{})
+			&stubHeartbeats{rows: rows}, nil, ps, &stubCluster{}, &stubTranscript{})
 
 		serve := func() {
 			req := httptest.NewRequest(http.MethodGet, "/api/1.0/liveness/oracle", nil)
@@ -260,7 +270,7 @@ var _ = Describe("LivenessOracle", func() {
 			defer close(done)
 			handler.LivenessOracle(&stubRegistry{}, &fakeSupervisor{}, &stubHeartbeats{
 				rows: []pkg.HeartbeatRow{{SessionID: "s1", Source: "mcp-timer"}},
-			}, &stubPs{}, &stubCluster{}, source).ServeHTTP(rec, req)
+			}, nil, &stubPs{}, &stubCluster{}, source).ServeHTTP(rec, req)
 		}()
 
 		Eventually(lister.started).Should(BeClosed())
@@ -330,5 +340,51 @@ var _ = Describe("LivenessOracle", func() {
 		// The filtered list is the unfiltered list restricted to the ids asked
 		// for: same verdicts, same order, nothing dropped and nothing altered.
 		Expect(triples(filtered)).To(Equal(triples(all)))
+	})
+
+	It("reads LIVE from a fresh session record when the heartbeat store holds no row", func() {
+		// The cli-session regression: a fresh interactive tab has no heartbeat row
+		// (the poster skips a tab the tab record writer owns) and no holder on its
+		// command line, so its session record is the only live source.
+		registry := &stubRegistry{
+			live: []pkg.RegistryEntry{{SessionID: "c11a0000-0000-4000-8000-000000000001", PID: 4242}},
+		}
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/1.0/liveness/oracle?session=c11a0000-0000-4000-8000-000000000001", nil)
+		rec := httptest.NewRecorder()
+		handler.LivenessOracle(registry, &fakeSupervisor{}, &stubHeartbeats{},
+			&stubRecords{rows: []pkg.SessionRecordLiveness{{
+				SessionID: "c11a0000-0000-4000-8000-000000000001",
+				Live:      true,
+				Activity:  "busy",
+			}}},
+			&stubPs{}, &stubCluster{reachable: true}, &stubTranscript{}).ServeHTTP(rec, req)
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		verdicts := decodeOracle(rec)
+		Expect(verdicts).To(HaveLen(1))
+		Expect(verdicts[0].State).To(Equal(pkg.LivenessLive))
+		Expect(verdicts[0].Source).To(Equal(pkg.LivenessSourceSessionRecord))
+	})
+
+	It("does not read LIVE when the session record is stale and the heartbeat store holds no row", func() {
+		registry := &stubRegistry{
+			live: []pkg.RegistryEntry{{SessionID: "c11a0000-0000-4000-8000-000000000001", PID: 4242}},
+		}
+		req := httptest.NewRequest(http.MethodGet,
+			"/api/1.0/liveness/oracle?session=c11a0000-0000-4000-8000-000000000001", nil)
+		rec := httptest.NewRecorder()
+		handler.LivenessOracle(registry, &fakeSupervisor{}, &stubHeartbeats{},
+			&stubRecords{rows: []pkg.SessionRecordLiveness{{
+				SessionID: "c11a0000-0000-4000-8000-000000000001",
+				Live:      false,
+				Activity:  "unknown",
+			}}},
+			&stubPs{}, &stubCluster{reachable: true}, &stubTranscript{}).ServeHTTP(rec, req)
+
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		verdicts := decodeOracle(rec)
+		Expect(verdicts).To(HaveLen(1))
+		Expect(verdicts[0].State).ToNot(Equal(pkg.LivenessLive))
 	})
 })

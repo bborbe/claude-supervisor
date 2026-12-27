@@ -52,6 +52,9 @@ func CachedOracleProbeSources(s OracleProbeSources) OracleProbeSources {
 	if s.Transcript != nil {
 		s.Transcript = CachedTranscriptSource(s.Transcript)
 	}
+	if s.Records != nil {
+		s.Records = &cachedSessionRecordReader{inner: s.Records}
+	}
 	return s
 }
 
@@ -169,6 +172,31 @@ func (r *cachedHeartbeatRowReader) Row(
 		r.byID[sessionID] = heartbeatRowResult{row: row, found: found, err: err}
 	}
 	return row, found, err
+}
+
+// cachedSessionRecordReader fetches the session-record list once. A failed read
+// is not cached, so a transient outage cannot pin an UNKNOWN verdict for the
+// whole invocation.
+type cachedSessionRecordReader struct {
+	mu     sync.Mutex
+	inner  SessionRecordReader
+	loaded bool
+	rows   []SessionRecordLiveness
+}
+
+func (r *cachedSessionRecordReader) Records(ctx context.Context) ([]SessionRecordLiveness, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.loaded {
+		return r.rows, nil
+	}
+	rows, err := r.inner.Records(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.loaded = true
+	r.rows = rows
+	return rows, nil
 }
 
 // cachedTranscriptSource takes one snapshot of the transcript tree and serves it

@@ -54,6 +54,13 @@ func (f *cachedTestTranscript) Snapshot(context.Context) OracleTranscriptSnapsho
 	return cachedTestSnapshot{}
 }
 
+type cachedTestRecords struct{ calls int }
+
+func (f *cachedTestRecords) Records(context.Context) ([]SessionRecordLiveness, error) {
+	f.calls++
+	return []SessionRecordLiveness{{SessionID: "sid", Live: true, Activity: "busy"}}, nil
+}
+
 var _ = ginkgo.Describe("CachedOracleProbeSources", func() {
 	ginkgo.It("reads the process table, registry, heartbeat list and transcript snapshot once", func() {
 		ps := &cachedTestPs{}
@@ -110,6 +117,20 @@ var _ = ginkgo.Describe("CachedOracleProbeSources", func() {
 		gomega.Expect(implementsRowReader).To(gomega.BeFalse())
 		_, err := sources.Heartbeats.Rows(context.Background())
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
+
+	ginkgo.It("reads the session-record list once", func() {
+		records := &cachedTestRecords{}
+		sources := CachedOracleProbeSources(OracleProbeSources{Records: records})
+		ctx := context.Background()
+
+		for i := 0; i < 3; i++ {
+			rows, err := sources.Records.Records(ctx)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(rows).To(gomega.HaveLen(1))
+		}
+
+		gomega.Expect(records.calls).To(gomega.Equal(1))
 	})
 })
 

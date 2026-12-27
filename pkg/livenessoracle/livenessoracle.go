@@ -470,6 +470,7 @@ func localCheck(ctx context.Context, parsed args) (int, string) {
 		Registry:    pkg.NewSessionIdentityRegistry(parsed.dir),
 		RegistryDir: parsed.dir,
 		Heartbeats:  pkg.NewHeartbeatClient(base, nil),
+		Records:     pkg.NewSessionRecordReader(base, nil),
 		PS:          pkg.NewPsReader(pkg.OraclePsTimeout),
 		Cluster: pkg.NewClusterSource(
 			pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now,

@@ -40,6 +40,15 @@ func OracleRows(rows []HeartbeatRow) []OracleRow {
 	return out
 }
 
+// OracleRecords converts the session-record store's rows into the oracle's input rows.
+func OracleRecords(rows []SessionRecordLiveness) []OracleRecord {
+	out := make([]OracleRecord, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, OracleRecord(row))
+	}
+	return out
+}
+
 // PsReader is one `ps -A -o pid=,command=` read.
 //
 // A nil table with a nil error is still "could not read it" at the call site —

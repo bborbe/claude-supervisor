@@ -28,17 +28,72 @@ type oracleCase struct {
 // oracleCases is the parity table. Every state and every source in the exported
 // slices must appear here at least once; the specs below assert that.
 //
-// It is split across three functions only to stay inside the lint's function
+// It is split across four functions only to stay inside the lint's function
 // length; the split is by theme, not by verdict.
 func oracleCases() []oracleCase {
 	endpoint := oracleCasesEndpoint()
 	shape := oracleCasesShape()
 	licence := oracleCasesLicence()
-	all := make([]oracleCase, 0, len(endpoint)+len(shape)+len(licence))
+	record := oracleCasesRecord()
+	all := make([]oracleCase, 0, len(endpoint)+len(shape)+len(licence)+len(record))
 	all = append(all, endpoint...)
 	all = append(all, shape...)
 	all = append(all, licence...)
+	all = append(all, record...)
 	return all
+}
+
+// oracleCasesRecord covers the session-record source: the cli-session
+// regression where the heartbeat store holds no row and no holder holds the id.
+func oracleCasesRecord() []oracleCase {
+	return []oracleCase{
+		{
+			// The cli-session regression: a fresh interactive tab is stamped by
+			// neither the heartbeat poster (it skips the tab the tab record writer
+			// owns) nor the holder scan (a fresh-started tab carries no session id on
+			// its command line), so the session record is the only live source.
+			name: "live: a fresh session record answers when the heartbeat store holds no row",
+			input: OracleInput{
+				SessionID:  "aaaa1111-2222-3333-4444-555555555555",
+				Readable:   true,
+				Rows:       nil,
+				RowMissing: true,
+				Registry: OracleRegistry{Readable: true, Entries: map[string]OracleEntry{
+					"aaaa1111-2222-3333-4444-555555555555": {Alive: liveFlag(true)},
+				}},
+				Records: []OracleRecord{{
+					SessionID: "aaaa1111-2222-3333-4444-555555555555",
+					Live:      true,
+					Activity:  "busy",
+				}},
+				RecordsReadable: true,
+			},
+			wantState:  LivenessLive,
+			wantSource: LivenessSourceSessionRecord,
+		},
+		{
+			// The record is a POSITIVE source only: a stale record (the store
+			// projects its activity to `unknown`) must not answer LIVE, and it must
+			// not be read as ABSENT either — the heartbeat paths decide unchanged.
+			name: "unknown: a stale session record does not answer LIVE",
+			input: OracleInput{
+				SessionID:  "aaaa1111-2222-3333-4444-555555555555",
+				Readable:   true,
+				RowMissing: true,
+				Registry: OracleRegistry{Readable: true, Entries: map[string]OracleEntry{
+					"aaaa1111-2222-3333-4444-555555555555": {Alive: liveFlag(true)},
+				}},
+				Records: []OracleRecord{{
+					SessionID: "aaaa1111-2222-3333-4444-555555555555",
+					Live:      false,
+					Activity:  "unknown",
+				}},
+				RecordsReadable: true,
+			},
+			wantState:  LivenessUnknown,
+			wantSource: LivenessSourceRegistry,
+		},
+	}
 }
 
 // oracleCasesEndpoint covers the plain endpoint and registry answers.
