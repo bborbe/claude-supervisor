@@ -118,6 +118,9 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 		fmt.Fprintf(errOut, "DEGRADED %v\n", err)
 	}
 
+	// One index for the whole batch: each task and goal folder is listed once per call,
+	// however many names arrive on stdin.
+	index := pkg.NewResolveIndex(vaults)
 	for _, name := range names {
 		if degraded {
 			if *asJSON {
@@ -136,7 +139,7 @@ func runResolveTaskFile(argv []string, out, errOut io.Writer) int {
 			continue
 		}
 
-		path, candidates := pkg.Resolve(name, vaults)
+		path, candidates := index.Resolve(name)
 		switch {
 		case *asJSON:
 			result := resolveTaskFileResult{Path: path, Candidates: candidates}
