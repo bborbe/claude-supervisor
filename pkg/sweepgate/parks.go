@@ -54,11 +54,19 @@ func OpenBoxCount(met string) int {
 //
 // Four gates, all required: not parked, `phase: execution`, at least one open
 // box, and the task file unchanged for at least 30 minutes.
+//
+// A row that records no session id at all is never stuck: this branch nudges a
+// worker, and such a row never had one — it is the released-task offer `isOffer`
+// admits, not a stalled worker. Without this gate an empty-id `execution` row
+// ages into `⚠️ problem` and the offer never reaches it.
 func IdleStuck(t Task, now time.Time) bool {
 	if t.Liveness == LivenessParked {
 		return false
 	}
 	if t.Phase != "execution" {
+		return false
+	}
+	if idSetEmpty(t) {
 		return false
 	}
 	if OpenBoxCount(t.Met) < 1 {
