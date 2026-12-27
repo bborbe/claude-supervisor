@@ -25,7 +25,7 @@ const (
 		"  attention-controller-approve-run --cmd '<the same command>' --reason '<why>' --cwd <dir>\n" +
 		"Otherwise leave the flag as it is and continue."
 
-	operatorFlagLiteral = "Blocked: this command writes a page's flag, but the page or the field is " +
+	operatorFlagLiteral = "Blocked: this command may write a page's flag, but the page or the field is " +
 		"not written out, so the check that protects the operator's flag cannot read it. Write the " +
 		"vault-cli call with the literal page name, field and value, without a wrapper function " +
 		"or a computed variable."
@@ -73,7 +73,7 @@ func (g *OperatorFlagGuard) Applies(input Input) bool { return input.IsBash() }
 func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 	command, _ := input.BashCommand()
 	// Nearly every call ends here, before anything is parsed or read.
-	if !strings.Contains(command, "vault-cli") || !strings.Contains(command, "flag") {
+	if !strings.Contains(command, vaultCLI) || !strings.Contains(command, "flag") {
 		return Decision{}
 	}
 	writes := FlagWrites(command)
@@ -143,14 +143,16 @@ func isOperatorActor(actor string) bool {
 }
 
 // readFlagProvenance asks vault-cli, so the page is resolved exactly as the
-// guarded command would resolve it.
+// guarded command would resolve it. It runs the installed vault-cli, never the
+// path the command names: the command is not approved yet, and running a program
+// it chose would execute that program unapproved.
 func readFlagProvenance(ctx context.Context, write FlagWrite) (FlagProvenance, error) {
 	ctx, cancel := context.WithTimeout(ctx, operatorFlagReadTimeout)
 	defer cancel()
 	get := func(key string) (string, error) {
 		args := append(append([]string{}, write.Globals...), write.Kind, "get", "--", write.Page, key)
 		var stderr bytes.Buffer
-		command := exec.CommandContext(ctx, write.Program, args...) //#nosec G204 -- the program is vault-cli, arguments are parsed from the command
+		command := exec.CommandContext(ctx, vaultCLI, args...) //#nosec G204 -- fixed binary, arguments are parsed from the command
 		command.Stderr = &stderr
 		out, err := command.Output()
 		if err != nil {

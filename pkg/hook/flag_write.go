@@ -14,8 +14,6 @@ import (
 
 // FlagWrite is one vault-cli call in a command that changes a page's flag.
 type FlagWrite struct {
-	// Program is the vault-cli binary as the command names it.
-	Program string
 	// Globals are the --vault and --config arguments of the call.
 	Globals []string
 	// Kind is task, goal or topic.
@@ -30,6 +28,9 @@ type FlagWrite struct {
 	// is computed by the shell.
 	Unresolved bool
 }
+
+// vaultCLI is the program whose calls are read.
+const vaultCLI = "vault-cli"
 
 // unknownWord stands for a shell word whose value is not written in the command.
 const unknownWord = "\x00"
@@ -200,7 +201,7 @@ func shellPayload(words []string) (string, bool) {
 // vaultCLIIndex returns where the vault-cli call starts in words, or -1. A program
 // that runs another one may stand before it; any other program only mentions it.
 func vaultCLIIndex(words []string) int {
-	isVaultCLI := func(word string) bool { return path.Base(word) == "vault-cli" }
+	isVaultCLI := func(word string) bool { return path.Base(word) == vaultCLI }
 	if isVaultCLI(words[0]) {
 		return 0
 	}
@@ -215,7 +216,7 @@ func vaultCLIIndex(words []string) int {
 // written somewhere in the command, which is what makes a call with computed
 // arguments suspicious.
 func parseFlagWrite(words []string, mentionsFlag bool) (FlagWrite, bool) {
-	write := FlagWrite{Program: words[0]}
+	var write FlagWrite
 	var operands []string
 	for i := 1; i < len(words); i++ {
 		word := words[i]

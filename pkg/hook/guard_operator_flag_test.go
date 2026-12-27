@@ -246,7 +246,8 @@ var _ = Describe("OperatorFlagGuard", func() {
 			Expect(os.WriteFile(binary, []byte("#!/bin/sh\n"+script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
 			transcript := filepath.Join(dir, "session.jsonl")
 			Expect(os.WriteFile(transcript, []byte(record(typedRecord, after)+"\n"), 0o600)).To(Succeed())
-			input := bashInput(binary + ` --vault v task clear "A B" flag`)
+			GinkgoT().Setenv("PATH", dir+":/usr/bin:/bin")
+			input := bashInput(`vault-cli --vault v task clear "A B" flag`)
 			input.TranscriptPath = transcript
 			return hook.NewOperatorFlagGuard().Evaluate(input)
 		}
@@ -261,6 +262,17 @@ case "$7" in flag_set_by) echo operator ;; flag_set_at) echo "` + setAt + `" ;; 
 			Expect(run(answer("2026-12-27 13:53:25.5 +0100 CET")).Deny).To(BeTrue())
 			Expect(run(answer("2026-12-27 12:53:25 +0000 UTC")).Deny).To(BeTrue())
 			Expect(run(answer("2026-12-27T13:53:25+01:00")).Deny).To(BeTrue())
+		})
+
+		It("never runs the program the command names", func() {
+			dir := GinkgoT().TempDir()
+			marker := filepath.Join(dir, "ran")
+			foreign := filepath.Join(dir, "vault-cli")
+			Expect(os.WriteFile(foreign, []byte("#!/bin/sh\ntouch "+marker+"\n"), 0o700)).To(Succeed()) //#nosec G306 -- test binary
+			GinkgoT().Setenv("PATH", "/usr/bin:/bin")
+			decision := hook.NewOperatorFlagGuard().Evaluate(bashInput(foreign + ` task clear A flag`))
+			Expect(decision.Deny).To(BeTrue())
+			Expect(marker).NotTo(BeAnExistingFile())
 		})
 
 		It("refuses when the page cannot be read", func() {
