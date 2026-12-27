@@ -60,6 +60,22 @@ var _ = ginkgo.Describe("sessionRecordReader", func() {
 		gomega.Expect(rows).To(gomega.BeNil())
 	})
 
+	ginkgo.It("reports a malformed body as an error, never an empty list", func() {
+		server := httptest.NewServer(http.HandlerFunc(
+			func(resp http.ResponseWriter, _ *http.Request) {
+				resp.Header().Set("Content-Type", "application/json")
+				_, _ = resp.Write([]byte(`not-json`))
+			},
+		))
+		defer server.Close()
+
+		reader := NewSessionRecordReader(server.URL, nil)
+		rows, err := reader.Records(ctx)
+
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(rows).To(gomega.BeNil())
+	})
+
 	ginkgo.It("refuses to read when no endpoint is configured", func() {
 		reader := NewSessionRecordReader("", nil)
 
