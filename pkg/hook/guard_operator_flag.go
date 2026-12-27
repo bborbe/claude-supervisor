@@ -1,0 +1,185 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package hook
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/bborbe/errors"
+)
+
+const (
+	operatorFlagName = "deny-stale-operator-flag-write"
+
+	operatorFlagReadTimeout = 5 * time.Second
+
+	operatorFlagHandOver = "If the operator should decide this now, post an approval card; the command " +
+		"runs once they approve it:\n" +
+		"  attention-controller-approve-run --cmd '<the same command>' --reason '<why>' --cwd <dir>\n" +
+		"Otherwise leave the flag as it is and continue."
+
+	operatorFlagLiteral = "Blocked: this command writes a page's flag, but the page or the field is " +
+		"not written out, so the check that protects the operator's flag cannot read it. Write the " +
+		"vault-cli call with the literal page name, field and value, without a wrapper function " +
+		"or a computed variable."
+)
+
+// FlagProvenance is who set a page's flag and when. SetBy is empty on a page
+// without a flag.
+type FlagProvenance struct {
+	SetBy string
+	SetAt time.Time
+}
+
+// FlagProvenanceReader reads the provenance of the page a vault-cli call names.
+type FlagProvenanceReader func(ctx context.Context, write FlagWrite) (FlagProvenance, error)
+
+// OperatorFlagGuard keeps a session from undoing the operator's flag on an old
+// answer, and from writing a flag in the operator's name without any word from
+// them.
+//
+// On 2026-12-27 a headless worker removed a flag 14 seconds after the operator
+// had set it, because it still followed an answer from the day before. The page
+// alone cannot tell the two apart, and a time or an answer the caller supplies
+// proves nothing. The transcript can: Claude Code marks what a person typed.
+type OperatorFlagGuard struct {
+	readProvenance FlagProvenanceReader
+}
+
+// NewOperatorFlagGuard returns the guard reading pages through vault-cli.
+func NewOperatorFlagGuard() *OperatorFlagGuard {
+	return NewOperatorFlagGuardWithReader(readFlagProvenance)
+}
+
+// NewOperatorFlagGuardWithReader returns the guard with its page reader injected.
+func NewOperatorFlagGuardWithReader(reader FlagProvenanceReader) *OperatorFlagGuard {
+	return &OperatorFlagGuard{readProvenance: reader}
+}
+
+// Name returns the guard's name. It replaces no script: the rule is new.
+func (g *OperatorFlagGuard) Name() string { return operatorFlagName }
+
+// Applies reports whether this is a Bash call.
+func (g *OperatorFlagGuard) Applies(input Input) bool { return input.IsBash() }
+
+// Evaluate refuses a flag write the operator's own words do not cover.
+func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
+	command, _ := input.BashCommand()
+	// Nearly every call ends here, before anything is parsed or read.
+	if !strings.Contains(command, "vault-cli") || !strings.Contains(command, "flag") {
+		return Decision{}
+	}
+	writes := FlagWrites(command)
+	if len(writes) == 0 {
+		return Decision{}
+	}
+	ctx := context.Background()
+	// An unreadable transcript yields the zero value: no word from the operator.
+	spoke, _ := ReadOperatorInput(ctx, input.TranscriptPath)
+	for _, write := range writes {
+		if decision := g.evaluateWrite(ctx, write, spoke); decision.Deny {
+			return decision
+		}
+	}
+	return Decision{}
+}
+
+func (g *OperatorFlagGuard) evaluateWrite(
+	ctx context.Context, write FlagWrite, spoke OperatorInput,
+) Decision {
+	if write.Unresolved {
+		return DenyDecision(operatorFlagLiteral)
+	}
+	if write.AsOperator {
+		if !spoke.Present {
+			return DenyDecision(fmt.Sprintf(
+				"Blocked: this would set the flag on %s %q as the operator (--by %s), but the "+
+					"operator has written nothing in this session, or nothing since it last ran "+
+					"headless.\n\n%s",
+				write.Kind, write.Page, write.By, operatorFlagHandOver,
+			))
+		}
+		return Decision{}
+	}
+	provenance, err := g.readProvenance(ctx, write)
+	if err != nil {
+		return DenyDecision(fmt.Sprintf(
+			"Blocked: could not read who set the flag on %s %q, so a flag of the operator cannot "+
+				"be ruled out: %s", write.Kind, write.Page, firstLine(err.Error()),
+		))
+	}
+	if !isOperatorActor(provenance.SetBy) {
+		return Decision{}
+	}
+	if !spoke.Last.IsZero() && spoke.Last.After(provenance.SetAt) {
+		return Decision{}
+	}
+	setAt := "at an unrecorded time"
+	if !provenance.SetAt.IsZero() {
+		setAt = "at " + provenance.SetAt.Local().Format("2006-01-02 15:04:05 MST")
+	}
+	return DenyDecision(fmt.Sprintf(
+		"Blocked: the operator set the flag on %s %q %s, and has written nothing in this session "+
+			"since. An older answer to clear the flag does not cover this newer flag. The fleet "+
+			"never sets a flag as the operator: this one is their own.\n\n%s",
+		write.Kind, write.Page, setAt, operatorFlagHandOver,
+	))
+}
+
+// isOperatorActor reports whether a flag_set_by value stands for the operator.
+func isOperatorActor(actor string) bool {
+	switch strings.ToLower(strings.TrimSpace(actor)) {
+	case "operator", "legacy":
+		return true
+	}
+	return false
+}
+
+// readFlagProvenance asks vault-cli, so the page is resolved exactly as the
+// guarded command would resolve it.
+func readFlagProvenance(ctx context.Context, write FlagWrite) (FlagProvenance, error) {
+	ctx, cancel := context.WithTimeout(ctx, operatorFlagReadTimeout)
+	defer cancel()
+	get := func(key string) (string, error) {
+		args := append(append([]string{}, write.Globals...), write.Kind, "get", "--", write.Page, key)
+		var stderr bytes.Buffer
+		command := exec.CommandContext(ctx, write.Program, args...) //#nosec G204 -- the program is vault-cli, arguments are parsed from the command
+		command.Stderr = &stderr
+		out, err := command.Output()
+		if err != nil {
+			return "", errors.Wrapf(ctx, err, "%s", firstLine(strings.TrimSpace(stderr.String())))
+		}
+		return strings.TrimSpace(string(out)), nil
+	}
+	setBy, err := get("flag_set_by")
+	if err != nil || setBy == "" {
+		return FlagProvenance{}, err
+	}
+	setAt, err := get("flag_set_at")
+	if err != nil {
+		return FlagProvenance{}, err
+	}
+	return FlagProvenance{SetBy: setBy, SetAt: parseFlagTime(setAt)}, nil
+}
+
+// parseFlagTime reads the forms vault-cli prints: Go's own time text for a YAML
+// timestamp, RFC 3339 for a quoted one. Anything else is the zero time.
+func parseFlagTime(value string) time.Time {
+	for _, layout := range []string{
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05.999999999 -0700 -0700",
+		time.RFC3339Nano,
+	} {
+		if parsed, err := time.Parse(layout, value); err == nil {
+			return parsed
+		}
+	}
+	return time.Time{}
+}

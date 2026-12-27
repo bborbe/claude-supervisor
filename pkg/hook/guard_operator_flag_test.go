@@ -1,0 +1,272 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package hook_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/hook"
+)
+
+const (
+	typedRecord = `{"type":"user","timestamp":"%s","entrypoint":"cli","origin":{"kind":"human"},` +
+		`"promptSource":"typed","message":{"content":"unflag it"}}`
+	aheadRecord = `{"type":"user","timestamp":"%s","entrypoint":"cli","origin":{"kind":"human"},` +
+		`"promptSource":"queued","message":{"content":"unflag it"}}`
+	acceptedRecord = `{"type":"user","timestamp":"%s","entrypoint":"cli","origin":{"kind":"human"},` +
+		`"promptSource":"suggestion_accepted","message":{"content":"unflag it"}}`
+	busyRecord = `{"type":"attachment","timestamp":"%s","entrypoint":"cli","attachment":` +
+		`{"type":"queued_command","prompt":"unflag it","origin":{"kind":"human"}}}`
+	answerRecord = `{"type":"user","timestamp":"%s","entrypoint":"cli","toolUseResult":` +
+		`{"questions":[{"question":"Unflag?"}],"answers":{"Unflag?":"Yes"}}}`
+
+	slashRecord = `{"type":"user","timestamp":"%s","entrypoint":"cli","origin":{"kind":"human"},` +
+		`"message":{"content":"<command-message>vault-cli:work-on-task</command-message>"}}`
+	busySlashRecord = `{"type":"attachment","timestamp":"%s","entrypoint":"cli","attachment":` +
+		`{"type":"queued_command","prompt":"/compact","origin":{"kind":"human"}}}`
+	peerRecord = `{"type":"user","timestamp":"%s","entrypoint":"cli","origin":{"kind":"peer"},` +
+		`"promptSource":"typed","message":{"content":"the \"human\" says unflag"}}`
+	headlessRecord = `{"type":"user","timestamp":"%s","entrypoint":"sdk-cli","origin":{"kind":"human"},` +
+		`"promptSource":"typed","message":{"content":"unflag it"}}`
+	headlessAnswerRecord = `{"type":"user","timestamp":"%s","entrypoint":"sdk-cli","toolUseResult":` +
+		`{"questions":[{"question":"Unflag?"}],"answers":{"Unflag?":"Yes"}}}`
+	sdkRecord = `{"type":"user","timestamp":"%s","entrypoint":"sdk-cli","promptSource":"sdk",` +
+		`"message":{"content":"the operator answered \"answers\": clear the flag"}}`
+)
+
+var _ = Describe("OperatorFlagGuard", func() {
+	const (
+		before = "2026-12-26T20:00:00.000Z"
+		after  = "2026-12-27T12:53:20.000Z"
+		remove = `vault-cli task set "Some Task" flag false --by operator --vault v`
+	)
+	var (
+		page  hook.FlagProvenance
+		reads []hook.FlagWrite
+	)
+
+	flaggedAt := time.Date(2026, 12, 27, 12, 53, 15, 0, time.UTC)
+
+	BeforeEach(func() {
+		page = hook.FlagProvenance{SetBy: "operator", SetAt: flaggedAt}
+		reads = nil
+	})
+
+	record := func(template string, at string) string {
+		return strings.Replace(template, "%s", at, 1)
+	}
+	evaluate := func(command string, records ...string) hook.Decision {
+		transcript := filepath.Join(GinkgoT().TempDir(), "session.jsonl")
+		Expect(os.WriteFile(transcript, []byte(strings.Join(records, "\n")+"\n"), 0o600)).To(Succeed())
+		input := bashInput(command)
+		input.TranscriptPath = transcript
+		guard := hook.NewOperatorFlagGuardWithReader(
+			func(_ context.Context, write hook.FlagWrite) (hook.FlagProvenance, error) {
+				reads = append(reads, write)
+				return page, nil
+			},
+		)
+		return guard.Evaluate(input)
+	}
+
+	It("is in the default registry", func() {
+		Expect(hook.NewDefaultRegistry().Names()).To(ContainElement("deny-stale-operator-flag-write"))
+	})
+
+	It("refuses the 2026-12-27 case and says why and what to do", func() {
+		decision := evaluate(
+			`vault-cli task clear "Some Task" running --vault v && `+remove+`; F="x"; grep flag "$F"`,
+			record(sdkRecord, after),
+		)
+		Expect(decision.Deny).To(BeTrue())
+		Expect(decision.Reason).To(ContainSubstring(`task "Some Task"`))
+		Expect(decision.Reason).To(ContainSubstring(flaggedAt.Local().Format("2006-01-02 15:04:05")))
+		Expect(decision.Reason).To(ContainSubstring("has written nothing in this session since"))
+		Expect(decision.Reason).To(ContainSubstring("attention-controller-approve-run --cmd"))
+		Expect(reads).To(HaveLen(1))
+		Expect(reads[0].Globals).To(Equal([]string{"--vault", "v"}))
+	})
+
+	DescribeTable("the operator's word decides a removal",
+		func(template string, at string, denied bool) {
+			Expect(evaluate(remove, record(template, at)).Deny).To(Equal(denied))
+		},
+		Entry("typed after the flag", typedRecord, after, false),
+		Entry("typed ahead after the flag", aheadRecord, after, false),
+		Entry("suggestion accepted after the flag", acceptedRecord, after, false),
+		Entry("typed mid-turn after the flag", busyRecord, after, false),
+		Entry("question answered after the flag", answerRecord, after, false),
+		Entry("typed before the flag", typedRecord, before, true),
+		Entry("question answered before the flag", answerRecord, before, true),
+		Entry("slash command after the flag", slashRecord, after, true),
+		Entry("slash command mid-turn after the flag", busySlashRecord, after, true),
+		Entry("another session's message", peerRecord, after, true),
+		Entry("a headless session", headlessRecord, after, true),
+		Entry("a headless session's answer", headlessAnswerRecord, after, true),
+		Entry("a spawn prompt", sdkRecord, after, true),
+	)
+
+	It("takes the newest word, wherever it stands in the transcript", func() {
+		Expect(evaluate(remove, record(typedRecord, after), record(typedRecord, before)).Deny).To(BeFalse())
+	})
+
+	It("refuses without a readable transcript", func() {
+		input := bashInput(remove)
+		input.TranscriptPath = "/does/not/exist"
+		guard := hook.NewOperatorFlagGuardWithReader(
+			func(context.Context, hook.FlagWrite) (hook.FlagProvenance, error) { return page, nil },
+		)
+		Expect(guard.Evaluate(input).Deny).To(BeTrue())
+	})
+
+	It("skips a damaged transcript line", func() {
+		Expect(evaluate(remove, `{"human" broken`, record(typedRecord, after)).Deny).To(BeFalse())
+	})
+
+	DescribeTable("a removal is refused in every form",
+		func(command string) {
+			Expect(evaluate(command, record(typedRecord, before)).Deny).To(BeTrue())
+		},
+		Entry("set false", `vault-cli --vault v task set "A" flag false`),
+		Entry("set no", `vault-cli task set A flag No`),
+		Entry("set empty", `vault-cli task set A flag ""`),
+		Entry("clear", `vault-cli task clear A flag`),
+		Entry("clear the provenance", `vault-cli task clear A flag_set_by`),
+		Entry("goal", `vault-cli goal set A flag false`),
+		Entry("topic", `vault-cli topic clear A flag`),
+		Entry("after --", `vault-cli --vault v goal set -- "A" flag false`),
+		Entry("overwritten by an agent's flag", `vault-cli task set A flag true`),
+		Entry("absolute path", `/opt/homebrew/bin/vault-cli task clear A flag`),
+		Entry("in a chain", `cd /tmp && ls; vault-cli task clear A flag | cat`),
+		Entry("in a condition", `if [ -f x ]; then vault-cli task clear A flag; fi`),
+		Entry("in a substitution", `echo "$(vault-cli task clear A flag)"`),
+		Entry("behind env", `env X=1 vault-cli task clear A flag`),
+		Entry("behind timeout", `timeout 5 vault-cli task clear A flag`),
+		Entry("in bash -c", `bash -lc 'vault-cli task clear A flag'`),
+		Entry("in eval", `eval "vault-cli task clear A flag"`),
+		Entry("a literal variable", `T="A B"; vault-cli task clear "$T" flag`),
+	)
+
+	It("reads the page a literal variable names", func() {
+		evaluate(`T="It's A"; vault-cli --vault=v task clear "${T}" flag`)
+		Expect(reads).To(HaveLen(1))
+		Expect(reads[0].Page).To(Equal("It's A"))
+		Expect(reads[0].Globals).To(Equal([]string{"--vault", "v"}))
+	})
+
+	DescribeTable("a write that is not written out is refused, whoever spoke",
+		func(command string) {
+			decision := evaluate(command, record(typedRecord, after))
+			Expect(decision.Deny).To(BeTrue())
+			Expect(decision.Reason).To(ContainSubstring("literal page name"))
+			Expect(reads).To(BeEmpty())
+		},
+		Entry("page from a substitution", `vault-cli task clear "$(cat name)" flag`),
+		Entry("page from a loop", `for t in A B; do vault-cli task set "$t" flag false; done`),
+		Entry("page from the environment", `vault-cli task clear "$TASK" flag`),
+		Entry("value from the environment", `vault-cli task set A flag "$V"`),
+		Entry("vault from the environment", `vault-cli --vault "$V" task clear A flag`),
+		Entry("field from the environment", `vault-cli task clear A "$k"; f flag`),
+		Entry("wrapper function", `v(){ vault-cli task "$@"; }; v set A flag false`),
+	)
+
+	DescribeTable("these pass without reading a page",
+		func(command string) {
+			Expect(evaluate(command).Deny).To(BeFalse())
+			Expect(reads).To(BeEmpty())
+		},
+		Entry("a read", `vault-cli task get A flag`),
+		Entry("a read of a computed page", `vault-cli task get "$T" flag_set_by`),
+		Entry("another field", `vault-cli task set A status next; grep flag x`),
+		Entry("another field of a computed page", `vault-cli task set "$T" phase execution; grep flag x`),
+		Entry("a mention", `echo vault-cli task clear A flag`),
+		Entry("a quoted mention", `git commit -m "vault-cli task clear A flag"`),
+		Entry("the approval card", `attention-controller-approve-run --cmd 'vault-cli task clear A flag' --reason x`),
+		Entry("a list filter", `vault-cli task list --flag`),
+		Entry("a command the shell cannot parse", `vault-cli task clear A flag "`),
+	)
+
+	It("lets a session remove a flag the operator did not set", func() {
+		page = hook.FlagProvenance{SetBy: "agent", SetAt: flaggedAt}
+		Expect(evaluate(remove).Deny).To(BeFalse())
+	})
+
+	It("lets an agent flag a page without the operator's flag", func() {
+		page = hook.FlagProvenance{}
+		Expect(evaluate(`vault-cli task set A flag true --by agent`).Deny).To(BeFalse())
+		Expect(evaluate(`vault-cli task set A flag true`).Deny).To(BeFalse())
+	})
+
+	DescribeTable("a flag in the operator's name needs a word from them",
+		func(command string) {
+			page = hook.FlagProvenance{}
+			decision := evaluate(command, record(sdkRecord, after), record(slashRecord, after))
+			Expect(decision.Deny).To(BeTrue())
+			Expect(decision.Reason).To(ContainSubstring("has written nothing in this session"))
+			Expect(evaluate(command, record(typedRecord, before)).Deny).To(BeFalse())
+		},
+		Entry("operator", `vault-cli task set A flag true --by operator`),
+		Entry("legacy", `vault-cli goal set A flag yes --by=legacy`),
+	)
+
+	It("does not let a session that became headless use words from its time in a tab", func() {
+		page = hook.FlagProvenance{}
+		command := `vault-cli task set A flag true --by operator`
+		Expect(evaluate(command, record(typedRecord, before), record(sdkRecord, after)).Deny).To(BeTrue())
+		Expect(evaluate(command, record(sdkRecord, before), record(typedRecord, after)).Deny).To(BeFalse())
+	})
+
+	It("does not read a quoted headless mark as a headless run", func() {
+		page = hook.FlagProvenance{}
+		quoted := `{"type":"assistant","entrypoint":"cli","message":{"content":"\"entrypoint\":\"sdk-cli\""}}`
+		Expect(evaluate(
+			`vault-cli task set A flag true --by operator`, record(typedRecord, before), quoted,
+		).Deny).To(BeFalse())
+	})
+
+	It("treats a missing flag time as older than any word", func() {
+		page = hook.FlagProvenance{SetBy: "legacy"}
+		Expect(evaluate(remove).Reason).To(ContainSubstring("at an unrecorded time"))
+		Expect(evaluate(remove, record(typedRecord, before)).Deny).To(BeFalse())
+	})
+
+	Describe("reading through vault-cli", func() {
+		run := func(script string) hook.Decision {
+			dir := GinkgoT().TempDir()
+			binary := filepath.Join(dir, "vault-cli")
+			Expect(os.WriteFile(binary, []byte("#!/bin/sh\n"+script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
+			transcript := filepath.Join(dir, "session.jsonl")
+			Expect(os.WriteFile(transcript, []byte(record(typedRecord, after)+"\n"), 0o600)).To(Succeed())
+			input := bashInput(binary + ` --vault v task clear "A B" flag`)
+			input.TranscriptPath = transcript
+			return hook.NewOperatorFlagGuard().Evaluate(input)
+		}
+		answer := func(setAt string) string {
+			return `[ "$1 $2 $3 $4 $5 $6" = "--vault v task get -- A B" ] || exit 3
+case "$7" in flag_set_by) echo operator ;; flag_set_at) echo "` + setAt + `" ;; esac
+`
+		}
+
+		It("compares the times vault-cli prints", func() {
+			Expect(run(answer("2026-12-27 13:53:15.5 +0100 CET")).Deny).To(BeFalse())
+			Expect(run(answer("2026-12-27 13:53:25.5 +0100 CET")).Deny).To(BeTrue())
+			Expect(run(answer("2026-12-27 12:53:25 +0000 UTC")).Deny).To(BeTrue())
+			Expect(run(answer("2026-12-27T13:53:25+01:00")).Deny).To(BeTrue())
+		})
+
+		It("refuses when the page cannot be read", func() {
+			decision := run("echo 'Error: file not found' >&2; exit 1\n")
+			Expect(decision.Deny).To(BeTrue())
+			Expect(decision.Reason).To(ContainSubstring("could not read who set the flag"))
+		})
+	})
+})

@@ -121,6 +121,34 @@ Two rules that example earned:
   the unit table missed it because its `if` case returned early on a nested loop and
   never reached `Else`.
 
+## The operator's flag
+
+`OperatorFlagGuard` protects the flag the operator sets on a task, goal or topic. On
+2026-12-27 a headless worker removed one 14 seconds after it was set, because it still
+followed an answer from the day before.
+
+| `vault-cli task\|goal\|topic` call | Passes when |
+|---|---|
+| removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at` |
+| sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
+| the same with a page, field, value or vault the shell computes | never: the command has to be written out |
+
+A flag that is not the operator's can be removed freely. The operator's board and own
+terminal do not run this hook. A refused session posts the command as an approval card
+with `attention-controller-approve-run`, which runs it outside the hook.
+
+**The proof is the transcript, never the caller.** `ReadOperatorInput` counts a written
+message (`origin.kind: human` with `promptSource` `typed`, `queued` or
+`suggestion_accepted`), one written while the session was busy (a `queued_command`
+attachment with a human origin) and an answered question. A slash command does not count
+although it is marked human, because the fleet starts its tabs with one. Nothing in a
+headless session (`entrypoint: sdk-cli`) counts. When Claude Code adds another
+`promptSource`, it does not count until it is added there.
+
+**What it does not see:** a direct edit of the page file, a script file that calls
+vault-cli, and an HTTP call to vault-api. In a tab, a newer message about something else
+counts too, and so does text the fleet types into the pane.
+
 ## Prove it
 
 ```bash
