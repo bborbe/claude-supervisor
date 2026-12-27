@@ -264,6 +264,29 @@ case "$7" in flag_set_by) echo operator ;; flag_set_at) echo "` + setAt + `" ;; 
 			Expect(run(answer("2026-12-27T13:53:25+01:00")).Deny).To(BeTrue())
 		})
 
+		It("refuses through the whole hook chain", func() {
+			dir := GinkgoT().TempDir()
+			script := `#!/bin/sh
+case "$*" in *flag_set_by) echo operator ;; *flag_set_at) echo "2026-12-27 13:53:15 +0100 CET" ;; esac
+`
+			Expect(os.WriteFile(filepath.Join(dir, "vault-cli"), []byte(script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
+			GinkgoT().Setenv("PATH", dir+":/usr/bin:/bin")
+			chain := func(command string, records ...string) hook.Decision {
+				transcript := filepath.Join(GinkgoT().TempDir(), "session.jsonl")
+				content := []byte(strings.Join(records, "\n") + "\n")
+				Expect(os.WriteFile(transcript, content, 0o600)).To(Succeed())
+				input := bashInput(command)
+				input.TranscriptPath = transcript
+				return hook.NewDefaultRegistry().Evaluate(input)
+			}
+			removal := `vault-cli --vault v task set "A B" flag false --by operator`
+			setting := `vault-cli --vault v task set "A B" flag true --by operator`
+			Expect(chain(removal, record(sdkRecord, after)).Deny).To(BeTrue())
+			Expect(chain(setting, record(sdkRecord, after)).Deny).To(BeTrue())
+			Expect(chain(removal, record(typedRecord, after)).Deny).To(BeFalse())
+			Expect(chain(setting, record(typedRecord, after)).Deny).To(BeFalse())
+		})
+
 		It("never runs the program the command names", func() {
 			dir := GinkgoT().TempDir()
 			marker := filepath.Join(dir, "ran")
