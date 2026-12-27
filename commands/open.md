@@ -311,6 +311,7 @@ verdict and pass them on; the decision order, the exact meaning and the remedy w
 | `row-unreadable` | the page exists but could not be read — fix the vault/task argument |
 | `undecidable-role` | the task's `role:` holds a value the endpoint does not recognise |
 | `manager-mode-headless` | a goal/topic page declares `mode: headless` — the manager stays down visibly |
+| `bg-session` | the live manager runs as a Claude Code background session with no WezTerm pane — the sweep gate cannot wake it; stop it with `claude stop <id>`, then re-run open to start it as a tab |
 | `override-conflict` | both `--interactive` and `--headless` were sent — re-run with exactly one |
 | `override-unsupported-kind` | the override was sent for a goal or topic row — those open as a tab; task rows only |
 | `truncated-id` | `claude_session_id` is not a full 36-character uuid — re-stamp it |

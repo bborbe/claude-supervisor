@@ -91,6 +91,42 @@ func NewRegistryRecords(registryDir string) func(context.Context, string) []int 
 	}
 }
 
+// NewBackgroundSessionReader reports whether the session's registry record carries
+// `kind: bg` — a Claude Code background session. Its tty is the harness's bg-pty-host
+// pty, not a WezTerm pane, so the pane wake can never reach it.
+//
+// The kind lives in the same `~/.claude/sessions/<pid>.json` record NewRegistryRecords
+// reads, beside the sessionId the manager resolution returned.
+func NewBackgroundSessionReader(registryDir string) func(context.Context, string) bool {
+	return func(ctx context.Context, sessionID string) bool {
+		_ = ctx
+		entries, err := os.ReadDir(registryDir)
+		if err != nil {
+			return false
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
+				continue
+			}
+			raw, readErr := os.ReadFile(filepath.Join(registryDir, entry.Name()))
+			if readErr != nil {
+				continue
+			}
+			var record map[string]any
+			if jsonErr := json.Unmarshal(raw, &record); jsonErr != nil {
+				continue
+			}
+			if id, ok := record["sessionId"].(string); !ok || id != sessionID {
+				continue
+			}
+			if kind, _ := record["kind"].(string); kind == "bg" {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // NewPIDTTY reads the tty a pid holds through `ps`.
 //
 // `known` false means the read failed; an empty tty with known true means the process

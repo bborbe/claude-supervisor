@@ -298,6 +298,7 @@ func openLiveFacts(entries []RegistryEntry) ([]OpenLiveEntry, []int) {
 			PID:       entry.PID,
 			SessionID: entry.SessionID,
 			Name:      entry.Name,
+			Kind:      entry.Kind,
 		})
 		pids = append(pids, entry.PID)
 	}

@@ -75,6 +75,7 @@ func NewWakeFunc(w WakeWiring) func(
 				IsHeadless: func(ctx context.Context, sessionID string) bool {
 					return isHeadlessSession(ctx, registryRecords, pidTTY, sessionID)
 				},
+				IsBackgroundSession: NewBackgroundSessionReader(w.SessionsDir),
 				Guard: func(ctx context.Context, pane, subjectState string) string {
 					return runWakeGuard(ctx, guardTimeout, pane, subjectState, paneEscapes)
 				},
