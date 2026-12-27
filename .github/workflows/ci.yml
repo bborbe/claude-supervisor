@@ -32,6 +32,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # The release embeds this build, so a type error must fail here, not there.
+      - name: Build and test the session page
+        run: make check-types frontend test-frontend check-frontend
       - name: Run the Go suite
         run: make go-test
       # The darwin-only files (e.g. pkg/bulkdir/scan_darwin.go) are never
