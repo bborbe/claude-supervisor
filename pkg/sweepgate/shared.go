@@ -43,6 +43,7 @@ type SharedReads struct {
 	registryRead bool
 	feed         map[string]FeedRecord
 	records      []FeedRecord
+	events       []FeedRecord
 	feedRead     bool
 	holds        map[string]Hold
 	holdsRead    bool
@@ -344,13 +345,27 @@ func (s *SharedReads) readFeedRecords(
 	cfg Config,
 	now time.Time,
 ) (map[string]FeedRecord, []FeedRecord, error) {
+	feed, records, _, err := s.readFeedRecordsWithEvents(ctx, cfg, now)
+	return feed, records, err
+}
+
+// readFeedRecordsWithEvents is readFeedRecords plus the event-log fold it
+// already read — the caller's newest-Stop map reads that fold instead of
+// folding the directory a second time (which defeated SharedFeedCache and
+// doubled the fold in one-shot callers).
+func (s *SharedReads) readFeedRecordsWithEvents(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, []FeedRecord, []FeedRecord, error) {
 	if s == nil {
-		return ReadFeedRecords(ctx, cfg, now)
+		return readFeedRecordsWithEvents(ctx, cfg, now)
 	}
 	if !s.feedRead {
 		var (
 			feed    map[string]FeedRecord
 			records []FeedRecord
+			events  []FeedRecord
 			err     error
 		)
 		if cfg.events == nil {
@@ -358,16 +373,18 @@ func (s *SharedReads) readFeedRecords(
 			// one-shot caller) folds through the process-wide incremental feed
 			// cache instead of re-reading every event log from byte zero on each
 			// call. The tick keeps its own pass snapshot.
-			feed, records, err = SharedFeedCache().ReadFeedRecords(ctx, cfg, now)
+			feed, records, events, err = SharedFeedCache().readFeedRecordsWithEvents(ctx, cfg, now)
 		} else {
+			events = cfg.events.records
 			feed, records, err = ReadFeedRecords(ctx, cfg, now)
 		}
 		if err != nil {
-			return nil, nil, errors.Wrapf(ctx, err, "read feed %s", cfg.FeedDir)
+			return nil, nil, nil, errors.Wrapf(ctx, err, "read feed %s", cfg.FeedDir)
 		}
 		s.feed, s.records, s.feedRead = feed, records, true
+		s.events = events
 	}
-	return s.feed, s.records, nil
+	return s.feed, s.records, s.events, nil
 }
 
 // readHolds is ReadHolds, once per pass when shared.

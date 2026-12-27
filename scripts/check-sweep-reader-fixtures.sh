@@ -26,9 +26,18 @@ export MANAGER_PREDISPATCH_STATE_DIR="$XDG_STATE_HOME/claude-supervisor/manager-
 RECEIPTS="$XDG_STATE_HOME/claude-supervisor/manager-receipts"
 VAULT="$WORK/vault"
 # `manager-predispatch` refuses a vault root that holds neither `24 Goals` nor
-# `23 Topics`; the fixture vault needs one of the two markers.
-mkdir -p "$VAULT/25 Tasks" "$VAULT/24 Goals" "$VAULT/23 Topics" \
+# `23 Topics`, and `--write-buckets` reads the vault's runbook for the declared
+# bucket set (`65 Runbooks/Manager Session.md`); the fixture vault carries both.
+mkdir -p "$VAULT/25 Tasks" "$VAULT/24 Goals" "$VAULT/23 Topics" "$VAULT/65 Runbooks" \
   "$RECEIPTS" "$MANAGER_PREDISPATCH_STATE_DIR" "$WORK/bin"
+
+cat > "$VAULT/65 Runbooks/Manager Session.md" <<'RUNBOOK'
+# Manager Session (fixture)
+
+**Step 4 — Classify into the full bucket set** — **this is the canonical set; there is no second one.** (progressing / stuck / waiting-on-human / waiting-approval / parked-on-unregistered-gate / waiting-external / waiting-declared / done / ready-to-start / blocked-upstream / close-me / orphaned)
+
+- **Non-bucket dispositions — `hold`, `backlog` and `👤 YOURS`.** These are not among the canonical set.
+RUNBOOK
 
 # Build this checkout's claude-wrapper so the reader's Bash calls
 # (round-readings --verify, manager-predispatch --write-buckets, box-table,

@@ -245,6 +245,18 @@ func ReadFeedRecords(
 	cfg Config,
 	now time.Time,
 ) (map[string]FeedRecord, []FeedRecord, error) {
+	out, all, _, err := readFeedRecordsWithEvents(ctx, cfg, now)
+	return out, all, err
+}
+
+// readFeedRecordsWithEvents is ReadFeedRecords plus the event-log fold it
+// already read, so a caller that needs the Stop records (NewestStopRecords)
+// reuses that fold instead of folding the directory a second time.
+func readFeedRecordsWithEvents(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, []FeedRecord, []FeedRecord, error) {
 	events := cfg.eventLogItems()
 	index := cfg.eventIndexFor(events)
 	out := map[string]FeedRecord{}
@@ -294,7 +306,7 @@ func ReadFeedRecords(
 		}
 	}
 	all = append(all, legacy...)
-	return out, all, nil
+	return out, all, events, nil
 }
 
 // storeItems reads the attention store. Only a 200 is a read; every failure is
