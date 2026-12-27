@@ -84,6 +84,12 @@ const (
 	LivenessSourceCluster LivenessSource = "cluster-reachability"
 	// LivenessSourceTranscript is the session's own transcript write time.
 	LivenessSourceTranscript LivenessSource = "transcript"
+	// LivenessSourceSessionRecord is the attention store's session-record store
+	// — the record a session's own writer posts its activity to. An interactive
+	// tab's record is its only liveness channel: the heartbeat poster skips the
+	// tab the tab record writer owns, and a fresh-started tab carries no session
+	// id on its command line, so the holder scan cannot see it either.
+	LivenessSourceSessionRecord LivenessSource = "session-record"
 )
 
 // AllLivenessSources is every source a verdict can turn on. Same iteration
@@ -94,6 +100,7 @@ var AllLivenessSources = []LivenessSource{
 	LivenessSourceStore,
 	LivenessSourceCluster,
 	LivenessSourceTranscript,
+	LivenessSourceSessionRecord,
 }
 
 // LivenessVerdict is one session's authoritative liveness answer.

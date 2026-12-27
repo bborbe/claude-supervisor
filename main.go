@@ -1204,6 +1204,7 @@ func newMux(
 		registry,
 		supervisor,
 		heartbeats,
+		pkg.NewSessionRecordReader(attentionURL, nil),
 		pkg.NewPsReader(pkg.OraclePsTimeout),
 		pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
 		pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),

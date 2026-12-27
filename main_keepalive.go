@@ -53,6 +53,7 @@ func startTickJobs(
 	keepaliveOracleSources = pkg.OracleProbeSources{
 		Registry:   pkg.NewSessionIdentityRegistry(""),
 		Heartbeats: heartbeats,
+		Records:    pkg.NewSessionRecordReader(attentionURL, nil),
 		PS:         pkg.NewPsReader(pkg.OraclePsTimeout),
 		Cluster:    pkg.NewClusterSource(pkg.ClusterHeartbeatDir(), pkg.ClusterReachabilityTTL, now),
 		Transcript: pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),

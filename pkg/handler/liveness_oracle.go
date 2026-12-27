@@ -36,6 +36,7 @@ func LivenessOracle(
 	registry pkg.SessionRegistry,
 	supervisor pkg.Supervisor,
 	heartbeats pkg.HeartbeatReader,
+	records pkg.SessionRecordReader,
 	psReader pkg.PsReader,
 	cluster pkg.OracleClusterSource,
 	transcript pkg.OracleTranscriptSource,
@@ -48,7 +49,7 @@ func LivenessOracle(
 		oracleRequestCacheTTL,
 		func(ctx context.Context) (pkg.OracleRequest, []string, error) {
 			return pkg.NewOracleRequest(
-				ctx, registry, supervisor, heartbeats, psReader, cluster, transcript,
+				ctx, registry, supervisor, heartbeats, records, psReader, cluster, transcript,
 			)
 		},
 	)
