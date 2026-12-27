@@ -256,7 +256,13 @@ func snapshotTasksOf(state string) map[string]classifyTask {
 }
 
 func writeStuckTask(vault string) {
-	body := "---\nstatus: in_progress\nphase: execution\ngoals: ['[[Parity Goal]]']\n---\n\n" +
+	// The row carries a recorded worker in metrics_sessions, never in
+	// claude_session_id: the stuck branch nudges a worker, so a row that never
+	// had one is not stuck (see IdleStuck), while the golden's `session` field
+	// stays "" because the frontmatter owner id is unset.
+	body := "---\nstatus: in_progress\nphase: execution\n" +
+		"metrics_sessions:\n    - session_id: stuck-session-0001\n" +
+		"goals: ['[[Parity Goal]]']\n---\n\n" +
 		"# Stuck Task\n\n# Tasks\n\n- [ ] an open box that never moves\n"
 	gomega.Expect(os.WriteFile(
 		filepath.Join(vault, "25 Tasks", "Stuck Task.md"), []byte(body), 0o644,
