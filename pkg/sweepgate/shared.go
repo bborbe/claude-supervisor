@@ -338,18 +338,7 @@ func (s *SharedReads) readRegistry(
 	return s.registry, nil
 }
 
-// readFeedRecords is ReadFeedRecords, once per pass when shared. It returns the
-// collapsed feed and the full record list the pane set is derived from.
-func (s *SharedReads) readFeedRecords(
-	ctx context.Context,
-	cfg Config,
-	now time.Time,
-) (map[string]FeedRecord, []FeedRecord, error) {
-	feed, records, _, err := s.readFeedRecordsWithEvents(ctx, cfg, now)
-	return feed, records, err
-}
-
-// readFeedRecordsWithEvents is readFeedRecords plus the event-log fold it
+// readFeedRecordsWithEvents is ReadFeedRecords plus the event-log fold it
 // already read — the caller's newest-Stop map reads that fold instead of
 // folding the directory a second time (which defeated SharedFeedCache and
 // doubled the fold in one-shot callers).

@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Reader-side half of the sweep-gate / sweep-reader agreement fixtures
-# (task 3c59cb6d-98a1-4689-86a8-7316efa7c65a, SC2).
+# Reader-side half of the sweep-gate / sweep-reader agreement fixtures.
 #
 # The gate side is the Go test pkg/sweepgate/reader_agreement_test.go. The reader
 # has no code — its rules are the prompt in agents/goal-sweep-reader.md — so its
 # half is this saved, re-runnable check: it runs the REAL
 # supervisor:goal-sweep-reader agent on the same four fixture pages in a scratch
-# vault with isolated state (XDG_STATE_HOME), reads the bucket file it writes,
-# and exits non-zero on any difference from the bucket SC1 settled as correct.
+# vault with isolated state (XDG_STATE_HOME and MANAGER_PREDISPATCH_STATE_DIR),
+# reads the bucket file it writes, and exits non-zero on any difference from the
+# settled expected bucket.
+#
+# HOME is NOT overridden: the claude CLI needs the operator's auth under
+# ~/.claude. Every reader input is supplied in the prompt, and all reader state
+# (readings, bucket file, tracked set) lives under the isolated XDG dirs.
 #
 # Usage: scripts/check-sweep-reader-fixtures.sh
 # Env:   CLAUDE_BIN (default claude), READER_TIMEOUT (default 600 s)
@@ -148,6 +152,15 @@ Sweep the tracked set below in mode: snapshot. All inputs are supplied; do not p
 Render the table and persist the classification with:
   claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-buckets
 EOF
+
+# Stage the tracked set the reader's step-4 `--blocked-verdicts` call reads
+# (`<slug>.tracked.txt`); without it that call exits usage. The tracked set is
+# task FILE PATHS (the reader's input 1): a bare name that itself ends in `.md`
+# is normalised to the bare stem by `--write-tracked`, which would key the
+# `.md.md` row one `.md` short; a path loses exactly its single `.md` suffix.
+printf '%s\n' "$VAULT/25 Tasks/Orphaned Row.md" "$VAULT/25 Tasks/External Wait Row.md" \
+  "$VAULT/25 Tasks/Human Wait Row.md" "$VAULT/25 Tasks/Document the Record in docs-record.md.md" \
+  | claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-tracked
 
 echo "Running supervisor:goal-sweep-reader on the fixture vault ($VAULT)…"
 ( cd "$VAULT" && timeout "$READER_TIMEOUT" "$CLAUDE_BIN" -p --plugin-dir "$REPO_ROOT" \

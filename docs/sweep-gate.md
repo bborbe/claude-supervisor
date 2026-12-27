@@ -238,7 +238,9 @@ every read at a temporary tree.
   agrees. An empty id set is still NOT orphaned (it never had an owner). The
   `orphaned` key is in `Glyphs` (`⚠️`) and `BucketOrder` (after `problem`), and
   `ActionLines` emits no line for it — the orphan line is the caller's to print
-  after its liveness probe.
+  after its liveness probe. The reader-side counterpart of these fixtures is
+  `scripts/check-sweep-reader-fixtures.sh` (runs the real sweep reader on the same
+  pages in a scratch vault and exits non-zero on a bucket difference).
 - **The port reads the external wait from the NEWEST `Stop` record per session.**
   `ApplyExternalWaits` is handed `NewestStopRecords(cfg.eventLogItems())`, not the
   collapsed one-record-per-session feed the reference passes. The attention log is

@@ -5,6 +5,7 @@
 package sweepgate
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 
@@ -118,5 +119,51 @@ var _ = ginkgo.Describe("reads the external wait from the newest Stop record", f
 		tasks := []Task{{Session: "gate-session", FeedGate: true}}
 		ApplyExternalWaits(tasks, records)
 		gomega.Expect(tasks[0].ExternalWait).To(gomega.BeFalse())
+	})
+})
+
+var _ = ginkgo.Describe("wires the newest Stop record through PrepareShared", func() {
+	ginkgo.It("sets ExternalWait from the newest Stop record end to end", func() {
+		ctx := context.Background()
+		root := ginkgo.GinkgoT().TempDir()
+		feed := filepath.Join(root, "feed")
+		gomega.Expect(os.MkdirAll(feed, 0o755)).To(gomega.Succeed())
+		// Checkbox Task records checkbox-session-0001 (in_progress, execution, no
+		// live session seeded): an ownerless row with a recorded id.
+		const sid = "checkbox-session-0001"
+		older := `{"type":"open","item_id":"item-old","session_id":"` + sid + `","kind":"idle","event":"Stop","detail":"\u23f0 Ends: old watch","ts":100}` + "\n"
+		newer := `{"type":"open","item_id":"item-new","session_id":"` + sid + `","kind":"idle","event":"Stop","detail":"turn ended, no machine wait","ts":300}` + "\n"
+		events := filepath.Join(feed, sid+".events.jsonl")
+		gomega.Expect(os.WriteFile(events, []byte(older+newer), 0o644)).To(gomega.Succeed())
+		cfg := frozenSnapshotConfig(root, "Snapshot Topic")
+
+		findRow := func(prepared Prepared) Task {
+			for _, task := range prepared.Tasks {
+				if task.Name == "Checkbox Task" {
+					return task
+				}
+			}
+			ginkgo.Fail("Checkbox Task missing from the prepared rows")
+			return Task{}
+		}
+
+		prepared, err := Prepare(ctx, cfg)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		row := findRow(prepared)
+		gomega.Expect(row.Session).To(gomega.Equal(sid))
+		gomega.Expect(row.ExternalWait).To(gomega.BeFalse(),
+			"the newest Stop has no ⏰ Ends:; the older one must not paint the row external")
+		_, key := Bucket(fixedNow, prepared.Holds, row)
+		gomega.Expect(key).To(gomega.Equal("orphaned"))
+
+		newerEnds := `{"type":"open","item_id":"item-newer","session_id":"` + sid + `","kind":"idle","event":"Stop","detail":"\u23f0 Ends: CI","ts":400}` + "\n"
+		gomega.Expect(os.WriteFile(events, []byte(older+newer+newerEnds), 0o644)).To(gomega.Succeed())
+		prepared, err = Prepare(ctx, cfg)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		row = findRow(prepared)
+		gomega.Expect(row.ExternalWait).To(gomega.BeTrue(),
+			"a newer Stop carrying ⏰ Ends: flips the row to waiting-external")
+		_, key = Bucket(fixedNow, prepared.Holds, row)
+		gomega.Expect(key).To(gomega.Equal("external"))
 	})
 })

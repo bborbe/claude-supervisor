@@ -568,7 +568,7 @@ func normalizeDetail(detail string) string {
 // template emits the slot with a blank value when nothing is declared, and a
 // blank slot is not a declaration (the reader's `wait.go` `endsSlot` is the
 // same pattern).
-var endsSlotRe = regexp.MustCompile(`(?m)⏰ Ends:\s*(\S.*)$`)
+var endsSlotRe = regexp.MustCompile(`(?m)⏰ Ends:[ \t]*(\S[^\r\n]*)$`)
 
 // IsExternalWait reports a stopped worker that declared a machine-watched wait.
 //
