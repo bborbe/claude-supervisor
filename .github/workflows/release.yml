@@ -45,6 +45,18 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # The daemon embeds frontend/dist. Without this step the release still builds,
+      # and its session page answers 503.
+      - name: Build the session page
+        run: make frontend
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v6
         with:

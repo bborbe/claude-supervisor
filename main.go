@@ -1494,6 +1494,16 @@ func startFleetFaces(
 		Joiner:      pkg.NewWeztermPaneJoiner(""),
 	}))
 
+	// The session page: every running session, with or without a vault page, and the
+	// buttons that open and close its tab. Contract: docs/session-page.md.
+	runningSessions := pkg.NewRunningSessions(
+		registry, pkg.NewWeztermPaneDriver(""), pkg.ReadDtachSnapshot, vaults, rowStateRows, now,
+	)
+	mux.Handle("/api/1.0/running-sessions", handler.RunningSessions(runningSessions))
+	mux.Handle("/api/1.0/running-sessions/events",
+		handler.RunningSessionEvents(ctx, runningSessions, 3*time.Second))
+	handler.RegisterSessionPage(mux, sessionPageFiles())
+
 	// One flagged tick per vault family. Each carries its own vault, its own row
 	// cache and its own cadence, so a consolidated daemon keeps every family's
 	// value instead of inheriting the primary's; with no -family the list holds

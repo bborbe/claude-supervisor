@@ -88,6 +88,12 @@ func sessionTabsReady(
 			errors.Errorf(ctx, "method %q not allowed", req.Method))
 		return false
 	}
+	// A web page elsewhere can send this machine a plain POST. Its Origin names it.
+	if !pkg.LoopbackRequest(req) {
+		writeError(resp, http.StatusForbidden,
+			errors.Errorf(ctx, "only a request from this machine may open or close a tab"))
+		return false
+	}
 	if extras.SessionTabs == nil {
 		writeError(resp, http.StatusServiceUnavailable,
 			errors.Errorf(ctx, "session tab routes are not configured"))
