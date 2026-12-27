@@ -98,7 +98,9 @@ first and is the page-existence check; a failed read is
   session's process and resume the same session id in the page's wanted mode.
   The restart's own guards apply — a busy session is refused
   `refused:busy-target`, not killed, and the next nudge or tick retries, which
-  is how a headless-to-interactive switch waits for the current turn to end. A
+  is how a headless-to-interactive switch waits for the current turn to end.
+  The tab spawner's own refusals (vault, launcher, role, window) are asked
+  before the kill, so a switch refused by one of them leaves the session running. A
   switch whose nudge was dropped or refused is retried by the flagged tick's
   mode-switch pass on a later tick through the same `switchSessionMode` helper.
   A switch to `headless` on a task row

@@ -27,6 +27,8 @@ type recordingSpawner struct {
 	err      error
 }
 
+func (*recordingSpawner) Preflight(context.Context, TabSpawnRequest) error { return nil }
+
 func (s *recordingSpawner) Spawn(
 	_ context.Context, request TabSpawnRequest,
 ) (*TabSpawnResult, error) {

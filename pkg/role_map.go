@@ -215,11 +215,32 @@ func ResolveRole(ctx context.Context, reader RoleMapReader, role string) (*RoleR
 			DefaultRole,
 		)
 	}
+	return resolvePurpose(ctx, reader, trimmed, purpose)
+}
+
+// ResolveOverriddenAgentRole resolves the window and chip of an agent session an
+// explicit operator restart pulls into a tab.
+//
+// An agent has no role-map key of its own (role-mode matrix Rule 2), and gets none
+// here: the tab opens in the human role's window, because the operator asked for
+// it to work in it. The role stays agent, so the ledger still says what the
+// session is. Only a caller that already holds the override may call this.
+func ResolveOverriddenAgentRole(ctx context.Context, reader RoleMapReader) (*RoleResolution, error) {
+	return resolvePurpose(ctx, reader, RoleAgent, rolePurposes[RoleHuman])
+}
+
+// resolvePurpose reads one role-map key's window and chip for a role.
+func resolvePurpose(
+	ctx context.Context,
+	reader RoleMapReader,
+	role string,
+	purpose string,
+) (*RoleResolution, error) {
 	entries, err := reader.Read(ctx)
 	if err != nil {
 		return nil, err
 	}
-	resolution := &RoleResolution{Role: trimmed, Purpose: purpose}
+	resolution := &RoleResolution{Role: role, Purpose: purpose}
 	entry, ok := entries[purpose]
 	if !ok {
 		return resolution, nil
