@@ -13,6 +13,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - feat: **the daemon serves a page with every running Claude session at `http://127.0.0.1:18090/`, with or without a vault page, and buttons to show, attach or detach its terminal tab.** `GET /api/1.0/running-sessions` lists the whole session registry with type, status, tab and vault page (`pkg/running_sessions.go`), sharing its tab logic with the attach and detach routes, and `/events` streams changes. The React frontend in `frontend/` is embedded in the binary; CI and the release build it first. Contract: `docs/session-page.md`.
 - fix: **`POST /api/1.0/sessions/{id}/attach` and `/detach` refuse a request from a foreign web page** (`403`); before, any site open in a browser on this machine could send one.
 
+## v0.602.7
+
+- **fix** — 8f5e3ba a running cli manager tab reads LIVE from its session record
+- **perf** — 799303e memoise the session-record list in the cached oracle sources
+- **fix** — 8a8c542 the drive leg's not-stopped clause reads running: false
+
 ## v0.602.6
 
 - fix: **the drive leg's `not stopped` auto-resume clause reads the stop mark the stop path actually writes — `running: false` — instead of the legacy `stopped: true` that nothing writes.** `agents/goal-drive.md` clause 4 (`not stopped`) read only `stopped: true`; `commands/stop.md:73` clears `running` only and `pkg/standdown_marker.go:20` writes no `.stopped` marker, so a worker stopped on purpose was indistinguishable from a crashed one and the gate could resume it. The clause now reads `running: false` (falsy `false`/`no`/`0`), a truthy `stopped` (`true`/`yes`/`1`) or a non-empty `stop_date`, with `running: true` winning over a stale `stopped: true` — the same truthy/falsy set as the other two readers (`pkg/managerliveness/page_clear.go:142` `subjectPageStopped`, `main_subcmd_goal_standdown.go:490` `goalStanddownPageStopped`). The near-miss line names the stop mark. Change set: `agents/goal-drive.md`, `scripts/budget-baseline.json`, `CHANGELOG.md`. Task: 3de04318-78fe-466c-bb07-72175c7bff43
