@@ -27,29 +27,42 @@ var _ = ginkgo.Describe("detects an idle stuck row", func() {
 	old := fixedNow.Add(-31 * time.Minute)
 
 	ginkgo.It("flags a stale execution row with an open box", func() {
-		gomega.Expect(IdleStuck(Task{Phase: "execution", Met: "0/2", Mtime: old},
-			fixedNow)).To(gomega.BeTrue())
+		gomega.Expect(IdleStuck(Task{
+			Phase: "execution", Met: "0/2", Mtime: old, Session: "idle-session",
+		}, fixedNow)).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("refuses an empty-id row the stuck flag", func() {
+		// No recorded session means no worker to nudge: the row is the released
+		// task the offer admits, not a stalled worker.
+		gomega.Expect(IdleStuck(Task{
+			Phase: "execution", Met: "0/2", Mtime: old,
+		}, fixedNow)).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a parked row the stuck flag", func() {
 		gomega.Expect(IdleStuck(Task{
-			Phase: "execution", Met: "0/2", Mtime: old, Liveness: LivenessParked,
+			Phase: "execution", Met: "0/2", Mtime: old,
+			Session: "idle-session", Liveness: LivenessParked,
 		}, fixedNow)).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a non-execution row", func() {
-		gomega.Expect(IdleStuck(Task{Phase: "planning", Met: "0/2", Mtime: old},
-			fixedNow)).To(gomega.BeFalse())
+		gomega.Expect(IdleStuck(Task{
+			Phase: "planning", Met: "0/2", Mtime: old, Session: "idle-session",
+		}, fixedNow)).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a row with no open box", func() {
-		gomega.Expect(IdleStuck(Task{Phase: "execution", Met: "2/2", Mtime: old},
-			fixedNow)).To(gomega.BeFalse())
+		gomega.Expect(IdleStuck(Task{
+			Phase: "execution", Met: "2/2", Mtime: old, Session: "idle-session",
+		}, fixedNow)).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses a freshly written row", func() {
 		gomega.Expect(IdleStuck(Task{
 			Phase: "execution", Met: "0/2", Mtime: fixedNow.Add(-time.Minute),
+			Session: "idle-session",
 		}, fixedNow)).To(gomega.BeFalse())
 	})
 })
@@ -86,7 +99,7 @@ var _ = ginkgo.Describe("applies the stuck clock", func() {
 
 	ginkgo.It("takes the idle branch for a non-busy row", func() {
 		tasks := []Task{{
-			Name: "B", Phase: "execution", Met: "0/1",
+			Name: "B", Phase: "execution", Met: "0/1", Session: "idle-session",
 			Mtime: fixedNow.Add(-31 * time.Minute),
 		}}
 		ApplyStuck(tasks, registry, nil, fixedNow)

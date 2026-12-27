@@ -501,7 +501,7 @@ var _ = Describe("Parker", func() {
 			Expect(card.SessionID).To(Equal("s-wait"))
 			Expect(card.DedupKey).To(Equal("manager-park-goal--waiting-goal-" + third.StateKey[:12]))
 			Expect(card.Payload).To(ContainSubstring(`The goal manager for "Waiting Goal" was parked 3 times`))
-			Expect(card.Payload).To(ContainSubstring("- Waiting Goal Task: progressing, deferred to 2099-01-01"))
+			Expect(card.Payload).To(ContainSubstring("- Waiting Goal Task: ready, deferred to 2099-01-01"))
 		})
 
 		It("restarts when the state has moved", func() {
