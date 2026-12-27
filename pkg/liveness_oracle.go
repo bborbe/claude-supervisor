@@ -109,9 +109,12 @@ func (r OracleRow) Remote() bool {
 // plain bool — the store always answers the field, and a missing record is a
 // miss in the list, never a row with an absent flag.
 type OracleRecord struct {
+	// SessionID is the record's session id.
 	SessionID string
-	Live      bool
-	Activity  string
+	// Live is the store's freshness verdict (observed_at inside its 60 s window).
+	Live bool
+	// Activity is the record's projected activity word.
+	Activity string
 }
 
 // OracleRegistry is the identity registry, already read.

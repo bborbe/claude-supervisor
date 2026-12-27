@@ -17,9 +17,13 @@ import (
 // never its last written word, so a stale `idle` cannot be read as a live
 // session waiting for a prompt.
 type SessionRecordLiveness struct {
+	// SessionID is the record's session id.
 	SessionID string
-	Live      bool
-	Activity  string
+	// Live is the store's freshness verdict: observed_at inside its 60 s window.
+	Live bool
+	// Activity is the record's projected activity word; a stale record reads
+	// `unknown`.
+	Activity string
 }
 
 // SessionRecordReader reads the session-record store's liveness view.

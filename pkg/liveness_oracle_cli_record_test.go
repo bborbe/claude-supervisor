@@ -5,8 +5,12 @@
 package pkg
 
 import (
+	"context"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
 )
 
 // The cli-session regression: an interactive `cli` manager tab that the
@@ -104,5 +108,63 @@ var _ = ginkgo.Describe("the cli-session session-record liveness", func() {
 			RecordsReadable: false,
 		})
 		gomega.Expect(got.State).To(gomega.Equal(LivenessUnknown))
+	})
+})
+
+// fakeSessionRecordReader answers the session-record list route.
+type fakeSessionRecordReader struct {
+	rows []SessionRecordLiveness
+	err  error
+}
+
+func (f fakeSessionRecordReader) Records(context.Context) ([]SessionRecordLiveness, error) {
+	return f.rows, f.err
+}
+
+// The cli-session regression through the in-process oracle: a fresh-started
+// interactive `cli` tab carries no session id on its command line (the holder
+// scan finds nothing) and the heartbeat poster skips it (the tab record writer
+// owns it), so its session record is the only live source.
+var _ = ginkgo.Describe("the cli-session in-process liveness probe", func() {
+	ginkgo.It("reads LIVE from a fresh session record when no heartbeat row and no holder exist", func() {
+		ctx := context.Background()
+		sid := "e8f9cb17-84c0-4592-b1b9-18ee3603083d"
+		alive := true
+		probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+			Registry: fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{
+				sid: {Alive: &alive, PID: 12199},
+			}},
+			Heartbeats: &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false},
+			Records: fakeSessionRecordReader{rows: []SessionRecordLiveness{{
+				SessionID: sid,
+				Live:      true,
+				Activity:  "busy",
+			}}},
+			PS: fakePsReader{table: PsTable{{"12199", "claude --settings {} --model x"}}},
+		})
+		got, err := probe(ctx, sid)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).To(gomega.Equal(SessionVerdictLive))
+	})
+
+	ginkgo.It("does not read LIVE from a stale session record", func() {
+		ctx := context.Background()
+		sid := "918506dc-93d5-4579-b32b-3d92cdc9c41f"
+		alive := true
+		probe := NewInProcessSessionLivenessProbe(OracleProbeSources{
+			Registry: fakeIdentityRegistry{ok: true, entries: map[string]sessionidentity.Entry{
+				sid: {Alive: &alive, PID: 95593},
+			}},
+			Heartbeats: &fakeHeartbeatReader{rows: []HeartbeatRow{}, found: false},
+			Records: fakeSessionRecordReader{rows: []SessionRecordLiveness{{
+				SessionID: sid,
+				Live:      false,
+				Activity:  "unknown",
+			}}},
+			PS: fakePsReader{table: PsTable{{"95593", "claude --settings {} --model x"}}},
+		})
+		got, err := probe(ctx, sid)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(got).NotTo(gomega.Equal(SessionVerdictLive))
 	})
 })

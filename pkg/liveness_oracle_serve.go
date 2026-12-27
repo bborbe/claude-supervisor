@@ -27,11 +27,13 @@ type OracleVerdictResult struct {
 // request and closes over it, which is what keeps an N-session listing from
 // shelling out N times.
 type OracleRequest struct {
-	SessionIDs       []string
-	Rows             []OracleRow
-	RowsReadable     bool
-	Registry         OracleRegistry
-	Records          []OracleRecord
+	SessionIDs   []string
+	Rows         []OracleRow
+	RowsReadable bool
+	Registry     OracleRegistry
+	// Records is the session-record store's list route.
+	Records []OracleRecord
+	// RecordsReadable is false when the session-record store could not be read.
 	RecordsReadable  bool
 	StoreLiveIDs     []string
 	StoreReadable    bool
