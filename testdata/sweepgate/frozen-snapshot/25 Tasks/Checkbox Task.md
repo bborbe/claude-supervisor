@@ -1,6 +1,7 @@
 ---
 status: in_progress
 phase: execution
+claude_session_id: checkbox-session-0001
 goals: ['[[Snapshot Goal]]']
 ---
 

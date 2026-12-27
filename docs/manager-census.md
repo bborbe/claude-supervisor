@@ -165,8 +165,9 @@ Two consequences worth knowing:
   `ApplyBlockedUpstream`, which counts a blocker as unmet until it is `completed`. A task whose
   blockers are all completed reads `ready` and is runnable.
 - **Only a not-yet-started task reads `upstream`.** The sweep gate applies the blocker to the
-  offer arm (`status: next`, or `in_progress` with `phase: planning`). A task already in
-  `phase: execution` with an unmet `blocked_by` keeps the key `progressing` and is runnable here.
+  offer arm (`status: next`, `in_progress` with `phase: planning`, or `in_progress` with
+  `phase: execution` and no recorded session id). A task already in `phase: execution` that
+  records a session id and has an unmet `blocked_by` keeps the key `progressing` and is runnable here.
 
 `live_workers` counts the tracked tasks whose liveness reads `live`, of any class.
 `parked_workers` counts the tracked tasks whose liveness reads `parked` — a session that is

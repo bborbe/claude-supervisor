@@ -228,6 +228,23 @@ every read at a temporary tree.
     `defer_date` crossing, a checkbox tick and a status change all still move the
     digest.
 
+- **An empty-id `in_progress` row at `phase: execution` is an offer, not
+  `progressing` and not `stuck` (2026-12-27).** The pinned reference's
+  `_classify` offers only `status: next` and `in_progress` at `phase: planning`,
+  so an `in_progress` row at `phase: execution` that records no session id falls
+  to `🔄 progressing`, and the reference's `idle_stuck` flags it `⚠️ problem`
+  once its file is 30 minutes stale. The port offers that row (`ready-to-start`,
+  or `blocked/upstream` while a `blocked_by` is unmet) and refuses it the stuck
+  flag — it never had a worker to nudge or resume, and nothing else claims it
+  (the reader's empty-id exemption already excluded it from the orphan path).
+  A row at `execution` that records **any** session id keeps the reference's
+  outcome. The `parity-topic` render golden and the hand-derived `Second Topic`
+  frame carry the new output; that golden's provenance line carries a
+  `; diverged by pkg/sweepgate: …` suffix naming this change, and the `stuck`
+  classify fixture's task now carries a `metrics_sessions` id so the stuck
+  branch still has a worker (its `session` field stays `""`, so the golden
+  tasks map is unchanged).
+
 Both reference copies are kept permanently. `generate.sh` stays re-runnable against
 them, and the line numbers cited in this page stay checkable after the vault's own
 copies are retired.
