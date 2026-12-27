@@ -221,8 +221,44 @@ func isOrphaned(t Task) bool {
 
 // isOffer reports the approved-and-not-yet-started arm. `next` is kept because
 // many rows carry it with no phase key; `planning` is the narrow approved state.
+
+// isOffer reports the approved-and-not-yet-started arm.
+//
+// `next` is kept because many rows carry it with no phase key; `planning` is
+// the narrow approved state. `execution` joins it only for a row that records
+// no session id at all: a row that advanced past planning with no recorded
+// worker is a released task no worker ever claimed — it has no id to resume,
+// so the orphan path's crash-loop cap and staleness clause cannot apply to it,
+// and without the offer it is claimed by no bucket and never opens. A row at
+// `execution` that carries any recorded id keeps the old outcome: it belongs to
+// the orphan/resume path, not to this arm.
 func isOffer(t Task) bool {
-	return t.Status == "next" || (t.Status == "in_progress" && t.Phase == "planning")
+	if t.Status == "next" {
+		return true
+	}
+	if t.Status != "in_progress" {
+		return false
+	}
+	switch t.Phase {
+	case "planning":
+		return true
+	case "execution":
+		return idSetEmpty(t)
+	}
+	return false
+}
+
+// idSetEmpty reports that the row records no session id anywhere: neither
+// `claude_session_id` nor any `metrics_sessions` entry. It reads the whole id
+// set the way SessionCell does — SessionIDs when populated, falling back to
+// Session for a hand-built row — because a recorded metrics_sessions id is
+// positive evidence a worker existed, and an empty id set alone cannot tell
+// "never started" from "worker died".
+func idSetEmpty(t Task) bool {
+	if len(t.SessionIDs) > 0 {
+		return false
+	}
+	return t.Session == ""
 }
 
 // offerCell resolves the offer arm: a live owner is progressing, an unmet blocker

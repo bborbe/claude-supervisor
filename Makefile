@@ -378,7 +378,29 @@ lint:
 go-test: $(TEST_WRAPPER_BIN)
 	CLAUDE_WRAPPER_BIN="$(TEST_WRAPPER_BIN)" go test -mod=mod -count=1 ./...
 
-build:
+# The session page (frontend/), built into frontend/dist and embedded by assets.go.
+# A binary built without it works and answers 503 on `/`.
+FRONTEND_DIR ?= frontend
+TYGO_VERSION ?= v0.2.21
+
+.PHONY: frontend types check-types test-frontend check-frontend
+frontend:
+	cd $(FRONTEND_DIR) && npm ci && npm run build
+
+# Generates frontend/src/types.ts from pkg/running_session.go.
+types:
+	go run github.com/gzuidhof/tygo@$(TYGO_VERSION) generate
+
+check-types: types
+	git diff --exit-code $(FRONTEND_DIR)/src/types.ts
+
+test-frontend:
+	cd $(FRONTEND_DIR) && npm ci && npm test
+
+check-frontend:
+	cd $(FRONTEND_DIR) && npm ci && npm audit --audit-level=high
+
+build: frontend
 	go build -o "$(INSTALL_BIN).new" .
 
 # A built binary must answer --version. This is a regression net, NOT the
@@ -394,7 +416,7 @@ version-smoke:
 # The binary is signed before it is moved into place, so a rebuild never leaves
 # an ad-hoc-signed file that TCC treats as a different app on the next start.
 .PHONY: install
-install:
+install: frontend
 	@security find-identity -p codesigning | grep -qF '"$(CODESIGN_IDENTITY)"' \
 		|| { echo "codesign identity '$(CODESIGN_IDENTITY)' not in keychain" >&2; exit 1; }
 	mkdir -p "$(dir $(INSTALL_BIN))"

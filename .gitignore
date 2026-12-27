@@ -1,6 +1,9 @@
 node_modules/
 *.log
-dist/
+# Built frontend: only .gitkeep is committed, so go:embed compiles on a fresh clone.
+/frontend/dist/*
+!/frontend/dist/.gitkeep
+/frontend/test-results
 .gemini/
 /.claude
 /.cursorignore

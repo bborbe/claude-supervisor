@@ -49,7 +49,7 @@ var _ = ginkgo.Describe("classifies every bucket in the reference order", func()
 		{Task{Status: "next", BlockedUpstream: true},
 			"⏸️ blocked/upstream", "upstream"},
 		{Task{Status: "next"}, "🚀 ready-to-start", "ready"},
-		{Task{Status: "in_progress", Phase: "execution"},
+		{Task{Status: "in_progress", Phase: "execution", Session: "dead-session"},
 			"🔄 progressing", "progressing"},
 		{Task{Status: "weird", Phase: "unknown"}, "—", "other"},
 	}
@@ -68,6 +68,56 @@ var _ = ginkgo.Describe("classifies every bucket in the reference order", func()
 		label, key := Bucket(fixedNow, emptyHolds, task)
 		gomega.Expect(label).To(gomega.Equal("🔄 progressing"))
 		gomega.Expect(key).To(gomega.Equal("progressing"))
+	})
+})
+
+var _ = ginkgo.Describe("offers an empty-id execution row", func() {
+	emptyHolds := map[string]Hold{}
+
+	ginkgo.It("offers a sessionless in_progress execution row as ready-to-start", func() {
+		label, key := Bucket(fixedNow, emptyHolds,
+			Task{Status: "in_progress", Phase: "execution"})
+		gomega.Expect(label).To(gomega.Equal("🚀 ready-to-start"))
+		gomega.Expect(key).To(gomega.Equal("ready"))
+	})
+
+	ginkgo.It("names the blocker when the row is held upstream", func() {
+		label, key := Bucket(fixedNow, emptyHolds,
+			Task{Status: "in_progress", Phase: "execution", BlockedUpstream: true})
+		gomega.Expect(label).To(gomega.Equal("⏸️ blocked/upstream"))
+		gomega.Expect(key).To(gomega.Equal("upstream"))
+	})
+
+	ginkgo.It("keeps a live owner on progressing", func() {
+		label, key := Bucket(fixedNow, emptyHolds,
+			Task{Status: "in_progress", Phase: "execution", Liveness: LivenessLive})
+		gomega.Expect(label).To(gomega.Equal("🔄 progressing"))
+		gomega.Expect(key).To(gomega.Equal("progressing"))
+	})
+
+	ginkgo.It("keeps a dead recorded session on the orphan path, not the offer", func() {
+		// The control shape: the same row with any recorded id is not the offer.
+		for _, task := range []Task{
+			{Status: "in_progress", Phase: "execution", Session: "dead-session"},
+			{Status: "in_progress", Phase: "execution", SessionIDs: []string{"dead-session"}},
+		} {
+			label, key := Bucket(fixedNow, emptyHolds, task)
+			gomega.Expect(label).To(gomega.Equal("🔄 progressing"))
+			gomega.Expect(key).To(gomega.Equal("progressing"))
+		}
+	})
+
+	ginkgo.It("keeps a next row with no phase ready", func() {
+		label, key := Bucket(fixedNow, emptyHolds, Task{Status: "next"})
+		gomega.Expect(label).To(gomega.Equal("🚀 ready-to-start"))
+		gomega.Expect(key).To(gomega.Equal("ready"))
+	})
+
+	ginkgo.It("keeps a planning row ready", func() {
+		label, key := Bucket(fixedNow, emptyHolds,
+			Task{Status: "in_progress", Phase: "planning"})
+		gomega.Expect(label).To(gomega.Equal("🚀 ready-to-start"))
+		gomega.Expect(key).To(gomega.Equal("ready"))
 	})
 })
 

@@ -30,10 +30,18 @@ func (f *fakeSessionTabs) Attach(context.Context, string) (*pkg.SessionTabAttach
 func (f *fakeSessionTabs) Detach(context.Context, string) ([]int, error) { return f.closed, f.err }
 
 var _ = Describe("session tab routes", func() {
+	var origin string
+	BeforeEach(func() { origin = "" })
+
 	serve := func(tabs pkg.SessionTabs, method, action string) *httptest.ResponseRecorder {
 		srv := handler.Session(nil, nil, pkg.NewSessionLocks(), handler.SessionExtras{SessionTabs: tabs})
 		rec := httptest.NewRecorder()
-		srv.ServeHTTP(rec, httptest.NewRequest(method, "/api/1.0/sessions/s1/"+action, nil))
+		req := httptest.NewRequest(method, "/api/1.0/sessions/s1/"+action, nil)
+		req.Host = "127.0.0.1:18090"
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		srv.ServeHTTP(rec, req)
 		return rec
 	}
 
@@ -65,6 +73,14 @@ var _ = Describe("session tab routes", func() {
 			rec = serve(&fakeSessionTabs{err: errors.New("boom")}, http.MethodPost, action)
 			Expect(rec.Code).To(Equal(http.StatusBadGateway))
 			Expect(rec.Body.String()).To(ContainSubstring(action + "-failed"))
+		})
+
+		It(action+" refuses a foreign web page and accepts the daemon's own", func() {
+			tabs := &fakeSessionTabs{attach: &pkg.SessionTabAttachResult{}}
+			origin = "https://evil.example"
+			Expect(serve(tabs, http.MethodPost, action).Code).To(Equal(http.StatusForbidden))
+			origin = "http://127.0.0.1:18090"
+			Expect(serve(tabs, http.MethodPost, action).Code).To(Equal(http.StatusOK))
 		})
 
 		It(action+" rejects a non-POST and an unwired daemon", func() {

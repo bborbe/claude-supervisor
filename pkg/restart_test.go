@@ -329,6 +329,8 @@ type fakeRestartSpawner struct {
 	called  bool
 }
 
+func (f *fakeRestartSpawner) Preflight(context.Context, TabSpawnRequest) error { return nil }
+
 func (f *fakeRestartSpawner) Spawn(
 	_ context.Context,
 	request TabSpawnRequest,
@@ -522,6 +524,86 @@ var _ = ginkgo.Describe("restartSession resume paths", func() {
 		gomega.Expect(spawner.request.Resume).To(gomega.Equal("s1"))
 		gomega.Expect(spawner.request.AllowAgentTab).To(gomega.BeTrue())
 		gomega.Expect(spawner.request.ModeSource).To(gomega.Equal(RestartModeSourceOverride))
+	})
+})
+
+// The switch through the REAL tab spawner. A fake spawner accepts any request, so
+// it could not see that the spawner's own role resolution refused the agent tab the
+// restart had already killed a session for (2026-12-27).
+var _ = ginkgo.Describe("restartSession mode switch through the real tab spawner", func() {
+	var ctx context.Context
+	var killed []int
+	var tabs *fakeTabClient
+	var roleMap *fakeRoleMap
+	var ledger *fakeLedger
+	var server *RosterToolServer
+
+	switchToTab := func() (string, error) {
+		return server.restartSession(ctx, restartArgs(map[string]any{
+			"session_id": "s1",
+			"mode":       RestartModeInteractive,
+			"prompt":     "continue",
+		}), "")
+	}
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		killed = nil
+		dir := ginkgo.GinkgoT().TempDir()
+		tabs = &fakeTabClient{}
+		roleMap = &fakeRoleMap{entries: map[string]RoleMapEntry{
+			"Managers": {Chip: new("orange"), WindowID: new(14)},
+			"Direct":   {Chip: new("cyan"), WindowID: new(12)},
+		}}
+		registry := &fakeRegistry{
+			names: map[string][]string{},
+			live:  []RegistryEntry{{PID: 999999999, SessionID: "s1", Status: "idle", Cwd: dir}},
+		}
+		ledger = &fakeLedger{rows: []LedgerRow{
+			{SessionID: "s1", Mode: SpawnModeHeadless, Role: RoleAgent, Label: "task"},
+		}}
+		vaults := &fakeVaults{vaults: []Vault{{
+			Name:           "v1",
+			Path:           dir,
+			ClaudeScript:   "/scripts/cc-v1",
+			WorkerLauncher: "/scripts/cc-v1",
+		}}}
+		server = &RosterToolServer{
+			Registry: registry,
+			Ledger:   ledger,
+			Vaults:   vaults,
+			Spawner: &tabSpawner{
+				tabs:     tabs,
+				registry: registry,
+				roleMap:  roleMap,
+				vaults:   vaults,
+				ledger:   ledger,
+				now:      steppingClock(),
+				sleep:    func(time.Duration) {},
+			},
+			KillProcess: func(pid int) error {
+				killed = append(killed, pid)
+				return nil
+			},
+		}
+	})
+
+	ginkgo.It("resumes an agent session as a tab in the Direct window", func() {
+		_, err := switchToTab()
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(killed).To(gomega.Equal([]int{999999999}))
+		gomega.Expect(tabs.spawned).To(gomega.HaveLen(1))
+		gomega.Expect(tabs.spawned[0].Resume).To(gomega.Equal("s1"))
+		gomega.Expect(*tabs.spawned[0].WindowID).To(gomega.Equal(12))
+	})
+
+	ginkgo.It("leaves the session running when the tab's window cannot be resolved", func() {
+		roleMap.err = errors.Errorf(ctx, "role map unreadable")
+		_, err := switchToTab()
+		gomega.Expect(err).To(gomega.HaveOccurred())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("role map unreadable"))
+		gomega.Expect(killed).To(gomega.BeEmpty())
+		gomega.Expect(tabs.spawned).To(gomega.BeEmpty())
 	})
 })
 

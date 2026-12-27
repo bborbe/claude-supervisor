@@ -142,8 +142,14 @@ var _ = ginkgo.Describe("the frozen-snapshot parity fixture", func() {
 		gomega.Expect(buckets["Blocked Task"]).To(gomega.Equal("upstream"))
 		gomega.Expect(buckets["Parked Task"]).To(gomega.Equal("waiting"))
 		gomega.Expect(buckets["Flagged Task"]).To(gomega.Equal("ready"))
-		gomega.Expect(buckets["Progress Task"]).To(gomega.Equal("progressing"))
-		gomega.Expect(buckets["Checkbox Task"]).To(gomega.Equal("progressing"))
+		// Progress Task records `claude_session_id: progress-session-0001` with no
+		// live session seeded — ownerless with a recorded id — so it is orphaned.
+		gomega.Expect(buckets["Progress Task"]).To(gomega.Equal("orphaned"))
+		// Checkbox Task records `claude_session_id: checkbox-session-0001` with no
+		// live session seeded: an ownerless in_progress row with a recorded id is
+		// orphaned (the reader's rule; before the orphaned arm the gate fell to
+		// progressing).
+		gomega.Expect(buckets["Checkbox Task"]).To(gomega.Equal("orphaned"))
 
 		// 5. a goal with members and 6. a topic each resolve to their own branch.
 		branch, members, err := ResolveSubject(

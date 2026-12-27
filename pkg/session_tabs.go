@@ -307,9 +307,32 @@ func (s *sessionTabs) view(ctx context.Context, sessionID string) (*sessionTabVi
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read process table")
 	}
-	running := snapshot.byPID()
-	var claude *DtachProc
-	socket := ""
+	located := locateSession(entries, snapshot.byPID(), sessionID)
+	if located == nil {
+		return nil, &SessionTabRefusedError{
+			Token:  SessionTabGone,
+			Reason: "the session is not running any more",
+		}
+	}
+	return located.view(snapshot, panes), nil
+}
+
+// locatedSession is a running session: its registry entry, its claude process and
+// the dtach socket holding it, "" when none does.
+type locatedSession struct {
+	entry  RegistryEntry
+	claude DtachProc
+	socket string
+}
+
+// locateSession finds the running claude process of a session, nil when there is
+// none. With several entries for one id, one held by dtach wins.
+func locateSession(
+	entries []RegistryEntry,
+	running map[int]DtachProc,
+	sessionID string,
+) *locatedSession {
+	var located *locatedSession
 	for _, entry := range entries {
 		proc, ok := running[entry.PID]
 		// The pid alone proves nothing: a killed session leaves its registry file,
@@ -318,23 +341,22 @@ func (s *sessionTabs) view(ctx context.Context, sessionID string) (*sessionTabVi
 			continue
 		}
 		held := holdingSocket(running, entry.PID)
-		if claude == nil || (socket == "" && held != "") {
-			claude, socket = &proc, held
+		if located == nil || (located.socket == "" && held != "") {
+			located = &locatedSession{entry: entry, claude: proc, socket: held}
 		}
 	}
-	if claude == nil {
-		return nil, &SessionTabRefusedError{
-			Token:  SessionTabGone,
-			Reason: "the session is not running any more",
-		}
-	}
-	view := &sessionTabView{socket: socket}
-	ttys := []string{strings.TrimPrefix(claude.TTY, "/dev/")}
-	if socket != "" {
-		ttys = snapshot.clientTTYs(socket)
+	return located
+}
+
+// view matches the session's terminals against the WezTerm panes.
+func (l *locatedSession) view(snapshot DtachSnapshot, panes []PaneRecord) *sessionTabView {
+	view := &sessionTabView{socket: l.socket}
+	ttys := []string{strings.TrimPrefix(l.claude.TTY, "/dev/")}
+	if l.socket != "" {
+		ttys = snapshot.clientTTYs(l.socket)
 	}
 	view.panes, view.otherTTY = matchPanes(panes, ttys)
-	return view, nil
+	return view
 }
 
 // matchPanes returns the panes on any of ttys, and one tty no pane owns.

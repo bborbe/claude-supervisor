@@ -544,6 +544,13 @@ func (s *RosterToolServer) restartPreflight(
 			releaseReservation(s.Caps, reservation)
 			return "", err
 		}
+		// The spawner's own refusals, asked of the spawner with the exact request the
+		// resume will send. Re-deriving them here is what let a Rule 2 refusal the
+		// override did not reach fire only after the kill (2026-12-27).
+		if err := s.Spawner.Preflight(ctx, restartTabRequest(sessionID, plan, callerSessionID)); err != nil {
+			releaseReservation(s.Caps, reservation)
+			return "", errors.Wrapf(ctx, err, "resume tab refused before the kill")
+		}
 		return reservation, nil
 	}
 	reservation, err := s.headlessPreflight(ctx, spawnAgentArgs{
@@ -866,12 +873,29 @@ func (s *RosterToolServer) resumeHeadlessRestart(
 	})
 }
 
-// resumeTabRestart resumes the killed session in a WezTerm tab.
+// restartTabRequest builds the tab spawn a restart resumes with. The preflight and
+// the resume both send it, so what was checked is what runs.
 //
 // The tab spawner's Rule 2 refusal is lifted by AllowAgentTab, which ONLY this
 // path sets: an explicit operator restart may pull an agent session into a tab,
 // and the ledger records the override so the tab is visible as one Rule 2 would
 // not have opened.
+func restartTabRequest(sessionID string, plan restartPlan, callerSessionID string) TabSpawnRequest {
+	return TabSpawnRequest{
+		Resume:           sessionID,
+		Prompt:           plan.prompt,
+		Label:            plan.label,
+		Cwd:              plan.cwd,
+		Role:             plan.role,
+		SpawnerSessionID: callerSessionID,
+		ModeSource:       plan.modeSource,
+		Launcher:         plan.launcher,
+		LauncherSource:   plan.launcherSource,
+		AllowAgentTab:    true,
+	}
+}
+
+// resumeTabRestart resumes the killed session in a WezTerm tab.
 func (s *RosterToolServer) resumeTabRestart(
 	ctx context.Context,
 	body restartSessionArgs,
@@ -884,18 +908,7 @@ func (s *RosterToolServer) resumeTabRestart(
 	if s.Spawner == nil {
 		return "", errors.Errorf(ctx, "restart_session cannot resume interactive: this daemon has no tab spawner")
 	}
-	result, err := s.Spawner.Spawn(ctx, TabSpawnRequest{
-		Resume:           sessionID,
-		Prompt:           plan.prompt,
-		Label:            plan.label,
-		Cwd:              plan.cwd,
-		Role:             plan.role,
-		SpawnerSessionID: callerSessionID,
-		ModeSource:       plan.modeSource,
-		Launcher:         plan.launcher,
-		LauncherSource:   plan.launcherSource,
-		AllowAgentTab:    true,
-	})
+	result, err := s.Spawner.Spawn(ctx, restartTabRequest(sessionID, plan, callerSessionID))
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "resume tab failed")
 	}

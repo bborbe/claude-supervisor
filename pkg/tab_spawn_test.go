@@ -551,6 +551,8 @@ type fakeSpawner struct {
 	requests []TabSpawnRequest
 }
 
+func (f *fakeSpawner) Preflight(context.Context, TabSpawnRequest) error { return nil }
+
 func (f *fakeSpawner) Spawn(_ context.Context, request TabSpawnRequest) (*TabSpawnResult, error) {
 	f.requests = append(f.requests, request)
 	return &TabSpawnResult{AgentID: "s1"}, nil

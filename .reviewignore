@@ -6,3 +6,9 @@
 # added lines it would park an archive PR at human_review on the size gate
 # alone.
 CHANGELOG-archive.md
+
+# npm's resolved dependency tree — machine-written, reproducible from package.json.
+frontend/package-lock.json
+
+# tygo-generated from pkg/running_session.go (`make types`), never hand-edited.
+frontend/src/types.ts
