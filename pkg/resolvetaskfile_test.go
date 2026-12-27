@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -164,7 +165,7 @@ var _ = ginkgo.Describe("resolve task file — the rule the Python pinned", func
 	ginkgo.It("does not read a non-markdown attachment as a truncation", func() {
 		// Same title, `.png` instead of `.md`: the prefix tier requires the `.md` suffix.
 		got, _ := Resolve(truncated, vaults)
-		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/" + longTitle + ".md")),
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/"+longTitle+".md")),
 			"the .png is excluded, and the .md still resolves")
 	})
 
@@ -197,6 +198,24 @@ var _ = ginkgo.Describe("resolve task file — the rule the Python pinned", func
 	ginkgo.It("does not resolve a directory that is named like a page", func() {
 		got, _ := Resolve("Directory Named Like A Task", vaults)
 		gomega.Expect(got).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("resolves a symlinked page as a regular file and ignores a symlink to a directory", func() {
+		gomega.Expect(os.Symlink(
+			filepath.Join(root, "25 Tasks", "Some Task.md"),
+			filepath.Join(root, "25 Tasks", "Linked Task.md"),
+		)).To(gomega.Succeed())
+		gomega.Expect(os.Symlink(
+			filepath.Join(root, "25 Tasks"),
+			filepath.Join(root, "25 Tasks", "Linked Dir.md"),
+		)).To(gomega.Succeed())
+
+		got, candidates := Resolve("Linked Task", vaults)
+		gomega.Expect(got).To(gomega.Equal(path("25 Tasks/Linked Task.md")))
+		gomega.Expect(candidates).To(gomega.BeEmpty())
+
+		got, _ = Resolve("Linked Dir", vaults)
+		gomega.Expect(got).To(gomega.BeEmpty(), "a symlink to a directory is not a page")
 	})
 
 	ginkgo.It("announces only the tasks tier when that tier is ambiguous, never the goals", func() {
@@ -236,6 +255,107 @@ var _ = ginkgo.Describe("resolve task file — the rule the Python pinned", func
 		for _, folder := range []string{"/etc", "../elsewhere"} {
 			got, _ := Resolve("Notes", []VaultRef{{Path: root, TasksDir: folder}})
 			gomega.Expect(got).To(gomega.BeEmpty(), "tasks_dir %q must be refused", folder)
+		}
+	})
+})
+
+// The listing budget: `resolve-task-file --stdin` resolves a whole batch of names in
+// one call, so each task and goal folder must be listed once per call and an unmatched
+// entry must never be statted for every name. Measured on the 215-name list before the
+// fix: 20 ReadDirs, 10 archive walks and 73,335 stats per name.
+var _ = ginkgo.Describe("resolve task file — folder listing budget", func() {
+	const fillerCount = 60
+
+	var root string
+	var vaults []VaultRef
+	var readCounts, walkCounts, statCounts map[string]int
+	var totalStats int
+
+	names := []string{
+		"Alpha", "Delta", "Goal One", "Shared Goal", "Archived Task",
+		"Gamma Task", "Some Long Task Name That Needs The Prefix", "No Such Task At All",
+		"Alpha", "Delta", "Goal One", "No Such Task At All",
+	}
+
+	ginkgo.BeforeEach(func() {
+		var err error
+		root, err = os.MkdirTemp("", "leafport-list-once-")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		for _, rel := range []string{
+			"vault-a/tasks/Alpha.md",
+			"vault-a/tasks/Gamma Task.md",
+			"vault-a/tasks/Some Long Task Name That Needs The Prefix Tier.md",
+			"vault-a/tasks/archive/2026/12/01/Archived Task.md",
+			"vault-a/goals/Goal One.md",
+			"vault-b/tasks/Delta.md",
+			"vault-b/goals/Shared Goal.md",
+		} {
+			writeFixtureFile(root, rel)
+		}
+		for i := 0; i < fillerCount; i++ {
+			writeFixtureFile(root, filepath.Join("vault-a/tasks", "Filler "+string(rune('A'+i%26))+string(rune('0'+i/26))+".md"))
+		}
+		gomega.Expect(os.MkdirAll(filepath.Join(root, "vault-a/tasks/Directory Named Like A Task.md"), 0o755)).
+			To(gomega.Succeed())
+
+		vaults = []VaultRef{
+			{Path: filepath.Join(root, "vault-a"), TasksDir: "tasks", GoalsDir: "goals"},
+			{Path: filepath.Join(root, "vault-b"), TasksDir: "tasks", GoalsDir: "goals"},
+		}
+		readCounts, walkCounts, statCounts, totalStats = map[string]int{}, map[string]int{}, map[string]int{}, 0
+		previousRead, previousWalk, previousStat := resolveReadDir, resolveWalkDir, resolveStat
+		resolveReadDir = func(name string) ([]os.DirEntry, error) {
+			readCounts[name]++
+			return os.ReadDir(name)
+		}
+		resolveWalkDir = func(name string, fn fs.WalkDirFunc) error {
+			walkCounts[name]++
+			return filepath.WalkDir(name, fn)
+		}
+		resolveStat = func(name string) (os.FileInfo, error) {
+			statCounts[name]++
+			totalStats++
+			return os.Stat(name)
+		}
+		ginkgo.DeferCleanup(func() {
+			resolveReadDir, resolveWalkDir, resolveStat = previousRead, previousWalk, previousStat
+			gomega.Expect(os.RemoveAll(root)).To(gomega.Succeed())
+		})
+	})
+
+	ginkgo.It("lists each task and goal folder once for a multi-name input, and stats no unmatched entry", func() {
+		index := NewResolveIndex(vaults)
+		for _, name := range names {
+			index.Resolve(name)
+		}
+
+		gomega.Expect(readCounts).NotTo(gomega.BeEmpty())
+		for folder, count := range readCounts {
+			gomega.Expect(count).To(gomega.Equal(1), "folder %s was listed %d times", folder, count)
+		}
+		for folder, count := range walkCounts {
+			gomega.Expect(count).To(gomega.Equal(1), "archive %s was walked %d times", folder, count)
+		}
+		// A matched entry is statted; the 60 unmatched filler pages are not, so the
+		// file-check count stays proportional to the matches, not to entries × names.
+		gomega.Expect(totalStats).To(gomega.BeNumerically("<=", 4*len(names)),
+			"stat calls must not scale with folder entries × names")
+		gomega.Expect(statCounts[filepath.Join(root, "vault-a/tasks", "Filler A0.md")]).
+			To(gomega.Equal(0), "an unmatched filler page is never statted")
+	})
+
+	ginkgo.It("lists each folder at most once for a single-name Resolve too", func() {
+		for _, name := range names {
+			readCounts, walkCounts, statCounts, totalStats = map[string]int{}, map[string]int{}, map[string]int{}, 0
+			Resolve(name, vaults)
+			for folder, count := range readCounts {
+				gomega.Expect(count).To(gomega.Equal(1), "name %q listed %s %d times", name, folder, count)
+			}
+			for folder, count := range walkCounts {
+				gomega.Expect(count).To(gomega.Equal(1), "name %q walked %s %d times", name, folder, count)
+			}
+			gomega.Expect(totalStats).To(gomega.BeNumerically("<=", 4),
+				"name %q made %d stat calls", name, totalStats)
 		}
 	})
 })
