@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -360,7 +361,7 @@ func httpGetJSON(url string, timeout time.Duration) (any, int, bool) {
 // and the caller falls back to the current question.
 func readBoundPark(wrapperBase string, timeout time.Duration, producer, requestID string) *BoundPark {
 	body, status, ok := httpGetJSON(
-		wrapperBase+"/api/1.0/sessions/"+producer+"/question/"+requestID, timeout,
+		wrapperBase+"/api/1.0/sessions/"+url.PathEscape(producer)+"/question/"+url.PathEscape(requestID), timeout,
 	)
 	if !ok || status != http.StatusOK {
 		return nil
