@@ -53,6 +53,7 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("brew list names our cask but only reads", "brew list --cask attention-controller", "manager"),
 		ginkgo.Entry("brew install of another cask", "brew install --cask firefox", "manager"),
 		ginkgo.Entry("brew upgrade of another cask", "brew upgrade --cask firefox", "manager"),
+		ginkgo.Entry("brew upgrade of another cask without --cask", "brew upgrade firefox", "manager"),
 		ginkgo.Entry("a lookalike cask name", "brew install --cask attention-controller-fork", "manager"),
 		ginkgo.Entry("leading global flag on info", "brew --verbose info attention-controller", "manager"),
 		ginkgo.Entry("leading global flag on another cask", "brew --verbose install --cask firefox", "manager"),
@@ -73,6 +74,10 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("tap-qualified in --cask=", "brew upgrade --cask=bborbe/tap/claude-wrapper", "own-daemon-install"),
 		ginkgo.Entry("leading global flag before upgrade", "brew --verbose upgrade --cask attention-controller", "own-daemon-install"),
 		ginkgo.Entry("leading global flag before install", "brew --debug install --cask claude-wrapper", "own-daemon-install"),
+		ginkgo.Entry("operand-less brew upgrade", "brew upgrade", "own-daemon-install"),
+		ginkgo.Entry("operand-less brew upgrade --cask", "brew upgrade --cask", "own-daemon-install"),
+		ginkgo.Entry("operand-less brew upgrade --cask with flag", "brew upgrade --cask --greedy", "own-daemon-install"),
+		ginkgo.Entry("leading global flag on operand-less upgrade", "brew --verbose upgrade", "own-daemon-install"),
 		ginkgo.Entry("expansion operand", "brew upgrade --cask $CASK", ""),
 		ginkgo.Entry("nested substitution operand", "brew upgrade --cask $(echo claude-wrapper)", ""),
 	)

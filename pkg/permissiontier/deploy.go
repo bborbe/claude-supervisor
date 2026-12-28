@@ -78,6 +78,7 @@ func ownDaemonInstallForm(args []string) string {
 	if verbIndex < 0 || !brewInstallVerbs[args[verbIndex]] {
 		return ""
 	}
+	sawOperand := false
 	for _, arg := range args[verbIndex+1:] {
 		if unsafeBrewOperand(arg) {
 			return "unverifiable"
@@ -88,9 +89,15 @@ func ownDaemonInstallForm(args []string) string {
 		} else if strings.HasPrefix(candidate, "-") {
 			continue
 		}
+		sawOperand = true
 		if ownDaemonCasks[path.Base(candidate)] {
 			return "own-daemon-install"
 		}
+	}
+	// An operand-less `brew upgrade` (with or without --cask) upgrades every
+	// outdated cask, including our own daemons.
+	if args[verbIndex] == "upgrade" && !sawOperand {
+		return "own-daemon-install"
 	}
 	return ""
 }
