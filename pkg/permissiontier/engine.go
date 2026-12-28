@@ -322,7 +322,7 @@ func segmentForm(
 			}
 		}
 		if len(rest) > 0 {
-			form, err := checkArgv(env, rest, nil)
+			form, err := checkArgv(env, rest, redirects)
 			if err != nil || form != "" {
 				return form, err
 			}
@@ -345,7 +345,7 @@ func segmentForm(
 	// same shape.
 	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
-			form, err := checkArgv(env, raw[i:], nil)
+			form, err := checkArgv(env, raw[i:], redirects)
 			if err != nil {
 				return "", err
 			}
@@ -510,9 +510,14 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 						continue
 					}
 					// The resolved fields go back through SegmentWords, or a wrapper or env prefix
-					// hides the real program.
-					resolvedSeg := shlexJoin(append(append([]string{}, fields...), argv[1:]...))
-					env2, argv2, _, redirects2, err := SegmentWordsWithRedirects(resolvedSeg)
+					// hides the real program. The redirect targets were appended at the end of argv
+					// by SegmentWords and must not be re-read as cask operands here.
+					baseArgv := argv
+					if n := len(redirects); n > 0 && n <= len(baseArgv) {
+						baseArgv = baseArgv[:len(baseArgv)-n]
+					}
+					resolvedSeg := shlexJoin(append(append([]string{}, fields...), baseArgv[1:]...))
+					env2, argv2, _, _, err := SegmentWordsWithRedirects(resolvedSeg)
 					if err != nil {
 						return "", err
 					}
@@ -520,7 +525,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 						continue
 					}
 					form, err := segmentForm(
-						mergeEnv(env, env2), argv2, redirects2, resolvedSeg, depth,
+						mergeEnv(env, env2), argv2, redirects, resolvedSeg, depth,
 					)
 					if err != nil || form != "" {
 						return form, err

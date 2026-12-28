@@ -84,10 +84,25 @@ func ownDaemonInstallForm(args []string, redirects []string) string {
 	}
 	sawOperand := false
 	formulaOnly := false
+	skipNext := false
 	for _, arg := range args[verbIndex+1:] {
+		if skipNext {
+			skipNext = false
+			continue
+		}
 		if redirectSet[arg] {
 			// A redirect target is not a cask operand: `brew upgrade >/dev/null`
 			// names no cask.
+			continue
+		}
+		if isRedirect, bare := brewRedirectToken(arg); isRedirect {
+			if bare {
+				skipNext = true
+			}
+			continue
+		}
+		if arg == `\;` || arg == ";" || arg == "+" {
+			// find -exec terminators are not cask operands.
 			continue
 		}
 		if unsafeBrewOperand(arg) {
@@ -115,6 +130,16 @@ func ownDaemonInstallForm(args []string, redirects []string) string {
 		return "own-daemon-install"
 	}
 	return ""
+}
+
+// brewRedirectToken reports whether arg is a shell redirect token, and whether
+// it is a bare operator whose target is the next argument (`>` vs `>/dev/null`).
+func brewRedirectToken(arg string) (isRedirect bool, bare bool) {
+	match := redirectPattern.FindStringSubmatch(arg)
+	if match == nil {
+		return false, false
+	}
+	return true, match[2] == ""
 }
 
 // unsafeBrewOperand reports whether an argument carries a shell expansion,
