@@ -44,6 +44,31 @@ var (
 	headingTrailingRe = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
 )
 
+// headingApostropheReplacer folds typographic apostrophes onto the ASCII one so a
+// delegate-written "The round’s debt" still matches "the round's debt".
+var headingApostropheReplacer = strings.NewReplacer("\u2019", "'", "\u2018", "'")
+
+// headingKeyAliases maps a normalized heading text (number, 📋 emoji and trailing
+// parentheticals stripped, apostrophes folded, lowercased, whitespace collapsed) to its
+// section key. Matching is exact: a content line that merely starts with a known key
+// (e.g. "1. Drive leg stuck", "## Drive leg summary") is not a heading and is left alone.
+var headingKeyAliases = map[string]string{
+	"roster":                            "roster",
+	"next focus":                        "next focus",
+	"classification":                    "classification",
+	"open with the operator":            "open with the operator",
+	"needs-input":                       "needs-input",
+	"needs input":                       "needs-input",
+	"escalation report":                 "escalation report",
+	"drive leg":                         "drive leg",
+	"read-only context sent this sweep": "read-only context sent this sweep",
+	"course-correction drafts awaiting approval": "course-correction drafts awaiting approval",
+	"snapshot written":                           "snapshot written",
+	"the round's debt":                           "the round's debt",
+	"round's debt":                               "the round's debt",
+	"round debt":                                 "the round's debt",
+}
+
 // sectionHeading is one recognized section heading line from the delegate's render.
 type sectionHeading struct {
 	key   string // matched section key, "" when the line is not a known section heading
@@ -52,10 +77,12 @@ type sectionHeading struct {
 }
 
 // headingKey reduces a section heading's text to a stable key, tolerant of numbering, the
-// 📋 emoji and a trailing parenthetical ("(non-progressing rows)", "(routed to manager row
-// 11)"), and returns "" when the text names none of the known sections.
+// 📋 emoji, typographic apostrophes and a trailing parenthetical ("(non-progressing rows)",
+// "(routed to manager row 11)"), and returns "" when the text names none of the known
+// sections exactly.
 func headingKey(text string) string {
-	t := strings.TrimSpace(headingNumberRe.ReplaceAllString(strings.TrimSpace(text), ""))
+	t := strings.TrimSpace(headingApostropheReplacer.Replace(text))
+	t = strings.TrimSpace(headingNumberRe.ReplaceAllString(t, ""))
 	t = strings.TrimSpace(strings.TrimPrefix(t, "📋"))
 	for {
 		next := headingTrailingRe.ReplaceAllString(t, "")
@@ -65,31 +92,7 @@ func headingKey(text string) string {
 		t = strings.TrimSpace(next)
 	}
 	lower := strings.ToLower(strings.Join(strings.Fields(t), " "))
-	switch {
-	case lower == "roster":
-		return "roster"
-	case lower == "next focus":
-		return "next focus"
-	case strings.HasPrefix(lower, "classification"):
-		return "classification"
-	case strings.Contains(lower, "open with the operator"):
-		return "open with the operator"
-	case strings.HasPrefix(lower, "needs-input"):
-		return "needs-input"
-	case strings.HasPrefix(lower, "escalation report"):
-		return "escalation report"
-	case strings.HasPrefix(lower, "drive leg"):
-		return "drive leg"
-	case strings.HasPrefix(lower, "read-only context sent this sweep"):
-		return "read-only context sent this sweep"
-	case strings.HasPrefix(lower, "course-correction drafts awaiting approval"):
-		return "course-correction drafts awaiting approval"
-	case strings.HasPrefix(lower, "snapshot written"):
-		return "snapshot written"
-	case strings.Contains(lower, "round's debt") || strings.Contains(lower, "round debt"):
-		return "the round's debt"
-	}
-	return ""
+	return headingKeyAliases[lower]
 }
 
 // parseSectionHeading recognizes a delegate-written section heading — `== Title ==`,
@@ -120,7 +123,8 @@ func parseSectionHeading(line string) (sectionHeading, bool) {
 	if key == "" {
 		return sectionHeading{}, false
 	}
-	title := strings.TrimSpace(headingNumberRe.ReplaceAllString(strings.TrimSpace(head), ""))
+	title := strings.TrimSpace(headingNumberRe.ReplaceAllString(
+		strings.TrimSpace(headingApostropheReplacer.Replace(head)), ""))
 	if hasRest {
 		return sectionHeading{key: key, title: title, rest: strings.TrimSpace(rest)}, true
 	}
@@ -131,7 +135,8 @@ func parseSectionHeading(line string) (sectionHeading, bool) {
 // headings and drops the Roster heading, so the marker line and the roster table sit before
 // the first `## ` heading. Every other line is left untouched and the rewrite is idempotent.
 // Inline content written on a heading line ("Round debt: none") is kept on the line under
-// the canonical heading so no token line is lost.
+// the canonical heading (or in place, for the dropped Roster heading) so no token line is
+// lost.
 func NormalizeHeadings(render string) string {
 	lines := strings.Split(render, "\n")
 	out := make([]string, 0, len(lines))
@@ -142,6 +147,9 @@ func NormalizeHeadings(render string) string {
 			continue
 		}
 		if h.key == "roster" {
+			if h.rest != "" {
+				out = append(out, h.title+": "+h.rest)
+			}
 			continue
 		}
 		canonical, known := canonicalHeadingLines[h.key]
@@ -174,13 +182,15 @@ func MissingCanonicalHeadings(render string) []string {
 }
 
 // FirstLineIsMarker reports whether the render's first non-empty line is the round's marker
-// line ("fleet round <round> …", any case).
+// line ("fleet round <round> …", any case), with or without `=== … ===` title decoration
+// ("=== FLEET ROUND <round> — machine-half render ===").
 func FirstLineIsMarker(render string) bool {
 	for _, line := range strings.Split(render, "\n") {
 		t := strings.TrimSpace(line)
 		if t == "" {
 			continue
 		}
+		t = strings.TrimSpace(strings.TrimLeft(t, "= "))
 		return strings.HasPrefix(strings.ToLower(t), "fleet round ")
 	}
 	return false
