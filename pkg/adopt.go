@@ -191,6 +191,7 @@ func (s *supervisor) adoptedChild(
 ) *child {
 	return &child{
 		id:           record.ID,
+		owner:        s,
 		pid:          record.ChildPID,
 		procStart:    currentStart,
 		now:          s.now,
