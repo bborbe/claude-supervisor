@@ -67,6 +67,7 @@ var registry = map[string]Func{
 	"takeover-tier":            runTakeoverTier,
 	"topic-act-predicate-gate": runTopicActPredicateGate,
 	"topic-goal-row-legend":    runTopicGoalRowLegend,
+	"topic-loop-no-wakeup":     runTopicLoopNoWakeup,
 	"topic-sweep-budget":       runTopicSweepBudget,
 	"versions":                 runVersions,
 	"worker-target":            runWorkerTarget,

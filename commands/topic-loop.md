@@ -30,8 +30,6 @@ allowed-tools:
   - Bash(wezterm cli get-text:*)
   - ListAgents
   - SendMessage
-  - ScheduleWakeup
-  - CronCreate
   - mcp__tts__say
   - mcp__supervisor__list_agents
   - mcp__supervisor__agent_status
@@ -52,8 +50,8 @@ opens (`docs/session-tiers.md` § The three tiers). A worker is opened on demand
 `/supervisor:open --task`, never swept here.
 
 ⚠️ **This file is the ARM.** It resolves, confirms no manager already owns the subject,
-arms the wakeup and exits. Every wakeup runs **`/supervisor:topic-drive "<topic>"`** — the
-**round** — which owns the step list and the router table. ⚠️ **The step list is
+records the arm and exits. Every gate wake runs **`/supervisor:topic-drive "<topic>"`** —
+the **round** — which owns the step list and the router table. ⚠️ **The step list is
 deliberately NOT copied here**: a list with two homes drifts.
 
 ⚠️ **Never invoke this command from a worker session.** Starting a *topic* manager is the
@@ -66,8 +64,8 @@ declares. Rule: `${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Session roles.
 **clamped up and announced** (`⚠️ --interval 2m is below the 5m floor — clamped to 5m`);
 never rejected. Parse it out of `$ARGUMENTS` before resolving the subject.
 
-**The tick is one number, used twice.** Pass the clamped seconds to `ScheduleWakeup`'s
-`delaySeconds`, and the *same* seconds to `manager-liveness --arm --interval`.
+**The tick is one number.** Pass the clamped seconds to `manager-liveness --arm --interval`,
+and to the gate's wake prompt (`--interval <N>m`); the loop arms no wakeup of its own.
 
 ## Arguments
 
@@ -137,16 +135,17 @@ detection resolve **once** at manager start, never per wakeup.
    verbatim. The vault's Manager Session runbook is the operator's parallel copy and is
    **absent on a clean install**, so it is deeper reading, never the authority.
 
-2. **Arm the round — the FIRST thing it does, ahead of the sweep.** `ScheduleWakeup` every
-   `--interval`, with the **round** prompt `/supervisor:topic-drive "<topic>"` (plus the
-   same `--interval`), **never this command**. ⚠️ **The arm is invoked ONCE; a wakeup must
-   never re-invoke it.** ⚠️ **Arm with `ScheduleWakeup`** — a bare `CronCreate` forfeits the
-   `noop` write-back and must not make step 7's correcting call either. **Record the arm in
-   the same motion, right after the arm call:**
+2. **The topic loop arms no wakeup.** This command schedules no model wakeup timer — the
+   detached sweep gate is the loop's **sole wake source** — it types
+   `/supervisor:topic-drive "<topic>" --interval <N>m` into the manager's pane on an
+   **actionable** change and stays silent on an unchanged tick. `--interval` therefore no
+   longer sets a wake delay; it is the number the gate carries on the wake prompt and the
+   number this step passes to `manager-liveness --arm --interval`, whose declared-period
+   fallback needs it. **Record the arm in the same motion:**
 
    ```bash
    claude-wrapper manager-liveness \
-     --arm --resume --subject "<topic>" --branch topic --interval <the clamped seconds just armed>
+     --arm --resume --subject "<topic>" --branch topic --interval <the clamped seconds>
    ```
 
    ⚠️ **`--branch topic` is not optional** — the state slug carries the tier

@@ -1,5 +1,5 @@
 ---
-description: ONE round of the TOPIC manager loop — read the goals this topic declares, drive each goal's rows through the goal-drive act leg, render the goal table and re-arm. The round the topic loop's wakeup runs, and runnable by hand. Drives goals, never workers.
+description: ONE round of the TOPIC manager loop — read the goals this topic declares, drive each goal's rows through the goal-drive act leg, render the goal table. The round the detached sweep gate wakes, and runnable by hand. Drives goals, never workers.
 allowed-tools:
   - Task
   - Read
@@ -27,8 +27,6 @@ allowed-tools:
   - Bash(wezterm cli list:*)
   - ListAgents
   - SendMessage
-  - ScheduleWakeup
-  - CronCreate
   - mcp__tts__say
   - mcp__supervisor__list_agents
   - mcp__supervisor__agent_status
@@ -37,8 +35,10 @@ argument-hint: "[topic] [--interval <N>m] (topic detected when omitted)"
 ---
 ⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask post` within 60 s. [`docs/voice-asks.md`](../docs/voice-asks.md).
 
-Topic-drive — **the topic tier's round**. The wakeup names THIS command; the arm
-(`/supervisor:topic-loop`) is invoked **once** and is **never** re-invoked from a wakeup.
+Topic-drive — **the topic tier's round**. The detached sweep gate wakes it by naming THIS
+command; the arm (`/supervisor:topic-loop`) is invoked **once** and is **never** re-invoked
+from a wake. ⚠️ **This round arms no wakeup** — the sweep gate is the topic tier's sole wake
+source.
 
 ⚠️ **A topic-tier verb — never run it from a worker session.** A worker carries a task; a
 manager carries a subject and a loop. A worker that needs a subject driven routes it to its

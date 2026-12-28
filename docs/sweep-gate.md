@@ -188,7 +188,7 @@ every read at a temporary tree.
   from the fixture vault.
 - **The digest is classification-keyed, and the reference's is text-keyed.** The
   port's `Digest` hashes `name|status|phase|session|defer_date|blocked_by|met|
-  operator_flagged|stuck|declared_wait`; the reference hashes
+  operator_flagged|stuck|declared_wait|deferred`; the reference hashes
   `name|status|phase|session|progress_hash|liveness|stuck`. Two inputs are dropped
   and five are added, so the two digests differ by construction and
   `digest_test.go` asserts that they do rather than that they match.
@@ -210,10 +210,16 @@ every read at a temporary tree.
     was kept at `v0.488.0` to preserve the `LIVE → ABSENT` transition; this probe
     removes it to measure whether session deaths are the churn driver.
   - **Added — `defer_date`, `blocked_by`, `met`, `operator_flagged`,
-    `declared_wait`.** All five are classification inputs the reference never
-    hashed, so on the reference a checkbox tick, a defer coming due, a blocker being
-    declared or an operator flag landing woke nobody. This is the half that keeps
-    the dropped inputs from buying a missed change.
+    `declared_wait`, `deferred`.** All six are classification inputs the reference
+    never hashed, so on the reference a checkbox tick, a defer coming due, a blocker
+    being declared or an operator flag landing woke nobody. This is the half that
+    keeps the dropped inputs from buying a missed change. ⚠️ **`deferred` is the
+    time-derived bit that makes "a defer coming due" true rather than assumed**:
+    `defer_date` is the same string before and after the date passes, so hashing the
+    value alone only moved on the field being set or edited. `Deferred` is
+    `IsDeferred(now, t)` at the tick's instant (`ApplyDeferred` in PrepareShared), so
+    a row crossing from future to due flips the bit and wakes the manager — the gate
+    is the topic tier's only wake source once its `ScheduleWakeup` timer is gone.
   - **The two gates now agree.** `claude-wrapper manager-predispatch`'s `digest_of` made
     the same move on 2026-12-09; the sweep gate was the outlier. The first tick after
     the upgrade reports one spurious `CHANGE` per subject (the stored record carries
