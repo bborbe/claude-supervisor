@@ -119,14 +119,23 @@ func buildScreen(opts options, renderPath, render string, errOut io.Writer, now 
 	})
 }
 
-// runRender writes the one-screen short form from the render, the ledger and the board.
+// runRender writes the one-screen short form from the render, the ledger and the board. It
+// first rewrites the render's section headings to the canonical ten `## <name>` headings
+// (NormalizeHeadings), so the render on disk is the canonical one the probes read.
 func runRender(opts options, screenPath, renderPath string, out, errOut io.Writer, now func() string) int {
-	render, err := os.ReadFile(renderPath)
+	raw, err := os.ReadFile(renderPath)
 	if err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
 		return ExitFailed
 	}
-	screen, renderErr := buildScreen(opts, renderPath, string(render), errOut, now)
+	render := NormalizeHeadings(string(raw))
+	if render != string(raw) {
+		if err := writeFileKeepingMode(renderPath, []byte(render)); err != nil {
+			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", renderPath, err)
+			return ExitFailed
+		}
+	}
+	screen, renderErr := buildScreen(opts, renderPath, render, errOut, now)
 	if err := writeFileKeepingMode(screenPath, []byte(screen)); err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
 		return ExitFailed
@@ -159,6 +168,9 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 	if err != nil {
 		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
 		return ExitFailed
+	}
+	if renderExists {
+		render = NormalizeHeadings(render)
 	}
 	overflow := false
 	if !screenExists {
