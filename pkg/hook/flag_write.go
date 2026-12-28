@@ -6,6 +6,7 @@ package hook
 
 import (
 	"path"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -55,6 +56,12 @@ func flagWrites(command string, depth int) []FlagWrite {
 	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).
 		Parse(strings.NewReader(command), "")
 	if err != nil {
+		// Shell syntax the bash parser rejects (zsh forms such as `${=x}`) would
+		// otherwise pass unread. A command that still names vault-cli and a flag
+		// once quotes and backslashes are dropped is refused.
+		if dequotedMentionsFlagWrite(command) {
+			return []FlagWrite{{Unresolved: true}}
+		}
 		return nil
 	}
 	values := map[string]string{}
@@ -95,6 +102,10 @@ func flagWrites(command string, depth int) []FlagWrite {
 			if typed != nil && typed.Name != nil {
 				values[typed.Name.Value] = unknownWord
 			}
+		case *syntax.Stmt:
+			if typed != nil && stmtFeedsShellStdin(typed, values) {
+				writes = append(writes, FlagWrite{Unresolved: true})
+			}
 		case *syntax.CallExpr:
 			if typed == nil || len(typed.Args) == 0 {
 				return true
@@ -124,6 +135,11 @@ func partsValue(parts []syntax.WordPart, values map[string]string, quoted bool) 
 		text := unknownWord
 		switch typed := part.(type) {
 		case *syntax.Lit:
+			if !quoted && strings.ContainsAny(typed.Value, "{}") {
+				// Brace expansion (`{flag,flag}`, `{a..b}`) is done by the shell, not
+				// the parser: an unquoted word with braces could stand for anything.
+				return unknownWord
+			}
 			text = unescape(typed.Value, quoted)
 		case *syntax.SglQuoted:
 			if !typed.Dollar {
@@ -177,6 +193,71 @@ func unescape(text string, quoted bool) string {
 	return out.String()
 }
 
+// shellPrograms are the shells whose command strings and stdin this parser reads.
+var shellPrograms = map[string]bool{
+	"bash": true, "sh": true, "zsh": true, "dash": true, "ksh": true, "ash": true,
+	"fish": true, "csh": true, "tcsh": true, "mksh": true,
+}
+
+// vaultCLIWord matches vault-cli as a program name, not the tail of teamvault-cli.
+var vaultCLIWord = regexp.MustCompile(`(^|[^A-Za-z0-9_-])vault-cli([^A-Za-z0-9_-]|$)`)
+
+// dequotedMentionsFlagWrite reports a command the parser could not read that still
+// names vault-cli and a flag once quotes and backslashes are dropped.
+func dequotedMentionsFlagWrite(command string) bool {
+	var out strings.Builder
+	for i := 0; i < len(command); i++ {
+		switch command[i] {
+		case '\'', '"', '\\':
+			continue
+		}
+		out.WriteByte(command[i])
+	}
+	text := out.String()
+	return vaultCLIWord.MatchString(text) && strings.Contains(text, "flag")
+}
+
+// stmtFeedsShellStdin reports a shell whose script arrives on stdin (a heredoc or a
+// redirection) instead of a `-c` string, so its content cannot be read.
+func stmtFeedsShellStdin(stmt *syntax.Stmt, values map[string]string) bool {
+	call, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || call == nil || len(call.Args) == 0 {
+		return false
+	}
+	words := make([]string, 0, len(call.Args))
+	for _, arg := range call.Args {
+		words = append(words, wordValue(arg, values))
+	}
+	u := unwrap(words)
+	if u.index < 0 || u.index >= len(words) || !shellPrograms[path.Base(words[u.index])] {
+		return false
+	}
+	// A `-c` string or a script operand is the script; stdin is only data then.
+	// A shell with neither (or with `-s`) reads its script from stdin.
+	for _, w := range words[u.index+1:] {
+		if w == "-s" || w == "--" {
+			break
+		}
+		if strings.HasPrefix(w, "-") {
+			if !strings.HasPrefix(w, "--") && strings.HasSuffix(w, "c") {
+				return false
+			}
+			continue
+		}
+		return false
+	}
+	for _, redir := range stmt.Redirs {
+		if redir == nil {
+			continue
+		}
+		switch redir.Op {
+		case syntax.Hdoc, syntax.DashHdoc, syntax.RdrIn, syntax.RdrInOut, syntax.WordHdoc:
+			return true
+		}
+	}
+	return false
+}
+
 // unwrapped is the command that actually runs once wrapper programs are skipped,
 // or an inline command string a wrapper carries (`env -S`).
 type unwrapped struct {
@@ -208,17 +289,45 @@ func unwrap(words []string) unwrapped {
 			}
 			i = next
 		case "exec":
-			i = skipExec(words, i+1)
+			next, ok := skipExec(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
+			}
+			i = next
 		case "nice":
-			i = skipNice(words, i+1)
+			next, ok := skipNice(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
+			}
+			i = next
 		case "nohup":
 			i++
-		case "sudo":
-			i = skipSudo(words, i+1)
+		case "sudo", "doas":
+			next, ok := skipSudo(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
+			}
+			i = next
 		case "timeout":
-			i = skipTimeout(words, i+1)
+			next, ok := skipTimeout(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
+			}
+			i = next
 		case "xargs":
-			i = skipXargs(words, i+1)
+			next, ok := skipXargs(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
+			}
+			i = next
+		case "stdbuf":
+			next, ok := skipStdoutBuffer(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
+			}
+			i = next
+		case "setsid":
+			i = skipSimpleFlags(words, i+1)
 		default:
 			return unwrapped{index: i}
 		}
@@ -246,8 +355,16 @@ func skipCommand(words []string, j int) (int, bool) {
 	return j, true
 }
 
+// envLongFlag lists env's long options that take no argument.
+var envLongFlag = map[string]bool{
+	"ignore-environment": true, "null": true, "block-signal": true, "default-signal": true,
+	"ignore-signal": true, "list-signal-handling": true, "debug": true, "help": true,
+	"version": true,
+}
+
 // skipEnv skips env's options and NAME=VALUE words. `env -S` carries a command
-// string, returned as a payload; a computed one comes back unknown.
+// string, returned as a payload; a computed one comes back unknown. An option the
+// parser does not know comes back unknown rather than risk skipping the command.
 func skipEnv(words []string, j int) (int, string, bool, bool) {
 	for j < len(words) {
 		w := words[j]
@@ -267,6 +384,18 @@ func skipEnv(words []string, j int) (int, string, bool, bool) {
 			return 0, payload, true, payload == unknownWord
 		case w == "-u" || w == "-C" || w == "--unset" || w == "--chdir":
 			j += 2
+		case strings.HasPrefix(w, "--"):
+			name, _, hasValue := strings.Cut(strings.TrimPrefix(w, "--"), "=")
+			switch {
+			case (name == "unset" || name == "chdir") && hasValue:
+				j++
+			case name == "unset" || name == "chdir":
+				j += 2
+			case envLongFlag[name]:
+				j++
+			default:
+				return len(words), "", false, true
+			}
 		case strings.HasPrefix(w, "-") && len(w) > 1:
 			j++
 		case strings.Contains(w, "=") && !strings.HasPrefix(w, "="):
@@ -278,116 +407,222 @@ func skipEnv(words []string, j int) (int, string, bool, bool) {
 	return j, "", false, false
 }
 
-func skipExec(words []string, j int) int {
+func skipExec(words []string, j int) (int, bool) {
 	for j < len(words) {
 		w := words[j]
-		if w == "--" {
-			return j + 1
-		}
-		if w == "-a" {
+		switch {
+		case w == "--":
+			return j + 1, true
+		case w == "-a":
 			j += 2
-			continue
-		}
-		if strings.HasPrefix(w, "-") && len(w) > 1 {
+		case strings.HasPrefix(w, "--"):
+			return j, false
+		case strings.HasPrefix(w, "-") && len(w) > 1:
 			j++
-			continue
+		default:
+			return j, true
 		}
-		return j
+	}
+	return j, true
+}
+
+func skipNice(words []string, j int) (int, bool) {
+	for j < len(words) {
+		w := words[j]
+		switch {
+		case w == "-n" || w == "--adjustment":
+			j += 2
+		case w == "--help" || w == "--version":
+			j++
+		case strings.HasPrefix(w, "--"):
+			return j, false
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			j++
+		default:
+			return j, true
+		}
+	}
+	return j, true
+}
+
+// skipSimpleFlags skips short flags only (setsid).
+func skipSimpleFlags(words []string, j int) int {
+	for j < len(words) {
+		w := words[j]
+		if !strings.HasPrefix(w, "-") || w == "-" || strings.HasPrefix(w, "--") {
+			return j
+		}
+		j++
 	}
 	return j
 }
 
-func skipNice(words []string, j int) int {
+// skipStdoutBuffer skips stdbuf's options (-i, -o, -e take a value).
+func skipStdoutBuffer(words []string, j int) (int, bool) {
 	for j < len(words) {
 		w := words[j]
-		if w == "-n" || w == "--adjustment" {
+		switch {
+		case w == "--":
+			return j + 1, true
+		case w == "-i" || w == "-o" || w == "-e" || w == "--input" || w == "--output" || w == "--error":
 			j += 2
-			continue
-		}
-		if strings.HasPrefix(w, "-") && len(w) > 1 {
+		case strings.HasPrefix(w, "--input=") || strings.HasPrefix(w, "--output=") ||
+			strings.HasPrefix(w, "--error="):
 			j++
-			continue
+		case w == "--help" || w == "--version":
+			j++
+		case strings.HasPrefix(w, "--"):
+			return j, false
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			j++
+		default:
+			return j, true
 		}
-		return j
 	}
-	return j
+	return j, true
 }
 
 // sudoShortArgument lists the sudo short options that take an argument.
 const sudoShortArgument = "ughpCDrtTUR"
 
-// sudoLongArgument lists the sudo long options that take an argument.
+// sudoLongArgument lists the sudo and doas long options that take an argument.
 var sudoLongArgument = map[string]bool{
 	"user": true, "group": true, "host": true, "prompt": true, "close-from": true,
 	"chdir": true, "role": true, "type": true, "command-timeout": true,
 	"other-user": true, "chroot": true,
 }
 
-func skipSudo(words []string, j int) int {
+// sudoLongFlag lists the sudo long options that take no argument.
+var sudoLongFlag = map[string]bool{
+	"askpass": true, "background": true, "bell": true, "preserve-env": true, "edit": true,
+	"set-home": true, "login": true, "remove-timestamp": true, "reset-timestamp": true,
+	"list": true, "non-interactive": true, "no-update": true, "preserve-groups": true,
+	"stdin": true, "shell": true, "version": true, "validate": true, "help": true,
+}
+
+// skipSudo skips sudo's (and doas's) options. A short cluster's last letter decides
+// whether the next word is its argument: `-u root` takes one, `-uroot` carries it.
+// An option it does not know comes back false: refused rather than guessed.
+func skipSudo(words []string, j int) (int, bool) {
 	for j < len(words) {
 		w := words[j]
 		if w == "--" {
-			return j + 1
+			return j + 1, true
 		}
 		if !strings.HasPrefix(w, "-") || w == "-" {
-			return j
+			return j, true
 		}
 		if strings.HasPrefix(w, "--") {
-			if !strings.Contains(w, "=") && sudoLongArgument[strings.TrimPrefix(w, "--")] {
+			name, _, hasValue := strings.Cut(strings.TrimPrefix(w, "--"), "=")
+			switch {
+			case sudoLongArgument[name]:
+				if hasValue {
+					j++
+				} else {
+					j += 2
+				}
+			case sudoLongFlag[name] || (name == "preserve-env" && hasValue):
 				j++
+			default:
+				return j, false
 			}
-			j++
 			continue
 		}
 		cluster := w[1:]
-		if len(cluster) == 1 && strings.ContainsRune(sudoShortArgument, rune(cluster[0])) {
-			j++
+		takesNext := false
+		for k := 0; k < len(cluster); k++ {
+			if strings.IndexByte(sudoShortArgument, cluster[k]) >= 0 {
+				takesNext = k == len(cluster)-1
+				break
+			}
 		}
-		j++
-	}
-	return j
-}
-
-func skipTimeout(words []string, j int) int {
-	for j < len(words) {
-		w := words[j]
-		if w == "--" {
-			return j + 2
-		}
-		if w == "-s" || w == "--signal" || w == "-k" || w == "--kill-after" {
+		if takesNext {
 			j += 2
-			continue
-		}
-		if strings.HasPrefix(w, "-") && len(w) > 1 {
+		} else {
 			j++
-			continue
 		}
-		break
 	}
-	return j + 1
+	return j, true
 }
 
-// xargsArgument lists the xargs options that take an argument.
-var xargsArgument = map[string]bool{
-	"-I": true, "-n": true, "-P": true, "-L": true, "-s": true, "-d": true, "-E": true,
-	"-a": true,
+// timeoutLongFlag lists timeout's long options that take no argument.
+var timeoutLongFlag = map[string]bool{
+	"preserve-status": true, "foreground": true, "verbose": true, "help": true, "version": true,
 }
 
-func skipXargs(words []string, j int) int {
+func skipTimeout(words []string, j int) (int, bool) {
 	for j < len(words) {
 		w := words[j]
-		if w == "--" {
-			return j + 1
-		}
-		if !strings.HasPrefix(w, "-") || w == "-" {
-			return j
-		}
-		if xargsArgument[w] {
+		switch {
+		case w == "--":
+			return j + 2, true
+		case w == "-s" || w == "--signal" || w == "-k" || w == "--kill-after":
+			j += 2
+		case strings.HasPrefix(w, "--signal=") || strings.HasPrefix(w, "--kill-after="):
 			j++
+		case strings.HasPrefix(w, "--"):
+			if !timeoutLongFlag[strings.TrimPrefix(w, "--")] {
+				return j, false
+			}
+			j++
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			j++
+		default:
+			return j + 1, true
 		}
-		j++
 	}
-	return j
+	return j + 1, true
+}
+
+// xargsShortArgument lists the xargs short options that take an argument.
+var xargsShortArgument = map[string]bool{
+	"I": true, "n": true, "P": true, "L": true, "s": true, "d": true, "E": true, "a": true,
+}
+
+// xargsLongArgument lists the xargs long options that take an argument.
+var xargsLongArgument = map[string]bool{
+	"arg-file": true, "delimiter": true, "eof": true, "max-args": true, "max-chars": true,
+	"max-lines": true, "max-procs": true, "process-slot-var": true,
+}
+
+// xargsLongFlag lists the xargs long options that take no argument.
+var xargsLongFlag = map[string]bool{
+	"null": true, "no-run-if-empty": true, "interactive": true, "verbose": true,
+	"exit": true, "open-tty": true, "show-limits": true, "help": true, "version": true,
+	"replace": true,
+}
+
+func skipXargs(words []string, j int) (int, bool) {
+	for j < len(words) {
+		w := words[j]
+		switch {
+		case w == "--":
+			return j + 1, true
+		case strings.HasPrefix(w, "--"):
+			name, _, hasValue := strings.Cut(strings.TrimPrefix(w, "--"), "=")
+			switch {
+			case xargsLongArgument[name]:
+				if hasValue {
+					j++
+				} else {
+					j += 2
+				}
+			case xargsLongFlag[name] || strings.HasPrefix(name, "replace="):
+				j++
+			default:
+				return j, false
+			}
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			if len(w) == 2 && xargsShortArgument[w[1:]] {
+				j += 2
+			} else {
+				j++
+			}
+		default:
+			return j, true
+		}
+	}
+	return j, true
 }
 
 // payloadState says whether a shell call carries an inline command string.
@@ -401,8 +636,7 @@ const (
 
 // shellPayload returns the command string of a `bash -c '…'` or `eval '…'` call.
 func shellPayload(words []string) (string, payloadState) {
-	switch path.Base(words[0]) {
-	case "eval":
+	if path.Base(words[0]) == "eval" {
 		if len(words) < 2 {
 			return "", noPayload
 		}
@@ -410,7 +644,8 @@ func shellPayload(words []string) (string, payloadState) {
 			return "", unknownPayload
 		}
 		return strings.Join(words[1:], " "), literalPayload
-	case "bash", "sh", "zsh":
+	}
+	if shellPrograms[path.Base(words[0])] {
 		for i := 1; i+1 < len(words); i++ {
 			w := words[i]
 			if w == "--" {
@@ -450,7 +685,15 @@ func callWrites(words []string, depth int) []FlagWrite {
 		if write, ok := parseFlagWrite(rest); ok {
 			return []FlagWrite{write}
 		}
-	case "bash", "sh", "zsh", "eval":
+	case "eval":
+		payload, state := shellPayload(rest)
+		switch state {
+		case unknownPayload:
+			return []FlagWrite{{Unresolved: true}}
+		case literalPayload:
+			return flagWrites(payload, depth+1)
+		}
+	case "bash", "sh", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh", "mksh":
 		payload, state := shellPayload(rest)
 		switch state {
 		case unknownPayload:
@@ -474,15 +717,7 @@ func unknownProgramWrites(words []string, depth int) []FlagWrite {
 		}
 		return flagWrites(words[2], depth+1)
 	}
-	i := 1
-	for i+1 < len(words) && strings.HasPrefix(words[i], "-") {
-		if words[i] == "--" {
-			i++
-			break
-		}
-		i += 2
-	}
-	if i+1 < len(words) {
+	for i := 1; i+1 < len(words); i++ {
 		kind, verb := words[i], words[i+1]
 		kindMatch := kind == "task" || kind == "goal" || kind == "topic" || kind == unknownWord
 		verbMatch := verb == "set" || verb == "clear" || verb == unknownWord

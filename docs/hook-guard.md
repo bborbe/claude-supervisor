@@ -136,7 +136,9 @@ followed an answer from the day before.
 
 `bash -c` and `eval` strings are read too, also behind wrappers such as `env`, `sudo`
 and `timeout`. A page, field, value, vault, program or shell string the command computes
-is refused, as is a write nested more than three shells deep.
+is refused, as is a write nested more than three shells deep. So is a shell fed on
+stdin (a heredoc or redirection), and a command the bash parser cannot read that still
+names vault-cli and a flag (zsh-only syntax).
 
 A flag that is not the operator's can be removed freely. The operator's board and own
 terminal do not run this hook. A refused session posts the command as an approval card

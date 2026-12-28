@@ -168,6 +168,29 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("bash -c behind timeout", `timeout 5 bash -c 'vault-cli task clear A flag'`),
 		Entry("env -S command string", `env -S 'vault-cli task clear A flag'`),
 		Entry("computed env -S command string", `env -S "$X"`),
+		Entry("brace-expanded field", `vault-cli task clear A {flag,flag}`),
+		Entry("brace-expanded field with a shared suffix", `vault-cli task set A {fl,fl}ag false`),
+		Entry("brace-expanded verb", `vault-cli task {set,clear} A flag false`),
+		Entry("computed program with an inline global flag", `$CLI --vault=v task clear A flag`),
+		Entry("computed program with a short flag", `$CLI -v task clear A flag`),
+		Entry("sudo cluster with an argument", `sudo -Eu root vault-cli task clear A flag`),
+		Entry("sudo long option with an argument", `sudo --user root vault-cli task clear A flag`),
+		Entry("sudo long option with an attached argument", `sudo --user=root vault-cli task clear A flag`),
+		Entry("sudo unknown long option", `sudo --frobnicate vault-cli task clear A flag`),
+		Entry("xargs long option with an argument", `xargs --max-args 1 vault-cli task clear A flag`),
+		Entry("xargs long option with an attached argument", `xargs --max-args=1 vault-cli task clear A flag`),
+		Entry("xargs short option with an attached argument", `xargs -n1 vault-cli task clear A flag`),
+		Entry("xargs unknown long option", `xargs --frobnicate vault-cli task clear A flag`),
+		Entry("heredoc into a shell", "bash <<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("stdin redirection into a shell", `bash < /tmp/script`),
+		Entry("here-string into a shell", `sh <<< 'vault-cli task clear A flag'`),
+		Entry("dash shell string", `dash -c 'vault-cli task clear A flag'`),
+		Entry("heredoc into a shell reading stdin", "bash -s <<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("fish shell string", `fish -c 'vault-cli task clear A flag'`),
+		Entry("zsh syntax the bash parser rejects", `vault-cli task clear A flag &|`),
+		Entry("unparseable command that still names the write", `vault-cli task clear A flag "`),
+		Entry("env unknown long option", `env --frobnicate vault-cli task clear A flag`),
+		Entry("timeout unknown long option", `timeout --frobnicate 5 vault-cli task clear A flag`),
 	)
 
 	It("refuses a write nested deeper than the read depth", func() {
@@ -226,12 +249,18 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("a quoted mention", `git commit -m "vault-cli task clear A flag"`),
 		Entry("the approval card", `attention-controller-approve-run --cmd 'vault-cli task clear A flag' --reason x`),
 		Entry("a list filter", `vault-cli task list --flag`),
-		Entry("a command the shell cannot parse", `vault-cli task clear A flag "`),
 		Entry("env runs echo with vault-cli as an argument", `env echo vault-cli task clear A flag`),
 		Entry("command -v names vault-cli", `command -v vault-cli task clear A flag`),
 		Entry("timeout runs echo", `timeout 5 echo vault-cli task clear A flag`),
 		Entry("computed shell runs a literal command", `$SHELL -c 'ls'`),
 		Entry("computed program runs another program", `$EDITOR task list`),
+		Entry("unparseable command without vault-cli", `echo "unterminated`),
+		Entry("sudo flag then a non-shell command", `sudo -n ls -la`),
+		Entry("xargs flags then a non-shell command", `xargs -0 --max-args 1 rm -f`),
+		Entry("heredoc into a non-shell", "cat <<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("shell running a script file with stdin", `xargs -P 6 -n 1 bash /tmp/post.sh < /tmp/rest.names`),
+		Entry("braces in a quoted argument", `echo "{a,b}"`),
+		Entry("braces in a single-quoted argument", `awk '{print $1}'`),
 	)
 
 	It("lets a session remove a flag the operator did not set", func() {
@@ -311,6 +340,8 @@ case "$7" in flag_set_by) echo operator ;; flag_set_at) echo "` + setAt + `" ;; 
 			Expect(run(answer("2026-12-27 13:53:25.5 +0100 CET")).Deny).To(BeTrue())
 			Expect(run(answer("2026-12-27 12:53:25 +0000 UTC")).Deny).To(BeTrue())
 			Expect(run(answer("2026-12-27T13:53:25+01:00")).Deny).To(BeTrue())
+			Expect(run(answer("2026-12-27 13:53:25 +0100 CET")).Deny).To(BeTrue())
+			Expect(run(answer("2026-12-27 13:53:15 +0100 +0100")).Deny).To(BeFalse())
 		})
 
 		It("refuses through the whole hook chain", func() {

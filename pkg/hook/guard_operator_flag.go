@@ -20,6 +20,8 @@ const (
 
 	operatorFlagReadTimeout = 5 * time.Second
 
+	operatorFlagTranscriptTimeout = 30 * time.Second
+
 	operatorFlagHandOver = "If the operator should decide this now, post an approval card; the command " +
 		"runs once they approve it:\n" +
 		"  attention-controller-approve-run --cmd '<the same command>' --reason '<why>' --cwd <dir>\n" +
@@ -78,7 +80,8 @@ func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 	if len(writes) == 0 {
 		return Decision{}
 	}
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), operatorFlagTranscriptTimeout)
+	defer cancel()
 	// An unreadable transcript yields the zero value: no word from the operator.
 	spoke, _ := ReadOperatorInput(ctx, input.TranscriptPath)
 	for _, write := range writes {
