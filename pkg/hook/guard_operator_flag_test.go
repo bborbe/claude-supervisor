@@ -154,7 +154,41 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("in bash -c", `bash -lc 'vault-cli task clear A flag'`),
 		Entry("in eval", `eval "vault-cli task clear A flag"`),
 		Entry("a literal variable", `T="A B"; vault-cli task clear "$T" flag`),
+		Entry("quote-split field", `vault-cli task set A "fl""ag" false`),
+		Entry("quote-split program", `"vault"-cli task clear A flag`),
+		Entry("computed field, the word flag never spelled", `vault-cli task clear A "$k"`),
+		Entry("page named after the call", `vault-cli task clear "$T" flag; T=x`),
+		Entry("computed program", `$CLI task clear A flag`),
+		Entry("computed program with a global flag", `$CLI --vault v task clear A flag`),
+		Entry("eval of a computed string", `eval "$X"`),
+		Entry("bash -c of a computed string", `bash -c "$X"`),
+		Entry("computed shell", `$SHELL -c "$X"`),
+		Entry("bash -c behind env", `env X=1 bash -c 'vault-cli task clear A flag'`),
+		Entry("bash -c behind sudo", `sudo bash -c 'vault-cli task clear A flag'`),
+		Entry("bash -c behind timeout", `timeout 5 bash -c 'vault-cli task clear A flag'`),
+		Entry("env -S command string", `env -S 'vault-cli task clear A flag'`),
+		Entry("computed env -S command string", `env -S "$X"`),
 	)
+
+	It("refuses a write nested deeper than the read depth", func() {
+		command := `vault-cli task clear A flag`
+		for i := 0; i < 5; i++ {
+			command = "bash -c '" + strings.ReplaceAll(command, "'", `'\''`) + "'"
+		}
+		decision := evaluate(command, record(typedRecord, before))
+		Expect(decision.Deny).To(BeTrue())
+		Expect(decision.Reason).To(ContainSubstring("literal page name"))
+	})
+
+	It("reads a nested shell string behind a wrapper", func() {
+		decision := evaluate(
+			`env X=1 timeout 5 bash -c 'vault-cli task clear A flag'`,
+			record(typedRecord, before),
+		)
+		Expect(decision.Deny).To(BeTrue())
+		Expect(reads).To(HaveLen(1))
+		Expect(reads[0].Page).To(Equal("A"))
+	})
 
 	It("reads the page a literal variable names", func() {
 		evaluate(`T="It's A"; vault-cli --vault=v task clear "${T}" flag`)
@@ -193,6 +227,11 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("the approval card", `attention-controller-approve-run --cmd 'vault-cli task clear A flag' --reason x`),
 		Entry("a list filter", `vault-cli task list --flag`),
 		Entry("a command the shell cannot parse", `vault-cli task clear A flag "`),
+		Entry("env runs echo with vault-cli as an argument", `env echo vault-cli task clear A flag`),
+		Entry("command -v names vault-cli", `command -v vault-cli task clear A flag`),
+		Entry("timeout runs echo", `timeout 5 echo vault-cli task clear A flag`),
+		Entry("computed shell runs a literal command", `$SHELL -c 'ls'`),
+		Entry("computed program runs another program", `$EDITOR task list`),
 	)
 
 	It("lets a session remove a flag the operator did not set", func() {
@@ -233,10 +272,20 @@ var _ = Describe("OperatorFlagGuard", func() {
 		).Deny).To(BeFalse())
 	})
 
-	It("treats a missing flag time as older than any word", func() {
+	It("refuses when the flag time is missing or unreadable, even with a newer word", func() {
 		page = hook.FlagProvenance{SetBy: "legacy"}
-		Expect(evaluate(remove).Reason).To(ContainSubstring("at an unrecorded time"))
-		Expect(evaluate(remove, record(typedRecord, before)).Deny).To(BeFalse())
+		decision := evaluate(remove, record(typedRecord, after))
+		Expect(decision.Deny).To(BeTrue())
+		Expect(decision.Reason).To(ContainSubstring("missing or unreadable"))
+		Expect(evaluate(remove).Deny).To(BeTrue())
+	})
+
+	It("does not count a malformed busy message as the operator's word", func() {
+		malformed := `{"type":"attachment","timestamp":"` + after + `","entrypoint":"cli",` +
+			`"attachment":{"type":"queued_command","origin":{"kind":"human"}}}`
+		empty := `{"type":"attachment","timestamp":"` + after + `","entrypoint":"cli",` +
+			`"attachment":{"type":"queued_command","prompt":"","origin":{"kind":"human"}}}`
+		Expect(evaluate(remove, malformed, empty).Deny).To(BeTrue())
 	})
 
 	Describe("reading through vault-cli", func() {

@@ -132,6 +132,11 @@ followed an answer from the day before.
 | removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at` |
 | sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
 | the same with a page, field, value or vault the shell computes | never: the command has to be written out |
+| a flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
+
+`bash -c` and `eval` strings are read too, also behind wrappers such as `env`, `sudo`
+and `timeout`. A page, field, value, vault, program or shell string the command computes
+is refused, as is a write nested more than three shells deep.
 
 A flag that is not the operator's can be removed freely. The operator's board and own
 terminal do not run this hook. A refused session posts the command as an approval card

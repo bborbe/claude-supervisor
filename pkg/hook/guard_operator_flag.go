@@ -72,10 +72,8 @@ func (g *OperatorFlagGuard) Applies(input Input) bool { return input.IsBash() }
 // Evaluate refuses a flag write the operator's own words do not cover.
 func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 	command, _ := input.BashCommand()
-	// Nearly every call ends here, before anything is parsed or read.
-	if !strings.Contains(command, vaultCLI) || !strings.Contains(command, "flag") {
-		return Decision{}
-	}
+	// Every command is parsed: a substring test on the raw text misses a program
+	// or field split by quotes (`"vault"-cli`, `"fl""ag"`).
 	writes := FlagWrites(command)
 	if len(writes) == 0 {
 		return Decision{}
@@ -118,18 +116,22 @@ func (g *OperatorFlagGuard) evaluateWrite(
 	if !isOperatorActor(provenance.SetBy) {
 		return Decision{}
 	}
+	if provenance.SetAt.IsZero() {
+		return DenyDecision(fmt.Sprintf(
+			"Blocked: the operator set the flag on %s %q, but the time it was set is missing or "+
+				"unreadable, so a newer word from the operator cannot be shown against it.\n\n%s",
+			write.Kind, write.Page, operatorFlagHandOver,
+		))
+	}
 	if !spoke.Last.IsZero() && spoke.Last.After(provenance.SetAt) {
 		return Decision{}
 	}
-	setAt := "at an unrecorded time"
-	if !provenance.SetAt.IsZero() {
-		setAt = "at " + provenance.SetAt.Local().Format("2006-01-02 15:04:05 MST")
-	}
 	return DenyDecision(fmt.Sprintf(
-		"Blocked: the operator set the flag on %s %q %s, and has written nothing in this session "+
-			"since. An older answer to clear the flag does not cover this newer flag. The fleet "+
-			"never sets a flag as the operator: this one is their own.\n\n%s",
-		write.Kind, write.Page, setAt, operatorFlagHandOver,
+		"Blocked: the operator set the flag on %s %q at %s, and has written nothing in this "+
+			"session since. An older answer to clear the flag does not cover this newer flag. "+
+			"The fleet never sets a flag as the operator: this one is their own.\n\n%s",
+		write.Kind, write.Page, provenance.SetAt.Local().Format("2006-01-02 15:04:05 MST"),
+		operatorFlagHandOver,
 	))
 }
 

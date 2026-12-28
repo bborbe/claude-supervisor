@@ -68,6 +68,9 @@ func ReadOperatorInput(ctx context.Context, transcriptPath string) (OperatorInpu
 	var input OperatorInput
 	reader := bufio.NewReaderSize(file, 1<<20)
 	for {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return input, errors.Wrapf(ctx, ctxErr, "read transcript")
+		}
 		line, err := reader.ReadBytes('\n')
 		if bytes.Contains(line, []byte(headlessRecordMark)) {
 			input.Present = false
@@ -104,7 +107,10 @@ func operatorInputAt(line []byte) (time.Time, bool) {
 		written := record.Origin.Kind == "human" && isWrittenPrompt(record.PromptSource)
 		return record.Timestamp, written || hasAnswers(record.ToolUseResult)
 	case "attachment":
-		prompt, _ := record.Attachment.Prompt.(string)
+		prompt, ok := record.Attachment.Prompt.(string)
+		if !ok || strings.TrimSpace(prompt) == "" {
+			return time.Time{}, false
+		}
 		return record.Timestamp, record.Attachment.Type == "queued_command" &&
 			record.Attachment.Origin.Kind == "human" &&
 			!strings.HasPrefix(strings.TrimSpace(prompt), "/") &&
