@@ -150,9 +150,12 @@ its own arguments); `--config` on the write; and a write without `--vault` after
 script (`bash <(…)`, also `$SHELL <(…)`) is refused. `find -exec`, `source` and `.` are
 refused when their arguments name vault-cli or a shell, and `find -exec` and
 `source`/`.`/`su`/`watch` when an argument is computed. An unquoted variable is split the
-way the shell splits it, so a command line held in one is seen. A computed program is
-refused when it is a bare word, when its arguments look like a flag write or name
-vault-cli or a shell, or when it carries a shell's command option.
+way the shell splits it, so a command line held in one is seen; a variable a subshell,
+branch, loop, prefix or indexed assignment, `read`, `unset`, `eval`, `source` or a shell
+function can change is treated as unknown. An interpreter one-liner whose inline code
+(`python3 -c`, `perl -e`, `php -r`, `awk` program) names vault-cli is refused. A
+computed program is refused when it is a bare word, when its arguments look like a flag
+write or name vault-cli or a shell, or when it carries a shell's command option.
 
 A flag that is not the operator's can be removed freely. The operator's board does not
 run this hook, and neither does a shell outside Claude Code; a command run inside any

@@ -66,41 +66,93 @@ func flagWrites(command string, depth int) []FlagWrite {
 		}
 		return nil
 	}
+	// A prefix assignment (`X=flag cmd`) and a function definition are told apart
+	// from a plain assignment by a first pass over the tree.
+	prefixAssigns := map[*syntax.Assign]bool{}
+	funcNames := map[string]bool{}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		switch typed := node.(type) {
+		case *syntax.CallExpr:
+			if typed != nil && len(typed.Args) > 0 {
+				// A standalone assignment is a CallExpr with no Args; an assignment
+				// in front of a command applies to that command only.
+				for _, assign := range typed.Assigns {
+					if assign != nil {
+						prefixAssigns[assign] = true
+					}
+				}
+			}
+		case *syntax.FuncDecl:
+			if typed != nil && typed.Name != nil {
+				funcNames[typed.Name.Value] = true
+			}
+		}
+		return true
+	})
 	values := map[string]string{}
-	var stack []map[string]string
+	poisonAll := func() {
+		for name := range values {
+			values[name] = unknownWord
+		}
+	}
+	type walkFrame struct {
+		saved  map[string]string
+		scoped bool
+	}
+	var stack []walkFrame
+	scopedDepth := 0
 	var writes []FlagWrite
 	cdSeen := false
 	syntax.Walk(file, func(node syntax.Node) bool {
 		if node == nil {
 			if n := len(stack); n > 0 {
-				if saved := stack[n-1]; saved != nil {
-					values = saved
-				}
+				frame := stack[n-1]
 				stack = stack[:n-1]
+				if frame.scoped {
+					scopedDepth--
+				}
+				if frame.saved != nil {
+					values = frame.saved
+				}
 			}
 			return true
 		}
-		var saved map[string]string
-		if _, isFunc := node.(*syntax.FuncDecl); isFunc {
+		frame := walkFrame{}
+		switch node.(type) {
+		case *syntax.FuncDecl:
 			// A function body runs later, under values the definition site does not
 			// know: every variable it does not set itself is unknown.
-			saved = values
+			frame.saved = values
 			values = map[string]string{}
+		case *syntax.Subshell, *syntax.CmdSubst, *syntax.ProcSubst,
+			*syntax.IfClause, *syntax.ForClause, *syntax.WhileClause,
+			*syntax.CaseClause, *syntax.BinaryCmd, *syntax.ArithmCmd, *syntax.ArithmExp:
+			// An assignment here runs in a subshell, or only on one branch or
+			// iteration: it does not set the variable for certain.
+			frame.scoped = true
+			scopedDepth++
 		}
-		stack = append(stack, saved)
+		stack = append(stack, frame)
 		switch typed := node.(type) {
 		case *syntax.Assign:
 			if typed == nil || typed.Name == nil {
+				return true
+			}
+			name := typed.Name.Value
+			if typed.Index != nil || prefixAssigns[typed] || scopedDepth > 0 {
+				// A prefix or indexed assignment, or one inside a subshell, branch,
+				// loop or command substitution: the variable is no longer known.
+				values[name] = unknownWord
 				return true
 			}
 			value := unknownWord
 			if typed.Value != nil && !typed.Append {
 				value = wordValue(typed.Value, values)
 			}
-			if known, seen := values[typed.Name.Value]; seen && known != value {
+			if known, seen := values[name]; seen && known != value {
 				value = unknownWord
 			}
-			values[typed.Name.Value] = value
+			values[name] = value
 		case *syntax.WordIter:
 			if typed != nil && typed.Name != nil {
 				values[typed.Name.Value] = unknownWord
@@ -144,10 +196,31 @@ func flagWrites(command string, depth int) []FlagWrite {
 				}
 			}
 			writes = append(writes, callW...)
+			if len(words) > 0 && funcNames[words[0]] {
+				// A shell function can change any variable.
+				poisonAll()
+			}
+			if callPoisonsVariables(words) {
+				poisonAll()
+			}
 		}
 		return true
 	})
 	return writes
+}
+
+// callPoisonsVariables reports a builtin that can set a variable to a value the
+// parser cannot see: unset, read, eval and source (or `.`).
+func callPoisonsVariables(words []string) bool {
+	u := unwrap(words)
+	if u.hasPayload || u.unknown || u.index < 0 || u.index >= len(words) {
+		return false
+	}
+	switch path.Base(words[u.index]) {
+	case "unset", "read", "eval", "source", ".":
+		return true
+	}
+	return false
 }
 
 // callWords returns the words a call's arguments become after the shell expands
@@ -1288,6 +1361,11 @@ func callWrites(words []string, depth int) []FlagWrite {
 				}
 			}
 		}
+		if code, ok := interpreterCode(base, rest[1:]); ok && vaultCLIWord.MatchString(code) {
+			// An interpreter one-liner naming vault-cli can run a flag write the
+			// parser cannot read (`python3 -c`, `perl -e`, `awk system()`).
+			return []FlagWrite{{Unresolved: true}}
+		}
 		if base == "find" {
 			// find runs a command only through -exec and its variants.
 			if slices.ContainsFunc(rest[1:], isFindExecFlag) &&
@@ -1471,6 +1549,55 @@ var commandRunners = map[string]bool{
 	"taskset": true, "ionice": true, "chrt": true, "runuser": true, "strace": true,
 	"ltrace": true, "unbuffer": true, "chronic": true, "busybox": true, "find": true,
 	"source": true, ".": true, "builtin": true, "trap": true,
+}
+
+// interpreterCodeFlags maps an interpreter to the option that carries its inline
+// code. An interpreter's script file operand is a script file, not read.
+var interpreterCodeFlags = map[string]byte{
+	"python": 'c', "python2": 'c', "python3": 'c', "perl": 'e', "ruby": 'e',
+	"node": 'e', "nodejs": 'e', "php": 'r', "lua": 'e',
+}
+
+// interpreterCode returns the inline code an interpreter runs from the command
+// line: the argument of its code option (`python3 -c`, `perl -e`, `php -r`) or,
+// for awk, the program word. A script file operand is not code.
+func interpreterCode(base string, args []string) (string, bool) {
+	if base == "awk" || base == "gawk" || base == "mawk" || base == "nawk" {
+		for i := 0; i < len(args); i++ {
+			w := args[i]
+			switch {
+			case w == "-f" || w == "--file":
+				return "", false // the program is in a script file
+			case w == "-F" || w == "-v" || w == "--field-separator" || w == "--assign":
+				i++
+			case strings.HasPrefix(w, "-"):
+			default:
+				return w, true
+			}
+		}
+		return "", false
+	}
+	letter, ok := interpreterCodeFlags[base]
+	if !ok {
+		return "", false
+	}
+	for i := 0; i < len(args); i++ {
+		w := args[i]
+		if !strings.HasPrefix(w, "-") || strings.HasPrefix(w, "--") {
+			continue
+		}
+		k := strings.IndexByte(w[1:], letter)
+		if k < 0 {
+			continue
+		}
+		if rest := w[2+k:]; rest != "" {
+			return rest, true
+		}
+		if i+1 < len(args) {
+			return args[i+1], true
+		}
+	}
+	return "", false
 }
 
 // isFindExecFlag reports a find option that runs a command.
