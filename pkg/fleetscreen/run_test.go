@@ -248,6 +248,29 @@ var _ = ginkgo.Describe("Run", func() {
 		}
 	})
 
+	ginkgo.It("does not write a line twice when a repeat follows a partial write (render written, screen missing the line)", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		renderPath := filepath.Join(dir, "r.render")
+		screenPath := filepath.Join(dir, "r.screen")
+		line := "flagged drive: opened Row A (force: true)"
+		gomega.Expect(os.WriteFile(renderPath, []byte("FLEET ROUND r — render\n"+line+"\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(screenPath, []byte("Fleet round r · render: "+renderPath+"\nchanged: 1\n"), 0o600)).To(gomega.Succeed())
+		linesPath := filepath.Join(root, "lines.txt")
+		gomega.Expect(os.WriteFile(linesPath, []byte(line+"\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-lines", linesPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		render, err := os.ReadFile(renderPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(strings.Count(string(render), line)).To(gomega.Equal(1))
+		screen, err := os.ReadFile(screenPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(strings.Count(string(screen), line)).To(gomega.Equal(1))
+	})
+
 	ginkgo.It("refuses --append-lines for a round that does not exist and for an empty file", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		dir := filepath.Join(root, "fleet-handback")

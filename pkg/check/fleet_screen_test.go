@@ -165,8 +165,12 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 	ginkgo.It("fails the static contract when the tail step drops the round-id --append-lines helper", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		fleetScreenCopyDocs(root)
-		b11Mutate(root, "commands/steps/fleet-round-tail.md",
-			"--append-lines <file>", "--append-tail <file>")
+		path := filepath.Join(root, "commands/steps/fleet-round-tail.md")
+		data, err := os.ReadFile(path)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(data)).To(gomega.ContainSubstring("--append-lines"))
+		gomega.Expect(os.WriteFile(path, []byte(strings.ReplaceAll(string(data), "--append-lines", "--append-tail")), 0o644)).
+			To(gomega.Succeed())
 		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("does not name the round-id --append-lines helper"))
