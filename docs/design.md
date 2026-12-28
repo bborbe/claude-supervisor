@@ -56,7 +56,7 @@ Refer to a rule by its number instead of repeating it.
 
 | # | Rule | Holds today |
 |---|---|---|
-| **R1** | Only the closing boxes decide whether an item is done. | Yes |
+| **R1** | Only the closing boxes decide whether an item is done; child items never do. One safeguard on goals: a recorded final measurement that says NOT MET, or cannot be read, keeps the goal open even when every box is ticked. | Yes: [goal-closure.md](../commands/steps/goal-closure.md) |
 | **R2** | A box is either open or proven. Proven needs evidence that was read, not remembered. | Yes |
 | **R3** | Every open box has someone responsible and a credible way to prove it. | Partly: goal rounds look for uncovered boxes, topic rounds do not create the missing work |
 | **R4** | Every unfinished piece of work has a next trigger: it runs, it can start, or it waits for something named. | Partly: some waits give no reason |
@@ -78,7 +78,8 @@ another part waits.
 2. **Approve:** the operator says yes.
 3. **Run:** approved work starts when nothing blocks it.
 4. **Prove:** the manager reads the evidence and ticks the box.
-5. **Close:** when every box is proven, the goal closes. Leftover tasks do not hold it up.
+5. **Close:** when every box is proven and no final measurement says NOT MET, the goal closes.
+   Leftover tasks do not hold it up.
 
 A topic works the same way, with goals instead of tasks.
 
