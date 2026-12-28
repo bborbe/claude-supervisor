@@ -567,13 +567,35 @@ func stmtMentionsWrite(stmt *syntax.Stmt, values map[string]string) bool {
 	}
 	switch cmd := stmt.Cmd.(type) {
 	case *syntax.CallExpr:
-		for _, word := range callWords(cmd, values) {
-			if strings.Contains(word, vaultCLI) || strings.Contains(word, "flag") {
-				return true
-			}
-		}
+		return wordsMentionWrite(callWords(cmd, values))
 	case *syntax.BinaryCmd:
 		return stmtMentionsWrite(cmd.X, values) || stmtMentionsWrite(cmd.Y, values)
+	}
+	if stmt.Cmd == nil {
+		return false
+	}
+	found := false
+	syntax.Walk(stmt.Cmd, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		if call, ok := node.(*syntax.CallExpr); ok && call != nil && len(call.Args) > 0 {
+			if wordsMentionWrite(callWords(call, values)) {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+// wordsMentionWrite reports whether any word names vault-cli or a flag, or is
+// unknown and so could stand for anything.
+func wordsMentionWrite(words []string) bool {
+	for _, word := range words {
+		if word == unknownWord || strings.Contains(word, vaultCLI) || strings.Contains(word, "flag") {
+			return true
+		}
 	}
 	return false
 }
@@ -1241,6 +1263,10 @@ func callWrites(words []string, depth int) []FlagWrite {
 			}
 			return flagWrites(payload, depth+1)
 		}
+		if _, _, _, hasS := parseShellOptions(rest[1:], base == "fish"); hasS {
+			// `-s` or a /dev/stdin / /dev/fd/N script operand reads the script from stdin.
+			return []FlagWrite{{Unresolved: true}}
+		}
 		if u.viaXargs {
 			if _, _, hasOperand, _ := parseShellOptions(rest[1:], false); !hasOperand {
 				return []FlagWrite{{Unresolved: true}}
@@ -1325,15 +1351,15 @@ func callChangesDir(words []string) bool {
 		switch path.Base(words[i]) {
 		case "env":
 			for _, w := range words[i+1 : limit] {
-				if w == "-C" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
-					(strings.HasPrefix(w, "-C") && len(w) > 2) {
+				if w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+					shortClusterHas(w, 'C') {
 					return true
 				}
 			}
 		case "sudo", "doas":
 			for _, w := range words[i+1 : limit] {
-				if w == "-D" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
-					(strings.HasPrefix(w, "-D") && len(w) > 2) {
+				if w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+					shortClusterHas(w, 'D') {
 					return true
 				}
 			}
@@ -1351,6 +1377,13 @@ func callChangesDir(words []string) bool {
 		return true
 	}
 	return false
+}
+
+// shortClusterHas reports a single-dash short-option cluster containing letter
+// (`-C`, `-Cdir`, `-iC`). A long option is not a cluster.
+func shortClusterHas(word string, letter byte) bool {
+	return strings.HasPrefix(word, "-") && !strings.HasPrefix(word, "--") &&
+		strings.IndexByte(word[1:], letter) >= 0
 }
 
 // skipTime skips GNU time's options and returns the index of the command it runs.
@@ -1474,6 +1507,27 @@ func unknownProgramWrites(words []string, depth int, viaXargs bool, whole []stri
 		}
 		return flagWrites(payload, depth+1)
 	}
+	// The computed word can be empty or a wrapper, leaving any later word as the
+	// program: read a shell or vault-cli word wherever it appears (`$CMD 5 bash -c …`).
+	for i := 2; i < len(words); i++ {
+		base := path.Base(words[i])
+		if base == vaultCLI {
+			return []FlagWrite{{Unresolved: true}}
+		}
+		if !shellPrograms[base] {
+			continue
+		}
+		payload, state, _, _ := parseShellOptions(words[i+1:], base == "fish")
+		switch state {
+		case unknownPayload:
+			return []FlagWrite{{Unresolved: true}}
+		case literalPayload:
+			if viaXargs && hasXargsPlaceholder(whole, payload) {
+				return []FlagWrite{{Unresolved: true}}
+			}
+			return flagWrites(payload, depth+1)
+		}
+	}
 	for i := 1; i+1 < len(words); i++ {
 		kind, verb := words[i], words[i+1]
 		kindMatch := kind == "task" || kind == "goal" || kind == "topic" || kind == unknownWord
@@ -1533,6 +1587,11 @@ func parseFlagWrite(words []string) (FlagWrite, bool) {
 	if help {
 		// `--help` prints help and runs nothing.
 		return FlagWrite{}, false
+	}
+	if slices.Contains(words[1:], unknownWord) {
+		// An unquoted expansion, glob or brace expansion in the arguments can
+		// stand for anything the shell expands it to.
+		write.Unresolved = true
 	}
 	return classifyFlagWrite(write, operands)
 }

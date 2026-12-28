@@ -307,6 +307,17 @@ EOF`),
 		Entry("command time wrapper", `command time vault-cli task clear A flag`),
 		Entry("--help=false on the write", `vault-cli task clear A flag --help=false`),
 		Entry("-h=false on the write", `vault-cli task clear A flag -h=false`),
+		Entry("computed program with a positional word before a shell", `$CMD 5 bash -c 'vault-cli task clear A flag'`),
+		Entry("computed program with a positional word before vault-cli", `$CMD 5 vault-cli task clear A flag`),
+		Entry("compound block piped into a computed shell", `{ echo 'vault-cli task clear A flag'; } | $SHELL`),
+		Entry("subshell piped into a computed shell", `( echo 'vault-cli task clear A flag' ) | $SHELL`),
+		Entry("if piped into a computed shell", `if true; then echo 'vault-cli task clear A flag'; fi | $SHELL`),
+		Entry("unknown expansion piped into a computed shell", `{ echo "$X"; } | $SHELL`),
+		Entry("clustered env chdir", `env -iC /tmp vault-cli task clear A flag`),
+		Entry("clustered sudo chdir", `sudo -iD /tmp vault-cli task clear A flag`),
+		Entry("bash /dev/stdin without a redirect", `bash /dev/stdin`),
+		Entry("bash /dev/fd/N without a redirect", `bash /dev/fd/63`),
+		Entry("bash -s without stdin", `bash -s`),
 	)
 
 	It("refuses a write nested deeper than the read depth", func() {
@@ -442,6 +453,18 @@ EOF`),
 		} {
 			Expect(func() { _ = evaluate(command) }).NotTo(Panic(), command)
 		}
+	})
+
+	It("refuses a glob or brace expansion anywhere in the arguments", func() {
+		page = hook.FlagProvenance{SetBy: "agent", SetAt: flaggedAt}
+		for _, command := range []string{
+			`vault-cli task clear A flag --reason x*`,
+			`vault-cli task clear A flag --output y?`,
+			`vault-cli task clear A flag --reason {a,b}`,
+		} {
+			Expect(evaluate(command).Deny).To(BeTrue(), command)
+		}
+		Expect(evaluate(`vault-cli task clear A flag --reason x`).Deny).To(BeFalse())
 	})
 
 	It("lets a session remove a flag the operator did not set", func() {
