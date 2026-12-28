@@ -21,9 +21,6 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 
 	ginkgo.DescribeTable("an install or upgrade of one of our own daemons is operator-only",
 		func(command string) {
-			gomega.Expect(DeployForm(nil, strings.Fields(command))).
-				To(gomega.Equal("own-daemon-install"), command)
-
 			verdict := TierFor("Bash", map[string]any{"command": command}, entries, Context{})
 			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"), command)
 			gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), command)
@@ -207,6 +204,24 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 				}
 			}
 		}
+	})
+
+	ginkgo.It("keeps redirect targets in the prod and secret path checks", func() {
+		for _, tc := range []struct {
+			command string
+			form    string
+		}{
+			{"echo x > /srv/app-prod/config", "prod"},
+			{"echo x > ~/.netr?", "secret"},
+			{"echo x > ~/.claude", "secret"},
+		} {
+			verdict := TierFor("Bash", map[string]any{"command": tc.command}, entries, Context{})
+			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"), tc.command)
+			gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), tc.command)
+			gomega.Expect(*verdict.Form).To(gomega.Equal(tc.form), tc.command)
+		}
+		control := TierFor("Bash", map[string]any{"command": "echo x > /tmp/out.log"}, entries, Context{})
+		gomega.Expect(control.Tier).NotTo(gomega.Equal("operator"))
 	})
 
 	ginkgo.It("keeps brew services restart at service-restart", func() {

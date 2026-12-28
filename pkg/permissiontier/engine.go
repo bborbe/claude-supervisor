@@ -82,11 +82,18 @@ var textForms = []textForm{
 }
 
 // checkArgv is the first operator form found in one argv, or "".
-func checkArgv(env map[string]string, argv []string) (string, error) {
+//
+// ⚠️ cleanArgv is the SegmentWordsClean view — the same command with redirect
+// targets removed by position — and ONLY ownDaemonInstallForm reads it. Every
+// other rule keeps argv exactly as on origin/master, redirect targets included.
+func checkArgv(env map[string]string, argv []string, cleanArgv []string) (string, error) {
 	if form := ProdForm(env, argv); form != "" {
 		return form, nil
 	}
 	if form := DeployForm(env, argv); form != "" {
+		return form, nil
+	}
+	if form := ownDaemonInstallForm(cleanArgv); form != "" {
 		return form, nil
 	}
 	if form, err := GitForm(argv); err != nil || form != "" {
@@ -275,7 +282,13 @@ func unquotedBraceExpansion(segment string) bool {
 }
 
 // segmentForm is the first operator form in one segment's argv, or "".
-func segmentForm(env map[string]string, argv []string, seg string, depth int) (string, error) {
+func segmentForm(
+	env map[string]string,
+	argv []string,
+	cleanArgv []string,
+	seg string,
+	depth int,
+) (string, error) {
 	head := argv[0]
 	if strings.Contains(head, "$") || strings.Contains(head, "__SUBST__") {
 		// `git${IFS}push` hides the program mid-word.
@@ -316,17 +329,22 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 			}
 		}
 		if len(rest) > 0 {
-			form, err := checkArgv(env, rest)
+			cleanRest := make([]string, 0, len(cleanArgv))
+			for _, arg := range cleanArgv[1:] {
+				if !strings.HasPrefix(arg, "-") {
+					cleanRest = append(cleanRest, arg)
+				}
+			}
+			form, err := checkArgv(env, rest, cleanRest)
 			if err != nil || form != "" {
 				return form, err
 			}
 		}
 	}
-	rawWords, err := splitWords(seg)
+	raw, err := splitWords(seg)
 	if err != nil {
 		return "", err
 	}
-	raw := stripRedirectTokens(rawWords)
 	firstHead := ""
 	for _, token := range raw {
 		if envPattern.MatchString(token) {
@@ -335,12 +353,33 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 		firstHead = path.Base(token)
 		break
 	}
+	// The own-daemon view scans wrapper suffixes on its own clean words, so a
+	// leading redirect or wrapper option value cannot hide `brew install …` from
+	// it while every other rule keeps the master argv above.
+	cleanRaw := stripRedirectTokens(raw)
+	cleanFirstHead := ""
+	for _, token := range cleanRaw {
+		if envPattern.MatchString(token) {
+			continue
+		}
+		cleanFirstHead = path.Base(token)
+		break
+	}
+	if base == "find" || base == "xargs" ||
+		(firstHead != "" && wrappers[firstHead]) ||
+		(cleanFirstHead != "" && wrappers[cleanFirstHead]) {
+		for i := 1; i < len(cleanRaw); i++ {
+			if form := ownDaemonInstallForm(cleanRaw[i:]); form != "" {
+				return form, nil
+			}
+		}
+	}
 	// A wrapper runs the program named somewhere in its arguments, and an option VALUE can sit
 	// where the program is expected, so every suffix is checked. `find`'s action flags are the
 	// same shape.
 	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
-			form, err := checkArgv(env, raw[i:])
+			form, err := checkArgv(env, raw[i:], stripRedirectTokens(raw[i:]))
 			if err != nil {
 				return "", err
 			}
@@ -358,7 +397,7 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 			}
 		}
 	}
-	return checkArgv(env, argv)
+	return checkArgv(env, argv, cleanArgv)
 }
 
 // ClassifyBash returns the first operator form found anywhere in cmd, or "".
@@ -431,12 +470,15 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 	}
 	loops := make([]loopBinding, 0, 2)
 	for _, seg := range lexed.Segments {
-		env, argv, writes, redirects, err := SegmentWordsWithRedirects(seg)
+		env, argv, writes, err := SegmentWords(seg)
+		if err != nil {
+			return "", err
+		}
+		_, cleanArgv, err := SegmentWordsClean(seg)
 		if err != nil {
 			return "", err
 		}
 		targets := append([]string{}, writes...)
-		targets = append(targets, redirects...)
 		if len(argv) > 0 {
 			name := path.Base(argv[0])
 			sedInPlace := name == "sed"
@@ -509,19 +551,27 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 						continue
 					}
 					// The resolved fields go back through SegmentWords, or a wrapper or env prefix
-					// hides the real program. Redirect targets are already apart from argv.
-					if len(argv) == 0 {
-						continue
-					}
+					// hides the real program.
 					resolvedSeg := shlexJoin(append(append([]string{}, fields...), argv[1:]...))
-					env2, argv2, _, _, err := SegmentWordsWithRedirects(resolvedSeg)
+					env2, argv2, _, err := SegmentWords(resolvedSeg)
 					if err != nil {
 						return "", err
 					}
 					if len(argv2) == 0 {
 						continue
 					}
-					form, err := segmentForm(mergeEnv(env, env2), argv2, resolvedSeg, depth)
+					cleanBase := []string{}
+					if len(cleanArgv) > 1 {
+						cleanBase = cleanArgv[1:]
+					}
+					cleanResolvedSeg := shlexJoin(append(append([]string{}, fields...), cleanBase...))
+					_, cleanArgv2, err := SegmentWordsClean(cleanResolvedSeg)
+					if err != nil {
+						return "", err
+					}
+					form, err := segmentForm(
+						mergeEnv(env, env2), argv2, cleanArgv2, resolvedSeg, depth,
+					)
 					if err != nil || form != "" {
 						return form, err
 					}
@@ -529,7 +579,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 				continue
 			}
 		}
-		form, err := segmentForm(env, argv, seg, depth)
+		form, err := segmentForm(env, argv, cleanArgv, seg, depth)
 		if err != nil || form != "" {
 			return form, err
 		}

@@ -35,6 +35,86 @@ var helmVerbs = map[string]bool{
 // attentionWatcherRestart is the one documented no-ask restart.
 const attentionWatcherRestart = "/com.bborbe.attention-watcher"
 
+// TradeForm returns "live-trade" when the command names a live trading action, or "".
+func TradeForm(argv []string) string {
+	if tradePattern.MatchString(strings.Join(argv, " ")) {
+		return "live-trade"
+	}
+	return ""
+}
+
+// DeployForm returns the form a deploy-shaped command takes, or "".
+func DeployForm(env map[string]string, argv []string) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	name := path.Base(argv[0])
+	args := argv[1:]
+
+	switch name {
+	case "make":
+		targets := make([]string, 0, len(args))
+		for _, arg := range args {
+			if strings.HasPrefix(arg, "-") || strings.Contains(arg, "=") {
+				continue
+			}
+			targets = append(targets, arg)
+		}
+		ships := false
+		for _, target := range targets {
+			if tradeTargets[target] {
+				ships = true
+				break
+			}
+		}
+		if !ships {
+			return ""
+		}
+		branch := env["BRANCH"]
+		if branch == "" {
+			for _, arg := range args {
+				if strings.HasPrefix(arg, "BRANCH=") {
+					branch = strings.SplitN(arg, "=", 2)[1]
+					break
+				}
+			}
+		}
+		if branch != "dev" && branch != "develop" {
+			// An unstated environment is prod.
+			return "prod"
+		}
+		return ""
+
+	case "launchctl", "systemctl", "brew":
+		if len(args) == 0 || !serviceVerbs[args[0]] {
+			return ""
+		}
+		if name == "launchctl" && args[0] == "kickstart" &&
+			strings.HasSuffix(args[len(args)-1], attentionWatcherRestart) {
+			// The one documented no-ask restart.
+			return ""
+		}
+		return "service-restart"
+
+	case "helm", "terraform", "tofu":
+		for _, arg := range args {
+			if helmVerbs[arg] {
+				// The verb may follow a global flag (`terraform -chdir=prod apply`).
+				return "prod"
+			}
+		}
+		return ""
+
+	case "sudo", "doas", "su":
+		return "privilege"
+
+	case "kill", "pkill", "killall":
+		// Stops a running process; a pattern can hit a sibling's.
+		return "service-restart"
+	}
+	return ""
+}
+
 // ownDaemonCasks are the Homebrew casks that install this machine's own daemons
 // — the attention board and the wrapper. Installing, upgrading or reinstalling
 // one replaces a running daemon the whole fleet depends on, so it is the
@@ -56,9 +136,10 @@ var brewValueFlags = map[string]bool{
 	"--cache": true, "--prefix": true, "--repository": true, "--cellar": true,
 }
 
-// ownDaemonInstallForm returns "own-daemon-install" when a brew install,
-// upgrade or reinstall names one of our own daemon casks, "unverifiable" when
-// an operand carries a shell expansion or glob the check cannot resolve, or ""
+// ownDaemonInstallForm returns "own-daemon-install" when a clean brew argv (the
+// SegmentWordsClean view, redirect targets already removed) names one of our
+// own daemon casks under install/upgrade/reinstall, "unverifiable" when an
+// operand carries a shell expansion or glob the check cannot resolve, or ""
 // otherwise.
 //
 // ⚠️ Only an explicit cask operand matches, never a substring: `brew info
@@ -72,7 +153,11 @@ var brewValueFlags = map[string]bool{
 // one of our casks, so it is unverifiable — the operator's, never a manager's.
 // Only the three install verbs are rated; `brew info` and `brew --cache $X`
 // keep their existing tier.
-func ownDaemonInstallForm(args []string) string {
+func ownDaemonInstallForm(argv []string) string {
+	if len(argv) == 0 || path.Base(argv[0]) != "brew" {
+		return ""
+	}
+	args := argv[1:]
 	verbIndex := -1
 	skipNext := false
 	for i, arg := range args {
@@ -143,93 +228,4 @@ func unsafeBrewOperand(arg string) bool {
 		return true
 	}
 	return strings.ContainsAny(arg, "$`*?[]{}()\\")
-}
-
-// TradeForm returns "live-trade" when the command names a live trading action, or "".
-func TradeForm(argv []string) string {
-	if tradePattern.MatchString(strings.Join(argv, " ")) {
-		return "live-trade"
-	}
-	return ""
-}
-
-// DeployForm returns the form a deploy-shaped command takes, or "".
-func DeployForm(env map[string]string, argv []string) string {
-	if len(argv) == 0 {
-		return ""
-	}
-	name := path.Base(argv[0])
-	args := argv[1:]
-
-	switch name {
-	case "make":
-		targets := make([]string, 0, len(args))
-		for _, arg := range args {
-			if strings.HasPrefix(arg, "-") || strings.Contains(arg, "=") {
-				continue
-			}
-			targets = append(targets, arg)
-		}
-		ships := false
-		for _, target := range targets {
-			if tradeTargets[target] {
-				ships = true
-				break
-			}
-		}
-		if !ships {
-			return ""
-		}
-		branch := env["BRANCH"]
-		if branch == "" {
-			for _, arg := range args {
-				if strings.HasPrefix(arg, "BRANCH=") {
-					branch = strings.SplitN(arg, "=", 2)[1]
-					break
-				}
-			}
-		}
-		if branch != "dev" && branch != "develop" {
-			// An unstated environment is prod.
-			return "prod"
-		}
-		return ""
-
-	case "brew":
-		if form := ownDaemonInstallForm(args); form != "" {
-			return form
-		}
-		if len(args) == 0 || !serviceVerbs[args[0]] {
-			return ""
-		}
-		return "service-restart"
-
-	case "launchctl", "systemctl":
-		if len(args) == 0 || !serviceVerbs[args[0]] {
-			return ""
-		}
-		if name == "launchctl" && args[0] == "kickstart" &&
-			strings.HasSuffix(args[len(args)-1], attentionWatcherRestart) {
-			// The one documented no-ask restart.
-			return ""
-		}
-		return "service-restart"
-
-	case "helm", "terraform", "tofu":
-		for _, arg := range args {
-			if helmVerbs[arg] {
-				// The verb may follow a global flag (`terraform -chdir=prod apply`).
-				return "prod"
-			}
-		}
-		return ""
-
-	case "sudo", "doas", "su":
-		return "privilege"
-
-	case "kill", "pkill", "killall":
-		// Stops a running process; a pattern can hit a sibling's.
-		return "service-restart"
-	}
-	return ""
 }

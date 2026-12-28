@@ -39,33 +39,42 @@ var keywordWords = map[string]bool{
 // write, so the path checks see it: `echo k >~/.ssh/authorized_keys` must not lose `~/.ssh/`
 // with the `>`, and `echo x > ~/.claude/settings.json` is a write, not a read.
 func SegmentWords(segment string) (map[string]string, []string, []string, error) {
-	env, argv, writes, _, err := SegmentWordsWithRedirects(segment)
-	return env, argv, writes, err
+	env, argv, _, writes, err := parseSegment(segment)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return env, argv, writes, nil
 }
 
-// SegmentWordsWithRedirects is SegmentWords plus the redirect targets it kept as
-// trailing operands, so a caller that reads operands (the own-daemon brew form)
-// can tell a redirect target from a real cask operand: `brew upgrade >/dev/null`
-// names no cask, it redirects output.
-func SegmentWordsWithRedirects(
-	segment string,
-) (map[string]string, []string, []string, []string, error) {
+// SegmentWordsClean is SegmentWords with the redirect targets left out of argv
+// — the second, separate view the own-daemon brew form reads. No other rule
+// reads it: every other check keeps the same argv SegmentWords returned on
+// origin/master, redirect targets included.
+func SegmentWordsClean(segment string) (map[string]string, []string, error) {
+	_, _, cleanArgv, _, err := parseSegment(segment)
+	if err != nil {
+		return nil, nil, err
+	}
+	return map[string]string{}, cleanArgv, nil
+}
+
+// parseSegment returns the master argv (redirect targets at the tail), the clean
+// argv (redirect targets removed by position), and the output writes.
+func parseSegment(segment string) (map[string]string, []string, []string, []string, error) {
 	toks, err := splitWords(segment)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 	kept := make([]string, 0, len(toks))
+	tail := make([]string, 0, 2)
 	writes := make([]string, 0, 2)
-	redirects := make([]string, 0, 2)
-	nextIsRedirect := false
-	nextIsOutput := false
+	nextIsWrite := false
 	for _, token := range toks {
-		if nextIsRedirect {
-			nextIsRedirect = false
-			redirects = append(redirects, token)
-			if nextIsOutput {
-				writes = append(writes, token)
-			}
+		if nextIsWrite {
+			nextIsWrite = false
+			// A leading redirect must not become argv[0].
+			tail = append(tail, token)
+			writes = append(writes, token)
 			continue
 		}
 		// `x>~/f` is one shlex word: `x` plus a redirect.
@@ -82,20 +91,27 @@ func SegmentWordsWithRedirects(
 		target := strings.TrimLeft(match[2], "&")
 		isOutput := op != "<"
 		if target == "" {
-			nextIsRedirect = true
-			nextIsOutput = isOutput
+			nextIsWrite = isOutput
 			continue
 		}
 		if fdOrDash.MatchString(target) {
 			continue
 		}
-		redirects = append(redirects, target)
+		// Kept as an operand for the path checks, but at the END: a redirect written before the
+		// command word (`> /dev/null git push --force …`) would otherwise become argv[0] and the
+		// real command would never be classified.
+		tail = append(tail, target)
 		if isOutput {
 			writes = append(writes, target)
 		}
 	}
-	toks = kept
+	env, argv := stripSegmentWords(append(append([]string{}, kept...), tail...))
+	_, cleanArgv := stripSegmentWords(append([]string{}, kept...))
+	return env, argv, cleanArgv, writes, nil
+}
 
+// stripSegmentWords is SegmentWords' keyword/env/passthrough stripping.
+func stripSegmentWords(toks []string) (map[string]string, []string) {
 	for len(toks) > 0 && keywordWords[toks[0]] {
 		toks = toks[1:]
 	}
@@ -126,12 +142,12 @@ func SegmentWordsWithRedirects(
 			toks = []string{"env"}
 		}
 	}
-	return env, toks, writes, redirects, nil
+	return env, toks
 }
 
 // stripRedirectTokens drops redirect operators and their targets from a raw
 // token list, leaving the wrapper tokens a suffix scan needs while keeping
-// redirect targets out of the argument list.
+// redirect targets out of the own-daemon view.
 func stripRedirectTokens(tokens []string) []string {
 	out := make([]string, 0, len(tokens))
 	skipNext := false
