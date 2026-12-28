@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bborbe/run"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -97,6 +98,25 @@ var _ = ginkgo.Describe("permission mode ledger patch", func() {
 		)
 		gomega.Expect(recorded).To(gomega.BeTrue())
 		gomega.Expect(ledger.recorded()).To(gomega.Equal([]string{"auto"}))
+	})
+
+	// The synchronous attempts fail and the reply already answered
+	// ledger_recorded: false; the tracked background retry still lands the mode.
+	ginkgo.It("retries in the background after the synchronous attempts fail", func() {
+		permissionModeLedgerPatchBackoff = []time.Duration{0}
+		permissionModeLedgerBackgroundBackoff = []time.Duration{time.Millisecond}
+		ledger := &retryLedger{failures: 1}
+		ctx, cancel := context.WithCancel(context.Background())
+		ginkgo.DeferCleanup(cancel)
+		sup := &supervisor{
+			ledger:              ledger,
+			permissionModeRetry: run.NewBackgroundRunner(ctx),
+		}
+		recorded := sup.patchLedgerPermissionMode(
+			ctx, "s1", func() string { return "acceptEdits" },
+		)
+		gomega.Expect(recorded).To(gomega.BeFalse())
+		gomega.Eventually(ledger.recorded, "2s").Should(gomega.Equal([]string{"acceptEdits"}))
 	})
 
 	ginkgo.It("never writes an empty or unknown mode over a valid row value", func() {

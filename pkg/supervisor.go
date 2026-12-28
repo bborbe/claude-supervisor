@@ -26,6 +26,7 @@ import (
 
 	"github.com/bborbe/attention-controller/pkg/windows"
 	"github.com/bborbe/errors"
+	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
 )
 
@@ -282,6 +283,12 @@ func NewSupervisorWithPolicy(
 	if now != nil {
 		s.transcripts = NewTranscriptReader(now)
 	}
+	// Tracked background retries for the permission-mode ledger patch: the runner
+	// owns the goroutine and uses the process-lifetime ctx, so a draining daemon
+	// stops them instead of leaving them to outlive it.
+	if ctx != nil {
+		s.permissionModeRetry = run.NewBackgroundRunner(ctx)
+	}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -292,8 +299,12 @@ type supervisor struct {
 	// ctx is the process lifetime. Goroutines the supervisor starts on its own
 	// behalf — the policy timeout, the drain — read it so a draining daemon stops
 	// them rather than leaving them to fire against a dead process.
-	ctx       context.Context
-	claudeBin string
+	ctx context.Context
+	// permissionModeRetry runs the bounded background retry of a failed
+	// permission-mode ledger patch under the process-lifetime ctx. Nil (a
+	// supervisor built without the constructor) skips the background retry.
+	permissionModeRetry run.BackgroundRunner
+	claudeBin           string
 	now       libtime.CurrentDateTimeGetter
 	// attentionURL is the attention controller's base URL. Empty disables the
 	// per-child token: no token is minted and no registration is attempted, so
@@ -870,9 +881,23 @@ func (s *supervisor) patchLedgerPermissionMode(
 		return true
 	}
 	if len(permissionModeLedgerBackgroundBackoff) > 0 {
-		go s.retryLedgerPermissionMode(id, currentMode)
+		s.runPermissionModeRetry(id, currentMode)
 	}
 	return false
+}
+
+// runPermissionModeRetry starts the bounded background retry through the
+// supervisor's tracked background runner, so it runs under the process-lifetime
+// context and stops with the daemon instead of outliving it. A supervisor built
+// without a runner (a test constructing the struct directly) skips the retry.
+func (s *supervisor) runPermissionModeRetry(id string, currentMode func() string) {
+	if s.permissionModeRetry == nil {
+		return
+	}
+	_ = s.permissionModeRetry.Run(func(ctx context.Context) error {
+		s.retryLedgerPermissionMode(ctx, id, currentMode)
+		return nil
+	})
 }
 
 // patchLedgerPermissionModeSync runs the synchronous attempts.
@@ -912,16 +937,26 @@ func (s *supervisor) patchLedgerPermissionModeSync(
 
 // retryLedgerPermissionMode keeps trying the patch after the synchronous
 // attempts failed. It re-reads the child's current mode on every attempt, so a
-// newer switch is never overwritten by this older one's retry.
-func (s *supervisor) retryLedgerPermissionMode(id string, currentMode func() string) {
+// newer switch is never overwritten by this older one's retry. It runs under the
+// supervisor's process-lifetime context and stops with the daemon.
+func (s *supervisor) retryLedgerPermissionMode(
+	ctx context.Context,
+	id string,
+	currentMode func() string,
+) {
 	for attempt, delay := range permissionModeLedgerBackgroundBackoff {
 		timer := time.NewTimer(delay)
-		<-timer.C
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
 		mode := strings.TrimSpace(currentMode())
 		if !isWritablePermissionMode(mode) {
 			return
 		}
-		err := s.ledger.Patch(context.Background(), id, LedgerPatch{
+		err := s.ledger.Patch(ctx, id, LedgerPatch{
 			"permission_mode": json.RawMessage(strconv.Quote(mode)),
 		})
 		if err == nil {
