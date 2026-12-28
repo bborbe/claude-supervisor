@@ -26,7 +26,11 @@ import (
 // Only the fields the caller actually names are included: a keep-alive resume
 // carries nothing but the session id, and writing "" over a recorded label or
 // role would be the same field loss this patch exists to stop.
-func resumeSpawnPatch(label, cwd, role, resumedFrom string) LedgerPatch {
+//
+// `permissionMode` is the effective mode the resumed child runs in — the row's
+// recorded value when the resume inherited it, or the explicit mode a resume
+// requested — so the row keeps naming the mode the child actually holds.
+func resumeSpawnPatch(label, cwd, role, resumedFrom, permissionMode string) LedgerPatch {
 	patch := LedgerPatch{
 		"mode":         json.RawMessage(strconv.Quote(SpawnModeHeadless)),
 		"resumed_from": json.RawMessage(strconv.Quote(resumedFrom)),
@@ -41,7 +45,39 @@ func resumeSpawnPatch(label, cwd, role, resumedFrom string) LedgerPatch {
 	if role != "" {
 		patch["role"] = json.RawMessage(strconv.Quote(role))
 	}
+	if permissionMode != "" {
+		patch["permission_mode"] = json.RawMessage(strconv.Quote(permissionMode))
+	}
 	return patch
+}
+
+// addResumeConfigPatch adds the spawn-configuration fields a resume request
+// named explicitly, so an explicit change on a resume keeps the row naming what
+// the child actually runs with. A field the request left empty is omitted — the
+// recorded value stays.
+func addResumeConfigPatch(patch LedgerPatch, body spawnAgentArgs) {
+	if len(body.AllowedTools) > 0 {
+		if encoded, err := json.Marshal(body.AllowedTools); err == nil {
+			patch["allowed_tools"] = json.RawMessage(encoded)
+		}
+	}
+	if model := strings.TrimSpace(body.Model); model != "" {
+		patch["model"] = json.RawMessage(strconv.Quote(model))
+	}
+	if launcher := strings.TrimSpace(body.Launcher); launcher != "" {
+		patch["launcher"] = json.RawMessage(strconv.Quote(launcher))
+	}
+	if policy := strings.TrimSpace(body.Policy); policy != "" {
+		patch["policy"] = json.RawMessage(strconv.Quote(policy))
+	}
+	// ⚠️ task and vault are PAIRED on the store side; a patch that names one
+	// without the other would leave the row failing its own validation.
+	if task := strings.TrimSpace(body.Task); task != "" {
+		if vault := strings.TrimSpace(body.Vault); vault != "" {
+			patch["task"] = json.RawMessage(strconv.Quote(task))
+			patch["vault"] = json.RawMessage(strconv.Quote(vault))
+		}
+	}
 }
 
 // patchLedgerRow writes a resume patch and reports whether the caller is DONE
@@ -86,27 +122,49 @@ func (s *RosterToolServer) recordSpawn(
 	callerSessionID string,
 	body spawnAgentArgs,
 	modeSource string,
+	permissionMode string,
+	patchPermissionMode string,
+	options SpawnOptions,
 ) {
 	if s.Ledger == nil {
 		return
 	}
 	if strings.TrimSpace(body.Resume) != "" {
-		if patchLedgerRow(
-			ctx,
-			s.Ledger,
-			session.ID,
-			resumeSpawnPatch(body.Label, session.Cwd, body.Role, body.Resume),
-		) {
+		patch := resumeSpawnPatch(body.Label, session.Cwd, body.Role, body.Resume, patchPermissionMode)
+		addResumeConfigPatch(patch, body)
+		if patchLedgerRow(ctx, s.Ledger, session.ID, patch) {
 			return
 		}
 	}
+	// The effective spawn configuration, recorded so a resume reads the session
+	// back in the mode, launcher, model, policy and vault it was spawned with.
+	// ⚠️ Never `Env` or argv: the row is served to any reader, and the environment
+	// carries credentials and caller values that do not belong in a durable row.
+	launcher := options.Launcher
+	if launcher == "" {
+		launcher = session.Launcher
+	}
+	// ⚠️ task and vault are PAIRED on the store side: a vault declared with no
+	// task is refused 400, so a spawn that names no task records neither.
+	task := strings.TrimSpace(body.Task)
+	vault := ""
+	if task != "" {
+		vault = options.Vault
+	}
 	if err := s.Ledger.Post(ctx, callerSessionID, LedgerRow{
-		SessionID:  session.ID,
-		AgentID:    session.ID,
-		Label:      body.Label,
-		Cwd:        session.Cwd,
-		Mode:       SpawnModeHeadless,
-		ModeSource: modeSource,
+		SessionID:      session.ID,
+		AgentID:        session.ID,
+		Label:          body.Label,
+		Cwd:            session.Cwd,
+		Mode:           SpawnModeHeadless,
+		ModeSource:     modeSource,
+		PermissionMode: permissionMode,
+		AllowedTools:   options.AllowedTools,
+		Model:          options.Model,
+		Launcher:       launcher,
+		Policy:         options.Policy,
+		Task:           task,
+		Vault:          vault,
 		// The REQUEST's role, not the session snapshot's: the row describes what was
 		// asked for, and a session type that does not carry a role would otherwise
 		// file a manager as a worker.

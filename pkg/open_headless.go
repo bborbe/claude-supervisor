@@ -61,7 +61,7 @@ func (s *RosterToolServer) startHeadless(
 	if err != nil {
 		return nil, "", "", err
 	}
-	mode, modeSource := headlessPermissionMode(body.Shipping)
+	mode, modeSource := s.headlessSpawnPermissionMode(ctx, body)
 	// The record carries the vault the spawn actually runs in, not just the one
 	// the caller typed: a cwd-only spawn names no vault, and without resolving it
 	// here a seibert worker would be filed under the primary family's state root.
@@ -71,10 +71,19 @@ func (s *RosterToolServer) startHeadless(
 			vaultName = vault.Name
 		}
 	}
-	session, err := s.Supervisor.Spawn(
-		ctx,
-		s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName, sessionID),
-	)
+	options := s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName, sessionID)
+	if strings.TrimSpace(body.Resume) != "" {
+		options = s.applyRecordedResumeConfig(ctx, body, options)
+	}
+	// A resume whose mode fell back to the default (a lookup failure or a missing
+	// row) must not write that fallback over the recorded mode: the patch names
+	// permission_mode only when the mode was actually resolved from the row or
+	// explicitly requested.
+	patchPermissionMode := mode
+	if strings.TrimSpace(body.Resume) != "" && modeSource == PermissionModeSourceDefault {
+		patchPermissionMode = ""
+	}
+	session, err := s.Supervisor.Spawn(ctx, options)
 	if err != nil {
 		// The spawn produced no session, so nothing will ever release the admission
 		// reservation.
@@ -121,8 +130,76 @@ func (s *RosterToolServer) startHeadless(
 	// success path too — silently disabling the admission protection this row adds.
 	spawned = true
 	bindReservation(s.Caps, reservation, session.ID)
-	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
+	s.recordSpawn(ctx, session, sessionID, body, resolution.Source, mode, patchPermissionMode, options)
 	return session, mode, modeSource, nil
+}
+
+// applyRecordedResumeConfig replaces the derived defaults a resume computed with
+// the configuration its spawn-ledger row recorded, unless the request named the
+// field explicitly.
+//
+// `headlessSpawnOptions` always resolves a launcher, model and vault from the
+// task page or the vault, and those non-empty values would otherwise win over
+// the recorded row in `Spawn`'s fill (which only fills unset fields). A resume
+// therefore prefers the recorded value over the derived default; an explicit
+// request value (the caller's model, policy, allowed_tools, task or vault, or a
+// restart's page-resolved launcher) stays the later decision.
+func (s *RosterToolServer) applyRecordedResumeConfig(
+	ctx context.Context,
+	body spawnAgentArgs,
+	options SpawnOptions,
+) SpawnOptions {
+	if s.LedgerLookup == nil {
+		return options
+	}
+	row, err := s.LedgerLookup.Lookup(ctx, body.Resume)
+	if err != nil {
+		log.Printf(
+			"WARNING: resume of %s: spawn-ledger lookup failed (%v) — using resolved defaults",
+			shortSessionID(body.Resume), err,
+		)
+		return options
+	}
+	if row == nil {
+		return options
+	}
+	if len(body.AllowedTools) == 0 && len(row.AllowedTools) > 0 {
+		options.AllowedTools = append([]string(nil), row.AllowedTools...)
+	}
+	if strings.TrimSpace(body.Launcher) == "" && row.Launcher != "" {
+		if validated := ExecLauncherPath(row.Launcher); validated != "" {
+			options.Launcher = validated
+			// The recorded launcher brings its own model unless the request named one.
+			if strings.TrimSpace(body.Model) == "" {
+				options.Model = row.Model
+			}
+			options.MCPConfigs = nil
+		} else {
+			log.Printf(
+				"WARNING: resume of %s: recorded launcher %q is not an executable launcher — ignoring it",
+				shortSessionID(body.Resume), row.Launcher,
+			)
+		}
+	} else if strings.TrimSpace(body.Model) == "" && row.Model != "" {
+		options.Model = row.Model
+	}
+	if strings.TrimSpace(body.Policy) == "" && row.Policy != "" {
+		options.Policy = row.Policy
+	}
+	if strings.TrimSpace(body.Vault) == "" && row.Vault != "" {
+		// ⚠️ The vault-family guard ran on the REQUEST's vault, so a recorded
+		// vault from another family would bypass it if adopted unchecked. Validate
+		// the recorded vault with the same guard before applying it.
+		if err := RefuseForeignVault(ctx, s.OwnVault, row.Vault, ""); err != nil {
+			log.Printf(
+				"WARNING: resume of %s: recorded vault %q is outside this daemon's family — ignoring it",
+				shortSessionID(body.Resume), row.Vault,
+			)
+		} else {
+			options.Vault = row.Vault
+		}
+	}
+	return options
 }
 
 // headlessSpawnOptions builds the options a headless child is started with.
@@ -153,6 +230,7 @@ func (s *RosterToolServer) headlessSpawnOptions(
 	options := SpawnOptions{
 		Cwd:              cwd,
 		PermissionMode:   mode,
+		AllowedTools:     body.AllowedTools,
 		Label:            body.Label,
 		Role:             RoleOrDefault(body.Role),
 		Vault:            vaultName,
@@ -493,6 +571,13 @@ func (s *RosterToolServer) SpawnOpenHeadless(
 	ctx context.Context,
 	request OpenHeadlessRequest,
 ) (*Session, *OpenBind, error) {
+	// A RESUME reads the recorded configuration from the spawn ledger; the task
+	// page's `shipping` flag is a spawn default, not a later explicit choice, and
+	// must not revert a mode the session was switched to.
+	shipping := request.Shipping
+	if strings.TrimSpace(request.Resume) != "" {
+		shipping = false
+	}
 	session, _, _, err := s.startHeadless(ctx, spawnAgentArgs{
 		Vault:         request.Vault,
 		Task:          request.Task,
@@ -500,7 +585,7 @@ func (s *RosterToolServer) SpawnOpenHeadless(
 		Role:          RoleAgent,
 		Resume:        request.Resume,
 		Prompt:        request.Prompt,
-		Shipping:      request.Shipping,
+		Shipping:      shipping,
 		OperatorNamed: request.OperatorNamed,
 	}, request.CallerSessionID, SpawnModeResolution{
 		Mode:   SpawnModeHeadless,

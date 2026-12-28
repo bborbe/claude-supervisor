@@ -709,6 +709,10 @@ func newSupervisor(
 		// entry before exec, so a resume of a held id is refused even after the
 		// interactive process has exited — the window a process scan cannot see.
 		pkg.WithResumeHold(pkg.NewResumeHold(sessionholds.DefaultDeps())),
+		// The spawn-ledger row a resume reads its recorded configuration from —
+		// permission mode, allowed tools, launcher, model, policy and vault — so a
+		// resumed child starts in what it was spawned with, not the defaults.
+		pkg.WithResumeLedger(pkg.NewLedgerLookup(attentionURL, nil, now)),
 		// The batched form of the same hold check: one snapshot of the hold store,
 		// role map, pane list and registry names answers every id of a resume-
 		// evidence request, instead of one whole-registry read per id.
@@ -1696,10 +1700,11 @@ func newRosterServer(
 ) *pkg.RosterToolServer {
 	board := boardStoreFromURL(attentionURL)
 	return &pkg.RosterToolServer{
-		Roster:     roster,
-		Supervisor: supervisor,
-		Ledger:     ledger,
-		TaskIndex:  taskIndex,
+		Roster:       roster,
+		Supervisor:   supervisor,
+		Ledger:       ledger,
+		LedgerLookup: pkg.NewLedgerLookup(attentionURL, nil, now),
+		TaskIndex:    taskIndex,
 		// The resume guard, the restart prompt and the headless model chain read a
 		// task's status, launcher and session set from the index rather than by
 		// opening every task page in every vault. Left nil, each of them fails
