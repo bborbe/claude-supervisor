@@ -167,12 +167,19 @@ func (s *RosterToolServer) applyRecordedResumeConfig(
 		options.AllowedTools = append([]string(nil), row.AllowedTools...)
 	}
 	if strings.TrimSpace(body.Launcher) == "" && row.Launcher != "" {
-		options.Launcher = row.Launcher
-		// The recorded launcher brings its own model unless the request named one.
-		if strings.TrimSpace(body.Model) == "" {
-			options.Model = row.Model
+		if validated := ExecLauncherPath(row.Launcher); validated != "" {
+			options.Launcher = validated
+			// The recorded launcher brings its own model unless the request named one.
+			if strings.TrimSpace(body.Model) == "" {
+				options.Model = row.Model
+			}
+			options.MCPConfigs = nil
+		} else {
+			log.Printf(
+				"WARNING: resume of %s: recorded launcher %q is not an executable launcher — ignoring it",
+				shortSessionID(body.Resume), row.Launcher,
+			)
 		}
-		options.MCPConfigs = nil
 	} else if strings.TrimSpace(body.Model) == "" && row.Model != "" {
 		options.Model = row.Model
 	}

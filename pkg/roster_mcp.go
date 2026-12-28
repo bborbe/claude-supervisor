@@ -1411,17 +1411,6 @@ func (s *RosterToolServer) recordPermissionModeChange(
 	requested string,
 	to string,
 ) bool {
-	if s.Ledger != nil && strings.TrimSpace(to) != "" {
-		if err := s.Ledger.Patch(ctx, agentID, LedgerPatch{
-			"permission_mode": json.RawMessage(strconv.Quote(to)),
-		}); err != nil {
-			log.Printf(
-				"WARNING: permission mode ledger patch for %s failed: %v",
-				agentID,
-				err,
-			)
-		}
-	}
 	if s.PermissionModeLog == nil {
 		return false
 	}

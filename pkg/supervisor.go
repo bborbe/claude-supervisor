@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -505,8 +506,15 @@ func (s *supervisor) fillResumeOptionsFromLedger(
 	if len(options.AllowedTools) == 0 && len(row.AllowedTools) > 0 {
 		options.AllowedTools = append([]string(nil), row.AllowedTools...)
 	}
-	if options.Launcher == "" {
-		options.Launcher = row.Launcher
+	if options.Launcher == "" && row.Launcher != "" {
+		if validated := ExecLauncherPath(row.Launcher); validated != "" {
+			options.Launcher = validated
+		} else {
+			log.Printf(
+				"WARNING: resume of %s: recorded launcher %q is not an executable launcher — ignoring it",
+				shortSessionID(sessionID), row.Launcher,
+			)
+		}
 	}
 	if options.Model == "" {
 		options.Model = row.Model
@@ -523,10 +531,11 @@ func (s *supervisor) fillResumeOptionsFromLedger(
 // recordedPermissionMode returns the permission mode a ledger row recorded, or
 // "" when the row carries none — the caller then keeps the wrapper default.
 //
-// ⚠️ Only the two modes a headless spawn can record are honoured. A row holding
-// any other value — a typo, a stale vocabulary, or a tampered `bypassPermissions`
-// — is defaulted rather than applied: a corrupted row must never grant more
-// rights than it recorded.
+// ⚠️ Every mode except `bypassPermissions` is honoured as recorded, because the
+// narrower ones (`default`, `plan`) would be WIDENED by a fallback to the
+// `auto` default. `bypassPermissions` — the widest mode, which no headless
+// spawn can record — and any unknown value are defaulted rather than applied: a
+// corrupted row must never grant more rights than it recorded.
 func recordedPermissionMode(sessionID, recorded string) string {
 	value := strings.TrimSpace(recorded)
 	if value == "" {
@@ -536,14 +545,15 @@ func recordedPermissionMode(sessionID, recorded string) string {
 		)
 		return ""
 	}
-	if value != string(PermissionModeAcceptEdits) && value != string(PermissionModeAuto) {
-		log.Printf(
-			"WARNING: resume of %s: spawn-ledger permission_mode %q is not a resume mode — using default %s",
-			shortSessionID(sessionID), value, DefaultPermissionMode,
-		)
-		return ""
+	switch PermissionMode(value) {
+	case PermissionModeDefault, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModePlan:
+		return value
 	}
-	return value
+	log.Printf(
+		"WARNING: resume of %s: spawn-ledger permission_mode %q is not a resume mode — using default %s",
+		shortSessionID(sessionID), value, DefaultPermissionMode,
+	)
+	return ""
 }
 
 func (s *supervisor) List(ctx context.Context) ([]Session, error) {
@@ -786,7 +796,29 @@ func (s *supervisor) SetPermissionMode(
 	if !ok {
 		return "", errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
 	}
-	return c.setPermissionMode(ctx, mode)
+	reported, err := c.setPermissionMode(ctx, mode)
+	if err != nil {
+		return "", err
+	}
+	// Patch the spawn-ledger row so every resume reads the switched mode — the
+	// last value wins — whichever of the three switch faces called here. The
+	// child's own reported mode is recorded, never the request echoed back.
+	s.patchLedgerPermissionMode(ctx, id, reported)
+	return reported, nil
+}
+
+// patchLedgerPermissionMode writes the child's reported permission mode onto
+// the session's spawn-ledger row. Best-effort: a failed patch is logged and
+// never undoes a switch that already reached the child.
+func (s *supervisor) patchLedgerPermissionMode(ctx context.Context, id, reported string) {
+	if s.ledger == nil || strings.TrimSpace(reported) == "" {
+		return
+	}
+	if err := s.ledger.Patch(ctx, id, LedgerPatch{
+		"permission_mode": json.RawMessage(strconv.Quote(reported)),
+	}); err != nil {
+		log.Printf("WARNING: permission mode ledger patch for %s failed: %v", id, err)
+	}
 }
 
 // RegisterQuestion records a permission request raised by the child's MCP tool.

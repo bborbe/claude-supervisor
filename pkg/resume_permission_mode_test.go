@@ -33,6 +33,24 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 		return buffer
 	}
 
+	// writeResumeLauncher writes an executable launcher that reads
+	// CC_PERMISSION_MODE — the shape ExecLauncherPath accepts.
+	writeResumeLauncher := func(dir, name string) string {
+		path := filepath.Join(dir, name)
+		gomega.Expect(os.WriteFile(path, []byte(
+			"#!/bin/sh\nexec claude --permission-mode \"${CC_PERMISSION_MODE:-auto}\" \"$@\"\n",
+		), 0o700)).To(gomega.Succeed())
+		return path
+	}
+
+	// mutableLedger serves rows AND applies patches to them, so a switch can be
+	// followed by a resume against the same row.
+	mutableLedger := func() *mutableRowLedger {
+		return &mutableRowLedger{rows: map[string]LedgerRow{
+			resumed: {SessionID: resumed, PermissionMode: "auto"},
+		}}
+	}
+
 	ginkgo.Describe("fillResumeOptionsFromLedger", func() {
 		newSupervisorWithLedger := func(rows map[string]LedgerRow, err error) *supervisor {
 			return &supervisor{resumeLedger: fakeLedgerLookup{rows: rows, err: err}}
@@ -50,9 +68,10 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 			},
 			ginkgo.Entry("an acceptEdits row resumes acceptEdits", "acceptEdits", "", "acceptEdits"),
 			ginkgo.Entry("an auto row resumes auto", "auto", "", "auto"),
-			// A switch patched the row after the spawn: the last value wins, not
-			// the spawn-time one.
-			ginkgo.Entry("a switched row resumes its last value", "auto", "", "auto"),
+			// The narrower modes must be honoured as recorded — falling back to
+			// auto would widen them.
+			ginkgo.Entry("a default row resumes default", "default", "", "default"),
+			ginkgo.Entry("a plan row resumes plan", "plan", "", "plan"),
 			ginkgo.Entry("an explicit request value wins over the row", "auto", "acceptEdits", "acceptEdits"),
 		)
 
@@ -88,12 +107,13 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 		})
 
 		ginkgo.It("fills the other recorded spawn fields the request left unset", func() {
+			launcher := writeResumeLauncher(ginkgo.GinkgoT().TempDir(), "cc-private")
 			sup := newSupervisorWithLedger(map[string]LedgerRow{
 				resumed: {
 					SessionID:      resumed,
 					PermissionMode: "acceptEdits",
 					AllowedTools:   []string{"Read", "Edit"},
-					Launcher:       "/usr/local/bin/cc-private",
+					Launcher:       launcher,
 					Model:          "claude-opus-5-6",
 					Policy:         "/tmp/policy.json",
 					Vault:          "private-personal",
@@ -101,10 +121,20 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 			}, nil)
 			got := sup.fillResumeOptionsFromLedger(context.Background(), resumed, SpawnOptions{})
 			gomega.Expect(got.AllowedTools).To(gomega.Equal([]string{"Read", "Edit"}))
-			gomega.Expect(got.Launcher).To(gomega.Equal("/usr/local/bin/cc-private"))
+			gomega.Expect(got.Launcher).To(gomega.Equal(launcher))
 			gomega.Expect(got.Model).To(gomega.Equal("claude-opus-5-6"))
 			gomega.Expect(got.Policy).To(gomega.Equal("/tmp/policy.json"))
 			gomega.Expect(got.Vault).To(gomega.Equal("private-personal"))
+		})
+
+		ginkgo.It("ignores a recorded launcher that is not an executable launcher", func() {
+			logs := captureLog()
+			sup := newSupervisorWithLedger(map[string]LedgerRow{
+				resumed: {SessionID: resumed, Launcher: "/nonexistent/cc-tampered"},
+			}, nil)
+			got := sup.fillResumeOptionsFromLedger(context.Background(), resumed, SpawnOptions{})
+			gomega.Expect(got.Launcher).To(gomega.BeEmpty())
+			gomega.Expect(logs.String()).To(gomega.ContainSubstring("launcher"))
 		})
 
 		ginkgo.It("keeps explicit request values over the recorded ones", func() {
@@ -227,17 +257,24 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 		})
 	})
 
-	ginkgo.Describe("set_agent_permission_mode", func() {
+	ginkgo.Describe("permission mode switch", func() {
 		ginkgo.It("patches permission_mode on the session's ledger row", func() {
-			supervisor := &modeSupervisor{sessions: map[string]*Session{
-				"worker-1": heldSession("worker-1", "auto"),
-			}}
 			ledger := &rosterLedger{}
-			result := callSetMode(modeServer(supervisor, ledger, nil), "worker-1", "acceptEdits")
-			gomega.Expect(result.IsError).To(gomega.BeFalse())
+			sup := &supervisor{ledger: ledger}
+			sup.patchLedgerPermissionMode(context.Background(), "worker-1", "acceptEdits")
 			gomega.Expect(ledger.patches).To(gomega.HaveLen(1))
 			gomega.Expect(string(ledger.patches[0]["permission_mode"])).
 				To(gomega.Equal(`"acceptEdits"`))
+		})
+
+		// A switch patched the row after the spawn: the last value wins over the
+		// spawn-time one when the session is resumed.
+		ginkgo.It("resumes the switched mode — the last value wins", func() {
+			ledger := mutableLedger()
+			sup := &supervisor{ledger: ledger, resumeLedger: ledger}
+			sup.patchLedgerPermissionMode(context.Background(), resumed, "acceptEdits")
+			got := sup.fillResumeOptionsFromLedger(context.Background(), resumed, SpawnOptions{})
+			gomega.Expect(got.PermissionMode).To(gomega.Equal("acceptEdits"))
 		})
 	})
 
@@ -263,15 +300,47 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 			var decoded map[string]string
 			gomega.Expect(json.Unmarshal([]byte(reply), &decoded)).To(gomega.Succeed())
 			gomega.Expect(decoded["permission_mode"]).To(gomega.Equal("acceptEdits"))
+			gomega.Expect(decoded["permission_mode_source"]).
+				To(gomega.Equal(PermissionModeSourceLedger))
+		})
+	})
+
+	ginkgo.Describe("SpawnOpenHeadless resume", func() {
+		ginkgo.It("does not apply the page shipping default over the recorded mode", func() {
+			dir := ginkgo.GinkgoT().TempDir()
+			launcher := writeResumeLauncher(dir, "cc-test")
+			supervisor := &toolSupervisor{live: make(chan Event, 64)}
+			server := withAnswerPath(&RosterToolServer{
+				Supervisor: supervisor,
+				Spawner:    &fakeSpawner{},
+				Vaults: &fakeVaults{vaults: []Vault{{
+					Name: "test-vault", Path: dir, WorkerLauncher: launcher,
+				}}},
+				VaultAPI: &fakeVaultTaskRows{},
+				LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
+					resumed: {SessionID: resumed, PermissionMode: "auto"},
+				}},
+			})
+			_, _, err := server.SpawnOpenHeadless(context.Background(), OpenHeadlessRequest{
+				Vault:    "test-vault",
+				Task:     "Some Task",
+				Resume:   resumed,
+				Prompt:   "continue",
+				Shipping: true,
+			})
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
+			gomega.Expect(supervisor.spawned[0].PermissionMode).To(gomega.Equal("auto"))
 		})
 	})
 
 	ginkgo.Describe("applyRecordedResumeConfig", func() {
 		ginkgo.It("prefers the recorded launcher, model, policy and vault over derived defaults", func() {
+			recorded := writeResumeLauncher(ginkgo.GinkgoT().TempDir(), "cc-recorded")
 			server := &RosterToolServer{LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
 				resumed: {
 					SessionID:    resumed,
-					Launcher:     "/usr/local/bin/cc-recorded",
+					Launcher:     recorded,
 					Model:        "recorded-model",
 					Policy:       "/tmp/recorded-policy.json",
 					Vault:        "recorded-vault",
@@ -287,7 +356,7 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 				Vault:      "derived-vault",
 				MCPConfigs: []string{"/tmp/mcp.json"},
 			})
-			gomega.Expect(got.Launcher).To(gomega.Equal("/usr/local/bin/cc-recorded"))
+			gomega.Expect(got.Launcher).To(gomega.Equal(recorded))
 			gomega.Expect(got.Model).To(gomega.Equal("recorded-model"))
 			gomega.Expect(got.Policy).To(gomega.Equal("/tmp/recorded-policy.json"))
 			gomega.Expect(got.Vault).To(gomega.Equal("recorded-vault"))
@@ -295,11 +364,24 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 			gomega.Expect(got.MCPConfigs).To(gomega.BeNil())
 		})
 
+		ginkgo.It("ignores a recorded launcher that is not an executable launcher", func() {
+			logs := captureLog()
+			server := &RosterToolServer{LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
+				resumed: {SessionID: resumed, Launcher: "/nonexistent/cc-tampered"},
+			}}}
+			got := server.applyRecordedResumeConfig(context.Background(), spawnAgentArgs{
+				Resume: resumed,
+			}, SpawnOptions{Launcher: "/usr/local/bin/cc-derived"})
+			gomega.Expect(got.Launcher).To(gomega.Equal("/usr/local/bin/cc-derived"))
+			gomega.Expect(logs.String()).To(gomega.ContainSubstring("launcher"))
+		})
+
 		ginkgo.It("keeps the values the request named explicitly", func() {
+			recorded := writeResumeLauncher(ginkgo.GinkgoT().TempDir(), "cc-recorded")
 			server := &RosterToolServer{LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
 				resumed: {
 					SessionID:    resumed,
-					Launcher:     "/usr/local/bin/cc-recorded",
+					Launcher:     recorded,
 					Model:        "recorded-model",
 					Policy:       "/tmp/recorded-policy.json",
 					Vault:        "recorded-vault",
@@ -420,3 +502,39 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 		})
 	})
 })
+
+// mutableRowLedger serves rows and applies patches to them, so a switch can be
+// followed by a resume against the same row.
+type mutableRowLedger struct {
+	rows    map[string]LedgerRow
+	patches []LedgerPatch
+}
+
+func (l *mutableRowLedger) Rows(context.Context) ([]LedgerRow, error) { return nil, nil }
+
+func (l *mutableRowLedger) Post(context.Context, string, LedgerRow) error { return nil }
+
+func (l *mutableRowLedger) Patch(
+	_ context.Context,
+	sessionID string,
+	patch LedgerPatch,
+) error {
+	l.patches = append(l.patches, patch)
+	row := l.rows[sessionID]
+	if raw, ok := patch["permission_mode"]; ok {
+		var mode string
+		if err := json.Unmarshal(raw, &mode); err == nil {
+			row.PermissionMode = mode
+		}
+	}
+	l.rows[sessionID] = row
+	return nil
+}
+
+func (l *mutableRowLedger) Lookup(_ context.Context, sessionID string) (*LedgerRow, error) {
+	row, ok := l.rows[sessionID]
+	if !ok {
+		return nil, nil
+	}
+	return &row, nil
+}
