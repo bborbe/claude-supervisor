@@ -297,6 +297,16 @@ EOF`),
 		Entry("command alias naming the write", `command alias x='vault-cli task clear A flag'; x`),
 		Entry("builtin alias naming the write", `builtin alias x='vault-cli task clear A flag'; x`),
 		Entry("bash /dev/fd/N heredoc script", "bash /dev/fd/3 3<<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("time wrapper", `time vault-cli task clear A flag`),
+		Entry("time -p wrapper", `time -p vault-cli task clear A flag`),
+		Entry("GNU time path", `/usr/bin/time vault-cli task clear A flag`),
+		Entry("GNU time with a format", `/usr/bin/time -f %e vault-cli task clear A flag`),
+		Entry("GNU time with an attached format", `/usr/bin/time -f%e vault-cli task clear A flag`),
+		Entry("GNU time unknown option", `/usr/bin/time -Z vault-cli task clear A flag`),
+		Entry("env time wrapper", `env time vault-cli task clear A flag`),
+		Entry("command time wrapper", `command time vault-cli task clear A flag`),
+		Entry("--help=false on the write", `vault-cli task clear A flag --help=false`),
+		Entry("-h=false on the write", `vault-cli task clear A flag -h=false`),
 	)
 
 	It("refuses a write nested deeper than the read depth", func() {
@@ -370,6 +380,11 @@ EOF`),
 		Entry("setsid flag then a non-shell command", `setsid -f sleep 5`),
 		Entry("nohup then a non-shell command", `nohup -- ls`),
 		Entry("nohup query", `nohup --help`),
+		Entry("time then a non-shell command", `time ls`),
+		Entry("GNU time then a non-shell command", `/usr/bin/time -f %e ls`),
+		Entry("GNU time verbose then a non-shell command", `/usr/bin/time -v ls`),
+		Entry("vault-cli --help", `vault-cli task clear A flag --help`),
+		Entry("vault-cli --help=true", `vault-cli task clear A flag --help=true`),
 		Entry("bash -o pipefail -c ls", `bash -o pipefail -c 'ls'`),
 		Entry("pipe into head", `echo ls | head -3`),
 		Entry("pipe into bash -c", `echo ls | bash -c 'ls'`),
@@ -408,11 +423,25 @@ EOF`),
 			`env --chdir=/tmp vault-cli task clear A flag`,
 			`sudo -D /tmp vault-cli task clear A flag`,
 			`sudo --chdir=/tmp vault-cli task clear A flag`,
+			`timeout 5 env -C /tmp vault-cli task clear A flag`,
+			`command env -C /tmp vault-cli task clear A flag`,
+			`sudo -u root -D /tmp vault-cli task clear A flag`,
 		} {
 			Expect(evaluate(command).Deny).To(BeTrue(), command)
 		}
 		Expect(evaluate(`cd /tmp; vault-cli --vault v task clear A flag`).Deny).To(BeFalse())
 		Expect(evaluate(`vault-cli task clear A flag`).Deny).To(BeFalse())
+	})
+
+	It("does not panic on a redirection-only statement", func() {
+		for _, command := range []string{
+			`< /tmp/x`,
+			`0< /tmp/x`,
+			`> /tmp/x`,
+			`if true; then < /tmp/x; fi`,
+		} {
+			Expect(func() { _ = evaluate(command) }).NotTo(Panic(), command)
+		}
 	})
 
 	It("lets a session remove a flag the operator did not set", func() {

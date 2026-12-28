@@ -414,6 +414,10 @@ func stmtShellReadsStdin(
 	if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
 		return callShellReadsStdin(call, values, fedByPipe, sourceMentionsWrite, hasInputRedir(stmt))
 	}
+	if stmt.Cmd == nil {
+		// A redirection on its own runs nothing.
+		return false
+	}
 	// A compound command (`{ bash; } <<EOF`, `( sh ) | …`) carries the redirection
 	// itself: any shell inside it reads the script from stdin.
 	if !fedByPipe && !hasInputRedir(stmt) {
@@ -637,6 +641,12 @@ func unwrap(words []string) unwrapped {
 					return unwrapped{unknown: true}
 				}
 				return unwrapped{payload: strings.Join(words[next:], " "), hasPayload: true}
+			}
+			i = next
+		case "time":
+			next, ok := skipTime(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
 			}
 			i = next
 		case "timeout":
@@ -1300,28 +1310,35 @@ func hasXargsPlaceholder(words []string, payload string) bool {
 
 // callChangesDir reports a call that changes the working directory: cd, pushd,
 // popd, eval, source or `.` as the command (also behind command/builtin/exec), and
-// the chdir options of env (`-C`, `--chdir`) and sudo (`-D`, `--chdir`).
+// the chdir options of env (`-C`, `--chdir`) and sudo (`-D`, `--chdir`), also
+// behind another wrapper (`timeout 5 env -C /tmp vault-cli …`).
 func callChangesDir(words []string) bool {
 	if len(words) == 0 {
 		return false
 	}
-	switch path.Base(words[0]) {
-	case "env":
-		for _, w := range words[1:] {
-			if w == "-C" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
-				(strings.HasPrefix(w, "-C") && len(w) > 2) {
-				return true
+	u := unwrap(words)
+	limit := len(words)
+	if !u.hasPayload && !u.unknown && u.index >= 0 && u.index < len(words) {
+		limit = u.index
+	}
+	for i := 0; i < limit; i++ {
+		switch path.Base(words[i]) {
+		case "env":
+			for _, w := range words[i+1 : limit] {
+				if w == "-C" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+					(strings.HasPrefix(w, "-C") && len(w) > 2) {
+					return true
+				}
 			}
-		}
-	case "sudo", "doas":
-		for _, w := range words[1:] {
-			if w == "-D" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
-				(strings.HasPrefix(w, "-D") && len(w) > 2) {
-				return true
+		case "sudo", "doas":
+			for _, w := range words[i+1 : limit] {
+				if w == "-D" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+					(strings.HasPrefix(w, "-D") && len(w) > 2) {
+					return true
+				}
 			}
 		}
 	}
-	u := unwrap(words)
 	if u.hasPayload || u.unknown || u.index < 0 || u.index >= len(words) {
 		return false
 	}
@@ -1334,6 +1351,55 @@ func callChangesDir(words []string) bool {
 		return true
 	}
 	return false
+}
+
+// skipTime skips GNU time's options and returns the index of the command it runs.
+// An option it does not know comes back false.
+func skipTime(words []string, j int) (int, bool) {
+	for j < len(words) {
+		w := words[j]
+		switch {
+		case w == "--":
+			return j + 1, true
+		case w == "-f" || w == "--format" || w == "-o" || w == "--output":
+			j += 2
+		case strings.HasPrefix(w, "--format=") || strings.HasPrefix(w, "--output="):
+			j++
+		case w == "-a" || w == "--append" || w == "-p" || w == "--portability" ||
+			w == "-v" || w == "--verbose" || w == "-q" || w == "--quiet" ||
+			w == "-V" || w == "--version":
+			j++
+		case strings.HasPrefix(w, "--"):
+			return j, false
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			cluster := w[1:]
+			takesNext := false
+			ok := true
+			for k := 0; k < len(cluster); k++ {
+				switch cluster[k] {
+				case 'a', 'p', 'v', 'q', 'V':
+				case 'f', 'o':
+					if k == len(cluster)-1 {
+						takesNext = true
+					}
+					k = len(cluster)
+				default:
+					ok = false
+				}
+			}
+			if !ok {
+				return j, false
+			}
+			if takesNext {
+				j += 2
+			} else {
+				j++
+			}
+		default:
+			return j, true
+		}
+	}
+	return j, true
 }
 
 // hasProcSubstShell reports a shell call with a process-substitution argument
@@ -1449,7 +1515,9 @@ func parseFlagWrite(words []string) (FlagWrite, bool) {
 		}
 		switch name {
 		case "--help", "-h":
-			help = true
+			if !inline || isTruthy(value) {
+				help = true
+			}
 		case "--vault":
 			write.Unresolved = write.Unresolved || value == unknownWord
 			write.Globals = append(write.Globals, name, value)
@@ -1525,13 +1593,21 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 	if verb == "set" {
 		value := operand(4)
 		write.Unresolved = write.Unresolved || value == unknownWord
-		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "true", "yes", "on", "y", "1":
+		if isTruthy(value) {
 			// The repo's YAML truth sets for task, goal and topic flags.
 			write.AsOperator = isOperatorActor(write.By)
 		}
 	}
 	return write, true
+}
+
+// isTruthy reports a value the repo's YAML truth sets read as true.
+func isTruthy(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "true", "yes", "on", "y", "1":
+		return true
+	}
+	return false
 }
 
 // isFlagField reports a field that holds the flag or its provenance.
