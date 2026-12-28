@@ -79,7 +79,7 @@ func runWriteBuckets(
 		fmt.Fprintf(stderr, "refusing classifier output: %s — nothing written.\n", shapeErr)
 		return exitUsage
 	}
-	if err := writeClassifierRows(ctx, subject, vault, rows); err != nil {
+	if err := writeClassifierRows(ctx, subject, vault, rows, cfg.Now.Now().Time()); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -99,13 +99,7 @@ func runWriteBuckets(
 // live), and the shared state root. Running ClassifiedRows against it is the
 // same classification the gate renders, scoped to this one vault and subject.
 func sweepgateConfigFor(ctx context.Context, vault, subject string) (sweepgate.Config, error) {
-	client := vaultAPIClient()
-	cfg := sweepgate.Config{
-		Vault:        vault,
-		Subject:      subject,
-		Tasks:        &sweepgateTaskSource{client: client},
-		SubjectPages: &sweepgateSubjectSource{client: client},
-	}
+	cfg := sweepgate.Config{Vault: vault, Subject: subject}
 	resolved, err := cfg.WithDefaults(ctx)
 	if err != nil {
 		return sweepgate.Config{}, err
@@ -114,6 +108,9 @@ func sweepgateConfigFor(ctx context.Context, vault, subject string) (sweepgate.C
 	if err != nil {
 		return sweepgate.Config{}, err
 	}
+	client := vaultAPIClient()
+	resolved.Tasks = &sweepgateTaskSource{client: client}
+	resolved.SubjectPages = &sweepgateSubjectSource{client: client, now: resolved.Now}
 	resolved.SettledDir = filepath.Join(resolved.OutputDir, "settled")
 	return resolved, nil
 }
@@ -219,11 +216,12 @@ func writeClassifierRows(
 	ctx context.Context,
 	subject, vault string,
 	rows []sweepgate.Row,
+	now time.Time,
 ) error {
 	artifact := classifierRowsArtifact{
 		Subject:      subject,
 		Vault:        vault,
-		ClassifiedAt: time.Now().Format(time.RFC3339),
+		ClassifiedAt: now.Format(time.RFC3339),
 		Rows:         rows,
 	}
 	data, err := json.MarshalIndent(artifact, "", "  ")

@@ -7,9 +7,9 @@ package managerpredispatch
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/bborbe/errors"
+	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
@@ -111,6 +111,7 @@ func derefStringValue(value *string) string {
 // vault-api seam.
 type sweepgateSubjectSource struct {
 	client VaultAPI
+	now    libtime.CurrentDateTimeGetter
 }
 
 // ListSubjects returns every page name of one kind, without its `.md`.
@@ -163,7 +164,7 @@ func (s *sweepgateSubjectSource) Page(
 		doc.RunningSet = row.RunningSet
 		doc.QuietCheckExempt = row.QuietCheckExempt
 		doc.OperatorFlagged = pkg.FlagLiftsStandDown(
-			row.Status, row.Flag, row.FlagSetBy, row.DeferDate, time.Now())
+			row.Status, row.Flag, row.FlagSetBy, row.DeferDate, s.now.Now().Time())
 		break
 	}
 	return doc, true, nil
