@@ -35,6 +35,43 @@ var helmVerbs = map[string]bool{
 // attentionWatcherRestart is the one documented no-ask restart.
 const attentionWatcherRestart = "/com.bborbe.attention-watcher"
 
+// ownDaemonCasks are the Homebrew casks that install this machine's own daemons
+// — the attention board and the wrapper. Installing, upgrading or reinstalling
+// one replaces a running daemon the whole fleet depends on, so it is the
+// operator's call, never a manager's.
+var ownDaemonCasks = map[string]bool{
+	"attention-controller": true,
+	"claude-wrapper":       true,
+}
+
+// brewInstallVerbs are the Homebrew verbs that install or replace a cask.
+var brewInstallVerbs = map[string]bool{
+	"install": true, "upgrade": true, "reinstall": true,
+}
+
+// ownDaemonInstallForm returns "own-daemon-install" when a brew install,
+// upgrade or reinstall names one of our own daemon casks, or "".
+//
+// ⚠️ Only an explicit cask operand matches, never a substring: `brew info
+// attention-controller` reads and stays manager, and `brew install --cask
+// firefox` installs nothing of ours and stays manager. The cask name may be
+// spelled `--cask=<name>` as well as a bare operand after `--cask`.
+func ownDaemonInstallForm(args []string) string {
+	if len(args) == 0 || !brewInstallVerbs[args[0]] {
+		return ""
+	}
+	for _, arg := range args[1:] {
+		candidate := arg
+		if strings.HasPrefix(candidate, "--cask=") {
+			candidate = strings.TrimPrefix(candidate, "--cask=")
+		}
+		if ownDaemonCasks[candidate] {
+			return "own-daemon-install"
+		}
+	}
+	return ""
+}
+
 // TradeForm returns "live-trade" when the command names a live trading action, or "".
 func TradeForm(argv []string) string {
 	if tradePattern.MatchString(strings.Join(argv, " ")) {
@@ -85,7 +122,16 @@ func DeployForm(env map[string]string, argv []string) string {
 		}
 		return ""
 
-	case "launchctl", "systemctl", "brew":
+	case "brew":
+		if form := ownDaemonInstallForm(args); form != "" {
+			return form
+		}
+		if len(args) == 0 || !serviceVerbs[args[0]] {
+			return ""
+		}
+		return "service-restart"
+
+	case "launchctl", "systemctl":
 		if len(args) == 0 || !serviceVerbs[args[0]] {
 			return ""
 		}
