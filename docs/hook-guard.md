@@ -132,14 +132,19 @@ followed an answer from the day before.
 | removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at` |
 | sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
 | the same with a page, field, value or vault the shell computes | never: the command has to be written out |
-| a flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
+| an operator flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
+| a direct `flag_set_by` / `flag_set_at` write | only as a flag set in the operator's name (row 2) |
 
 `bash -c` and `eval` strings are read too, also behind wrappers such as `env`, `sudo`
-and `timeout`. A page, field, value, vault, program or shell string the command computes
-is refused, as is a write nested more than three shells deep. So is a shell fed on
-stdin (a heredoc, redirection or pipe), and a command the bash parser cannot read that
-still names vault-cli and a flag (zsh-only syntax). An unquoted variable holding a
-command line is split the way the shell splits it.
+and `timeout`. Refused are: a page, field, value, vault or shell string the command
+computes; a write nested more than three shells deep; a shell fed on stdin (a heredoc,
+redirection or pipe); a command the bash parser cannot read that still names vault-cli
+and a flag (zsh-only syntax); an unquoted pathname glob or brace expansion in a write's
+arguments; an alias naming vault-cli; `xargs` running vault-cli (it appends its own
+arguments); `--config` on the write; and a write without `--vault` after a `cd` in the
+same command. An unquoted variable is split the way the shell splits it, so a command
+line held in one is seen. A computed program is refused when its arguments look like a
+flag write or name vault-cli or a shell.
 
 A flag that is not the operator's can be removed freely. The operator's board does not
 run this hook, and neither does a shell outside Claude Code; a command run inside any

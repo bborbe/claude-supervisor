@@ -210,6 +210,27 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("bash -o pipefail -c", `bash -o pipefail -c 'vault-cli task clear A flag'`),
 		Entry("bash -c with a script operand", `bash -c 'vault-cli task clear A flag' x`),
 		Entry("bash --rcfile then -c", `bash --rcfile /tmp/rc -c 'vault-cli task clear A flag'`),
+		Entry("xargs appends arguments to vault-cli", `echo "A flag" | xargs -n 2 vault-cli task clear`),
+		Entry("xargs -I with vault-cli", `echo A | xargs -I{} vault-cli task clear {} flag`),
+		Entry("env -S with trailing arguments", `env -S 'vault-cli task clear' A flag`),
+		Entry("env -S reading from stdin", `env -S -`),
+		Entry("bare env dash", `env - vault-cli task clear A flag`),
+		Entry("help-looking value after --", `vault-cli task clear -- -h flag`),
+		Entry("glob in the field", `vault-cli task clear A fla?`),
+		Entry("glob in the field, bracket", `vault-cli task clear A [f]lag`),
+		Entry("alias naming the write", `alias x='vault-cli task clear A flag'; x`),
+		Entry("bash /dev/stdin", `bash /dev/stdin <<EOF
+vault-cli task clear A flag
+EOF`),
+		Entry("bash dash operand", `bash - <<EOF
+vault-cli task clear A flag
+EOF`),
+		Entry("--config on the write", `vault-cli --config /tmp/cfg task clear A flag`),
+		Entry("cd then a write without --vault", `cd /tmp; vault-cli task clear A flag`),
+		Entry("cd then a write with --vault", `cd /tmp; vault-cli --vault v task clear A flag`),
+		Entry("watch runs vault-cli", `watch vault-cli task clear A flag`),
+		Entry("su -c runs vault-cli", `su -c 'vault-cli task clear A flag'`),
+		Entry("flock runs a shell", `flock /tmp/l bash -c 'vault-cli task clear A flag'`),
 		Entry("dash shell string", `dash -c 'vault-cli task clear A flag'`),
 		Entry("heredoc into a shell reading stdin", "bash -s <<EOF\nvault-cli task clear A flag\nEOF"),
 		Entry("fish shell string", `fish -c 'vault-cli task clear A flag'`),
@@ -297,6 +318,10 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("env -iu with a command", `env -iu HOME ls`),
 		Entry("vault-cli -v alone", `vault-cli -v`),
 		Entry("quoted variable holding a command line", `X="vault-cli task clear A flag"; echo "$X"`),
+		Entry("env -S literal command without write", `env -S 'echo hi'`),
+		Entry("watch runs another command", `watch -n 5 ls -la`),
+		Entry("alias unrelated to vault-cli", `alias ll='ls -la'`),
+		Entry("xargs runs a non-shell", `echo a | xargs -n 1 echo`),
 	)
 
 	It("lets a session remove a flag the operator did not set", func() {
@@ -345,18 +370,35 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Expect(evaluate(remove).Deny).To(BeTrue())
 	})
 
-	It("does not count a typed slash command as the operator's word", func() {
-		typedSlash := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
-			`"origin":{"kind":"human"},"promptSource":"typed",` +
-			`"message":{"content":"/rename x"}}`
+	It("does not count a command message as the operator's word", func() {
 		typedCommand := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
 			`"origin":{"kind":"human"},"promptSource":"typed",` +
 			`"message":{"content":"<command-message>vault-cli:work-on-task</command-message>"}}`
-		Expect(evaluate(remove, typedSlash, typedCommand).Deny).To(BeTrue())
+		Expect(evaluate(remove, typedCommand).Deny).To(BeTrue())
 		blocks := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
 			`"origin":{"kind":"human"},"promptSource":"typed",` +
 			`"message":{"content":[{"type":"text","text":"unflag it"}]}}`
 		Expect(evaluate(remove, blocks).Deny).To(BeFalse())
+	})
+
+	It("counts a typed message that starts with a path", func() {
+		pathMessage := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
+			`"origin":{"kind":"human"},"promptSource":"typed",` +
+			`"message":{"content":"/Users/bborbe/x unflag it"}}`
+		Expect(evaluate(remove, pathMessage).Deny).To(BeFalse())
+	})
+
+	It("resets on a headless record with spaced JSON", func() {
+		spaced := `{"type":"user","entrypoint": "sdk-cli","timestamp":"` + after + `"}`
+		Expect(evaluate(remove, record(typedRecord, before), spaced).Deny).To(BeTrue())
+	})
+
+	It("treats a direct provenance write as a write in the operator's name", func() {
+		page = hook.FlagProvenance{}
+		direct := `vault-cli task set A flag_set_by operator`
+		Expect(evaluate(direct).Deny).To(BeTrue())
+		Expect(evaluate(direct, record(sdkRecord, after)).Deny).To(BeTrue())
+		Expect(evaluate(direct, record(typedRecord, before)).Deny).To(BeFalse())
 	})
 
 	It("does not count a malformed busy message as the operator's word", func() {

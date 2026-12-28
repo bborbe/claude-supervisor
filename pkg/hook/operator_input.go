@@ -20,10 +20,6 @@ import (
 // headlessEntrypoint is how Claude Code marks a session no person sits in front of.
 const headlessEntrypoint = "sdk-cli"
 
-// headlessRecordMark is that mark as a transcript line carries it. Text that quotes
-// it has its quotes escaped and does not match.
-const headlessRecordMark = `"entrypoint":"` + headlessEntrypoint + `"`
-
 // operatorInputRecord is the part of a transcript record that tells who wrote it.
 type operatorInputRecord struct {
 	Type         string       `json:"type"`
@@ -75,13 +71,13 @@ func ReadOperatorInput(ctx context.Context, transcriptPath string) (OperatorInpu
 			return OperatorInput{}, errors.Wrapf(ctx, ctxErr, "read transcript")
 		}
 		line, err := reader.ReadBytes('\n')
-		if bytes.Contains(line, []byte(headlessRecordMark)) {
-			input.Present = false
-		} else if at, ok := operatorInputAt(line); ok {
+		if at, ok := operatorInputAt(line); ok {
 			input.Present = true
 			if at.After(input.Last) {
 				input.Last = at
 			}
+		} else if isHeadlessLine(line) {
+			input.Present = false
 		}
 		if err == io.EOF {
 			return input, nil
@@ -90,6 +86,21 @@ func ReadOperatorInput(ctx context.Context, transcriptPath string) (OperatorInpu
 			return OperatorInput{}, errors.Wrapf(ctx, err, "read transcript")
 		}
 	}
+}
+
+// isHeadlessLine reports a record written by a headless session, read from its
+// entrypoint field rather than its raw bytes.
+func isHeadlessLine(line []byte) bool {
+	if !bytes.Contains(line, []byte(`"sdk-cli"`)) {
+		return false
+	}
+	var record struct {
+		Entrypoint string `json:"entrypoint"`
+	}
+	if err := json.Unmarshal(line, &record); err != nil {
+		return false
+	}
+	return record.Entrypoint == headlessEntrypoint
 }
 
 // operatorInputAt returns the time of a record the operator wrote. The byte checks
@@ -108,7 +119,7 @@ func operatorInputAt(line []byte) (time.Time, bool) {
 	switch record.Type {
 	case "user":
 		written := record.Origin.Kind == "human" && isWrittenPrompt(record.PromptSource) &&
-			!isSlashText(record.Message.Content)
+			!isCommandMessage(record.Message.Content)
 		return record.Timestamp, written || hasAnswers(record.ToolUseResult)
 	case "attachment":
 		prompt, ok := record.Attachment.Prompt.(string)
@@ -122,9 +133,10 @@ func operatorInputAt(line []byte) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// isSlashText reports a message that is a slash command, from its content (a
-// string or a list of blocks).
-func isSlashText(content json.RawMessage) bool {
+// isCommandMessage reports a message whose content is a slash-command message,
+// read from its content (a string or a list of blocks). A typed message that
+// merely starts with `/` (a path, say) is the operator's word and counts.
+func isCommandMessage(content json.RawMessage) bool {
 	if len(content) == 0 {
 		return false
 	}
@@ -140,10 +152,10 @@ func isSlashText(content json.RawMessage) bool {
 			text += block.Text
 		}
 	}
-	return isSlashPrompt(text)
+	return strings.HasPrefix(strings.TrimSpace(text), "<command-")
 }
 
-// isSlashPrompt reports a prompt that is a slash command or a command message.
+// isSlashPrompt reports a busy prompt that is a slash command or a command message.
 func isSlashPrompt(prompt string) bool {
 	trimmed := strings.TrimSpace(prompt)
 	return strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "<command-")
