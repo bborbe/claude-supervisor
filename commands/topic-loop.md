@@ -193,6 +193,10 @@ code edits, no repo/PR/k8s verification, no investigation, no real debugging.
   and is not driven here; a goal whose manager is gone is driven as an open-workers-only
   takeover; no round starts a goal manager. `commands/topic-drive.md` § Start is the round's
   own statement of that, and this line must not drift from it.
+- **A worker asks you about a marked risky step → answer in the same turn**: is it needed now,
+  is there a safer way, can steps be bundled, what do you recommend. Your message is advice;
+  only the answer on the step's own card releases it. The exchange is
+  [`docs/attention-and-delegation.md`](../docs/attention-and-delegation.md) § 8.
 - **Anchored, always.** No work is delegated or spawned without a goal anchoring it.
   Read-only manager business (sweep, table, TTS) needs no anchor.
 

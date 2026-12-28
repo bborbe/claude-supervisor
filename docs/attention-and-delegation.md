@@ -112,3 +112,37 @@ Each shape closes on evidence a **named** producer creates; no shape closes on a
 - Reword or withdraw a card it posted itself.
 
 A manager may **not** answer a card it posted on the operator's behalf, tick a `role: human` row's criteria, or open a session outside its tier ([`fleet-surface.md` § Session roles](fleet-surface.md#session-roles--who-may-start-what)).
+
+## 8. A marked risky step — the worker asks its manager first
+
+A **marked step** is an open `# Tasks` line that starts with `production-touching`: a production, irreversible or credential step. Approving the task, by the operator or by a manager, never releases it (operator, 2026-12-29). The step runs only after an answer on its own card.
+
+**The worker**, when it reaches the step:
+
+1. Drives everything that does not depend on the step first, and collects the other marked steps that will be needed soon, so that one question can cover them.
+2. Sends its manager one `SendMessage`: the exact command or action, what it changes, how to undo it, the criterion that needs it, and any safer way it sees. Then it goes on with other work.
+3. Posts the card once the manager has answered. A command goes through `attention-controller-approve-run`, one card per command, with the manager's recommendation in `--reason`; an action without a command goes through `attention-ask post`. With no live manager, or no answer within one manager round, it posts the card without a recommendation and says so.
+4. Runs the step only on `ANSWERED:` with the releasing option. The manager's message is advice and releases nothing.
+5. Ticks the line with the evidence at its end, with the full 32-character id: `— card <item id>, answered <time>, ran <time>`.
+
+No question and no card for a step that a standing rule or a standing grant of the operator already releases, such as merging a reviewed, green pull request where the operator allows it: do it and cite the rule on the line. What a grant can never release is in [`standing-grants.md`](standing-grants.md).
+
+**The manager**, when the question arrives, answers in the same turn:
+
+- **Is it needed?** Does an open criterion of the goal need this step now? If not, say so; the worker leaves the step open and does not run it.
+- **Is there a safer way?** A dev run first, a dry run, a smaller scope, a backup. If so, name it.
+- **Can steps be bundled?** Name the steps that belong into one window, so that the operator is interrupted once.
+- **What do you recommend?** One sentence: run it or not, and why. The worker puts it on the card.
+
+Who answers the card follows from its tier (`claude-wrapper permission-tier`), never from this exchange: a `manager`-tier command is the manager's to answer on the card, an `operator`-tier one stays the operator's.
+
+**Counting the misses.** The stop is a written rule; no hook enforces it. Count the marked lines that were ticked without a card:
+
+```bash
+base=$(git -C "<vault root>" rev-list -1 --before="<release time>" HEAD)
+git -C "<vault root>" diff --no-color -U0 "$base" HEAD -- "<tasks dir>" \
+  | grep -E '^\+[[:space:]]*- \[x\] (\*\*)?(⚠️ *)?(\*\*)?production-touching' \
+  | grep -vE 'card `?[0-9a-f]{32}'
+```
+
+Read every line it prints: a step that was dropped, a line that cites the standing rule or grant that released it, or a line that was ticked before and only edited since, is not a miss. For the lines that name a card, `attention-ask poll <item id>` must read `ANSWERED:`, with an answer time before the run. The count sees only marked and ticked lines, so a step nobody marked stays invisible to it. A real miss is the reason to add a technical stop; until then there is none.
