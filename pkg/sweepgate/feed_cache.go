@@ -51,6 +51,18 @@ func (f *FeedCache) ReadFeedRecords(
 	cfg Config,
 	now time.Time,
 ) (map[string]FeedRecord, []FeedRecord, error) {
+	out, all, _, err := f.readFeedRecordsWithEvents(ctx, cfg, now)
+	return out, all, err
+}
+
+// readFeedRecordsWithEvents is ReadFeedRecords over the cached fold plus the
+// event-log records it already folded, so a caller needing the Stop records
+// pays no second fold.
+func (f *FeedCache) readFeedRecordsWithEvents(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, []FeedRecord, []FeedRecord, error) {
 	f.mu.Lock()
 	if f.cache == nil {
 		f.cache = NewFeedCache().cache
@@ -58,5 +70,5 @@ func (f *FeedCache) ReadFeedRecords(
 	records := f.cache.items(ctx, cfg.FeedDir)
 	f.mu.Unlock()
 	cfg.events = &eventSnapshot{records: records}
-	return ReadFeedRecords(ctx, cfg, now)
+	return readFeedRecordsWithEvents(ctx, cfg, now)
 }

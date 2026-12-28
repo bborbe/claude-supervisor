@@ -61,6 +61,9 @@ var keyClasses = map[string]Class{
 	"ready":       ClassRunnable,
 	// A stalled worker is the manager's to nudge, respawn or escalate.
 	"problem": ClassRunnable,
+	// An ownerless in_progress row with a dead owner: the manager's to resume or
+	// hold (the sweep reader's orphan candidate).
+	"orphaned": ClassRunnable,
 	// A live worker parked on a gate nobody registered: someone must go and look,
 	// and that someone is the manager.
 	"unregistered": ClassRunnable,

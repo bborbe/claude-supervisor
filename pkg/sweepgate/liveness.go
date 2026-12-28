@@ -245,6 +245,18 @@ func ReadFeedRecords(
 	cfg Config,
 	now time.Time,
 ) (map[string]FeedRecord, []FeedRecord, error) {
+	out, all, _, err := readFeedRecordsWithEvents(ctx, cfg, now)
+	return out, all, err
+}
+
+// readFeedRecordsWithEvents is ReadFeedRecords plus the event-log fold it
+// already read, so a caller that needs the Stop records (NewestStopRecords)
+// reuses that fold instead of folding the directory a second time.
+func readFeedRecordsWithEvents(
+	ctx context.Context,
+	cfg Config,
+	now time.Time,
+) (map[string]FeedRecord, []FeedRecord, []FeedRecord, error) {
 	events := cfg.eventLogItems()
 	index := cfg.eventIndexFor(events)
 	out := map[string]FeedRecord{}
@@ -294,7 +306,7 @@ func ReadFeedRecords(
 		}
 	}
 	all = append(all, legacy...)
-	return out, all, nil
+	return out, all, events, nil
 }
 
 // storeItems reads the attention store. Only a 200 is a read; every failure is
@@ -552,12 +564,25 @@ func normalizeDetail(detail string) string {
 	return wnmsurface.NormalizeCloser(detail)
 }
 
+// endsSlotRe matches the closer's `⏰ Ends:` slot with a NON-EMPTY value. The
+// template emits the slot with a blank value when nothing is declared, and a
+// blank slot is not a declaration (the reader's `wait.go` `endsSlot` is the
+// same pattern).
+var endsSlotRe = regexp.MustCompile(`(?m)⏰ Ends:[ \t]*(\S[^\r\n]*)$`)
+
 // IsExternalWait reports a stopped worker that declared a machine-watched wait.
+//
+// It must be handed the session's NEWEST Stop record, never an arbitrary record
+// from the collapsed feed: the attention log is append-only, so a session that
+// waited on a machine once keeps that record forever and a read that took any
+// older `⏰ Ends:` record would file the row external permanently (the reader's
+// `wait.go` `EndsSlot` tie-break). The caller picks the newest Stop per session
+// — see NewestStopRecords and ApplyExternalWaits.
 func IsExternalWait(rec FeedRecord) bool {
 	if rec.Event != "Stop" {
 		return false
 	}
-	return strings.Contains(rec.Detail, "⏰ Ends:")
+	return endsSlotRe.MatchString(rec.Detail)
 }
 
 // HeartbeatFunc supplies one session's heartbeat verdict. A nil func means the
@@ -579,7 +604,15 @@ func LivenessOf(
 		return LivenessNone
 	}
 	if rec, ok := registry[sid]; ok && rec.Alive {
-		if IsOpenGate(ctx, feed[sid], GateContext{}) || rec.Status == "waiting" {
+		// Only an OPEN GATE is `parked`. The registry's `waiting` status is the
+		// transient turn-ended state, not a raised gate: the runbook's
+		// waiting-on-human says to read the attention feed and confirm the gate,
+		// and a row whose turn ended with a machine-watched wait declaration is
+		// waiting-external, not waiting-on-human (the sweep reader's parked
+		// verdict is `is_open_gate`). Folding `waiting` into parked made the gate
+		// call a live worker waiting-on-human (and beat an approval-inbox row)
+		// where the reader called it waiting-external / waiting-approval.
+		if IsOpenGate(ctx, feed[sid], GateContext{}) {
 			return LivenessParked
 		}
 		return LivenessLive

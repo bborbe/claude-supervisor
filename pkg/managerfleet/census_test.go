@@ -554,10 +554,14 @@ var _ = Describe("Census", func() {
 		f.goal("Parked Goal", "in_progress")
 		f.task("Held Task", "Parked Goal",
 			"status: hold\nphase: execution\nclaude_session_id: s-worker\n")
-		// Alive and waiting on input: the registry's own spelling of a parked session.
+		// Alive and sitting on an open gate: the census's own spelling of a parked
+		// session (the registry's transient `waiting` status alone is not a gate).
 		write(filepath.Join(f.sessions, "s-worker.json"),
 			fmt.Sprintf(`{"sessionId":"s-worker","pid":%d,"name":"a worker","status":"waiting"}`,
 				os.Getpid()))
+		Expect(os.MkdirAll(f.base.FeedDir, 0o700)).To(Succeed())
+		write(filepath.Join(f.base.FeedDir, "s-worker.events.jsonl"),
+			`{"type":"open","item_id":"item-1","session_id":"s-worker","kind":"permission","event":"PermissionRequest","detail":"seeded park"}`+"\n")
 		f.manager("s-parked", "goal", "Parked Goal", testVault)
 
 		report, err := f.census().Run(ctx)
