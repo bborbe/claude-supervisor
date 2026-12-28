@@ -387,8 +387,13 @@ var shellPrograms = map[string]bool{
 // vaultCLIWord matches vault-cli as a program name, not the tail of teamvault-cli.
 var vaultCLIWord = regexp.MustCompile(`(^|[^A-Za-z0-9_-])vault-cli([^A-Za-z0-9_-]|$)`)
 
+// flagFieldWord matches the flag fields as words, not the tail of another word.
+var flagFieldWord = regexp.MustCompile(`(^|[^A-Za-z0-9_-])flag(_set_by|_set_at)?([^A-Za-z0-9_-]|$)`)
+
 // dequotedMentionsFlagWrite reports a command the parser could not read that still
-// names vault-cli once quotes and backslashes are dropped.
+// names vault-cli or a flag field once quotes and backslashes are dropped. The
+// program name may be computed (`$CLI task clear A flag &|`), so the field word
+// counts on its own.
 func dequotedMentionsFlagWrite(command string) bool {
 	var out strings.Builder
 	for i := 0; i < len(command); i++ {
@@ -398,7 +403,8 @@ func dequotedMentionsFlagWrite(command string) bool {
 		}
 		out.WriteByte(command[i])
 	}
-	return vaultCLIWord.MatchString(out.String())
+	text := out.String()
+	return vaultCLIWord.MatchString(text) || flagFieldWord.MatchString(text)
 }
 
 // stmtShellReadsStdin reports a statement whose command is a shell (or a computed
@@ -1632,10 +1638,8 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 	default:
 		return FlagWrite{}, false
 	}
-	if kind == unknownWord || write.Page == unknownWord || field == unknownWord {
-		if isLiteralField(field) && !isFlagField(field) {
-			return FlagWrite{}, false
-		}
+	if write.Page == unknownWord || field == unknownWord {
+		// An unquoted expansion can split into several words and shift the field.
 		write.Unresolved = true
 		return write, true
 	}
@@ -1676,9 +1680,4 @@ func isFlagField(field string) bool {
 		return true
 	}
 	return false
-}
-
-// isLiteralField reports a field the command names in full.
-func isLiteralField(field string) bool {
-	return field != "" && field != unknownWord
 }

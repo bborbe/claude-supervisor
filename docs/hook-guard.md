@@ -139,9 +139,10 @@ followed an answer from the day before.
 and `timeout`, and fish's `-C` / `--command`. Refused are: a page, field, value, vault or
 shell string the command computes; a write nested more than three shells deep; a shell
 fed on stdin (a heredoc, redirection or pipe, also on a compound command such as
-`{ bash; } <<EOF`, or a `/dev/stdin` / `/dev/fd/N` script operand); a command the bash
-parser cannot read that names vault-cli (zsh-only syntax); an unquoted pathname glob or
-brace expansion in a write's arguments, including one a variable expands to; an alias naming vault-cli or holding a
+`{ bash; } <<EOF`, `-s`, or a `/dev/stdin` / `/dev/fd/N` script operand); a command the
+bash parser cannot read that names vault-cli or a flag field (zsh-only syntax); an
+unquoted pathname glob or brace expansion in a write's arguments, including one a
+variable expands to; an alias naming vault-cli or holding a
 computed value, also behind `command` or `builtin`; `xargs` running vault-cli (it appends
 its own arguments); `--config` on the write; and a write without `--vault` after a `cd`,
 `pushd` or `popd` (also through `command`, `builtin` or `eval`) or an `env -C` /
