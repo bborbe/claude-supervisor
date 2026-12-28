@@ -85,7 +85,7 @@ fails when it disagrees with the forms the fixture exercises.
 | `remote-host` | `ssh`, `scp`, `rsync` |
 | `live-trade` | `trade-create`/`trade-close`, `trading-api-write`, a trading-prod MCP mutation |
 | `service-restart` | `launchctl`/`systemctl` restarts — except `launchctl kickstart … com.bborbe.attention-watcher` |
-| `own-daemon-install` | `brew install`/`upgrade`/`reinstall` naming our own daemons (`attention-controller`, `claude-wrapper`) — the cask may be a bare operand or `--cask=<name>`; `brew info`/`list` and other casks stay `manager` |
+| `own-daemon-install` | `brew install`/`upgrade`/`reinstall` naming our own daemons (`attention-controller`, `claude-wrapper`) — the cask may be a bare operand, `--cask=<name>` or tap-qualified (`bborbe/tap/claude-wrapper`), and a leading global flag (`brew --verbose upgrade …`) does not hide it; an expansion or glob operand is `unverifiable`; `brew info`/`list` and other casks stay `manager` |
 | `privilege` | `sudo`, `doas`, `su` |
 | `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion **the classifier cannot resolve** (a `for VAR in <literal words>` loop IS resolved — see below), `eval`, `source` |
 

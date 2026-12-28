@@ -54,7 +54,27 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("brew install of another cask", "brew install --cask firefox", "manager"),
 		ginkgo.Entry("brew upgrade of another cask", "brew upgrade --cask firefox", "manager"),
 		ginkgo.Entry("a lookalike cask name", "brew install --cask attention-controller-fork", "manager"),
+		ginkgo.Entry("leading global flag on info", "brew --verbose info attention-controller", "manager"),
+		ginkgo.Entry("leading global flag on another cask", "brew --verbose install --cask firefox", "manager"),
 		ginkgo.Entry("harmless read-only command", "ls -la", "allowlist"),
+	)
+
+	ginkgo.DescribeTable("a tap-qualified name, an expansion operand or a leading global flag still reaches the operator",
+		func(command, wantForm string) {
+			verdict := TierFor("Bash", map[string]any{"command": command}, entries, Context{})
+			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"), command)
+			if wantForm != "" {
+				gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), command)
+				gomega.Expect(*verdict.Form).To(gomega.Equal(wantForm), command)
+			}
+		},
+		ginkgo.Entry("tap-qualified claude-wrapper", "brew upgrade --cask bborbe/tap/claude-wrapper", "own-daemon-install"),
+		ginkgo.Entry("tap-qualified attention-controller", "brew install --cask bborbe/tap/attention-controller", "own-daemon-install"),
+		ginkgo.Entry("tap-qualified in --cask=", "brew upgrade --cask=bborbe/tap/claude-wrapper", "own-daemon-install"),
+		ginkgo.Entry("leading global flag before upgrade", "brew --verbose upgrade --cask attention-controller", "own-daemon-install"),
+		ginkgo.Entry("leading global flag before install", "brew --debug install --cask claude-wrapper", "own-daemon-install"),
+		ginkgo.Entry("expansion operand", "brew upgrade --cask $CASK", ""),
+		ginkgo.Entry("nested substitution operand", "brew upgrade --cask $(echo claude-wrapper)", ""),
 	)
 
 	ginkgo.It("keeps brew services restart at service-restart", func() {

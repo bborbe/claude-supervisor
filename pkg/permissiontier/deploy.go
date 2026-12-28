@@ -50,26 +50,58 @@ var brewInstallVerbs = map[string]bool{
 }
 
 // ownDaemonInstallForm returns "own-daemon-install" when a brew install,
-// upgrade or reinstall names one of our own daemon casks, or "".
+// upgrade or reinstall names one of our own daemon casks, "unverifiable" when
+// the verb or an operand carries a shell expansion or glob the check cannot
+// resolve, or "" otherwise.
 //
 // ⚠️ Only an explicit cask operand matches, never a substring: `brew info
 // attention-controller` reads and stays manager, and `brew install --cask
-// firefox` installs nothing of ours and stays manager. The cask name may be
-// spelled `--cask=<name>` as well as a bare operand after `--cask`.
+// firefox` installs nothing of ours and stays manager. A cask may be spelled
+// `--cask=<name>`, bare after `--cask`, or tap-qualified
+// (`bborbe/tap/claude-wrapper` — matched on its basename), and a leading global
+// flag before the verb (`brew --verbose upgrade …`) does not hide it.
+//
+// ⚠️ An expansion or glob (`$CASK`, `$(echo …)`, `claude-*`) could resolve to
+// one of our casks, so it is unverifiable — the operator's, never a manager's.
 func ownDaemonInstallForm(args []string) string {
-	if len(args) == 0 || !brewInstallVerbs[args[0]] {
+	verbIndex := -1
+	for i, arg := range args {
+		if unsafeBrewOperand(arg) {
+			return "unverifiable"
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		verbIndex = i
+		break
+	}
+	if verbIndex < 0 || !brewInstallVerbs[args[verbIndex]] {
 		return ""
 	}
-	for _, arg := range args[1:] {
+	for _, arg := range args[verbIndex+1:] {
+		if unsafeBrewOperand(arg) {
+			return "unverifiable"
+		}
 		candidate := arg
 		if strings.HasPrefix(candidate, "--cask=") {
 			candidate = strings.TrimPrefix(candidate, "--cask=")
+		} else if strings.HasPrefix(candidate, "-") {
+			continue
 		}
-		if ownDaemonCasks[candidate] {
+		if ownDaemonCasks[path.Base(candidate)] {
 			return "own-daemon-install"
 		}
 	}
 	return ""
+}
+
+// unsafeBrewOperand reports whether an argument carries a shell expansion,
+// glob or substitution whose value this check cannot resolve.
+func unsafeBrewOperand(arg string) bool {
+	if strings.Contains(arg, "__SUBST__") {
+		return true
+	}
+	return strings.ContainsAny(arg, "$`*?[]{}()\\")
 }
 
 // TradeForm returns "live-trade" when the command names a live trading action, or "".
