@@ -4,7 +4,7 @@ The one-page design of the system: its parts, its rules and what we want to chan
 the pages linked at the end. If a detail page disagrees with a rule marked **Yes** in section 4, one
 of the two is a defect.
 
-**Status: draft.** This page changes no behavior. Each rule says whether it holds today.
+**Status:** agreed by the operator on 2026-12-28. This page changes no behavior. Each rule says whether it holds today.
 
 ## 1. Purpose
 
