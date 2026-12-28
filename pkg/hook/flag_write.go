@@ -117,6 +117,9 @@ func flagWrites(command string, depth int) []FlagWrite {
 				return true
 			}
 			words := callWords(typed, values)
+			if hasProcSubstShell(words, typed) {
+				writes = append(writes, FlagWrite{Unresolved: true})
+			}
 			if len(words) > 0 && path.Base(words[0]) == "alias" && slices.ContainsFunc(
 				words[1:], func(w string) bool {
 					return strings.Contains(w, vaultCLI) || strings.Contains(w, "flag")
@@ -433,9 +436,18 @@ func unwrap(words []string) unwrapped {
 			}
 			i = next
 		case "sudo", "doas":
-			next, ok := skipSudo(words, i+1)
+			next, ok, shellString := skipSudo(words, i+1)
 			if !ok {
 				return unwrapped{unknown: true}
+			}
+			if shellString {
+				if next >= len(words) {
+					return unwrapped{index: -1}
+				}
+				if slices.Contains(words[next:], unknownWord) {
+					return unwrapped{unknown: true}
+				}
+				return unwrapped{payload: strings.Join(words[next:], " "), hasPayload: true}
 			}
 			i = next
 		case "timeout":
@@ -692,14 +704,15 @@ var sudoLongFlag = map[string]bool{
 // skipSudo skips sudo's (and doas's) options. A short cluster's last letter decides
 // whether the next word is its argument: `-u root` takes one, `-uroot` carries it.
 // An option it does not know comes back false: refused rather than guessed.
-func skipSudo(words []string, j int) (int, bool) {
+func skipSudo(words []string, j int) (int, bool, bool) {
+	shellString := false
 	for j < len(words) {
 		w := words[j]
 		if w == "--" {
-			return j + 1, true
+			return j + 1, true, shellString
 		}
 		if !strings.HasPrefix(w, "-") || w == "-" {
-			return j, true
+			return j, true, shellString
 		}
 		if strings.HasPrefix(w, "--") {
 			name, _, hasValue := strings.Cut(strings.TrimPrefix(w, "--"), "=")
@@ -710,16 +723,23 @@ func skipSudo(words []string, j int) (int, bool) {
 				} else {
 					j += 2
 				}
+			case name == "shell" || name == "login":
+				// The remaining words are passed to a shell as its command string.
+				shellString = true
+				j++
 			case sudoLongFlag[name] || (name == "preserve-env" && hasValue):
 				j++
 			default:
-				return j, false
+				return j, false, false
 			}
 			continue
 		}
 		cluster := w[1:]
 		takesNext := false
 		for k := 0; k < len(cluster); k++ {
+			if strings.ContainsRune("si", rune(cluster[k])) {
+				shellString = true
+			}
 			if strings.IndexByte(sudoShortArgument, cluster[k]) >= 0 {
 				takesNext = k == len(cluster)-1
 				break
@@ -731,7 +751,7 @@ func skipSudo(words []string, j int) (int, bool) {
 			j++
 		}
 	}
-	return j, true
+	return j, true, shellString
 }
 
 // timeoutLongFlag lists timeout's long options that take no argument.
@@ -965,11 +985,36 @@ func callWrites(words []string, depth int) []FlagWrite {
 	case unknownWord:
 		return unknownProgramWrites(rest, depth)
 	default:
-		if commandRunners[base] && mentionsRunnerCommand(rest[1:]) {
+		if base == "find" {
+			// find runs a command only through -exec and its variants.
+			if slices.ContainsFunc(rest[1:], isFindExecFlag) && mentionsRunnerCommand(rest[1:]) {
+				return []FlagWrite{{Unresolved: true}}
+			}
+		} else if commandRunners[base] && (mentionsRunnerCommand(rest[1:]) ||
+			slices.Contains(rest[1:], unknownWord)) {
 			return []FlagWrite{{Unresolved: true}}
 		}
 	}
 	return nil
+}
+
+// hasProcSubstShell reports a shell call with a process-substitution argument
+// (`bash <(…)`): the script comes from a command this parser does not read.
+func hasProcSubstShell(words []string, call *syntax.CallExpr) bool {
+	u := unwrap(words)
+	if u.index < 0 || u.index >= len(words) || !shellPrograms[path.Base(words[u.index])] {
+		return false
+	}
+	found := false
+	for _, arg := range call.Args {
+		syntax.Walk(arg, func(node syntax.Node) bool {
+			if _, ok := node.(*syntax.ProcSubst); ok {
+				found = true
+			}
+			return !found
+		})
+	}
+	return found
 }
 
 // commandRunners run the command they are given, as words or as a -c string, and
@@ -978,7 +1023,17 @@ func callWrites(words []string, depth int) []FlagWrite {
 var commandRunners = map[string]bool{
 	"watch": true, "su": true, "script": true, "parallel": true, "flock": true,
 	"taskset": true, "ionice": true, "chrt": true, "runuser": true, "strace": true,
-	"ltrace": true, "unbuffer": true, "chronic": true, "busybox": true,
+	"ltrace": true, "unbuffer": true, "chronic": true, "busybox": true, "find": true,
+	"source": true, ".": true, "builtin": true,
+}
+
+// isFindExecFlag reports a find option that runs a command.
+func isFindExecFlag(word string) bool {
+	switch word {
+	case "-exec", "-execdir", "-ok", "-okdir":
+		return true
+	}
+	return false
 }
 
 func mentionsRunnerCommand(words []string) bool {

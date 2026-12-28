@@ -231,6 +231,15 @@ EOF`),
 		Entry("watch runs vault-cli", `watch vault-cli task clear A flag`),
 		Entry("su -c runs vault-cli", `su -c 'vault-cli task clear A flag'`),
 		Entry("flock runs a shell", `flock /tmp/l bash -c 'vault-cli task clear A flag'`),
+		Entry("sudo -s command string", `sudo -s 'vault-cli task clear A flag'`),
+		Entry("sudo -i command string", `sudo -i 'vault-cli task clear A flag'`),
+		Entry("sudo -u root -s command string", `sudo -u root -s 'vault-cli task clear A flag'`),
+		Entry("sudo -i with argv", `sudo -i vault-cli task clear A flag`),
+		Entry("process substitution script operand", `bash <(echo 'vault-cli task clear A flag')`),
+		Entry("find -exec vault-cli", `find . -exec vault-cli task clear A flag \;`),
+		Entry("find -exec sh", `find . -exec sh -c 'vault-cli task clear A flag' \;`),
+		Entry("source a process substitution", `source <(echo 'vault-cli task clear A flag')`),
+		Entry("dot a process substitution", `. <(echo 'vault-cli task clear A flag')`),
 		Entry("dash shell string", `dash -c 'vault-cli task clear A flag'`),
 		Entry("heredoc into a shell reading stdin", "bash -s <<EOF\nvault-cli task clear A flag\nEOF"),
 		Entry("fish shell string", `fish -c 'vault-cli task clear A flag'`),
@@ -322,6 +331,10 @@ EOF`),
 		Entry("watch runs another command", `watch -n 5 ls -la`),
 		Entry("alias unrelated to vault-cli", `alias ll='ls -la'`),
 		Entry("xargs runs a non-shell", `echo a | xargs -n 1 echo`),
+		Entry("find names no command", `find . -name '*.md'`),
+		Entry("source a file", `source ~/.zshrc`),
+		Entry("variable script operand", `bash "$SCRIPT"`),
+		Entry("sudo -n runs a non-shell", `sudo -n ls -la`),
 	)
 
 	It("lets a session remove a flag the operator did not set", func() {
@@ -346,6 +359,15 @@ EOF`),
 		Entry("operator", `vault-cli task set A flag true --by operator`),
 		Entry("legacy", `vault-cli goal set A flag yes --by=legacy`),
 	)
+
+	It("refuses a removal after the session became headless on an earlier tab word", func() {
+		Expect(evaluate(
+			remove, record(typedRecord, after), record(sdkRecord, after),
+		).Deny).To(BeTrue())
+		Expect(evaluate(
+			remove, record(sdkRecord, after), record(typedRecord, after),
+		).Deny).To(BeFalse())
+	})
 
 	It("does not let a session that became headless use words from its time in a tab", func() {
 		page = hook.FlagProvenance{}

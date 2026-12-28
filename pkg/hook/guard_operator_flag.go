@@ -130,13 +130,14 @@ func (g *OperatorFlagGuard) evaluateWrite(
 			write.Kind, write.Page, operatorFlagHandOver,
 		))
 	}
-	if !spoke.Last.IsZero() && spoke.Last.After(provenance.SetAt) {
+	if spoke.Present && !spoke.Last.IsZero() && spoke.Last.After(provenance.SetAt) {
 		return Decision{}
 	}
 	return DenyDecision(fmt.Sprintf(
 		"Blocked: the operator set the flag on %s %q at %s, and has written nothing in this "+
-			"session since. An older answer to clear the flag does not cover this newer flag. "+
-			"The fleet never sets a flag as the operator: this one is their own.\n\n%s",
+			"session since, or nothing since it last ran headless. An older answer to clear the "+
+			"flag does not cover this newer flag. The fleet never sets a flag as the operator: "+
+			"this one is their own.\n\n%s",
 		write.Kind, write.Page, provenance.SetAt.Local().Format("2006-01-02 15:04:05 MST"),
 		operatorFlagHandOver,
 	))

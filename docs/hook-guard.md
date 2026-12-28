@@ -129,7 +129,7 @@ followed an answer from the day before.
 
 | `vault-cli task\|goal\|topic` call | Passes when |
 |---|---|
-| removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at` |
+| removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at`, and it has not run headless since |
 | sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
 | the same with a page, field, value or vault the shell computes | never: the command has to be written out |
 | an operator flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
@@ -142,7 +142,10 @@ redirection or pipe); a command the bash parser cannot read that still names vau
 and a flag (zsh-only syntax); an unquoted pathname glob or brace expansion in a write's
 arguments; an alias naming vault-cli; `xargs` running vault-cli (it appends its own
 arguments); `--config` on the write; and a write without `--vault` after a `cd` in the
-same command. An unquoted variable is split the way the shell splits it, so a command
+same command. `sudo -s` and `sudo -i` command strings are read, and a shell
+with a process-substitution script (`bash <(…)`) is refused; `find -exec`, `source` and
+`.` are refused when their arguments name vault-cli or a shell, and `source`/`.`, `su`
+and `watch` when an argument is computed. An unquoted variable is split the way the shell splits it, so a command
 line held in one is seen. A computed program is refused when its arguments look like a
 flag write or name vault-cli or a shell.
 
