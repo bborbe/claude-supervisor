@@ -269,6 +269,44 @@ var _ = ginkgo.Describe("DecideOpen", func() {
 			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchLive))
 		})
 
+		ginkgo.It("refuses a live manager row whose session is a Claude Code background session", func() {
+			// ⚠️ A bg session has no WezTerm pane, so the sweep gate's pane wake can
+			// never reach it — refused by name rather than reported live.
+			facts := factsFor(OpenKindTopic, "Manager Layer", map[string]string{
+				"claude_session_id": openTestUUID,
+			})
+			facts.Live = []OpenLiveEntry{{PID: 91644, SessionID: openTestUUID, Kind: "bg"}}
+			facts.PaneFor = func(int) string { return "" }
+			decision := DecideOpen(facts)
+			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+			gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonBackgroundSession))
+			gomega.Expect(decision.Verdict.Message).To(gomega.ContainSubstring("background (bg) session"))
+		})
+
+		ginkgo.It("refuses a topic manager found live by name when its session is a background session", func() {
+			facts := factsFor(OpenKindTopic, "Manager Layer", map[string]string{})
+			facts.Live = []OpenLiveEntry{{
+				PID:       91644,
+				SessionID: openTestUUID,
+				Name:      ManagerName("Manager Layer", OpenKindTopic),
+				Kind:      "bg",
+			}}
+			facts.PaneFor = func(int) string { return "" }
+			decision := DecideOpen(facts)
+			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+			gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonBackgroundSession))
+		})
+
+		ginkgo.It("still marks a live interactive manager row with no pane live", func() {
+			facts := factsFor(OpenKindTopic, "Manager Layer", map[string]string{
+				"claude_session_id": openTestUUID,
+			})
+			facts.Live = []OpenLiveEntry{{PID: 7, SessionID: openTestUUID, Kind: "interactive"}}
+			facts.PaneFor = func(int) string { return "" }
+			decision := DecideOpen(facts)
+			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchLive))
+		})
+
 		ginkgo.It("marks a live agent row live without consulting the pane lookup", func() {
 			calls := 0
 			facts := taskFacts(map[string]string{"claude_session_id": openTestUUID})

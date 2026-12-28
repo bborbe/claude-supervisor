@@ -87,7 +87,7 @@ A resume-open therefore appends a second `metrics_sessions` row for a session id
 and is not new — `spawn_agent`'s resume path already produced it.
 
 `reason` tokens: `daemon-unreadable`, `missing-row`, `row-unreadable`, `undecidable-role`,
-`manager-mode-headless`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
+`manager-mode-headless`, `bg-session`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
 `liveness-unreadable`, `answer-path`,
 `role-map-key-missing`, `hold-window`, `goal-loop-unsupported`, `target-unsupported`, `in-flight`,
 `spawn-refused`, `vault-mismatch`, `start-failed`.

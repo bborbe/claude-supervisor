@@ -393,7 +393,7 @@ var _ = ginkgo.Describe("the write target and the last gates", func() {
 			map[string]any{"command": "a"}, map[string]any{"command": "b"},
 			strings.Repeat("x", gateanswercheck.CardPayloadCap))
 		gomega.Expect(why).To(gomega.Equal(
-			"card payload truncated at 200 runes — cannot verify it names this park's command"))
+			"card payload truncated at 2000 runes — cannot verify it names this park's command"))
 	})
 
 	ginkgo.It("refuses a card bound to a different gate", func() {
