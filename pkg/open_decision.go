@@ -69,6 +69,7 @@ const (
 	OpenReasonDaemonUnreadable    = "daemon-unreadable"
 	OpenReasonUndecidableRole     = "undecidable-role"
 	OpenReasonManagerModeHeadless = "manager-mode-headless"
+	OpenReasonBackgroundSession   = "bg-session"
 	OpenReasonOverrideConflict    = "override-conflict"
 	OpenReasonOverrideUnsupported = "override-unsupported-kind"
 	OpenReasonTruncatedID         = "truncated-id"
@@ -105,6 +106,7 @@ var openRemedies = map[string]string{
 	OpenReasonDaemonUnreadable:    "restore the daemon's read access to its vault (macOS Full-Disk-Access), then re-run",
 	OpenReasonUndecidableRole:     "set role to agent, human or manager on the task, then re-run",
 	OpenReasonManagerModeHeadless: "remove mode: headless from the page — a manager opens as a tab — then re-run",
+	OpenReasonBackgroundSession:   "stop the background session with `claude stop <id>`, then re-run open to start it as a tab",
 	OpenReasonOverrideConflict:    "pass exactly one of --interactive or --headless, then re-run",
 	OpenReasonOverrideUnsupported: "the override opens task rows only — a goal or topic page opens as a tab",
 	OpenReasonTruncatedID:         "write the full 36-character claude_session_id on the page, or clear it, then re-run",
@@ -215,6 +217,9 @@ type OpenLiveEntry struct {
 	PID       int
 	SessionID string
 	Name      string
+	// Kind is the registry's session kind: "bg" for a Claude Code background
+	// session (no WezTerm pane), empty when the entry is older than the field.
+	Kind string
 }
 
 // OpenRowFacts is everything DecideOpen reads for one row.
@@ -604,6 +609,16 @@ func decideRecordedBranch(decision *OpenDecision, facts OpenRowFacts, recorded s
 		verdict.PaneID = pane
 		return
 	}
+	if (verdict.Role == RoleHuman || verdict.Role == RoleManager) && entry.Kind == "bg" {
+		// ⚠️ A Claude Code background (`bg`) session holds a pty from the harness's
+		// bg-pty-host, not a WezTerm pane, so the sweep gate's pane wake can never
+		// reach it. Refused rather than reported live: a manager left live with no
+		// pane silently loses its only wake source.
+		refuseOpen(decision, OpenReasonBackgroundSession, fmt.Sprintf(
+			"session %s is a Claude Code background (bg) session — it has no WezTerm pane, so the sweep gate cannot wake it",
+			entry.SessionID))
+		return
+	}
 	verdict.Branch = OpenBranchLive
 }
 
@@ -620,6 +635,12 @@ func decideManagerBranch(decision *OpenDecision, facts OpenRowFacts) {
 	if pane := paneForPID(facts.PaneFor, entry.PID); pane != "" {
 		verdict.Branch = OpenBranchJump
 		verdict.PaneID = pane
+		return
+	}
+	if entry.Kind == "bg" {
+		refuseOpen(decision, OpenReasonBackgroundSession, fmt.Sprintf(
+			"session %s is a Claude Code background (bg) session — it has no WezTerm pane, so the sweep gate cannot wake it",
+			entry.SessionID))
 		return
 	}
 	verdict.Branch = OpenBranchLive

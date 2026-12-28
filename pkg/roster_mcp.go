@@ -837,6 +837,9 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 	}
 	rows := make([]map[string]any, 0, len(sessions))
 	seen := make(map[string]struct{}, len(sessions))
+	// localRequests maps a session to the request id its in-process park names,
+	// so the store loop does not list the same park a second time.
+	localRequests := make(map[string]string, len(sessions))
 	for index := range sessions {
 		if sessions[index].Question == nil {
 			continue
@@ -862,6 +865,7 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 		}
 		rows = append(rows, row)
 		seen[sessions[index].ID] = struct{}{}
+		localRequests[sessions[index].ID] = sessions[index].Question.RequestID
 	}
 	// The store is the second source for "is a park open". A park held by a
 	// daemon this process does not own — a branch-session manager — never
@@ -882,8 +886,44 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 				ctx, err, "attention store unreadable — pending_permissions is unknown, not empty",
 			)
 		}
+		// ⚠️ A worker can hold more than one open permission request (its own
+		// park plus a helper's). The producer-id set above collapses them into
+		// one row with no request id, so a manager cannot tell which park it is
+		// answering — and answer_permission refuses the pair as ambiguous. List
+		// each open permission card as its own row with its request id, tool and
+		// command; the plain store-open rows below cover the non-permission cards
+		// and any producer whose cards could not be listed.
+		listedByCard := map[string]struct{}{}
+		if lister, ok := s.OpenCards.(interface {
+			OpenCards(context.Context) ([]BoardItem, error)
+		}); ok {
+			cards, listErr := lister.OpenCards(readCtx)
+			if listErr != nil {
+				return "", errors.Wrapf(
+					ctx, listErr, "attention store unreadable — pending_permissions is unknown, not empty",
+				)
+			}
+			for _, card := range cards {
+				if card.AnswerMechanism != "permission" {
+					continue
+				}
+				subject := subjectSessionID(card)
+				if !isSessionID(subject) {
+					continue
+				}
+				if localRequestID, ok := localRequests[subject]; ok &&
+					(card.RequestID == "" || card.RequestID == localRequestID) {
+					continue
+				}
+				rows = append(rows, storePermissionRow(subject, card))
+				listedByCard[subject] = struct{}{}
+			}
+		}
 		for id := range openIDs {
 			if _, ok := seen[id]; ok {
+				continue
+			}
+			if _, ok := listedByCard[id]; ok {
 				continue
 			}
 			// Only a session-shaped producer can be a pending permission. The
@@ -903,6 +943,44 @@ func (s *RosterToolServer) pendingPermissions(ctx context.Context) (string, erro
 		}
 	}
 	return marshalJSON(ctx, rows)
+}
+
+// storePermissionRow renders one open permission card as a pending_permissions
+// row: the card's own request id, item id, tool and identifying detail, so a
+// manager holding two open requests for one worker can tell them apart.
+func storePermissionRow(agentID string, card BoardItem) map[string]any {
+	row := map[string]any{
+		"agent_id":   agentID,
+		"request_id": card.RequestID,
+		"item_id":    card.ItemID,
+		"source":     "attention-store",
+		"kind":       "store-open",
+	}
+	tool, detail := splitPermissionPayload(card.Payload)
+	if tool != "" {
+		row["tool"] = tool
+	}
+	switch tool {
+	case "Bash":
+		if detail != "" {
+			row["command"] = detail
+		}
+	case "Write", "Edit", "MultiEdit", "Read":
+		if detail != "" {
+			row["file_path"] = detail
+		}
+	}
+	return row
+}
+
+// splitPermissionPayload splits a permission card payload `<Tool>: <detail>`
+// into its tool and detail halves.
+func splitPermissionPayload(payload string) (string, string) {
+	tool, detail, ok := strings.Cut(payload, ": ")
+	if !ok {
+		return "", ""
+	}
+	return strings.TrimSpace(tool), detail
 }
 
 // pendingStoreTimeout bounds the attention-store read inside pending_permissions

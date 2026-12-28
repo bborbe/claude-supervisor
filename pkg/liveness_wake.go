@@ -41,6 +41,11 @@ type WakeEffects struct {
 	ResolvePane func(ctx context.Context, sessionID string) (pane string, miss PaneMiss)
 	// IsHeadless reports a live manager with no tty, which has no pane BY CONSTRUCTION.
 	IsHeadless func(ctx context.Context, sessionID string) bool
+	// IsBackgroundSession reports a live manager whose session registry record carries
+	// `kind: bg` — a Claude Code background session. Its tty is the harness's
+	// bg-pty-host pty, not a WezTerm pane, so the pane wake can never reach it. Nil
+	// means the check is off.
+	IsBackgroundSession func(ctx context.Context, sessionID string) bool
 	// Guard is the hold check. It returns a verdict starting `wake` when the wake may
 	// proceed; anything else is a skip reason.
 	Guard func(ctx context.Context, pane, subjectState string) string
@@ -106,6 +111,14 @@ func RunWake(
 			// session that HAS one — measured 2026-11-15, every wake on a headless
 			// `--resume` manager was lost under NO-PANE.
 			return WakeRun{Line: fmt.Sprintf("HEADLESS subject=%q %s", subject, tail)}
+		}
+		if alive && fx.IsBackgroundSession != nil && fx.IsBackgroundSession(ctx, sessionID) {
+			// A live manager running as a Claude Code background (`bg`) session holds a
+			// pty from the harness's bg-pty-host, not a WezTerm pane, so the pane wake
+			// can never reach it. Refused by name rather than left as a NO-PANE lookup
+			// miss: the fix is to open the manager in a tab, not to retry the pane join.
+			return WakeRun{Line: fmt.Sprintf(
+				"REFUSED reason=bg-session subject=%q %s", subject, tail)}
 		}
 		return WakeRun{Line: fmt.Sprintf(
 			"NO-PANE reason=%s subject=%q %s", miss, subject, tail)}
