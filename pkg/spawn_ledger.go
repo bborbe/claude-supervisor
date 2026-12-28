@@ -51,6 +51,35 @@ func resumeSpawnPatch(label, cwd, role, resumedFrom, permissionMode string) Ledg
 	return patch
 }
 
+// addResumeConfigPatch adds the spawn-configuration fields a resume request
+// named explicitly, so an explicit change on a resume keeps the row naming what
+// the child actually runs with. A field the request left empty is omitted — the
+// recorded value stays.
+func addResumeConfigPatch(patch LedgerPatch, body spawnAgentArgs) {
+	if len(body.AllowedTools) > 0 {
+		if encoded, err := json.Marshal(body.AllowedTools); err == nil {
+			patch["allowed_tools"] = json.RawMessage(encoded)
+		}
+	}
+	if model := strings.TrimSpace(body.Model); model != "" {
+		patch["model"] = json.RawMessage(strconv.Quote(model))
+	}
+	if launcher := strings.TrimSpace(body.Launcher); launcher != "" {
+		patch["launcher"] = json.RawMessage(strconv.Quote(launcher))
+	}
+	if policy := strings.TrimSpace(body.Policy); policy != "" {
+		patch["policy"] = json.RawMessage(strconv.Quote(policy))
+	}
+	// ⚠️ task and vault are PAIRED on the store side; a patch that names one
+	// without the other would leave the row failing its own validation.
+	if task := strings.TrimSpace(body.Task); task != "" {
+		if vault := strings.TrimSpace(body.Vault); vault != "" {
+			patch["task"] = json.RawMessage(strconv.Quote(task))
+			patch["vault"] = json.RawMessage(strconv.Quote(vault))
+		}
+	}
+}
+
 // patchLedgerRow writes a resume patch and reports whether the caller is DONE
 // with the row.
 //
@@ -94,18 +123,16 @@ func (s *RosterToolServer) recordSpawn(
 	body spawnAgentArgs,
 	modeSource string,
 	permissionMode string,
+	patchPermissionMode string,
 	options SpawnOptions,
 ) {
 	if s.Ledger == nil {
 		return
 	}
 	if strings.TrimSpace(body.Resume) != "" {
-		if patchLedgerRow(
-			ctx,
-			s.Ledger,
-			session.ID,
-			resumeSpawnPatch(body.Label, session.Cwd, body.Role, body.Resume, permissionMode),
-		) {
+		patch := resumeSpawnPatch(body.Label, session.Cwd, body.Role, body.Resume, patchPermissionMode)
+		addResumeConfigPatch(patch, body)
+		if patchLedgerRow(ctx, s.Ledger, session.ID, patch) {
 			return
 		}
 	}

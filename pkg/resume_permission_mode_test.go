@@ -266,6 +266,120 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 		})
 	})
 
+	ginkgo.Describe("applyRecordedResumeConfig", func() {
+		ginkgo.It("prefers the recorded launcher, model, policy and vault over derived defaults", func() {
+			server := &RosterToolServer{LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
+				resumed: {
+					SessionID:    resumed,
+					Launcher:     "/usr/local/bin/cc-recorded",
+					Model:        "recorded-model",
+					Policy:       "/tmp/recorded-policy.json",
+					Vault:        "recorded-vault",
+					AllowedTools: []string{"Read"},
+				},
+			}}}
+			got := server.applyRecordedResumeConfig(context.Background(), spawnAgentArgs{
+				Resume: resumed,
+			}, SpawnOptions{
+				Launcher:   "/usr/local/bin/cc-derived",
+				Model:      "derived-model",
+				Policy:     "/tmp/derived-policy.json",
+				Vault:      "derived-vault",
+				MCPConfigs: []string{"/tmp/mcp.json"},
+			})
+			gomega.Expect(got.Launcher).To(gomega.Equal("/usr/local/bin/cc-recorded"))
+			gomega.Expect(got.Model).To(gomega.Equal("recorded-model"))
+			gomega.Expect(got.Policy).To(gomega.Equal("/tmp/recorded-policy.json"))
+			gomega.Expect(got.Vault).To(gomega.Equal("recorded-vault"))
+			gomega.Expect(got.AllowedTools).To(gomega.Equal([]string{"Read"}))
+			gomega.Expect(got.MCPConfigs).To(gomega.BeNil())
+		})
+
+		ginkgo.It("keeps the values the request named explicitly", func() {
+			server := &RosterToolServer{LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
+				resumed: {
+					SessionID:    resumed,
+					Launcher:     "/usr/local/bin/cc-recorded",
+					Model:        "recorded-model",
+					Policy:       "/tmp/recorded-policy.json",
+					Vault:        "recorded-vault",
+					AllowedTools: []string{"Read"},
+				},
+			}}}
+			got := server.applyRecordedResumeConfig(context.Background(), spawnAgentArgs{
+				Resume:       resumed,
+				Launcher:     "/usr/local/bin/cc-requested",
+				Model:        "requested-model",
+				Policy:       "/tmp/requested-policy.json",
+				Vault:        "requested-vault",
+				AllowedTools: []string{"Write"},
+			}, SpawnOptions{
+				Launcher:     "/usr/local/bin/cc-requested",
+				Model:        "requested-model",
+				Policy:       "/tmp/requested-policy.json",
+				Vault:        "requested-vault",
+				AllowedTools: []string{"Write"},
+			})
+			gomega.Expect(got.Launcher).To(gomega.Equal("/usr/local/bin/cc-requested"))
+			gomega.Expect(got.Model).To(gomega.Equal("requested-model"))
+			gomega.Expect(got.Policy).To(gomega.Equal("/tmp/requested-policy.json"))
+			gomega.Expect(got.Vault).To(gomega.Equal("requested-vault"))
+			gomega.Expect(got.AllowedTools).To(gomega.Equal([]string{"Write"}))
+		})
+
+		ginkgo.It("keeps the derived defaults when the lookup fails", func() {
+			server := &RosterToolServer{LedgerLookup: fakeLedgerLookup{err: os.ErrClosed}}
+			got := server.applyRecordedResumeConfig(context.Background(), spawnAgentArgs{
+				Resume: resumed,
+			}, SpawnOptions{Launcher: "/usr/local/bin/cc-derived"})
+			gomega.Expect(got.Launcher).To(gomega.Equal("/usr/local/bin/cc-derived"))
+		})
+	})
+
+	ginkgo.Describe("resume patch", func() {
+		ginkgo.It("does not write the default mode over the recorded one on a lookup failure", func() {
+			supervisor := &toolSupervisor{live: make(chan Event, 64)}
+			ledger := &rosterLedger{}
+			server := withAnswerPath(&RosterToolServer{
+				Supervisor: supervisor,
+				Spawner:    &fakeSpawner{},
+				Ledger:     ledger,
+				VaultAPI:   &fakeVaultTaskRows{},
+				LedgerLookup: fakeLedgerLookup{err: os.ErrClosed},
+			})
+			_, err := server.spawnAgent(context.Background(), json.RawMessage(
+				`{"resume":"`+resumed+`","interactive":false,"cwd":"/tmp","prompt":"continue"}`,
+			), "test-session")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(ledger.patches).To(gomega.HaveLen(1))
+			_, carries := ledger.patches[0]["permission_mode"]
+			gomega.Expect(carries).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("patches the configuration a resume names explicitly", func() {
+			supervisor := &toolSupervisor{live: make(chan Event, 64)}
+			ledger := &rosterLedger{}
+			server := withAnswerPath(&RosterToolServer{
+				Supervisor: supervisor,
+				Spawner:    &fakeSpawner{},
+				Ledger:     ledger,
+				VaultAPI:   &fakeVaultTaskRows{},
+				LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
+					resumed: {SessionID: resumed, PermissionMode: "auto"},
+				}},
+			})
+			_, err := server.spawnAgent(context.Background(), json.RawMessage(
+				`{"resume":"`+resumed+`","interactive":false,"cwd":"/tmp","prompt":"continue",`+
+					`"model":"claude-opus-5-6","policy":"/tmp/p.json","allowed_tools":["Read"]}`,
+			), "test-session")
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(ledger.patches).To(gomega.HaveLen(1))
+			gomega.Expect(string(ledger.patches[0]["model"])).To(gomega.Equal(`"claude-opus-5-6"`))
+			gomega.Expect(string(ledger.patches[0]["policy"])).To(gomega.Equal(`"/tmp/p.json"`))
+			gomega.Expect(string(ledger.patches[0]["allowed_tools"])).To(gomega.Equal(`["Read"]`))
+		})
+	})
+
 	ginkgo.Describe("recordSpawn", func() {
 		ginkgo.It("records the spawn configuration and no environment value", func() {
 			dir := ginkgo.GinkgoT().TempDir()
