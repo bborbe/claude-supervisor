@@ -55,17 +55,17 @@ func SegmentWordsWithRedirects(
 		return nil, nil, nil, nil, err
 	}
 	kept := make([]string, 0, len(toks))
-	tail := make([]string, 0, 2)
 	writes := make([]string, 0, 2)
 	redirects := make([]string, 0, 2)
-	nextIsWrite := false
+	nextIsRedirect := false
+	nextIsOutput := false
 	for _, token := range toks {
-		if nextIsWrite {
-			nextIsWrite = false
-			// A leading redirect must not become argv[0].
-			tail = append(tail, token)
-			writes = append(writes, token)
+		if nextIsRedirect {
+			nextIsRedirect = false
 			redirects = append(redirects, token)
+			if nextIsOutput {
+				writes = append(writes, token)
+			}
 			continue
 		}
 		// `x>~/f` is one shlex word: `x` plus a redirect.
@@ -82,22 +82,19 @@ func SegmentWordsWithRedirects(
 		target := strings.TrimLeft(match[2], "&")
 		isOutput := op != "<"
 		if target == "" {
-			nextIsWrite = isOutput
+			nextIsRedirect = true
+			nextIsOutput = isOutput
 			continue
 		}
 		if fdOrDash.MatchString(target) {
 			continue
 		}
-		// Kept as an operand for the path checks, but at the END: a redirect written before the
-		// command word (`> /dev/null git push --force …`) would otherwise become argv[0] and the
-		// real command would never be classified.
-		tail = append(tail, target)
 		redirects = append(redirects, target)
 		if isOutput {
 			writes = append(writes, target)
 		}
 	}
-	toks = append(kept, tail...)
+	toks = kept
 
 	for len(toks) > 0 && keywordWords[toks[0]] {
 		toks = toks[1:]
@@ -130,4 +127,33 @@ func SegmentWordsWithRedirects(
 		}
 	}
 	return env, toks, writes, redirects, nil
+}
+
+// stripRedirectTokens drops redirect operators and their targets from a raw
+// token list, leaving the wrapper tokens a suffix scan needs while keeping
+// redirect targets out of the argument list.
+func stripRedirectTokens(tokens []string) []string {
+	out := make([]string, 0, len(tokens))
+	skipNext := false
+	for _, token := range tokens {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if idx := strings.IndexByte(token, '>'); idx >= 0 && !redirectPattern.MatchString(token) {
+			if prefix := token[:idx]; prefix != "" {
+				out = append(out, prefix)
+			}
+			token = token[idx:]
+		}
+		match := redirectPattern.FindStringSubmatch(token)
+		if match == nil {
+			out = append(out, token)
+			continue
+		}
+		if match[2] == "" {
+			skipNext = true
+		}
+	}
+	return out
 }

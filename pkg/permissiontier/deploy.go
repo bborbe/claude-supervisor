@@ -49,10 +49,17 @@ var brewInstallVerbs = map[string]bool{
 	"install": true, "upgrade": true, "reinstall": true,
 }
 
+// brewValueFlags are the Homebrew flags whose next argument is a value, not a
+// cask operand: `brew upgrade --appdir /Applications` names no cask.
+var brewValueFlags = map[string]bool{
+	"--appdir": true, "--language": true, "--os": true, "--arch": true, "--cc": true,
+	"--cache": true, "--prefix": true, "--repository": true, "--cellar": true,
+}
+
 // ownDaemonInstallForm returns "own-daemon-install" when a brew install,
 // upgrade or reinstall names one of our own daemon casks, "unverifiable" when
-// the verb or an operand carries a shell expansion or glob the check cannot
-// resolve, or "" otherwise.
+// an operand carries a shell expansion or glob the check cannot resolve, or ""
+// otherwise.
 //
 // ⚠️ Only an explicit cask operand matches, never a substring: `brew info
 // attention-controller` reads and stays manager, and `brew install --cask
@@ -63,15 +70,19 @@ var brewInstallVerbs = map[string]bool{
 //
 // ⚠️ An expansion or glob (`$CASK`, `$(echo …)`, `claude-*`) could resolve to
 // one of our casks, so it is unverifiable — the operator's, never a manager's.
-func ownDaemonInstallForm(args []string, redirects []string) string {
-	redirectSet := make(map[string]bool, len(redirects))
-	for _, target := range redirects {
-		redirectSet[target] = true
-	}
+// Only the three install verbs are rated; `brew info` and `brew --cache $X`
+// keep their existing tier.
+func ownDaemonInstallForm(args []string) string {
 	verbIndex := -1
+	skipNext := false
 	for i, arg := range args {
-		if unsafeBrewOperand(arg) {
-			return "unverifiable"
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if brewValueFlags[arg] {
+			skipNext = true
+			continue
 		}
 		if strings.HasPrefix(arg, "-") {
 			continue
@@ -84,21 +95,14 @@ func ownDaemonInstallForm(args []string, redirects []string) string {
 	}
 	sawOperand := false
 	formulaOnly := false
-	skipNext := false
+	skipNext = false
 	for _, arg := range args[verbIndex+1:] {
 		if skipNext {
 			skipNext = false
 			continue
 		}
-		if redirectSet[arg] {
-			// A redirect target is not a cask operand: `brew upgrade >/dev/null`
-			// names no cask.
-			continue
-		}
-		if isRedirect, bare := brewRedirectToken(arg); isRedirect {
-			if bare {
-				skipNext = true
-			}
+		if brewValueFlags[arg] {
+			skipNext = true
 			continue
 		}
 		if arg == `\;` || arg == ";" || arg == "+" {
@@ -132,16 +136,6 @@ func ownDaemonInstallForm(args []string, redirects []string) string {
 	return ""
 }
 
-// brewRedirectToken reports whether arg is a shell redirect token, and whether
-// it is a bare operator whose target is the next argument (`>` vs `>/dev/null`).
-func brewRedirectToken(arg string) (isRedirect bool, bare bool) {
-	match := redirectPattern.FindStringSubmatch(arg)
-	if match == nil {
-		return false, false
-	}
-	return true, match[2] == ""
-}
-
 // unsafeBrewOperand reports whether an argument carries a shell expansion,
 // glob or substitution whose value this check cannot resolve.
 func unsafeBrewOperand(arg string) bool {
@@ -161,12 +155,6 @@ func TradeForm(argv []string) string {
 
 // DeployForm returns the form a deploy-shaped command takes, or "".
 func DeployForm(env map[string]string, argv []string) string {
-	return deployForm(env, argv, nil)
-}
-
-// deployForm is DeployForm with the segment's redirect targets, so the own-daemon
-// brew form can tell a redirect target from a cask operand.
-func deployForm(env map[string]string, argv []string, redirects []string) string {
 	if len(argv) == 0 {
 		return ""
 	}
@@ -208,7 +196,7 @@ func deployForm(env map[string]string, argv []string, redirects []string) string
 		return ""
 
 	case "brew":
-		if form := ownDaemonInstallForm(args, redirects); form != "" {
+		if form := ownDaemonInstallForm(args); form != "" {
 			return form
 		}
 		if len(args) == 0 || !serviceVerbs[args[0]] {

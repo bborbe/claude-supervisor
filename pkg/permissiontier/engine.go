@@ -82,11 +82,11 @@ var textForms = []textForm{
 }
 
 // checkArgv is the first operator form found in one argv, or "".
-func checkArgv(env map[string]string, argv []string, redirects []string) (string, error) {
+func checkArgv(env map[string]string, argv []string) (string, error) {
 	if form := ProdForm(env, argv); form != "" {
 		return form, nil
 	}
-	if form := deployForm(env, argv, redirects); form != "" {
+	if form := DeployForm(env, argv); form != "" {
 		return form, nil
 	}
 	if form, err := GitForm(argv); err != nil || form != "" {
@@ -275,13 +275,7 @@ func unquotedBraceExpansion(segment string) bool {
 }
 
 // segmentForm is the first operator form in one segment's argv, or "".
-func segmentForm(
-	env map[string]string,
-	argv []string,
-	redirects []string,
-	seg string,
-	depth int,
-) (string, error) {
+func segmentForm(env map[string]string, argv []string, seg string, depth int) (string, error) {
 	head := argv[0]
 	if strings.Contains(head, "$") || strings.Contains(head, "__SUBST__") {
 		// `git${IFS}push` hides the program mid-word.
@@ -322,16 +316,17 @@ func segmentForm(
 			}
 		}
 		if len(rest) > 0 {
-			form, err := checkArgv(env, rest, redirects)
+			form, err := checkArgv(env, rest)
 			if err != nil || form != "" {
 				return form, err
 			}
 		}
 	}
-	raw, err := splitWords(seg)
+	rawWords, err := splitWords(seg)
 	if err != nil {
 		return "", err
 	}
+	raw := stripRedirectTokens(rawWords)
 	firstHead := ""
 	for _, token := range raw {
 		if envPattern.MatchString(token) {
@@ -345,7 +340,7 @@ func segmentForm(
 	// same shape.
 	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
-			form, err := checkArgv(env, raw[i:], redirects)
+			form, err := checkArgv(env, raw[i:])
 			if err != nil {
 				return "", err
 			}
@@ -363,7 +358,7 @@ func segmentForm(
 			}
 		}
 	}
-	return checkArgv(env, argv, redirects)
+	return checkArgv(env, argv)
 }
 
 // ClassifyBash returns the first operator form found anywhere in cmd, or "".
@@ -373,6 +368,9 @@ func segmentForm(
 func ClassifyBash(cmd string, depth int) (string, error) {
 	if depth > 8 {
 		return "", unverifiable("substitution nesting too deep")
+	}
+	if strings.TrimSpace(cmd) == "" {
+		return "", nil
 	}
 	lexed, err := Lex(cmd)
 	if err != nil {
@@ -438,6 +436,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			return "", err
 		}
 		targets := append([]string{}, writes...)
+		targets = append(targets, redirects...)
 		if len(argv) > 0 {
 			name := path.Base(argv[0])
 			sedInPlace := name == "sed"
@@ -510,13 +509,11 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 						continue
 					}
 					// The resolved fields go back through SegmentWords, or a wrapper or env prefix
-					// hides the real program. The redirect targets were appended at the end of argv
-					// by SegmentWords and must not be re-read as cask operands here.
-					baseArgv := argv
-					if n := len(redirects); n > 0 && n <= len(baseArgv) {
-						baseArgv = baseArgv[:len(baseArgv)-n]
+					// hides the real program. Redirect targets are already apart from argv.
+					if len(argv) == 0 {
+						continue
 					}
-					resolvedSeg := shlexJoin(append(append([]string{}, fields...), baseArgv[1:]...))
+					resolvedSeg := shlexJoin(append(append([]string{}, fields...), argv[1:]...))
 					env2, argv2, _, _, err := SegmentWordsWithRedirects(resolvedSeg)
 					if err != nil {
 						return "", err
@@ -524,9 +521,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					if len(argv2) == 0 {
 						continue
 					}
-					form, err := segmentForm(
-						mergeEnv(env, env2), argv2, redirects, resolvedSeg, depth,
-					)
+					form, err := segmentForm(mergeEnv(env, env2), argv2, resolvedSeg, depth)
 					if err != nil || form != "" {
 						return form, err
 					}
@@ -534,7 +529,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 				continue
 			}
 		}
-		form, err := segmentForm(env, argv, redirects, seg, depth)
+		form, err := segmentForm(env, argv, seg, depth)
 		if err != nil || form != "" {
 			return form, err
 		}

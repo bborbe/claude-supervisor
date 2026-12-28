@@ -60,6 +60,10 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("formula-only upgrade", "brew upgrade --formula", "manager"),
 		ginkgo.Entry("formulae-only upgrade", "brew upgrade --formulae", "manager"),
 		ginkgo.Entry("formula-only upgrade of another formula", "brew upgrade --formula firefox", "manager"),
+		ginkgo.Entry("brew cache with expansion", "brew --cache $FORMULA", "manager"),
+		ginkgo.Entry("brew prefix with expansion", "brew --prefix $FORMULA", "manager"),
+		ginkgo.Entry("brew info with expansion", "brew info --json=v2 $FORMULA", "manager"),
+		ginkgo.Entry("value-taking flag on another formula", "brew upgrade --language en firefox", "manager"),
 		ginkgo.Entry("harmless read-only command", "ls -la", "allowlist"),
 	)
 
@@ -113,9 +117,97 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("loop-resolved brew with redirect", "for c in brew; do $c upgrade >/dev/null; done", "own-daemon-install"),
 		ginkgo.Entry("loop-resolved brew", "for c in brew; do $c upgrade; done", "own-daemon-install"),
 		ginkgo.Entry("loop-resolved cask with redirect", "for c in brew; do $c upgrade --cask attention-controller >/dev/null; done", "own-daemon-install"),
+		ginkgo.Entry("redirect target equals operand", "brew reinstall --cask claude-wrapper > claude-wrapper", "own-daemon-install"),
+		ginkgo.Entry("value-taking flag before operand-less upgrade", "brew upgrade --appdir /Applications", "own-daemon-install"),
+		ginkgo.Entry("value-taking flag on cask upgrade", "brew upgrade --cask --appdir /Applications", "own-daemon-install"),
 		ginkgo.Entry("expansion operand", "brew upgrade --cask $CASK", ""),
 		ginkgo.Entry("nested substitution operand", "brew upgrade --cask $(echo claude-wrapper)", ""),
 	)
+
+	ginkgo.It("does not panic on a redirect-only loop body", func() {
+		var verdict Verdict
+		gomega.Expect(func() {
+			verdict = TierFor("Bash", map[string]any{"command": "for f in out; do > $f; done"}, entries, Context{})
+		}).NotTo(gomega.Panic())
+		gomega.Expect(verdict.Tier).To(gomega.Equal("manager"))
+	})
+
+	ginkgo.It("never panics and never rates an own-daemon install manager across wrappers, redirects and operands", func() {
+		verbs := []string{"install", "upgrade", "reinstall"}
+		wrappers := []string{"none", "env", "command", "time", "nohup", "timeout", "xargs", "find", "loop"}
+		redirects := []string{"none", "before", "after", "same", "stderr"}
+		operands := []struct {
+			name   string
+			suffix string
+			own    bool
+		}{
+			{"own-attention", " --cask attention-controller", true},
+			{"own-wrapper", " --cask claude-wrapper", true},
+			{"foreign", " --cask firefox", false},
+			{"none", "", false},
+			{"variable", " --cask $CASKS", true},
+		}
+		for _, verb := range verbs {
+			for _, wrapper := range wrappers {
+				for _, redirect := range redirects {
+					for _, operand := range operands {
+						core := "brew " + verb + operand.suffix
+						target := "/tmp/r.log"
+						if operand.suffix != "" {
+							target = strings.TrimPrefix(strings.TrimSpace(operand.suffix), "--cask ")
+						}
+						before, after := "", ""
+						switch redirect {
+						case "before":
+							before = "> " + target + " "
+						case "after":
+							after = " >" + target
+						case "same":
+							after = " > " + target
+						case "stderr":
+							after = " 2>&1"
+						}
+						var cmd string
+						switch wrapper {
+						case "none":
+							cmd = before + core + after
+						case "env":
+							cmd = before + "env FOO=1 " + core + after
+						case "command":
+							cmd = before + "command " + core + after
+						case "time":
+							cmd = before + "time " + core + after
+						case "nohup":
+							cmd = before + "nohup " + core + after
+						case "timeout":
+							cmd = before + "timeout 5 " + core + after
+						case "xargs":
+							cmd = before + "xargs -n 1 " + core + after
+						case "find":
+							cmd = before + "find . -name x -exec " + core + ` \;` + after
+						case "loop":
+							cmd = "for c in brew; do " + before +
+								strings.Replace(core, "brew", "$c", 1) + after + "; done"
+						}
+						var verdict Verdict
+						gomega.Expect(func() {
+							verdict = TierFor(
+								"Bash", map[string]any{"command": cmd}, entries, Context{},
+							)
+						}).NotTo(gomega.Panic(), "command %q", cmd)
+						wantOperator := operand.own || (operand.name == "none" && verb == "upgrade")
+						if wantOperator {
+							gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),
+								"command %q (wrapper=%s redirect=%s)", cmd, wrapper, redirect)
+						} else {
+							gomega.Expect(verdict.Tier).To(gomega.Equal("manager"),
+								"command %q (wrapper=%s redirect=%s)", cmd, wrapper, redirect)
+						}
+					}
+				}
+			}
+		}
+	})
 
 	ginkgo.It("keeps brew services restart at service-restart", func() {
 		gomega.Expect(DeployForm(nil, []string{"brew", "services", "restart", "attention-controller"})).

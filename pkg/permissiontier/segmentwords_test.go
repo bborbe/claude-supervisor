@@ -44,22 +44,24 @@ var _ = ginkgo.Describe("SegmentWords", func() {
 		gomega.Expect(argv).To(gomega.Equal([]string{"git", "push"}))
 	})
 
-	ginkgo.It("records a redirect target as a write and keeps it as an operand", func() {
+	ginkgo.It("records a redirect target as a write and keeps it out of argv", func() {
 		_, argv, writes := run("echo k >~/.ssh/authorized_keys")
-		gomega.Expect(argv).To(gomega.Equal([]string{"echo", "k", "~/.ssh/authorized_keys"}))
+		gomega.Expect(argv).To(gomega.Equal([]string{"echo", "k"}))
 		gomega.Expect(writes).To(gomega.Equal([]string{"~/.ssh/authorized_keys"}))
 	})
 
 	ginkgo.It("does not let a leading redirect become argv[0]", func() {
 		_, argv, writes := run("> /dev/null git push --force")
-		gomega.Expect(argv).To(gomega.Equal([]string{"git", "push", "--force", "/dev/null"}))
+		gomega.Expect(argv).To(gomega.Equal([]string{"git", "push", "--force"}))
 		gomega.Expect(writes).To(gomega.Equal([]string{"/dev/null"}))
 	})
 
-	ginkgo.It("treats an input redirect as an operand but not a write", func() {
-		_, argv, writes := run("cat < /tmp/in")
-		gomega.Expect(argv).To(gomega.Equal([]string{"cat", "/tmp/in"}))
+	ginkgo.It("treats an input redirect as a redirect target but not a write", func() {
+		_, argv, writes, redirects, err := SegmentWordsWithRedirects("cat < /tmp/in")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(argv).To(gomega.Equal([]string{"cat"}))
 		gomega.Expect(writes).To(gomega.BeEmpty())
+		gomega.Expect(redirects).To(gomega.Equal([]string{"/tmp/in"}))
 	})
 
 	ginkgo.It("drops a bare file-descriptor redirect", func() {
