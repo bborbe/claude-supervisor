@@ -166,8 +166,9 @@ headless session (`entrypoint: sdk-cli`) counts. When Claude Code adds another
 `promptSource`, it does not count until it is added there.
 
 **What it does not see:** a direct edit of the page file, a script file that calls
-vault-cli, and an HTTP call to vault-api. In a tab, a newer message about something else
-counts too, and so does text the fleet types into the pane.
+vault-cli, an HTTP call to vault-api, and a human record a session appends to its own
+transcript file by hand. In a tab, a newer message about something else counts too, and
+so does text the fleet types into the pane.
 
 ## Prove it
 

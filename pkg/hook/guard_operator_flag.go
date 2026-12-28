@@ -27,6 +27,10 @@ const (
 		"  attention-controller-approve-run --cmd '<the same command>' --reason '<why>' --cwd <dir>\n" +
 		"Otherwise leave the flag as it is and continue."
 
+	operatorFlagProvenance = "Blocked: a page's flag provenance (flag_set_by, flag_set_at) is written " +
+		"only together with the flag itself (`--by <actor>`); a direct write to it is refused.\n\n" +
+		operatorFlagHandOver
+
 	operatorFlagLiteral = "Blocked: this command may write a page's flag, but the page or the field is " +
 		"not written out, so the check that protects the operator's flag cannot read it. Write the " +
 		"vault-cli call with the literal page name, field and value, without a wrapper function " +
@@ -99,6 +103,9 @@ func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 func (g *OperatorFlagGuard) evaluateWrite(
 	ctx context.Context, write FlagWrite, spoke OperatorInput,
 ) Decision {
+	if write.DirectProvenance {
+		return DenyDecision(operatorFlagProvenance)
+	}
 	if write.Unresolved {
 		return DenyDecision(operatorFlagLiteral)
 	}

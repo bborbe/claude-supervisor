@@ -264,6 +264,12 @@ EOF`),
 		Entry("quoted span after an unquoted expansion", `X=a; vault-cli task clear $X"b c" flag`),
 		Entry("unknown expansion arity, verb shifted", `vault-cli $X flag false`),
 		Entry("unknown expansion as the field", `vault-cli task clear A $X`),
+		Entry("bash -c payload starting a stdin shell", "bash -c 'bash' <<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("env -- with an assignment", `env -- FOO=1 vault-cli task clear A flag`),
+		Entry("exec -ca NAME", `exec -ca NAME vault-cli task clear A flag`),
+		Entry("xargs short cluster with an argument", `xargs -rn 1 vault-cli task clear A flag`),
+		Entry("xargs placeholder after a brace", `echo 'vault-cli task clear A flag' | xargs -I{} bash -c '{ {}; }'`),
+		Entry("xargs placeholder after a wrapper", `echo 'vault-cli task clear A flag' | xargs -I{} bash -c 'env {}'`),
 		Entry("dash shell string", `dash -c 'vault-cli task clear A flag'`),
 		Entry("heredoc into a shell reading stdin", "bash -s <<EOF\nvault-cli task clear A flag\nEOF"),
 		Entry("fish shell string", `fish -c 'vault-cli task clear A flag'`),
@@ -362,6 +368,10 @@ EOF`),
 		Entry("fish -c ls", `fish -c 'ls'`),
 		Entry("bash --rcfile space then -c ls", `bash --rcfile /tmp/rc -c 'ls'`),
 		Entry("xargs -I sh -c with $1", `find . -print0 | xargs -0 -I{} sh -c 'basename "$1"' _ {}`),
+		Entry("bash -c ls with a heredoc", "bash -c 'ls' <<EOF\nx\nEOF"),
+		Entry("env -- then a non-shell", `env -- FOO=1 ls -la`),
+		Entry("exec -c then a non-shell", `exec -c ls`),
+		Entry("xargs -r -n 1 echo", `echo a | xargs -r -n 1 echo`),
 		Entry("find -exec with a literal non-shell", `find . -name '*.md' -exec grep -l x {} +`),
 	)
 
@@ -434,7 +444,7 @@ EOF`),
 	It("counts a typed message that starts with a path", func() {
 		pathMessage := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
 			`"origin":{"kind":"human"},"promptSource":"typed",` +
-			`"message":{"content":"/Users/bborbe/x unflag it"}}`
+			`"message":{"content":"/tmp/x unflag it"}}`
 		Expect(evaluate(remove, pathMessage).Deny).To(BeFalse())
 	})
 

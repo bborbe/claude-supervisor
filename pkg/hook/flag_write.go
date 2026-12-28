@@ -28,6 +28,8 @@ type FlagWrite struct {
 	// Unresolved marks a call that may write a flag but whose page, field, value,
 	// program or shell string the command does not spell out.
 	Unresolved bool
+	// DirectProvenance marks a write straight to flag_set_by or flag_set_at.
+	DirectProvenance bool
 }
 
 // vaultCLI is the program whose calls are read.
@@ -478,8 +480,13 @@ func wordsReadStdin(words []string, depth int, fedByPipe, sourceMentionsWrite bo
 		return programUnknown && (!fedByPipe || sourceMentionsWrite)
 	}
 	_, state, hasOperand, hasS := parseShellOptions(words[u.index+1:], base == "fish")
-	if state != noPayload {
-		return false // a -c string, or an option form the CallExpr refuses
+	switch state {
+	case unknownPayload:
+		return true
+	case literalPayload:
+		// A `-c` string can itself start a shell that reads the same stdin.
+		payload, _ := shellPayload(words[u.index:])
+		return commandStringReadsStdin(payload, depth+1, fedByPipe, sourceMentionsWrite)
 	}
 	if hasOperand && !hasS {
 		return false // a script file operand
@@ -663,7 +670,12 @@ func skipEnv(words []string, j int) (int, string, bool, bool, bool) {
 		w := words[j]
 		switch {
 		case w == "--":
-			return j + 1, "", false, false, false
+			j++
+			for j < len(words) && strings.Contains(words[j], "=") &&
+				!strings.HasPrefix(words[j], "=") {
+				j++
+			}
+			return j, "", false, false, false
 		case w == "-":
 			// A bare `-` is env's short form of -i.
 			j++
@@ -731,12 +743,28 @@ func skipExec(words []string, j int) (int, bool) {
 		switch {
 		case w == "--":
 			return j + 1, true
-		case w == "-a":
-			j += 2
 		case strings.HasPrefix(w, "--"):
 			return j, false
 		case strings.HasPrefix(w, "-") && len(w) > 1:
-			j++
+			cluster := w[1:]
+			takesNext := false
+			for k := 0; k < len(cluster); k++ {
+				switch cluster[k] {
+				case 'a':
+					if k == len(cluster)-1 {
+						takesNext = true
+					}
+					k = len(cluster)
+				case 'c', 'l':
+				default:
+					return j, false
+				}
+			}
+			if takesNext {
+				j += 2
+			} else {
+				j++
+			}
 		default:
 			return j, true
 		}
@@ -935,11 +963,6 @@ func skipTimeout(words []string, j int) (int, bool) {
 	return j + 1, true
 }
 
-// xargsShortArgument lists the xargs short options that take an argument.
-var xargsShortArgument = map[string]bool{
-	"I": true, "n": true, "P": true, "L": true, "s": true, "d": true, "E": true, "a": true,
-}
-
 // xargsLongArgument lists the xargs long options that take an argument.
 var xargsLongArgument = map[string]bool{
 	"arg-file": true, "delimiter": true, "eof": true, "max-args": true, "max-chars": true,
@@ -974,7 +997,21 @@ func skipXargs(words []string, j int) (int, bool) {
 				return j, false
 			}
 		case strings.HasPrefix(w, "-") && len(w) > 1:
-			if len(w) == 2 && xargsShortArgument[w[1:]] {
+			cluster := w[1:]
+			takesNext := false
+			for k := 0; k < len(cluster); k++ {
+				switch cluster[k] {
+				case 'a', 'd', 'E', 'I', 'L', 'n', 'P', 's':
+					if k == len(cluster)-1 {
+						takesNext = true
+					}
+					k = len(cluster)
+				case '0', 'e', 'i', 'o', 'p', 'r', 't', 'x':
+				default:
+					return j, false
+				}
+			}
+			if takesNext {
 				j += 2
 			} else {
 				j++
@@ -1216,7 +1253,7 @@ func atCommandPosition(prefix string) bool {
 	if trimmed == "" {
 		return true
 	}
-	if strings.IndexByte(";&|(\n`", trimmed[len(trimmed)-1]) >= 0 {
+	if strings.IndexByte(";&|(\n`{}", trimmed[len(trimmed)-1]) >= 0 {
 		return true
 	}
 	if strings.HasSuffix(trimmed, "$(") {
@@ -1228,6 +1265,26 @@ func atCommandPosition(prefix string) bool {
 	}
 	switch fields[len(fields)-1] {
 	case "then", "do", "else", "if", "while", "until", "!", "time":
+		return true
+	}
+	first := 0
+	for first < len(fields) && strings.Contains(fields[first], "=") &&
+		!strings.HasPrefix(fields[first], "=") {
+		first++
+	}
+	if first < len(fields) && isWrapperWord(fields[first]) {
+		// The command runs through a wrapper (`sudo -u root {}`, `env {}`): the
+		// placeholder is likely the command the wrapper runs.
+		return true
+	}
+	return false
+}
+
+// isWrapperWord reports a program that runs the command given as its argument.
+func isWrapperWord(w string) bool {
+	switch path.Base(w) {
+	case "env", "sudo", "doas", "exec", "command", "nohup", "nice", "timeout", "setsid",
+		"stdbuf", "eval", "xargs", "bash", "sh", "zsh", "dash", "ksh", "ash", "fish":
 		return true
 	}
 	return false
@@ -1408,6 +1465,7 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 		// The provenance is written only together with the flag (`--by`); a direct
 		// write could downgrade the operator's flag and is always refused.
 		write.Unresolved = true
+		write.DirectProvenance = true
 		return write, true
 	}
 	if verb == "set" {
