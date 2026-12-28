@@ -289,6 +289,11 @@ var _ = Describe("Parker", func() {
 		write(filepath.Join(f.sessions, "s-worker.json"),
 			fmt.Sprintf(`{"sessionId":"s-worker","pid":%d,"name":"a worker","status":"waiting"}`,
 				os.Getpid()))
+		// An open gate is what makes the session parked; the registry's transient
+		// `waiting` status alone is not a gate.
+		Expect(os.MkdirAll(f.base.FeedDir, 0o700)).To(Succeed())
+		write(filepath.Join(f.base.FeedDir, "s-worker.events.jsonl"),
+			`{"type":"open","item_id":"item-1","session_id":"s-worker","kind":"permission","event":"PermissionRequest","detail":"seeded park"}`+"\n")
 		f.manager("s-parked", "goal", "Parked Goal", testVault)
 		rig := newParkRig(f)
 		rig.drive("s-parked")

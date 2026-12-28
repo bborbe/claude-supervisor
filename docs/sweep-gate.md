@@ -228,6 +228,35 @@ every read at a temporary tree.
     `defer_date` crossing, a checkbox tick and a status change all still move the
     digest.
 
+- **The port adds the `orphaned` bucket the reference never had.** A row at
+  `status: in_progress` with at least one recorded session id (its `claude_session_id`
+  or a `metrics_sessions` id) and no live owner now returns `⚠️ ORPHANED` / `orphaned`
+  from `Classify`, placed after the role carve-out and before `stuck` and the
+  `progressing` fallthrough. The reference's `_classify` falls through to
+  `🔄 progressing` for that row; the sweep reader (`agents/goal-sweep-reader.md`)
+  and the vault runbook's Orphaned cell call it `orphaned`, and the gate now
+  agrees. An empty id set is still NOT orphaned (it never had an owner). The
+  `orphaned` key is in `Glyphs` (`⚠️`) and `BucketOrder` (after `problem`), and
+  `ActionLines` emits no line for it — the orphan line is the caller's to print
+  after its liveness probe. The reader-side counterpart of these fixtures is
+  `scripts/check-sweep-reader-fixtures.sh` (runs the real sweep reader on the same
+  pages in a scratch vault and exits non-zero on a bucket difference).
+- **The port reads the external wait from the NEWEST `Stop` record per session.**
+  `ApplyExternalWaits` is handed `NewestStopRecords(cfg.eventLogItems())`, not the
+  collapsed one-record-per-session feed the reference passes. The attention log is
+  append-only, so the reference's `feed.get(sid)` (first record, or a raised gate)
+  could read an older Stop's `⏰ Ends:` forever and miss a newer Stop's; the reader's
+  `pkg/roundreadings/wait.go` `EndsSlot` tie-break is the settled rule. The slot
+  value must be non-empty (`⏰ Ends:` with a blank value is not a declaration), and
+  a row with an open gate (`FeedGate`) is never an external wait.
+- **`parked` means an open gate, not the registry's `waiting` status.** `LivenessOf`
+  no longer folds `rec.Status == "waiting"` into `LivenessParked`; a live session
+  whose turn ended is `live`. The runbook's waiting-on-human says the roster's
+  `waiting` status is transient and the gate is the confirm; a turn that ended with
+  a machine-watched wait is waiting-external, and an unapproved `phase: todo` row is
+  waiting-approval. `Classify`'s waiting-on-human arm now reads `FeedGate` as well as
+  `phase: human_review` and `LivenessParked`, so an open gate left by a dead session
+  still reads waiting-on-human instead of falling to `stuck`.
 - **An empty-id `in_progress` row at `phase: execution` is an offer, not
   `progressing` and not `stuck` (2026-12-27).** The pinned reference's
   `_classify` offers only `status: next` and `in_progress` at `phase: planning`,
