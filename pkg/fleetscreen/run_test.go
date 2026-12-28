@@ -196,4 +196,101 @@ var _ = ginkgo.Describe("Run", func() {
 		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot write"))
 	})
+
+	ginkgo.It("appends every line to both files on --append-lines and prints each line with the files", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		renderPath := filepath.Join(dir, "r.render")
+		screenPath := filepath.Join(dir, "r.screen")
+		gomega.Expect(os.WriteFile(renderPath, []byte(fixtureRender(false)), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(screenPath, []byte("Fleet round r · render: "+renderPath+"\nchanged: 1\n"), 0o600)).To(gomega.Succeed())
+		linesPath := filepath.Join(root, "lines.txt")
+		gomega.Expect(os.WriteFile(linesPath, []byte(
+			"flagged drive: opened Row A (force: true)\n\nflagged drive: opened Row B\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-lines", linesPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		for _, path := range []string{renderPath, screenPath} {
+			data, err := os.ReadFile(path)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(string(data)).To(gomega.ContainSubstring("flagged drive: opened Row A (force: true)"))
+			gomega.Expect(string(data)).To(gomega.ContainSubstring("flagged drive: opened Row B"))
+		}
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(
+			"appended: flagged drive: opened Row A (force: true) — " + renderPath + ", " + screenPath))
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(
+			"appended: flagged drive: opened Row B — " + renderPath + ", " + screenPath))
+	})
+
+	ginkgo.It("is idempotent on --append-lines and reports a line already present", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		renderPath := filepath.Join(dir, "r.render")
+		screenPath := filepath.Join(dir, "r.screen")
+		line := "flagged drive: opened Row A (force: true)"
+		gomega.Expect(os.WriteFile(renderPath, []byte("FLEET ROUND r — render\n"+line+"\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(screenPath, []byte("Fleet round r · render: "+renderPath+"\n"+line+"\n"), 0o600)).To(gomega.Succeed())
+		linesPath := filepath.Join(root, "lines.txt")
+		gomega.Expect(os.WriteFile(linesPath, []byte(line+"\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-lines", linesPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(
+			"already present: " + line + " — " + renderPath + ", " + screenPath))
+		for _, path := range []string{renderPath, screenPath} {
+			data, err := os.ReadFile(path)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(strings.Count(string(data), line)).To(gomega.Equal(1))
+		}
+	})
+
+	ginkgo.It("refuses --append-lines for a round that does not exist and for an empty file", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		linesPath := filepath.Join(root, "lines.txt")
+		gomega.Expect(os.WriteFile(linesPath, []byte("flagged drive: opened Row A\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "missing", "--dir", dir, "--append-lines", linesPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("does not exist"))
+
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.render"), []byte("FLEET ROUND r — render\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.screen"), []byte("Fleet round r · render: x\n"), 0o600)).To(gomega.Succeed())
+		emptyPath := filepath.Join(root, "empty.txt")
+		gomega.Expect(os.WriteFile(emptyPath, []byte("\n  \n"), 0o600)).To(gomega.Succeed())
+		out.Reset()
+		errOut.Reset()
+		code = fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-lines", emptyPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("no lines to append"))
+	})
+
+	ginkgo.It("refuses --append-lines when a file cannot be written and when both append modes are given", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.render"), []byte("FLEET ROUND r — render\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(filepath.Join(dir, "r.screen"), []byte("Fleet round r · render: x\n"), 0o600)).To(gomega.Succeed())
+		linesPath := filepath.Join(root, "lines.txt")
+		gomega.Expect(os.WriteFile(linesPath, []byte("flagged drive: opened Row A\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", linesPath, "--append-lines", linesPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot be combined"))
+
+		gomega.Expect(os.Chmod(dir, 0o500)).To(gomega.Succeed())
+		defer func() { _ = os.Chmod(dir, 0o755) }()
+		out.Reset()
+		errOut.Reset()
+		code = fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-lines", linesPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
+		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot write"))
+	})
 })

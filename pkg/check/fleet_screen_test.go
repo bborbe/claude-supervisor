@@ -72,7 +72,12 @@ func fleetScreenWrite(dir, name, body string) string {
 func fleetScreenCopyDocs(root string) {
 	repoRoot, err := RepoRoot()
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	for _, rel := range fleetScreenAllDocs {
+	seen := map[string]bool{}
+	for _, rel := range append(append([]string{}, fleetScreenAllDocs...), fleetScreenManagerSteps...) {
+		if seen[rel] {
+			continue
+		}
+		seen[rel] = true
 		b11CopyFile(filepath.Join(repoRoot, filepath.FromSlash(rel)), filepath.Join(root, filepath.FromSlash(rel)))
 	}
 }
@@ -132,6 +137,39 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("does not name <round>.screen"))
+	})
+
+	ginkgo.It("catches the pre-fix manager-facing render/parks instructions and not the fixed text", func() {
+		for _, sentence := range []string{
+			"add one\nline per row to the render: `flagged drive: opened <name>`",
+			"read from the render file at `${XDG_STATE_HOME:-$HOME/.local/state}/claude-supervisor/fleet-handback/<round>.render`",
+			"row 7's `parks-routed` parks (read at the `parks=` path the hand-back named)",
+		} {
+			gomega.Expect(fleetScreenDirectRenderRe.MatchString(sentence)).To(gomega.BeTrue(), sentence)
+		}
+		gomega.Expect(fleetScreenDirectRenderRe.MatchString(
+			"never read `<round>.render` — the helper takes the round id")).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("fails the static contract when a manager step tells the manager to read the render file", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		b11Mutate(root, "commands/steps/needs-input.md",
+			"read them there, never from `<round>.render` or the `parks=` file",
+			"read from the render file at `<round>.render`")
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("name or read the render/parks file directly"))
+	})
+
+	ginkgo.It("fails the static contract when the tail step drops the round-id --append-lines helper", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		b11Mutate(root, "commands/steps/fleet-round-tail.md",
+			"--append-lines <file>", "--append-tail <file>")
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("does not name the round-id --append-lines helper"))
 	})
 
 	ginkgo.It("passes a valid live screen against its render", func() {
