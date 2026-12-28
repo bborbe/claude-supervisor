@@ -122,7 +122,7 @@ func flagWrites(command string, depth int) []FlagWrite {
 			if hasProcSubstShell(words, typed) {
 				writes = append(writes, FlagWrite{Unresolved: true})
 			}
-			if len(words) > 0 && path.Base(words[0]) == "alias" && slices.ContainsFunc(
+			if isAliasCall(words) && slices.ContainsFunc(
 				words[1:], func(w string) bool {
 					return strings.Contains(w, vaultCLI) || strings.Contains(w, "flag") ||
 						w == unknownWord
@@ -186,16 +186,24 @@ func argWords(word *syntax.Word, values map[string]string) []string {
 }
 
 // partsFields splits a word the way the shell does: an unquoted parameter
-// expansion's value is split on whitespace; a quoted span or literal is not.
+// expansion's value is split on whitespace; a quoted span or literal is not. An
+// unknown expansion makes its whole field unknown, including a literal prefix
+// (`fla$X` could be `flag`).
 func partsFields(parts []syntax.WordPart, values map[string]string) []string {
 	var fields []string
 	var cur strings.Builder
 	hasCur := false
+	curUnknown := false
 	flush := func() {
 		if hasCur {
-			fields = append(fields, cur.String())
+			if curUnknown {
+				fields = append(fields, unknownWord)
+			} else {
+				fields = append(fields, cur.String())
+			}
 			cur.Reset()
 			hasCur = false
+			curUnknown = false
 		}
 	}
 	for _, part := range parts {
@@ -203,8 +211,8 @@ func partsFields(parts []syntax.WordPart, values map[string]string) []string {
 		if !isExpansion {
 			text := partsValue([]syntax.WordPart{part}, values, false)
 			if text == unknownWord {
-				flush()
-				fields = append(fields, unknownWord)
+				curUnknown = true
+				hasCur = true
 				continue
 			}
 			cur.WriteString(text)
@@ -213,8 +221,8 @@ func partsFields(parts []syntax.WordPart, values map[string]string) []string {
 		}
 		value, known := values[plainParameter(expansion)]
 		if !known || value == unknownWord {
-			flush()
-			fields = append(fields, unknownWord)
+			curUnknown = true
+			hasCur = true
 			continue
 		}
 		leading := len(value) > 0 && isShellSpace(value[0])
@@ -1162,7 +1170,8 @@ func parseShellOptions(words []string, fish bool) (string, payloadState, bool, b
 
 // isStdinOperand reports a script operand that is standard input.
 func isStdinOperand(word string) bool {
-	return word == "-" || word == "/dev/stdin" || word == "/dev/fd/0"
+	return word == "-" || word == "/dev/stdin" || strings.HasPrefix(word, "/dev/fd/") ||
+		strings.HasPrefix(word, "/proc/self/fd/")
 }
 
 func shellPayloadWord(word string) (string, payloadState, bool, bool) {
@@ -1251,34 +1260,20 @@ func callWrites(words []string, depth int) []FlagWrite {
 	return nil
 }
 
-// callChangesDir reports a call that changes the working directory: cd, pushd,
-// popd, eval, source or `.` as the command (also through command/builtin/exec), and
-// the chdir options of env (`-C`, `--chdir`) and sudo (`-D`, `--chdir`).
-func callChangesDir(words []string) bool {
+// isAliasCall reports a call that defines an alias, directly or through a wrapper
+// (`command alias`, `builtin alias`).
+func isAliasCall(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	if path.Base(words[0]) == "alias" {
+		return true
+	}
 	u := unwrap(words)
 	if u.hasPayload || u.unknown || u.index < 0 || u.index >= len(words) {
 		return false
 	}
-	rest := words[u.index:]
-	switch path.Base(rest[0]) {
-	case "cd", "pushd", "popd", "eval", "source", ".":
-		return true
-	case "env":
-		for _, w := range rest[1:] {
-			if w == "-C" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
-				(strings.HasPrefix(w, "-C") && len(w) > 2) {
-				return true
-			}
-		}
-	case "sudo", "doas":
-		for _, w := range rest[1:] {
-			if w == "-D" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
-				(strings.HasPrefix(w, "-D") && len(w) > 2) {
-				return true
-			}
-		}
-	}
-	return false
+	return path.Base(words[u.index]) == "alias"
 }
 
 // hasXargsPlaceholder reports a shell command string carrying an xargs
@@ -1299,6 +1294,44 @@ func hasXargsPlaceholder(words []string, payload string) bool {
 		if strings.HasPrefix(w, "-I") && len(w) > 2 && strings.Contains(payload, w[2:]) {
 			return true
 		}
+	}
+	return false
+}
+
+// callChangesDir reports a call that changes the working directory: cd, pushd,
+// popd, eval, source or `.` as the command (also behind command/builtin/exec), and
+// the chdir options of env (`-C`, `--chdir`) and sudo (`-D`, `--chdir`).
+func callChangesDir(words []string) bool {
+	if len(words) == 0 {
+		return false
+	}
+	switch path.Base(words[0]) {
+	case "env":
+		for _, w := range words[1:] {
+			if w == "-C" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+				(strings.HasPrefix(w, "-C") && len(w) > 2) {
+				return true
+			}
+		}
+	case "sudo", "doas":
+		for _, w := range words[1:] {
+			if w == "-D" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+				(strings.HasPrefix(w, "-D") && len(w) > 2) {
+				return true
+			}
+		}
+	}
+	u := unwrap(words)
+	if u.hasPayload || u.unknown || u.index < 0 || u.index >= len(words) {
+		return false
+	}
+	start := u.index
+	if path.Base(words[start]) == "builtin" && start+1 < len(words) {
+		start++
+	}
+	switch path.Base(words[start]) {
+	case "cd", "pushd", "popd", "eval", "source", ".":
+		return true
 	}
 	return false
 }

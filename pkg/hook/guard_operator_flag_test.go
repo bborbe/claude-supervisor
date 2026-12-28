@@ -293,6 +293,10 @@ EOF`),
 		Entry("unparseable command that still names the write", `vault-cli task clear A flag "`),
 		Entry("env unknown long option", `env --frobnicate vault-cli task clear A flag`),
 		Entry("timeout unknown long option", `timeout --frobnicate 5 vault-cli task clear A flag`),
+		Entry("literal prefix before an unknown expansion", `vault-cli task clear A fla$X`),
+		Entry("command alias naming the write", `command alias x='vault-cli task clear A flag'; x`),
+		Entry("builtin alias naming the write", `builtin alias x='vault-cli task clear A flag'; x`),
+		Entry("bash /dev/fd/N heredoc script", "bash /dev/fd/3 3<<EOF\nvault-cli task clear A flag\nEOF"),
 	)
 
 	It("refuses a write nested deeper than the read depth", func() {
@@ -393,6 +397,23 @@ EOF`),
 		Entry("a quoted cd mention is not a cd", `echo "cd /tmp"`),
 		Entry("find -exec with a literal non-shell", `find . -name '*.md' -exec grep -l x {} +`),
 	)
+
+	It("refuses a write whose vault the cwd moved away from", func() {
+		page = hook.FlagProvenance{SetBy: "agent", SetAt: flaggedAt}
+		for _, command := range []string{
+			`cd /tmp; vault-cli task clear A flag`,
+			`builtin cd /tmp; vault-cli task clear A flag`,
+			`command cd /tmp; vault-cli task clear A flag`,
+			`env -C /tmp vault-cli task clear A flag`,
+			`env --chdir=/tmp vault-cli task clear A flag`,
+			`sudo -D /tmp vault-cli task clear A flag`,
+			`sudo --chdir=/tmp vault-cli task clear A flag`,
+		} {
+			Expect(evaluate(command).Deny).To(BeTrue(), command)
+		}
+		Expect(evaluate(`cd /tmp; vault-cli --vault v task clear A flag`).Deny).To(BeFalse())
+		Expect(evaluate(`vault-cli task clear A flag`).Deny).To(BeFalse())
+	})
 
 	It("lets a session remove a flag the operator did not set", func() {
 		page = hook.FlagProvenance{SetBy: "agent", SetAt: flaggedAt}
