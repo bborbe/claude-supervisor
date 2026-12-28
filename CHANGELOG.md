@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.603.1
 
 - fix: **the sweep gate's wake and the open endpoint refuse a manager running as a Claude Code background (`bg`) session by name instead of reporting it as a `NO-PANE` lookup miss or a live manager.** A `bg` session's tty is the harness's `bg-pty-host` pty (`ttys019`), not a WezTerm pane, so the pane wake can never reach it; `RunWake` now asks `IsBackgroundSession` (the session registry record's `kind: bg`, read by `NewBackgroundSessionReader`) when the pane lookup misses a live manager and returns `REFUSED reason=bg-session`, and `DecideOpen` refuses a live manager/human row whose registry kind is `bg` with the `bg-session` reason (remedy: `claude stop <id>`, then re-open as a tab). Tests: `pkg/liveness_wake_test.go`, `pkg/open_decision_test.go`. Docs: `docs/open-endpoint.md`, `commands/open.md`. Task: d8c414b8-181b-4ff4-b91a-4e3da7273221
 
