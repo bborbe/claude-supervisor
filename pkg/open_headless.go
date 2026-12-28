@@ -61,7 +61,7 @@ func (s *RosterToolServer) startHeadless(
 	if err != nil {
 		return nil, "", "", err
 	}
-	mode, modeSource := headlessPermissionMode(body.Shipping)
+	mode, modeSource := s.headlessSpawnPermissionMode(ctx, body)
 	// The record carries the vault the spawn actually runs in, not just the one
 	// the caller typed: a cwd-only spawn names no vault, and without resolving it
 	// here a seibert worker would be filed under the primary family's state root.
@@ -71,10 +71,8 @@ func (s *RosterToolServer) startHeadless(
 			vaultName = vault.Name
 		}
 	}
-	session, err := s.Supervisor.Spawn(
-		ctx,
-		s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName, sessionID),
-	)
+	options := s.headlessSpawnOptions(ctx, body, cwd, mode, vaultName, sessionID)
+	session, err := s.Supervisor.Spawn(ctx, options)
 	if err != nil {
 		// The spawn produced no session, so nothing will ever release the admission
 		// reservation.
@@ -121,7 +119,7 @@ func (s *RosterToolServer) startHeadless(
 	// success path too — silently disabling the admission protection this row adds.
 	spawned = true
 	bindReservation(s.Caps, reservation, session.ID)
-	s.recordSpawn(ctx, session, sessionID, body, resolution.Source)
+	s.recordSpawn(ctx, session, sessionID, body, resolution.Source, mode, options)
 	return session, mode, modeSource, nil
 }
 
@@ -153,6 +151,7 @@ func (s *RosterToolServer) headlessSpawnOptions(
 	options := SpawnOptions{
 		Cwd:              cwd,
 		PermissionMode:   mode,
+		AllowedTools:     body.AllowedTools,
 		Label:            body.Label,
 		Role:             RoleOrDefault(body.Role),
 		Vault:            vaultName,
@@ -493,6 +492,13 @@ func (s *RosterToolServer) SpawnOpenHeadless(
 	ctx context.Context,
 	request OpenHeadlessRequest,
 ) (*Session, *OpenBind, error) {
+	// A RESUME reads the recorded configuration from the spawn ledger; the task
+	// page's `shipping` flag is a spawn default, not a later explicit choice, and
+	// must not revert a mode the session was switched to.
+	shipping := request.Shipping
+	if strings.TrimSpace(request.Resume) != "" {
+		shipping = false
+	}
 	session, _, _, err := s.startHeadless(ctx, spawnAgentArgs{
 		Vault:         request.Vault,
 		Task:          request.Task,
@@ -500,7 +506,7 @@ func (s *RosterToolServer) SpawnOpenHeadless(
 		Role:          RoleAgent,
 		Resume:        request.Resume,
 		Prompt:        request.Prompt,
-		Shipping:      request.Shipping,
+		Shipping:      shipping,
 		OperatorNamed: request.OperatorNamed,
 	}, request.CallerSessionID, SpawnModeResolution{
 		Mode:   SpawnModeHeadless,

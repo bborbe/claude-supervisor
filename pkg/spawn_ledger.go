@@ -26,7 +26,11 @@ import (
 // Only the fields the caller actually names are included: a keep-alive resume
 // carries nothing but the session id, and writing "" over a recorded label or
 // role would be the same field loss this patch exists to stop.
-func resumeSpawnPatch(label, cwd, role, resumedFrom string) LedgerPatch {
+//
+// `permissionMode` is the effective mode the resumed child runs in — the row's
+// recorded value when the resume inherited it, or the explicit mode a resume
+// requested — so the row keeps naming the mode the child actually holds.
+func resumeSpawnPatch(label, cwd, role, resumedFrom, permissionMode string) LedgerPatch {
 	patch := LedgerPatch{
 		"mode":         json.RawMessage(strconv.Quote(SpawnModeHeadless)),
 		"resumed_from": json.RawMessage(strconv.Quote(resumedFrom)),
@@ -40,6 +44,9 @@ func resumeSpawnPatch(label, cwd, role, resumedFrom string) LedgerPatch {
 	}
 	if role != "" {
 		patch["role"] = json.RawMessage(strconv.Quote(role))
+	}
+	if permissionMode != "" {
+		patch["permission_mode"] = json.RawMessage(strconv.Quote(permissionMode))
 	}
 	return patch
 }
@@ -86,6 +93,8 @@ func (s *RosterToolServer) recordSpawn(
 	callerSessionID string,
 	body spawnAgentArgs,
 	modeSource string,
+	permissionMode string,
+	options SpawnOptions,
 ) {
 	if s.Ledger == nil {
 		return
@@ -95,18 +104,40 @@ func (s *RosterToolServer) recordSpawn(
 			ctx,
 			s.Ledger,
 			session.ID,
-			resumeSpawnPatch(body.Label, session.Cwd, body.Role, body.Resume),
+			resumeSpawnPatch(body.Label, session.Cwd, body.Role, body.Resume, permissionMode),
 		) {
 			return
 		}
 	}
+	// The effective spawn configuration, recorded so a resume reads the session
+	// back in the mode, launcher, model, policy and vault it was spawned with.
+	// ⚠️ Never `Env` or argv: the row is served to any reader, and the environment
+	// carries credentials and caller values that do not belong in a durable row.
+	launcher := options.Launcher
+	if launcher == "" {
+		launcher = session.Launcher
+	}
+	// ⚠️ task and vault are PAIRED on the store side: a vault declared with no
+	// task is refused 400, so a spawn that names no task records neither.
+	task := strings.TrimSpace(body.Task)
+	vault := ""
+	if task != "" {
+		vault = options.Vault
+	}
 	if err := s.Ledger.Post(ctx, callerSessionID, LedgerRow{
-		SessionID:  session.ID,
-		AgentID:    session.ID,
-		Label:      body.Label,
-		Cwd:        session.Cwd,
-		Mode:       SpawnModeHeadless,
-		ModeSource: modeSource,
+		SessionID:      session.ID,
+		AgentID:        session.ID,
+		Label:          body.Label,
+		Cwd:            session.Cwd,
+		Mode:           SpawnModeHeadless,
+		ModeSource:     modeSource,
+		PermissionMode: permissionMode,
+		AllowedTools:   options.AllowedTools,
+		Model:          options.Model,
+		Launcher:       launcher,
+		Policy:         options.Policy,
+		Task:           task,
+		Vault:          vault,
 		// The REQUEST's role, not the session snapshot's: the row describes what was
 		// asked for, and a session type that does not carry a role would otherwise
 		// file a manager as a worker.
