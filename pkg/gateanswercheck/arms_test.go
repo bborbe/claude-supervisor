@@ -120,7 +120,29 @@ var _ = ginkgo.Describe("the write target and the last gates", func() {
 			map[string]any{"command": "a"}, map[string]any{"command": "b"},
 			strings.Repeat("x", gateanswercheck.CardPayloadCap))
 		gomega.Expect(why).To(gomega.Equal(
-			"card payload truncated at 200 runes — cannot verify it names this park's command"))
+			"card payload truncated at 2000 runes — cannot verify it names this park's command"))
+	})
+
+	// A payload cut at the store's cap shows a prefix of the parked command; the
+	// difference is the cut, not a different gate.
+	ginkgo.It("accepts a capped payload that is a prefix of the parked command", func() {
+		command := strings.Repeat("a", gateanswercheck.CardPayloadCap)
+		payload := "Bash: " + command
+		why := gateanswercheck.CommandMismatch("Bash",
+			map[string]any{"command": command},
+			map[string]any{"command": command + " --tail"},
+			payload)
+		gomega.Expect(why).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses a capped payload that is not a prefix of the parked command", func() {
+		payload := "Bash: " + strings.Repeat("x", gateanswercheck.CardPayloadCap)
+		why := gateanswercheck.CommandMismatch("Bash",
+			map[string]any{"command": strings.Repeat("x", gateanswercheck.CardPayloadCap)},
+			map[string]any{"command": "git status"},
+			payload)
+		gomega.Expect(why).To(gomega.Equal(
+			"card payload truncated at 2000 runes — cannot verify it names this park's command"))
 	})
 
 	ginkgo.It("refuses a card bound to a different gate", func() {

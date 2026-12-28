@@ -396,3 +396,25 @@ func (b *boardOpenCards) OpenSessionIDs(ctx context.Context) (map[string]struct{
 	}
 	return ids, nil
 }
+
+// OpenCards returns the open items themselves, dropping the classes
+// excludedOpenCardDedupPrefixes names.
+//
+// ⚠️ The producer-id set OpenSessionIDs returns collapses two open requests of
+// one producer into one row. pending_permissions needs one row per open
+// permission request — with its request id and command — so a manager can tell
+// which park it is answering when a worker holds two.
+func (b *boardOpenCards) OpenCards(ctx context.Context) ([]BoardItem, error) {
+	items, err := b.store.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	kept := make([]BoardItem, 0, len(items))
+	for _, item := range items {
+		if excludedOpenCard(item) {
+			continue
+		}
+		kept = append(kept, item)
+	}
+	return kept, nil
+}

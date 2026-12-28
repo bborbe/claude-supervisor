@@ -1173,6 +1173,18 @@ var _ = ginkgo.Describe("answer close", func() {
 			gomega.Expect(cards).To(gomega.HaveLen(2))
 		})
 
+		// A worker can hold its own park plus a helper's unbound card: the card
+		// that names the park's request id decides alone, so the pair is not read
+		// as two cards matching the park.
+		ginkgo.It("prefers the bound card over an unbound card for the same producer", func() {
+			cards := settledCards([]BoardItem{
+				{ItemID: "bound", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "req-1"},
+				{ItemID: "unbound", State: "open", AnswerMechanism: "permission", ProducerID: "s1", Payload: "Bash: ls -la", CreatedAt: time.Now().Format(time.RFC3339)},
+			}, "s1", park)
+			gomega.Expect(cards).To(gomega.HaveLen(1))
+			gomega.Expect(cards[0].ItemID).To(gomega.Equal("bound"))
+		})
+
 		ginkgo.It("ignores another producer's card", func() {
 			cards := settledCards([]BoardItem{
 				{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "s2", RequestID: "req-1"},
@@ -1400,6 +1412,36 @@ var _ = ginkgo.Describe("closeSettledCard", func() {
 
 		gomega.Expect(store.answers).To(gomega.Equal([]string{"a=supervisor:allow"}))
 		gomega.Expect(store.answerRequestIDs).To(gomega.Equal([]string{"req-1"}))
+	})
+
+	// The two-open-park case: the worker's own bound card plus its helper's
+	// unbound card. The bound card is the park's card; the helper's must stay open.
+	ginkgo.It("closes the bound card and leaves the helper's unbound card open", func() {
+		store := &fakeBoardStore{items: []BoardItem{
+			{ItemID: "bound", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "req-1"},
+			freshCard("helper"),
+		}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.answers).To(gomega.Equal([]string{"bound=supervisor:allow"}))
+	})
+
+	// The answer reached the worker through the wrapper's in-memory park before
+	// the card close, so the card's answer is delivered. Without this attempt the
+	// store holds the card open (open + answered_at) until the delivery bound,
+	// and the worker's next park then matches two open cards.
+	ginkgo.It("records a delivered attempt after closing so the store settles the held card", func() {
+		store := &fakeBoardStore{items: []BoardItem{
+			{ItemID: "a", State: "open", AnswerMechanism: "permission", ProducerID: "s1", RequestID: "req-1"},
+		}}
+		server := &RosterToolServer{Board: store}
+
+		server.closeSettledCard(context.Background(), "s1", settledPark(), "allow", "mgr-1")
+
+		gomega.Expect(store.attempts).To(gomega.Equal([]string{"a=delivered"}))
+		gomega.Expect(store.carriers).To(gomega.Equal([]string{answerDeliveredCarrier}))
 	})
 
 	// SC2 — the defect this task exists to fix. The producer holds ONE open
