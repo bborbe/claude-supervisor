@@ -57,13 +57,13 @@ Refer to a rule by its number instead of repeating it.
 | # | Rule | Holds today |
 |---|---|---|
 | **R1** | Only the closing boxes decide whether an item is done; child items never do. One safeguard on goals: a recorded final measurement that says NOT MET, or cannot be read, keeps the goal open even when every box is ticked. | Yes: [goal-closure.md](../commands/steps/goal-closure.md) |
-| **R2** | A box is either open or proven. Proven needs evidence that was read, not remembered. | Yes |
+| **R2** | A box is either open or proven. Proven needs evidence that was read, not remembered. | Partly: managers tick a box only on evidence they read in the same round ([goal-closure.md](../commands/steps/goal-closure.md)); a box that someone ticked without evidence is reported, not reopened |
 | **R3** | Every open box has someone responsible and a credible way to prove it. | Partly: goal rounds look for uncovered boxes, topic rounds do not create the missing work |
 | **R4** | Every unfinished piece of work has a next trigger: it runs, it can start, or it waits for something named. | Partly: some waits give no reason |
 | **R5** | Work that waits is not restarted before its trigger changes. | Partly: some waiting tasks are reopened again and again |
 | **R6** | Approved work that is needed and can start does start, without another question. | Partly: only if a round notices it |
 | **R7** | Production, irreversible and credential steps are asked one by one, just before they run. No plan approval covers them. | Partly: workers follow it as a written rule, and some commands are blocked by hooks; nothing stops a worker at every step marked `production-touching` |
-| **R8** | Only the operator changes a box, a goal sentence or the limits of an approval. | Yes |
+| **R8** | Only the operator changes what a box says, a goal sentence or the limits of an approval. Ticking a proven box is not such a change: managers tick the boxes of their own topic or goal, workers those of their own task. | Partly: managers ask with one card ([goal-recheck.md](../commands/steps/goal-recheck.md)); a worker may still move or correct a criterion of its own task ([worker-drive.md](../commands/worker-drive.md) step 5) |
 | **R9** | Healthy means that the last round finished recently. A sign of life is not enough. | No: a loop can stop while its check still reads OK |
 | **R10** | A manager opens the approved work that its own open boxes need: a topic manager opens goals, a goal manager opens tasks and their workers. It opens nothing for another topic or goal. | Partly: goal managers open their workers; no topic round starts a goal manager yet |
 
