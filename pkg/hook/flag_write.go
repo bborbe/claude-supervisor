@@ -122,12 +122,13 @@ func flagWrites(command string, depth int) []FlagWrite {
 			}
 			if len(words) > 0 && path.Base(words[0]) == "alias" && slices.ContainsFunc(
 				words[1:], func(w string) bool {
-					return strings.Contains(w, vaultCLI) || strings.Contains(w, "flag")
+					return strings.Contains(w, vaultCLI) || strings.Contains(w, "flag") ||
+						w == unknownWord
 				},
 			) {
 				writes = append(writes, FlagWrite{Unresolved: true})
 			}
-			if len(words) > 0 && (path.Base(words[0]) == "cd" || path.Base(words[0]) == "pushd") {
+			if callChangesDir(words) {
 				// The hook reads the page from its own cwd; after a `cd` a write
 				// without --vault would target another vault.
 				cdSeen = true
@@ -173,6 +174,12 @@ func argWords(word *syntax.Word, values map[string]string) []string {
 	fields := strings.Fields(value)
 	if len(fields) == 0 {
 		return nil
+	}
+	for i, field := range fields {
+		if hasBraceExpansion(field) || strings.ContainsAny(field, "*?[") {
+			// The shell globs or brace-expands the expanded text too.
+			fields[i] = unknownWord
+		}
 	}
 	return fields
 }
@@ -325,8 +332,46 @@ func stmtShellReadsStdin(
 	if stmt == nil {
 		return false
 	}
-	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || call == nil || len(call.Args) == 0 {
+	if call, ok := stmt.Cmd.(*syntax.CallExpr); ok {
+		return callShellReadsStdin(call, values, fedByPipe, sourceMentionsWrite, hasInputRedir(stmt))
+	}
+	// A compound command (`{ bash; } <<EOF`, `( sh ) | …`) carries the redirection
+	// itself: any shell inside it reads the script from stdin.
+	if !fedByPipe && !hasInputRedir(stmt) {
+		return false
+	}
+	found := false
+	syntax.Walk(stmt.Cmd, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		if call, ok := node.(*syntax.CallExpr); ok && call != nil && len(call.Args) > 0 {
+			if callShellReadsStdin(call, values, false, false, true) {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
+}
+
+func hasInputRedir(stmt *syntax.Stmt) bool {
+	for _, redir := range stmt.Redirs {
+		if redir == nil {
+			continue
+		}
+		switch redir.Op {
+		case syntax.Hdoc, syntax.DashHdoc, syntax.RdrIn, syntax.RdrInOut, syntax.WordHdoc:
+			return true
+		}
+	}
+	return false
+}
+
+func callShellReadsStdin(
+	call *syntax.CallExpr, values map[string]string, fedByPipe, sourceMentionsWrite, stdinFed bool,
+) bool {
+	if call == nil || len(call.Args) == 0 {
 		return false
 	}
 	words := callWords(call, values)
@@ -340,7 +385,7 @@ func stmtShellReadsStdin(
 		return false
 	}
 	if shellPrograms[base] {
-		_, state, hasOperand, hasS := parseShellOptions(words[u.index+1:])
+		_, state, hasOperand, hasS := parseShellOptions(words[u.index+1:], base == "fish")
 		if state != noPayload {
 			return false // a -c string, or an option form the CallExpr refuses
 		}
@@ -354,16 +399,7 @@ func stmtShellReadsStdin(
 		// vault-cli or a flag: `tr … | $RUNNER` is a script, not a shell.
 		return !programUnknown || sourceMentionsWrite
 	}
-	for _, redir := range stmt.Redirs {
-		if redir == nil {
-			continue
-		}
-		switch redir.Op {
-		case syntax.Hdoc, syntax.DashHdoc, syntax.RdrIn, syntax.RdrInOut, syntax.WordHdoc:
-			return true
-		}
-	}
-	return false
+	return stdinFed
 }
 
 // stmtMentionsWrite reports whether a statement names vault-cli or a flag in its
@@ -686,6 +722,9 @@ func skipStdoutBuffer(words []string, j int) (int, bool) {
 // sudoShortArgument lists the sudo short options that take an argument.
 const sudoShortArgument = "ughpCDrtTUR"
 
+// sudoKnownShort lists every sudo short option letter; any other is refused.
+const sudoKnownShort = "ABbEeHhiKklNnPpSsVvughpCDrtTUR"
+
 // sudoLongArgument lists the sudo and doas long options that take an argument.
 var sudoLongArgument = map[string]bool{
 	"user": true, "group": true, "host": true, "prompt": true, "close-from": true,
@@ -737,6 +776,9 @@ func skipSudo(words []string, j int) (int, bool, bool) {
 		cluster := w[1:]
 		takesNext := false
 		for k := 0; k < len(cluster); k++ {
+			if strings.IndexByte(sudoKnownShort, cluster[k]) < 0 {
+				return j, false, false
+			}
 			if strings.ContainsRune("si", rune(cluster[k])) {
 				shellString = true
 			}
@@ -854,8 +896,8 @@ func shellPayload(words []string) (string, payloadState) {
 		}
 		return strings.Join(words[1:], " "), literalPayload
 	}
-	if shellPrograms[path.Base(words[0])] {
-		payload, state, _, _ := parseShellOptions(words[1:])
+	if base := path.Base(words[0]); shellPrograms[base] {
+		payload, state, _, _ := parseShellOptions(words[1:], base == "fish")
 		return payload, state
 	}
 	return "", noPayload
@@ -866,7 +908,7 @@ func shellPayload(words []string) (string, payloadState) {
 // is present (a script file otherwise), and whether `-s` asks for stdin. `-o` and
 // `-O` take an argument, alone or attached (`-co NAME`); an option it does not
 // know comes back unknown, so the caller refuses rather than guesses.
-func parseShellOptions(words []string) (string, payloadState, bool, bool) {
+func parseShellOptions(words []string, fish bool) (string, payloadState, bool, bool) {
 	hasC := false
 	hasS := false
 	for i := 0; i < len(words); i++ {
@@ -884,7 +926,15 @@ func parseShellOptions(words []string) (string, payloadState, bool, bool) {
 			break
 		}
 		if strings.HasPrefix(w, "--") {
-			switch strings.TrimPrefix(w, "--") {
+			name, value, hasValue := strings.Cut(strings.TrimPrefix(w, "--"), "=")
+			if fish && (name == "command" || name == "init-command") {
+				if hasValue {
+					return shellPayloadWord(value)
+				}
+				hasC = true
+				continue
+			}
+			switch name {
 			case "rcfile", "init-file":
 				i++
 			case "login", "noprofile", "norc", "posix", "verbose", "version", "help",
@@ -900,6 +950,11 @@ func parseShellOptions(words []string) (string, payloadState, bool, bool) {
 				switch cluster[k] {
 				case 'c':
 					hasC = true
+				case 'C':
+					if fish {
+						// fish -C runs a command string.
+						hasC = true
+					}
 				case 's':
 					hasS = true
 				case 'o', 'O':
@@ -978,7 +1033,7 @@ func callWrites(words []string, depth int) []FlagWrite {
 			return flagWrites(payload, depth+1)
 		}
 		if u.viaXargs {
-			if _, _, hasOperand, _ := parseShellOptions(rest[1:]); !hasOperand {
+			if _, _, hasOperand, _ := parseShellOptions(rest[1:], false); !hasOperand {
 				return []FlagWrite{{Unresolved: true}}
 			}
 		}
@@ -987,7 +1042,8 @@ func callWrites(words []string, depth int) []FlagWrite {
 	default:
 		if base == "find" {
 			// find runs a command only through -exec and its variants.
-			if slices.ContainsFunc(rest[1:], isFindExecFlag) && mentionsRunnerCommand(rest[1:]) {
+			if slices.ContainsFunc(rest[1:], isFindExecFlag) &&
+				(mentionsRunnerCommand(rest[1:]) || slices.Contains(rest[1:], unknownWord)) {
 				return []FlagWrite{{Unresolved: true}}
 			}
 		} else if commandRunners[base] && (mentionsRunnerCommand(rest[1:]) ||
@@ -998,11 +1054,29 @@ func callWrites(words []string, depth int) []FlagWrite {
 	return nil
 }
 
+// callChangesDir reports a call that changes the working directory, directly or
+// through a wrapper or eval (`command cd`, `builtin cd`, `eval "cd …"`, `popd`).
+func callChangesDir(words []string) bool {
+	for _, w := range words {
+		switch path.Base(w) {
+		case "cd", "pushd", "popd":
+			return true
+		}
+		if strings.Contains(w, "cd ") || strings.HasPrefix(w, "cd\t") {
+			return true
+		}
+	}
+	return false
+}
+
 // hasProcSubstShell reports a shell call with a process-substitution argument
 // (`bash <(…)`): the script comes from a command this parser does not read.
 func hasProcSubstShell(words []string, call *syntax.CallExpr) bool {
 	u := unwrap(words)
-	if u.index < 0 || u.index >= len(words) || !shellPrograms[path.Base(words[u.index])] {
+	if u.index < 0 || u.index >= len(words) {
+		return false
+	}
+	if !shellPrograms[path.Base(words[u.index])] && words[u.index] != unknownWord {
 		return false
 	}
 	found := false
@@ -1053,7 +1127,7 @@ func unknownProgramWrites(words []string, depth int) []FlagWrite {
 		return []FlagWrite{{Unresolved: true}}
 	}
 	// The program may be a shell: read its options the same way.
-	if payload, state, _, _ := parseShellOptions(words[1:]); state != noPayload {
+	if payload, state, _, _ := parseShellOptions(words[1:], false); state != noPayload {
 		if state == unknownPayload {
 			return []FlagWrite{{Unresolved: true}}
 		}
@@ -1161,9 +1235,10 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 	if !isFlagField(field) {
 		return FlagWrite{}, false
 	}
-	if verb == "set" && (field == "flag_set_by" || field == "flag_set_at") {
-		// Writing the provenance directly is a write in the operator's name.
-		write.AsOperator = true
+	if field == "flag_set_by" || field == "flag_set_at" {
+		// The provenance is written only together with the flag (`--by`); a direct
+		// write could downgrade the operator's flag and is always refused.
+		write.Unresolved = true
 		return write, true
 	}
 	if verb == "set" {

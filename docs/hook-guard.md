@@ -133,21 +133,24 @@ followed an answer from the day before.
 | sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
 | the same with a page, field, value or vault the shell computes | never: the command has to be written out |
 | an operator flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
-| a direct `flag_set_by` / `flag_set_at` write | only as a flag set in the operator's name (row 2) |
+| a direct `flag_set_by` / `flag_set_at` write | never: the provenance is written only with the flag |
 
 `bash -c` and `eval` strings are read too, also behind wrappers such as `env`, `sudo`
-and `timeout`. Refused are: a page, field, value, vault or shell string the command
-computes; a write nested more than three shells deep; a shell fed on stdin (a heredoc,
-redirection or pipe); a command the bash parser cannot read that still names vault-cli
-and a flag (zsh-only syntax); an unquoted pathname glob or brace expansion in a write's
-arguments; an alias naming vault-cli; `xargs` running vault-cli (it appends its own
-arguments); `--config` on the write; and a write without `--vault` after a `cd` in the
-same command. `sudo -s` and `sudo -i` command strings are read, and a shell
-with a process-substitution script (`bash <(…)`) is refused; `find -exec`, `source` and
-`.` are refused when their arguments name vault-cli or a shell, and `source`/`.`, `su`
-and `watch` when an argument is computed. An unquoted variable is split the way the shell splits it, so a command
-line held in one is seen. A computed program is refused when its arguments look like a
-flag write or name vault-cli or a shell.
+and `timeout`, and fish's `-C` / `--command`. Refused are: a page, field, value, vault or
+shell string the command computes; a write nested more than three shells deep; a shell
+fed on stdin (a heredoc, redirection or pipe, also on a compound command such as
+`{ bash; } <<EOF`); a command the bash parser cannot read that still names vault-cli and
+a flag (zsh-only syntax); an unquoted pathname glob or brace expansion in a write's
+arguments, including one a variable expands to; an alias naming vault-cli or holding a
+computed value; `xargs` running vault-cli (it appends its own arguments); `--config` on
+the write; and a write without `--vault` after a `cd`, `pushd` or `popd` (also through
+`command`, `builtin` or `eval`) in the same command. A shell with a process-substitution
+script (`bash <(…)`, also `$SHELL <(…)`) is refused. `find -exec`, `source` and `.` are
+refused when their arguments name vault-cli or a shell, and `find -exec` and
+`source`/`.`/`su`/`watch` when an argument is computed. An unquoted variable is split the
+way the shell splits it, so a command line held in one is seen. A computed program is
+refused when it is a bare word, when its arguments look like a flag write or name
+vault-cli or a shell, or when it carries a shell's command option.
 
 A flag that is not the operator's can be removed freely. The operator's board does not
 run this hook, and neither does a shell outside Claude Code; a command run inside any

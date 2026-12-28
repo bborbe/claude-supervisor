@@ -240,6 +240,19 @@ EOF`),
 		Entry("find -exec sh", `find . -exec sh -c 'vault-cli task clear A flag' \;`),
 		Entry("source a process substitution", `source <(echo 'vault-cli task clear A flag')`),
 		Entry("dot a process substitution", `. <(echo 'vault-cli task clear A flag')`),
+		Entry("glob from an unquoted expansion", `X="fla?"; vault-cli task clear A $X`),
+		Entry("brace from an unquoted expansion", `X="{flag,flag}"; vault-cli task clear A $X`),
+		Entry("heredoc on a compound command", "{ bash; } <<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("cd via command", `command cd /tmp; vault-cli task clear A flag`),
+		Entry("cd via builtin", `builtin cd /tmp; vault-cli task clear A flag`),
+		Entry("cd via eval", `eval "cd /tmp"; vault-cli task clear A flag`),
+		Entry("popd then a write", `popd; vault-cli task clear A flag`),
+		Entry("sudo unknown short option", `sudo -Z vault-cli task clear A flag`),
+		Entry("fish -C command string", `fish -C 'vault-cli task clear A flag'`),
+		Entry("fish --command", `fish --command 'vault-cli task clear A flag'`),
+		Entry("find -exec with a computed command", `find . -exec $CMD \;`),
+		Entry("alias with a computed value", `alias x="$CMD"; x`),
+		Entry("computed shell with a process substitution", `$SHELL <(echo 'vault-cli task clear A flag')`),
 		Entry("dash shell string", `dash -c 'vault-cli task clear A flag'`),
 		Entry("heredoc into a shell reading stdin", "bash -s <<EOF\nvault-cli task clear A flag\nEOF"),
 		Entry("fish shell string", `fish -c 'vault-cli task clear A flag'`),
@@ -335,6 +348,8 @@ EOF`),
 		Entry("source a file", `source ~/.zshrc`),
 		Entry("variable script operand", `bash "$SCRIPT"`),
 		Entry("sudo -n runs a non-shell", `sudo -n ls -la`),
+		Entry("fish -c ls", `fish -c 'ls'`),
+		Entry("find -exec with a literal non-shell", `find . -name '*.md' -exec grep -l x {} +`),
 	)
 
 	It("lets a session remove a flag the operator did not set", func() {
@@ -415,12 +430,16 @@ EOF`),
 		Expect(evaluate(remove, record(typedRecord, before), spaced).Deny).To(BeTrue())
 	})
 
-	It("treats a direct provenance write as a write in the operator's name", func() {
+	It("always refuses a direct provenance write, even with the operator's word", func() {
 		page = hook.FlagProvenance{}
 		direct := `vault-cli task set A flag_set_by operator`
 		Expect(evaluate(direct).Deny).To(BeTrue())
 		Expect(evaluate(direct, record(sdkRecord, after)).Deny).To(BeTrue())
-		Expect(evaluate(direct, record(typedRecord, before)).Deny).To(BeFalse())
+		Expect(evaluate(direct, record(typedRecord, before)).Deny).To(BeTrue())
+		Expect(evaluate(`vault-cli task set A flag_set_by agent`, record(typedRecord, after)).Deny).
+			To(BeTrue())
+		Expect(evaluate(`vault-cli task clear A flag_set_by`, record(typedRecord, after)).Deny).
+			To(BeTrue())
 	})
 
 	It("does not count a malformed busy message as the operator's word", func() {
