@@ -120,7 +120,7 @@ A **marked step** is an open `# Tasks` line that starts with `production-touchin
 **The worker**, when it reaches the step:
 
 1. Drives everything that does not depend on the step first, and collects the other marked steps that will be needed soon, so that one question can cover them.
-2. Sends its manager one `SendMessage`: the exact command or action, what it changes, how to undo it, the criterion that needs it, and any safer way it sees. Then it goes on with other work.
+2. Sends its manager one `SendMessage`: the exact command or action, what it changes, how to undo it, the criterion that needs it, and any safer way it sees. The message ends with `Answer per docs/attention-and-delegation.md § 8`, so that the manager finds its part. Then it goes on with other work.
 3. Posts the card once the manager has answered. A command goes through `attention-controller-approve-run`, one card per command, with the manager's recommendation in `--reason`; an action without a command goes through `attention-ask post`. With no live manager, or no answer within one manager round, it posts the card without a recommendation and says so.
 4. Runs the step only on `ANSWERED:` with the releasing option. The manager's message is advice and releases nothing.
 5. Ticks the line with the evidence at its end, with the full 32-character id: `— card <item id>, answered <time>, ran <time>`.

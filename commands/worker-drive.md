@@ -28,7 +28,7 @@ Run in a loop: **inventory everything still open (§1)**, then pick the highest-
 | Hard stop | Test |
 |---|---|
 | **Credential / console / click** | The next action needs something only the user physically has (OAuth click, 2FA, a login, a Shift+Tab). |
-| **Irreversible outward action** | Prod mutation, merge, release, delete, send. Needs explicit per-action approval. An open `# Tasks` line that starts with `production-touching` is always one, whoever approved the task: [`docs/attention-and-delegation.md`](../docs/attention-and-delegation.md) § 8. |
+| **Irreversible outward action** | Prod mutation, merge, release, delete, send, any `production-touching` task line. Needs its own answered card. |
 | **Genuine fork** | Two paths with *different objectives or scope* — not two sub-steps of one approved path. |
 | **Done** | Every criterion met, or every remaining one provably belongs to someone else (§5). |
 | **Other-owned** | Every remaining row belongs to another session or an external system, and none is actionable from here. §0b's owner table already permits this — *"Another session / person … **Nothing.** Preempting it sabotages their run. Say so explicitly."* — but the table below had no row for it, so a session that had driven everything had to improvise a stop and flag its own improvisation. Name the owner and stop. |
@@ -494,9 +494,8 @@ Every rule above still applies to the fallback text.
 
 **Manager first.** Everything this run wants a decision on goes through `attention-ask post`, which routes it to your nearest live manager and lets it reach the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round**.
 
-- **A production-touching or irreversible step: ask the manager for advice first, then post its own card** — the exchange is [`docs/attention-and-delegation.md`](../docs/attention-and-delegation.md) § 8. The manager's message never releases the step; only the answer on the card does. One card per command, posted by this session, consent token named.
-- **Criterion-rewording items never go to the manager** — a separate `approve:` line on a card this session posted itself.
-- ⚠️ **Never a second ask, never one earlier in the run.** A mid-turn question waits for the close. The one exception is the question to the manager about a risky step: send it as soon as the step is near, and keep working.
+- **A risky step gets the manager's advice, even mid-run, then its own card**: `docs/attention-and-delegation.md` § 8. **Rewording a criterion skips the manager**: an `approve:` on your own card.
+- ⚠️ **Never a second ask, never one earlier in the run.** A mid-turn question waits for the close.
 - **Nothing to ask → no message and no modal.** An empty ask is an interruption, not a closer.
 - **One card per ask.** A waiting-verb closer mints its own; never add a `📣 Board:` line on top.
 - ⚠️ **Why a message here and a card on the manager tier.** A worker ends its turn on the answer; a manager round's next tick is a scheduled wakeup, so a modal there stalls its schedule (`commands/steps/manager-gates.md`).
