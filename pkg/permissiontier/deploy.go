@@ -63,7 +63,11 @@ var brewInstallVerbs = map[string]bool{
 //
 // ⚠️ An expansion or glob (`$CASK`, `$(echo …)`, `claude-*`) could resolve to
 // one of our casks, so it is unverifiable — the operator's, never a manager's.
-func ownDaemonInstallForm(args []string) string {
+func ownDaemonInstallForm(args []string, redirects []string) string {
+	redirectSet := make(map[string]bool, len(redirects))
+	for _, target := range redirects {
+		redirectSet[target] = true
+	}
 	verbIndex := -1
 	for i, arg := range args {
 		if unsafeBrewOperand(arg) {
@@ -79,9 +83,19 @@ func ownDaemonInstallForm(args []string) string {
 		return ""
 	}
 	sawOperand := false
+	formulaOnly := false
 	for _, arg := range args[verbIndex+1:] {
+		if redirectSet[arg] {
+			// A redirect target is not a cask operand: `brew upgrade >/dev/null`
+			// names no cask.
+			continue
+		}
 		if unsafeBrewOperand(arg) {
 			return "unverifiable"
+		}
+		if arg == "--formula" || arg == "--formulae" {
+			formulaOnly = true
+			continue
 		}
 		candidate := arg
 		if strings.HasPrefix(candidate, "--cask=") {
@@ -95,8 +109,9 @@ func ownDaemonInstallForm(args []string) string {
 		}
 	}
 	// An operand-less `brew upgrade` (with or without --cask) upgrades every
-	// outdated cask, including our own daemons.
-	if args[verbIndex] == "upgrade" && !sawOperand {
+	// outdated cask, including our own daemons. `--formula`/`--formulae` limits
+	// it to formulae, which are not our casks.
+	if args[verbIndex] == "upgrade" && !sawOperand && !formulaOnly {
 		return "own-daemon-install"
 	}
 	return ""
@@ -121,6 +136,12 @@ func TradeForm(argv []string) string {
 
 // DeployForm returns the form a deploy-shaped command takes, or "".
 func DeployForm(env map[string]string, argv []string) string {
+	return deployForm(env, argv, nil)
+}
+
+// deployForm is DeployForm with the segment's redirect targets, so the own-daemon
+// brew form can tell a redirect target from a cask operand.
+func deployForm(env map[string]string, argv []string, redirects []string) string {
 	if len(argv) == 0 {
 		return ""
 	}
@@ -162,7 +183,7 @@ func DeployForm(env map[string]string, argv []string) string {
 		return ""
 
 	case "brew":
-		if form := ownDaemonInstallForm(args); form != "" {
+		if form := ownDaemonInstallForm(args, redirects); form != "" {
 			return form
 		}
 		if len(args) == 0 || !serviceVerbs[args[0]] {

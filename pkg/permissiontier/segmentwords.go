@@ -39,13 +39,25 @@ var keywordWords = map[string]bool{
 // write, so the path checks see it: `echo k >~/.ssh/authorized_keys` must not lose `~/.ssh/`
 // with the `>`, and `echo x > ~/.claude/settings.json` is a write, not a read.
 func SegmentWords(segment string) (map[string]string, []string, []string, error) {
+	env, argv, writes, _, err := SegmentWordsWithRedirects(segment)
+	return env, argv, writes, err
+}
+
+// SegmentWordsWithRedirects is SegmentWords plus the redirect targets it kept as
+// trailing operands, so a caller that reads operands (the own-daemon brew form)
+// can tell a redirect target from a real cask operand: `brew upgrade >/dev/null`
+// names no cask, it redirects output.
+func SegmentWordsWithRedirects(
+	segment string,
+) (map[string]string, []string, []string, []string, error) {
 	toks, err := splitWords(segment)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 	kept := make([]string, 0, len(toks))
 	tail := make([]string, 0, 2)
 	writes := make([]string, 0, 2)
+	redirects := make([]string, 0, 2)
 	nextIsWrite := false
 	for _, token := range toks {
 		if nextIsWrite {
@@ -53,6 +65,7 @@ func SegmentWords(segment string) (map[string]string, []string, []string, error)
 			// A leading redirect must not become argv[0].
 			tail = append(tail, token)
 			writes = append(writes, token)
+			redirects = append(redirects, token)
 			continue
 		}
 		// `x>~/f` is one shlex word: `x` plus a redirect.
@@ -79,6 +92,7 @@ func SegmentWords(segment string) (map[string]string, []string, []string, error)
 		// command word (`> /dev/null git push --force …`) would otherwise become argv[0] and the
 		// real command would never be classified.
 		tail = append(tail, target)
+		redirects = append(redirects, target)
 		if isOutput {
 			writes = append(writes, target)
 		}
@@ -115,5 +129,5 @@ func SegmentWords(segment string) (map[string]string, []string, []string, error)
 			toks = []string{"env"}
 		}
 	}
-	return env, toks, writes, nil
+	return env, toks, writes, redirects, nil
 }

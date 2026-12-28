@@ -82,11 +82,11 @@ var textForms = []textForm{
 }
 
 // checkArgv is the first operator form found in one argv, or "".
-func checkArgv(env map[string]string, argv []string) (string, error) {
+func checkArgv(env map[string]string, argv []string, redirects []string) (string, error) {
 	if form := ProdForm(env, argv); form != "" {
 		return form, nil
 	}
-	if form := DeployForm(env, argv); form != "" {
+	if form := deployForm(env, argv, redirects); form != "" {
 		return form, nil
 	}
 	if form, err := GitForm(argv); err != nil || form != "" {
@@ -275,7 +275,13 @@ func unquotedBraceExpansion(segment string) bool {
 }
 
 // segmentForm is the first operator form in one segment's argv, or "".
-func segmentForm(env map[string]string, argv []string, seg string, depth int) (string, error) {
+func segmentForm(
+	env map[string]string,
+	argv []string,
+	redirects []string,
+	seg string,
+	depth int,
+) (string, error) {
 	head := argv[0]
 	if strings.Contains(head, "$") || strings.Contains(head, "__SUBST__") {
 		// `git${IFS}push` hides the program mid-word.
@@ -316,7 +322,7 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 			}
 		}
 		if len(rest) > 0 {
-			form, err := checkArgv(env, rest)
+			form, err := checkArgv(env, rest, nil)
 			if err != nil || form != "" {
 				return form, err
 			}
@@ -339,7 +345,7 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 	// same shape.
 	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
-			form, err := checkArgv(env, raw[i:])
+			form, err := checkArgv(env, raw[i:], nil)
 			if err != nil {
 				return "", err
 			}
@@ -357,7 +363,7 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 			}
 		}
 	}
-	return checkArgv(env, argv)
+	return checkArgv(env, argv, redirects)
 }
 
 // ClassifyBash returns the first operator form found anywhere in cmd, or "".
@@ -427,7 +433,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 	}
 	loops := make([]loopBinding, 0, 2)
 	for _, seg := range lexed.Segments {
-		env, argv, writes, err := SegmentWords(seg)
+		env, argv, writes, redirects, err := SegmentWordsWithRedirects(seg)
 		if err != nil {
 			return "", err
 		}
@@ -506,14 +512,16 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					// The resolved fields go back through SegmentWords, or a wrapper or env prefix
 					// hides the real program.
 					resolvedSeg := shlexJoin(append(append([]string{}, fields...), argv[1:]...))
-					env2, argv2, _, err := SegmentWords(resolvedSeg)
+					env2, argv2, _, redirects2, err := SegmentWordsWithRedirects(resolvedSeg)
 					if err != nil {
 						return "", err
 					}
 					if len(argv2) == 0 {
 						continue
 					}
-					form, err := segmentForm(mergeEnv(env, env2), argv2, resolvedSeg, depth)
+					form, err := segmentForm(
+						mergeEnv(env, env2), argv2, redirects2, resolvedSeg, depth,
+					)
 					if err != nil || form != "" {
 						return form, err
 					}
@@ -521,7 +529,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 				continue
 			}
 		}
-		form, err := segmentForm(env, argv, seg, depth)
+		form, err := segmentForm(env, argv, redirects, seg, depth)
 		if err != nil || form != "" {
 			return form, err
 		}
