@@ -51,6 +51,23 @@ func (r *Runner) gateWatched(s string, now float64) (subjectAge int, loopAlive b
 	return int(now - subjectHB), now-scan.newest <= GateAlive, true
 }
 
+// isGateTier reports whether a subject slug belongs to a tier whose sole wake
+// source is the detached sweep gate: the goal tier, and the topic tier since
+// its model timer was removed. An idle gate-driven manager produces no rounds
+// between changes, so it is exempt from the cadence STALE reading while the
+// gate is watching it.
+func isGateTier(s string) bool {
+	return strings.HasPrefix(s, "goal--") || strings.HasPrefix(s, "topic--")
+}
+
+// gateTierName names the gate tier a subject slug belongs to, for the basis text.
+func gateTierName(s string) string {
+	if strings.HasPrefix(s, "topic--") {
+		return "topic"
+	}
+	return "goal"
+}
+
 // readSessionMarker is the session id this subject's arm record names, or "".
 func (r *Runner) readSessionMarker(s string) (string, bool) {
 	marker, _ := r.stateResolve(s, "session")
@@ -231,11 +248,11 @@ func (r *Runner) classify(
 	hasPeriod = hasPeriod && period != 0
 	var bound, limit float64
 	var basis string
-	if strings.HasPrefix(s, "goal--") && hasPeriod {
+	if isGateTier(s) && hasPeriod {
 		bound = GoalBoundK * period
 		limit = period + Slack
-		basis = fmt.Sprintf("period=%ds(goal-tier observed) bound=%ds(%dx observed)",
-			int(period), int(bound), GoalBoundK)
+		basis = fmt.Sprintf("period=%ds(%s-tier observed) bound=%ds(%dx observed)",
+			int(period), gateTierName(s), int(bound), GoalBoundK)
 	} else {
 		bound = float64(DeclaredK * interval)
 		switch {
@@ -276,8 +293,10 @@ func (r *Runner) classify(
 			}
 			return "WORKING", detail + fmt.Sprintf(" working (no round; work %ds ago)", work)
 		}
-		// Goal tier only: the detached sweep gate is its sole wake source.
-		if strings.HasPrefix(s, "goal--") && !sleepPending {
+		// Goal and topic tiers: the detached sweep gate is their sole wake source
+		// (the topic tier's model timer was removed, so an idle topic manager
+		// produces no rounds between changes, exactly like a goal manager).
+		if isGateTier(s) && !sleepPending {
 			subjectAge, loopAlive, watched := r.gateWatched(s, now)
 			if watched && loopAlive && subjectAge <= GateSubjectFresh {
 				return "IDLE", detail + fmt.Sprintf(
@@ -302,7 +321,7 @@ func (r *Runner) exitedDetail(
 		return "", false
 	}
 	gateHeld := false
-	if strings.HasPrefix(s, "goal--") {
+	if isGateTier(s) {
 		if subjectAge, loopAlive, watched := r.gateWatched(s, now); watched {
 			gateHeld = loopAlive && subjectAge <= GateSubjectFresh
 		}

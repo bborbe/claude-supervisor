@@ -131,6 +131,29 @@ var _ = ginkgo.Describe("computes the digest from the classification, not the pa
 		gomega.Expect(Digest(changed)).NotTo(gomega.Equal(Digest(base())))
 	})
 
+	ginkgo.It("moves when a defer date comes due", func() {
+		// The defer_date VALUE is the same string before and after the date
+		// passes, so only the Deferred bit (IsDeferred at the tick's instant)
+		// can carry a defer coming due into the digest.
+		before := base()
+		before[0].DeferDate = "2026-12-21"
+		before[0].Deferred = true
+		after := base()
+		after[0].DeferDate = "2026-12-21"
+		after[0].Deferred = false
+		gomega.Expect(Digest(after)).NotTo(gomega.Equal(Digest(before)))
+	})
+
+	ginkgo.It("does NOT move while a defer date stays deferred", func() {
+		first := base()
+		first[0].DeferDate = "2026-12-21"
+		first[0].Deferred = true
+		second := base()
+		second[0].DeferDate = "2026-12-21"
+		second[0].Deferred = true
+		gomega.Expect(Digest(second)).To(gomega.Equal(Digest(first)))
+	})
+
 	ginkgo.It("moves on a declared blocker", func() {
 		changed := base()
 		changed[0].BlockedBy = []string{"Other Task"}

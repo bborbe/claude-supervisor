@@ -332,6 +332,18 @@ func IsDeferred(now time.Time, t Task) bool {
 	return date > todayDate
 }
 
+// ApplyDeferred records each row's IsDeferred state at the tick's instant.
+//
+// It is the enrichment behind Task.Deferred, which is an input to Digest: a
+// defer_date crossing from future to due flips the bit and so moves the digest.
+// Without it the digest hashed the static defer_date value and a defer coming
+// due moved nothing, so a gate with no timer never woke for it.
+func ApplyDeferred(tasks []Task, now time.Time) {
+	for i := range tasks {
+		tasks[i].Deferred = IsDeferred(now, tasks[i])
+	}
+}
+
 // DeferredBeyond reports whether the row's defer still has more than floor to
 // run, so a caller may treat it as a wait the operator meant rather than one
 // about to pass.
