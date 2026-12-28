@@ -492,7 +492,20 @@ func wordsReadStdin(words []string, depth int, fedByPipe, sourceMentionsWrite bo
 		)
 	}
 	if !shellPrograms[base] {
-		return programUnknown && (!fedByPipe || sourceMentionsWrite)
+		if !programUnknown {
+			return false
+		}
+		if !fedByPipe {
+			return true
+		}
+		for _, w := range words[u.index+1:] {
+			if strings.HasPrefix(w, "-") {
+				// A computed program fed by a pipe with options looks like a shell
+				// reading the pipe as its script.
+				return true
+			}
+		}
+		return sourceMentionsWrite
 	}
 	_, state, hasOperand, hasS := parseShellOptions(words[u.index+1:], base == "fish")
 	switch state {
@@ -1192,6 +1205,9 @@ func callWrites(words []string, depth int) []FlagWrite {
 		case unknownPayload:
 			return []FlagWrite{{Unresolved: true}}
 		case literalPayload:
+			if u.viaXargs && hasXargsPlaceholder(words, payload) {
+				return []FlagWrite{{Unresolved: true}}
+			}
 			return flagWrites(payload, depth+1)
 		}
 	case "bash", "sh", "zsh", "dash", "ksh", "ash", "fish", "csh", "tcsh", "mksh":
@@ -1212,7 +1228,7 @@ func callWrites(words []string, depth int) []FlagWrite {
 			}
 		}
 	case unknownWord:
-		return unknownProgramWrites(rest, depth)
+		return unknownProgramWrites(rest, depth, u.viaXargs, words)
 	default:
 		if base == "source" || base == "." {
 			for _, w := range rest[1:] {
@@ -1235,16 +1251,31 @@ func callWrites(words []string, depth int) []FlagWrite {
 	return nil
 }
 
-// callChangesDir reports a call that changes the working directory, directly or
-// through a wrapper or eval (`command cd`, `builtin cd`, `eval "cd …"`, `popd`).
+// callChangesDir reports a call that changes the working directory: cd, pushd,
+// popd, eval, source or `.` as the command (also through command/builtin/exec), and
+// the chdir options of env (`-C`, `--chdir`) and sudo (`-D`, `--chdir`).
 func callChangesDir(words []string) bool {
-	for _, w := range words {
-		switch path.Base(w) {
-		case "cd", "pushd", "popd", "eval", "source", ".":
-			return true
+	u := unwrap(words)
+	if u.hasPayload || u.unknown || u.index < 0 || u.index >= len(words) {
+		return false
+	}
+	rest := words[u.index:]
+	switch path.Base(rest[0]) {
+	case "cd", "pushd", "popd", "eval", "source", ".":
+		return true
+	case "env":
+		for _, w := range rest[1:] {
+			if w == "-C" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+				(strings.HasPrefix(w, "-C") && len(w) > 2) {
+				return true
+			}
 		}
-		if strings.Contains(w, "cd ") || strings.HasPrefix(w, "cd\t") {
-			return true
+	case "sudo", "doas":
+		for _, w := range rest[1:] {
+			if w == "-D" || w == "--chdir" || strings.HasPrefix(w, "--chdir=") ||
+				(strings.HasPrefix(w, "-D") && len(w) > 2) {
+				return true
+			}
 		}
 	}
 	return false
@@ -1260,6 +1291,9 @@ func hasXargsPlaceholder(words []string, payload string) bool {
 	for i, w := range words {
 		if (w == "-I" || w == "-i" || w == "--replace") && i+1 < len(words) &&
 			words[i+1] != "" && strings.Contains(payload, words[i+1]) {
+			return true
+		}
+		if strings.HasPrefix(w, "--replace=") && strings.Contains(payload, strings.TrimPrefix(w, "--replace=")) {
 			return true
 		}
 		if strings.HasPrefix(w, "-I") && len(w) > 2 && strings.Contains(payload, w[2:]) {
@@ -1321,7 +1355,7 @@ func mentionsRunnerCommand(words []string) bool {
 
 // unknownProgramWrites covers a command whose program the shell computes. It may
 // be vault-cli or a shell, so a flag write behind it is refused.
-func unknownProgramWrites(words []string, depth int) []FlagWrite {
+func unknownProgramWrites(words []string, depth int, viaXargs bool, whole []string) []FlagWrite {
 	if len(words) == 1 {
 		// A bare computed word can be a whole command line.
 		return []FlagWrite{{Unresolved: true}}
@@ -1334,6 +1368,9 @@ func unknownProgramWrites(words []string, depth int) []FlagWrite {
 	// The program may be a shell: read its options the same way.
 	if payload, state, _, _ := parseShellOptions(words[1:], false); state != noPayload {
 		if state == unknownPayload {
+			return []FlagWrite{{Unresolved: true}}
+		}
+		if viaXargs && hasXargsPlaceholder(whole, payload) {
 			return []FlagWrite{{Unresolved: true}}
 		}
 		return flagWrites(payload, depth+1)
