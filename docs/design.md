@@ -48,8 +48,7 @@ this picture; the system only waits for them.
 | **Topic manager** | One topic: every box has a goal or task that closes it | Do the task's work itself |
 | **Fleet manager** | Everything without its own manager, conflicts, shared bottlenecks | Do the task's work itself |
 
-Topic and goal managers are both fixed parts of the design. Which of them may open a session is
-described in [session-tiers.md](session-tiers.md).
+Topic and goal managers are both fixed parts of the design. What they may open is rule R10.
 
 ## 4. Rules
 
@@ -66,6 +65,7 @@ Refer to a rule by its number instead of repeating it.
 | **R7** | Production, irreversible and credential steps are asked one by one, just before they run. No plan approval covers them. | Yes |
 | **R8** | Only the operator changes a box, a goal sentence or the limits of an approval. | Yes |
 | **R9** | Healthy means that the last round finished recently. A sign of life is not enough. | No: a loop can stop while its check still reads OK |
+| **R10** | A manager opens the approved work that its own open boxes need: a topic manager opens goals, a goal manager opens tasks and their workers. It opens nothing for another topic or goal. | Partly: goal managers open their workers; no topic round starts a goal manager yet |
 
 "Running", "ready" and "waiting" describe **work**, not boxes: part of a box can be running while
 another part waits.
@@ -120,6 +120,10 @@ for it.
 **Decided by the operator on 2026-12-28, not built yet:** inside an approved plan, one worker per
 *part* of a box instead of one per box, and all missing tasks created at once instead of one per
 round. Outside an approved plan, today's stricter limits stay.
+
+**Decided by the operator on 2026-10-20 and again on 2026-12-28, not built yet:** topic managers start
+the goal managers that the topic's open boxes need (R10). The limit on managers running at the same
+time stays.
 
 **Not decided yet, each one separately:**
 
