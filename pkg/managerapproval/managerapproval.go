@@ -39,7 +39,9 @@ const (
 
 // Refusal reasons, printed verbatim in the round's table.
 const (
-	ReasonOneWay           = "one-way-step"
+	ReasonOneWay = "one-way-step"
+	// ReasonStepNotMarked is a one-way step the task page does not mark for its own answer.
+	ReasonStepNotMarked    = "one-way-step-not-marked"
 	ReasonDoorReason       = "door-reason-missing"
 	ReasonNoItem           = "no-item-named"
 	ReasonItemNotOpen      = "item-not-open-on-subject"
@@ -74,6 +76,10 @@ type Candidate struct {
 	Item       string `json:"item"`
 	Door       string `json:"door"`
 	DoorReason string `json:"door_reason"`
+	// OneWaySteps are the task's one-way steps, each copied from its open `# Tasks` line.
+	// Every one must carry the production-touching marker on the page: the approval covers
+	// the task, and a marked step still waits for an answer on its own card.
+	OneWaySteps []string `json:"one_way_steps"`
 	// CoveredBy names the open row, approved or running, that already covers the item,
 	// or is empty for none. Absent is not "none": it refuses the row.
 	CoveredBy *string `json:"covered_by"`
@@ -233,8 +239,8 @@ func (d Decider) judge(
 	if row.OperatorFlagged {
 		return nil, box{}, ReasonFlagged
 	}
-	if candidate.Door != "two-way" {
-		return nil, box{}, ReasonOneWay
+	if reason := doorReason(candidate, row); reason != "" {
+		return nil, box{}, reason
 	}
 	if strings.TrimSpace(candidate.DoorReason) == "" {
 		return nil, box{}, ReasonDoorReason
@@ -288,6 +294,61 @@ func (d Decider) judge(
 		return subject, item, ReasonOperatorAnswered
 	}
 	return subject, item, ""
+}
+
+const (
+	doorTwoWay     = "two-way"
+	doorOneWaySelf = "one-way-self-contained"
+)
+
+// openTaskLine matches an open checkbox and captures its text.
+var openTaskLine = regexp.MustCompile(`^\s*[-*] \[[ /]\]\s+(.+)$`)
+
+// markedStep matches the production-touching marker in leading position. Anywhere else on
+// the line the word is prose, not a marker.
+var markedStep = regexp.MustCompile(`(?i)^(\*\*)?(⚠️\s*)?(\*\*)?production-touching\b`)
+
+// doorReason refuses a candidate whose one-way part would not get its own answer. A two-way
+// row passes. A task with self-contained one-way steps passes when it names them and its
+// page marks each one. An unsure or wide door, and any one-way goal, stays with the operator.
+func doorReason(candidate Candidate, row Page) string {
+	if candidate.Door == doorTwoWay {
+		return ""
+	}
+	if candidate.Door != doorOneWaySelf || candidate.Kind != "task" {
+		return ReasonOneWay
+	}
+	if len(candidate.OneWaySteps) == 0 {
+		return ReasonStepNotMarked
+	}
+	marked := markedSteps(row.Body)
+	for _, step := range candidate.OneWaySteps {
+		if match := openTaskLine.FindStringSubmatch(step); match != nil {
+			step = match[1] // copied with its checkbox
+		}
+		if !marked[strings.Join(strings.Fields(step), " ")] {
+			return ReasonStepNotMarked
+		}
+	}
+	return ""
+}
+
+// markedSteps are the open lines under `# Tasks` that carry the marker.
+func markedSteps(body string) map[string]bool {
+	result := map[string]bool{}
+	inTasks := false
+	for _, line := range strings.Split(body, "\n") {
+		if strings.HasPrefix(line, "# ") {
+			inTasks = strings.TrimSpace(line) == "# Tasks"
+			continue
+		}
+		match := openTaskLine.FindStringSubmatch(line)
+		if !inTasks || match == nil || !markedStep.MatchString(match[1]) {
+			continue
+		}
+		result[strings.Join(strings.Fields(match[1]), " ")] = true
+	}
+	return result
 }
 
 // coveredItems are the items a manager already approved a page for that is not closed yet.
