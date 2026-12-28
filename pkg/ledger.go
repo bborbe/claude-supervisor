@@ -48,6 +48,28 @@ type LedgerRow struct {
 	Cwd       string `json:"cwd"`
 	Mode      string `json:"mode"`
 	Launcher  string `json:"launcher"`
+	// PermissionMode is the permission mode the worker runs in: the mode its
+	// spawn resolved, patched to the mode the child reports on every
+	// set_agent_permission_mode switch so the last value wins. A resume reads it
+	// to start the child in its recorded mode; absent on a row written before
+	// the field existed.
+	PermissionMode string `json:"permission_mode,omitempty"`
+	// AllowedTools is the tool allowlist the worker was spawned with, absent
+	// when the spawn passed none.
+	AllowedTools []string `json:"allowed_tools,omitempty"`
+	// Model is the explicit model the worker was spawned with; empty means the
+	// launcher's own model applies.
+	Model string `json:"model,omitempty"`
+	// Policy is the per-spawn approval-policy overlay path, empty when the
+	// spawn inherited the daemon's own.
+	Policy string `json:"policy,omitempty"`
+	// Vault is the vault the worker is bound to, empty when the spawn named
+	// none. ⚠️ Paired with Task on the store side: a vault declared with no task
+	// is refused 400, so a writer sets both or neither.
+	Vault string `json:"vault,omitempty"`
+	// Task is the vault task the worker is anchored to, empty when the spawn
+	// named none.
+	Task string `json:"task,omitempty"`
 	// SpawnerSessionID is the session that started this one — the join that makes
 	// a worker spawned by another session visible here at all.
 	SpawnerSessionID string `json:"spawner_session_id"`

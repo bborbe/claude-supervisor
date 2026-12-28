@@ -197,15 +197,16 @@ func (r *flaggedReopener) reopenHeadless(
 			"no supervisor is wired, so a headless row cannot be reopened",
 		)
 	}
-	mode, _ := headlessPermissionMode(false)
 	resume := r.resumableSessionID(row, target.Cwd)
+	// PermissionMode is left unset: on a resume the supervisor fills it (and the
+	// other recorded fields) from the spawn-ledger row, so a switched mode is
+	// kept instead of reverting to the default.
 	options := SpawnOptions{
-		Cwd:            target.Cwd,
-		PermissionMode: mode,
-		Label:          row.Name,
-		Role:           row.Role,
-		Vault:          row.Vault,
-		Resume:         resume,
+		Cwd:    target.Cwd,
+		Label:  row.Name,
+		Role:   row.Role,
+		Vault:  row.Vault,
+		Resume: resume,
 	}
 	// Exec'd through the launcher when it resolves, so the child carries the
 	// script's model exports and effort; otherwise the bare-`claude` options it
@@ -336,26 +337,30 @@ func (r *flaggedReopener) recordSpawn(
 		return
 	}
 	if strings.TrimSpace(resumedFrom) != "" {
+		// No permission_mode in the patch: a flagged reopen inherits the recorded
+		// mode and never changes it, and an empty value would blank the row.
 		if patchLedgerRow(
 			ctx,
 			r.Ledger,
 			session.ID,
-			resumeSpawnPatch(row.Name, session.Cwd, row.Role, resumedFrom),
+			resumeSpawnPatch(row.Name, session.Cwd, row.Role, resumedFrom, ""),
 		) {
 			return
 		}
 	}
 	if err := r.Ledger.Post(ctx, "", LedgerRow{
-		SessionID:   session.ID,
-		AgentID:     session.ID,
-		Label:       row.Name,
-		Cwd:         session.Cwd,
-		Mode:        SpawnModeHeadless,
-		ModeSource:  modeSourceFlaggedTick,
-		Role:        row.Role,
-		ResumedFrom: resumedFrom,
-		Location:    "local",
-		SpawnedAt:   r.now().Format(time.RFC3339),
+		SessionID:      session.ID,
+		AgentID:        session.ID,
+		Label:          row.Name,
+		Cwd:            session.Cwd,
+		Mode:           SpawnModeHeadless,
+		ModeSource:     modeSourceFlaggedTick,
+		PermissionMode: DefaultPermissionMode,
+		Launcher:       session.Launcher,
+		Role:           row.Role,
+		ResumedFrom:    resumedFrom,
+		Location:       "local",
+		SpawnedAt:      r.now().Format(time.RFC3339),
 	}); err != nil {
 		log.Printf("WARNING: ledger post for reopened session %s failed: %v", session.ID, err)
 	}
