@@ -147,8 +147,63 @@ func generatedOwnDaemonCommands() []string {
 	return commands
 }
 
-// TestGenerateOwnDaemonBaseline writes the origin/master golden table when
-// BASELINE_BIN names a classifier built from origin/master.
+// compactBaseline stores the origin/master golden table without repeating the
+// 540 generated commands' common tier: generated cases default to
+// GeneratedDefault with only their overrides stored, and the remaining corpus
+// rows are grouped by tier.
+type compactBaseline struct {
+	Source             string              `json:"source"`
+	GeneratedDefault   string              `json:"generated_default"`
+	GeneratedOverrides map[string]string   `json:"generated_overrides"`
+	OtherTiers         map[string][]string `json:"other_tiers"`
+}
+
+// generatedSet is the generated command set the compact baseline defaults.
+func generatedSet() map[string]bool {
+	set := map[string]bool{}
+	for _, cmd := range generatedOwnDaemonCommands() {
+		set[cmd] = true
+	}
+	return set
+}
+
+// loadBaseline reconstructs the full command -> tier table from the compact
+// golden file and proves the reconstruction covers differentialCorpus exactly.
+func loadBaseline() map[string]string {
+	raw, err := os.ReadFile(baselinePath)
+	gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	var compact compactBaseline
+	gomega.Expect(json.Unmarshal(raw, &compact)).To(gomega.Succeed())
+	generated := generatedSet()
+	table := make(map[string]string, len(generated)+128)
+	for cmd := range generated {
+		tier := compact.GeneratedDefault
+		if override, ok := compact.GeneratedOverrides[cmd]; ok {
+			tier = override
+		}
+		table[cmd] = tier
+	}
+	for tier, commands := range compact.OtherTiers {
+		for _, cmd := range commands {
+			gomega.Expect(generated[cmd]).To(gomega.BeFalse(),
+				"other_tiers must not list generated command %q", cmd)
+			_, duplicate := table[cmd]
+			gomega.Expect(duplicate).To(gomega.BeFalse(), "duplicate baseline row %q", cmd)
+			table[cmd] = tier
+		}
+	}
+	corpus := differentialCorpus()
+	gomega.Expect(len(table)).To(gomega.Equal(len(corpus)),
+		"baseline must cover the whole corpus")
+	for _, cmd := range corpus {
+		_, ok := table[cmd]
+		gomega.Expect(ok).To(gomega.BeTrue(), "baseline missing %q", cmd)
+	}
+	return table
+}
+
+// TestGenerateOwnDaemonBaseline writes the compact origin/master golden table
+// when BASELINE_BIN names a classifier built from origin/master.
 func TestGenerateOwnDaemonBaseline(t *testing.T) {
 	bin := os.Getenv("BASELINE_BIN")
 	if bin == "" {
@@ -156,7 +211,14 @@ func TestGenerateOwnDaemonBaseline(t *testing.T) {
 	}
 	gomega.RegisterTestingT(t)
 	corpus := differentialCorpus()
-	table := make(map[string]string, len(corpus))
+	generated := generatedSet()
+	compact := compactBaseline{
+		Source: "origin/master 494d94f95 (v0.604.3) built with `go build` and queried " +
+			"via `permission-tier --tool Bash --input -`",
+		GeneratedDefault:   "manager",
+		GeneratedOverrides: map[string]string{},
+		OtherTiers:         map[string][]string{"manager": {}, "operator": {}, "allowlist": {}},
+	}
 	for _, cmd := range corpus {
 		command := exec.Command(bin, "permission-tier", "--tool", "Bash", "--input", "-")
 		command.Stdin = strings.NewReader(cmd)
@@ -172,12 +234,21 @@ func TestGenerateOwnDaemonBaseline(t *testing.T) {
 		if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &verdict); err != nil {
 			t.Fatalf("parse baseline for %q: %v (%s)", cmd, err, out.String())
 		}
-		table[cmd] = verdict.Tier
+		if generated[cmd] {
+			if verdict.Tier != compact.GeneratedDefault {
+				compact.GeneratedOverrides[cmd] = verdict.Tier
+			}
+			continue
+		}
+		compact.OtherTiers[verdict.Tier] = append(compact.OtherTiers[verdict.Tier], cmd)
+	}
+	for tier := range compact.OtherTiers {
+		sort.Strings(compact.OtherTiers[tier])
 	}
 	if err := os.MkdirAll("testdata", 0o755); err != nil {
 		t.Fatal(err)
 	}
-	payload, err := json.MarshalIndent(table, "", "  ")
+	payload, err := json.MarshalIndent(compact, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,17 +259,11 @@ func TestGenerateOwnDaemonBaseline(t *testing.T) {
 
 var _ = ginkgo.Describe("differential against origin/master", func() {
 	ginkgo.It("never lowers a tier and only moves own-daemon installs up to operator", func() {
-		raw, err := os.ReadFile(baselinePath)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		var baseline map[string]string
-		gomega.Expect(json.Unmarshal(raw, &baseline)).To(gomega.Succeed())
+		baseline := loadBaseline()
 		entries := loadAllowlist()
 		corpus := differentialCorpus()
-		gomega.Expect(len(baseline)).To(gomega.Equal(len(corpus)),
-			"baseline table must cover the whole corpus")
 		for _, cmd := range corpus {
-			base, ok := baseline[cmd]
-			gomega.Expect(ok).To(gomega.BeTrue(), "baseline missing %q", cmd)
+			base := baseline[cmd]
 			verdict := TierFor("Bash", map[string]any{"command": cmd}, entries, Context{})
 			if verdict.Tier == base {
 				continue
