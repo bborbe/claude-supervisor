@@ -17,24 +17,40 @@ import (
 
 const fleetScreenTestRender = `FLEET ROUND 1700000000.000000 — render (row 20)
 
-1. Roster
-FLEET · 12 sessions
+┌────────────┬─────────────┐
+│ Fleet      │ 12 sessions │
+└────────────┴─────────────┘
 
-2. Next focus
+## Next focus
 Next focus: held — workers unknown
 
-3. Classification
+## Classification (non-progressing)
 CLASSIFICATION  12 classified · progressing=8 · parked=1
 
-4. 📋 Open with the operator
+## 📋 Open with the operator
   aaaa1111 · asked-of-me · Operator: example ask for the fleet round
   bbbb2222 · asked-of-you · Decide the rollout order
 
-7. Drive leg
+## Needs-input
+(none blocked)
+
+## Escalation report
+(none)
+
+## Drive leg
 Sent: 2
 nudges: drafted 4 · sent 2 · missing 0
 
-11. The round's debt
+## Read-only context sent this sweep
+(none)
+
+## Course-correction drafts awaiting approval
+(none)
+
+## Snapshot written
+/var/state/fleet-snapshot.json · swept_at 2026-12-23T10:49:25Z
+
+## The round's debt
 debt: none
 `
 
@@ -241,5 +257,41 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("does not name the render path"))
+	})
+
+	ginkgo.It("fails when the render lacks a canonical heading or carries it twice", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render",
+			strings.Replace(fleetScreenTestRender, "## Next focus\n", "## 2. Next focus\n", 1))
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring(`canonical heading "## Next focus"`))
+
+		render2 := fleetScreenWrite(dir, "r2.render",
+			fleetScreenTestRender+"\n## Next focus\ndup\n")
+		_, stderr, code = b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render2})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring(`canonical heading "## Next focus"`))
+	})
+
+	ginkgo.It("fails when the roster table is not before the first heading", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render",
+			strings.Replace(fleetScreenTestRender, "┌────────────┬─────────────┐\n│ Fleet      │ 12 sessions │\n└────────────┴─────────────┘\n", "", 1))
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("roster table before the first"))
+	})
+
+	ginkgo.It("fails when the render does not start with the fleet round marker line", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render",
+			strings.Replace(fleetScreenTestRender, "FLEET ROUND 1700000000.000000 — render (row 20)", "render output", 1))
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("fleet round marker line"))
 	})
 })

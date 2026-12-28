@@ -127,9 +127,10 @@ func FetchBoardIDs(base string) (map[string]bool, error) {
 	return DecodeBoardIDs(body)
 }
 
-// Section4Rows returns the non-empty rows under the render's `4. ` heading.
+// Section4Rows returns the non-empty rows under the render's canonical
+// `## 📋 Open with the operator` heading.
 func Section4Rows(render string) []string {
-	return section4Rows(strings.Split(render, "\n"))
+	return section4Rows(strings.Split(NormalizeHeadings(render), "\n"))
 }
 
 // RowID returns the ledger id prefix of a section-4 row (`aaaa1111 · …`).
@@ -152,6 +153,7 @@ func TokenCount(text string) int {
 // and tail verdicts do not fit the cap even after packing; the screen then carries the
 // overflow line naming the render path.
 func Render(in Input) (string, error) {
+	in.Render = NormalizeHeadings(in.Render)
 	renderLines := strings.Split(in.Render, "\n")
 
 	header := fmt.Sprintf("Fleet round %s · render: %s", in.Round, in.RenderPath)
@@ -189,28 +191,32 @@ func shortenTokenLine(line string, max int) string {
 }
 
 // changedSummary renders the round's what-changed content from the classification line and
-// the non-progressing rows.
+// the non-progressing rows under the canonical `## Classification (non-progressing)` heading.
 func changedSummary(renderLines []string) string {
 	classification := ""
 	rows := 0
-	for i, line := range renderLines {
+	inClassification := false
+	for _, line := range renderLines {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "CLASSIFICATION ") {
 			classification = strings.TrimSpace(strings.TrimPrefix(t, "CLASSIFICATION"))
 			continue
 		}
-		if isRawHeading(line, 3) {
-			for _, row := range renderLines[i+1:] {
-				rt := strings.TrimSpace(row)
-				if isRawNumberedHeading(row) {
-					break
-				}
-				if rt == "" || strings.HasPrefix(rt, "CLASSIFICATION ") {
-					continue
-				}
-				rows++
-			}
+		if strings.TrimRight(line, " \t\r") == "## Classification (non-progressing)" {
+			inClassification = true
+			continue
 		}
+		if !inClassification {
+			continue
+		}
+		if strings.HasPrefix(line, "## ") {
+			inClassification = false
+			continue
+		}
+		if t == "" {
+			continue
+		}
+		rows++
 	}
 	if classification == "" && rows == 0 {
 		return "(none)"
@@ -324,19 +330,20 @@ func tokenLines(renderLines []string) []string {
 	return out
 }
 
-// section4Rows returns the non-empty rows under the `4. ` heading, excluding `(none open)`.
+// section4Rows returns the non-empty rows under the canonical `## 📋 Open with the operator`
+// heading, excluding `(none open)`.
 func section4Rows(renderLines []string) []string {
 	out := []string{}
 	in := false
 	for _, line := range renderLines {
 		t := strings.TrimSpace(line)
 		if !in {
-			if isRawHeading(line, 4) {
+			if strings.TrimRight(line, " \t\r") == "## 📋 Open with the operator" {
 				in = true
 			}
 			continue
 		}
-		if isRawNumberedHeading(line) {
+		if strings.HasPrefix(line, "## ") {
 			break
 		}
 		if t == "" || t == "(none open)" {
@@ -374,10 +381,6 @@ func isRawNumberedHeading(line string) bool {
 		i++
 	}
 	return i > 0 && i+1 < len(line) && line[i] == '.' && line[i+1] == ' '
-}
-
-func isRawHeading(line string, n int) bool {
-	return strings.HasPrefix(line, fmt.Sprintf("%d. ", n))
 }
 
 func firstToken(s string) string {
