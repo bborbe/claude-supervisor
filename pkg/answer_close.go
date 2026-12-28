@@ -84,6 +84,7 @@ func (s *RosterToolServer) closeSettledCard(
 	if err == nil {
 		log.Printf("attention card %q closed by answer_permission (%s, request %s)",
 			itemID, behavior, question.RequestID)
+		s.recordAnswerDelivered(ctx, itemID, producerID)
 		return
 	}
 	// The store holds a manager-tier permission card for a grace window after the
@@ -119,6 +120,36 @@ func (s *RosterToolServer) closeSettledCard(
 	}
 	log.Printf("attention card %q closed by answer_permission after claim retry (%s, request %s)",
 		itemID, behavior, question.RequestID)
+	s.recordAnswerDelivered(ctx, itemID, producerID)
+}
+
+// answerDeliveredCarrier names the answer_permission arm's delivery observation.
+//
+// ⚠️ The answer reached the worker through the wrapper's in-memory park
+// (Supervisor.Answer) before closeSettledCard posts it to the store, so the
+// store's answer is delivered. The attempt is what tells the store to settle
+// the held card out of the open set: without it the card stays `open` with
+// answered_at set (held) until the delivery-bound sweep, and every manager
+// answer for the worker's next park then matches two open permission cards and
+// is refused as ambiguous.
+const answerDeliveredCarrier = "claude-wrapper:answer_permission"
+
+// recordAnswerDelivered records the delivery observation for a card this
+// answer_permission call closed.
+//
+// ⚠️ Best-effort, like the close itself: the answer has already landed in the
+// wrapper, and a failed attempt write must not turn it into an error the
+// manager reads as a denied permission.
+func (s *RosterToolServer) recordAnswerDelivered(ctx context.Context, itemID, producerID string) {
+	if s.Board == nil || itemID == "" {
+		return
+	}
+	if err := s.Board.RecordAttempt(
+		ctx, itemID, answerDeliveredCarrier, "delivered", producerID,
+		"answer_permission settled the park in the wrapper",
+	); err != nil {
+		log.Printf("WARNING: attention card %q delivery record failed: %v", itemID, err)
+	}
 }
 
 // answerAfterGrace posts the answer and, when the store refuses with the
@@ -226,7 +257,7 @@ func (s *RosterToolServer) awaitCardClaim(ctx context.Context, itemID string) (B
 // its producer is the relaying manager, so keying on ProducerID alone would miss
 // the very card this answer settled.
 func settledCards(items []BoardItem, producerID string, question *Question) []BoardItem {
-	var matches []BoardItem
+	var bound, unbound []BoardItem
 	for _, item := range items {
 		if item.AnswerMechanism != "permission" || item.State != "open" || subjectSessionID(item) != producerID {
 			continue
@@ -234,9 +265,23 @@ func settledCards(items []BoardItem, producerID string, question *Question) []Bo
 		if !cardSettlesPark(item, question) {
 			continue
 		}
-		matches = append(matches, item)
+		if item.RequestID != "" {
+			bound = append(bound, item)
+			continue
+		}
+		unbound = append(unbound, item)
 	}
-	return matches
+	// ⚠️ A card that names the park's request id decides alone. The unbound-card
+	// join is a heuristic for cards that predate the request-id route; when an
+	// exactly-bound card is open, another unbound card on the same producer (a
+	// helper's park, a legacy card) is NOT this park's card. Counting both made a
+	// worker holding its own park plus a helper's read "the park matches 2 open
+	// permission cards, so the current target is ambiguous" and refused every
+	// manager answer.
+	if len(bound) > 0 {
+		return bound
+	}
+	return unbound
 }
 
 // cardSettlesPark reports whether a card was raised for the park this answer
