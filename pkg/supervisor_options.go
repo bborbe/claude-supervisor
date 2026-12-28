@@ -57,6 +57,19 @@ func WithPsReader(ps PsReader) SupervisorOption {
 	}
 }
 
+// WithResumeLedger gives the supervisor the spawn-ledger lookup its resume path
+// reads, so a resumed child starts in the configuration the session was spawned
+// with — permission mode, allowed tools, launcher, model, policy and vault —
+// instead of the wrapper defaults.
+//
+// Omitted, a resume keeps the defaults: the behaviour every build before this
+// option had.
+func WithResumeLedger(lookup LedgerLookup) SupervisorOption {
+	return func(s *supervisor) {
+		s.resumeLedger = lookup
+	}
+}
+
 // WithTranscripts gives the supervisor the reader a restored park is reconciled
 // against, so an adopt drops a park whose call already carries a result instead
 // of listing it until its original deadline.

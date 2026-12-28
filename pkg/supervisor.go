@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -366,6 +367,12 @@ type supervisor struct {
 	// own Ledger, copied here so a child does not read a struct the caller could
 	// still mutate.
 	ledger LedgerReader
+	// resumeLedger reads a resumed session's spawn-ledger row so a resume starts
+	// the child in the configuration it was spawned with — permission mode,
+	// allowed tools, launcher, model, policy and vault — instead of the wrapper
+	// defaults. Nil leaves a resume on the defaults, which is the behaviour
+	// before this field existed.
+	resumeLedger LedgerLookup
 	// parkWaker wakes the manager of a session whose gate just parked. Nil
 	// disables the wake and leaves the park on its own timeout — the behaviour
 	// every build before this field had.
@@ -405,6 +412,7 @@ func (s *supervisor) Spawn(ctx context.Context, options SpawnOptions) (*Session,
 	options.Owner = s.resolveSpawnOwner(ctx, options)
 	if options.Resume != "" {
 		id = options.Resume
+		options = s.fillResumeOptionsFromLedger(ctx, id, options)
 		options.Role = s.resumeRole(ctx, id, options.Role)
 		if err := s.reserve(ctx, id); err != nil {
 			return nil, err
@@ -457,6 +465,97 @@ func (s *supervisor) resumeRole(ctx context.Context, sessionID, role string) str
 		}
 	}
 	return RoleOrDefault(role)
+}
+
+// fillResumeOptionsFromLedger fills the spawn configuration a resume left unset
+// from the session's spawn-ledger row.
+//
+// The row is the single source of truth for what the session was spawned with:
+// its permission mode (patched on every mode switch, so the last value wins),
+// its allowed tools, launcher, model, policy and vault. An explicit non-empty
+// value on the request wins — it is the later decision — while a default the
+// caller derived from an absent flag is not explicit and does not override the
+// row. A missing row or field defaults to today's behaviour with a visible log
+// line; an unknown or tampered value is defaulted, never widened.
+func (s *supervisor) fillResumeOptionsFromLedger(
+	ctx context.Context,
+	sessionID string,
+	options SpawnOptions,
+) SpawnOptions {
+	if s.resumeLedger == nil {
+		return options
+	}
+	row, err := s.resumeLedger.Lookup(ctx, sessionID)
+	if err != nil {
+		log.Printf(
+			"WARNING: resume of %s: spawn-ledger lookup failed (%v) — using defaults",
+			shortSessionID(sessionID), err,
+		)
+		return options
+	}
+	if row == nil {
+		log.Printf(
+			"WARNING: resume of %s: no spawn-ledger row — using defaults",
+			shortSessionID(sessionID),
+		)
+		return options
+	}
+	if options.PermissionMode == "" {
+		options.PermissionMode = recordedPermissionMode(sessionID, row.PermissionMode)
+	}
+	if len(options.AllowedTools) == 0 && len(row.AllowedTools) > 0 {
+		options.AllowedTools = append([]string(nil), row.AllowedTools...)
+	}
+	if options.Launcher == "" && row.Launcher != "" {
+		if validated := ExecLauncherPath(row.Launcher); validated != "" {
+			options.Launcher = validated
+		} else {
+			log.Printf(
+				"WARNING: resume of %s: recorded launcher %q is not an executable launcher — ignoring it",
+				shortSessionID(sessionID), row.Launcher,
+			)
+		}
+	}
+	if options.Model == "" {
+		options.Model = row.Model
+	}
+	// A PTY resume refuses a policy (validatePTYOptions: policy reaches a headless
+	// worker only), so the recorded policy is filled for headless resumes only.
+	if options.Policy == "" && options.Multiplexer == "" {
+		options.Policy = row.Policy
+	}
+	if options.Vault == "" {
+		options.Vault = row.Vault
+	}
+	return options
+}
+
+// recordedPermissionMode returns the permission mode a ledger row recorded, or
+// "" when the row carries none — the caller then keeps the wrapper default.
+//
+// ⚠️ Every mode except `bypassPermissions` is honoured as recorded, because the
+// narrower ones (`default`, `plan`) would be WIDENED by a fallback to the
+// `auto` default. `bypassPermissions` — the widest mode, which no headless
+// spawn can record — and any unknown value are defaulted rather than applied: a
+// corrupted row must never grant more rights than it recorded.
+func recordedPermissionMode(sessionID, recorded string) string {
+	value := strings.TrimSpace(recorded)
+	if value == "" {
+		log.Printf(
+			"WARNING: resume of %s: spawn-ledger row carries no permission_mode — using default %s",
+			shortSessionID(sessionID), DefaultPermissionMode,
+		)
+		return ""
+	}
+	switch PermissionMode(value) {
+	case PermissionModeDefault, PermissionModeAcceptEdits, PermissionModeAuto, PermissionModePlan:
+		return value
+	}
+	log.Printf(
+		"WARNING: resume of %s: spawn-ledger permission_mode %q is not a resume mode — using default %s",
+		shortSessionID(sessionID), value, DefaultPermissionMode,
+	)
+	return ""
 }
 
 func (s *supervisor) List(ctx context.Context) ([]Session, error) {
@@ -699,7 +798,29 @@ func (s *supervisor) SetPermissionMode(
 	if !ok {
 		return "", errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
 	}
-	return c.setPermissionMode(ctx, mode)
+	reported, err := c.setPermissionMode(ctx, mode)
+	if err != nil {
+		return "", err
+	}
+	// Patch the spawn-ledger row so every resume reads the switched mode — the
+	// last value wins — whichever of the three switch faces called here. The
+	// child's own reported mode is recorded, never the request echoed back.
+	s.patchLedgerPermissionMode(ctx, id, reported)
+	return reported, nil
+}
+
+// patchLedgerPermissionMode writes the child's reported permission mode onto
+// the session's spawn-ledger row. Best-effort: a failed patch is logged and
+// never undoes a switch that already reached the child.
+func (s *supervisor) patchLedgerPermissionMode(ctx context.Context, id, reported string) {
+	if s.ledger == nil || strings.TrimSpace(reported) == "" {
+		return
+	}
+	if err := s.ledger.Patch(ctx, id, LedgerPatch{
+		"permission_mode": json.RawMessage(strconv.Quote(reported)),
+	}); err != nil {
+		log.Printf("WARNING: permission mode ledger patch for %s failed: %v", id, err)
+	}
 }
 
 // RegisterQuestion records a permission request raised by the child's MCP tool.

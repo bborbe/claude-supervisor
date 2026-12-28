@@ -35,7 +35,7 @@ var _ = ginkgo.Describe("spawn ledger resume", func() {
 		// names them is the write that blanked 320 sessions' spawners (measured
 		// 2026-11-26).
 		ginkgo.It("never names the spawn edge or the provenance", func() {
-			patch := resumeSpawnPatch("Some Task", "/tmp", RoleAgent, "abc-123")
+			patch := resumeSpawnPatch("Some Task", "/tmp", RoleAgent, "abc-123", "")
 			for _, forbidden := range []string{
 				"spawner_session_id",
 				"parent_session",
@@ -56,8 +56,8 @@ var _ = ginkgo.Describe("spawn ledger resume", func() {
 		// The keep-alive resume carries nothing but the session id: writing ""
 		// over a recorded label or role is the same field loss this patch stops.
 		ginkgo.It("omits the fields the request did not name", func() {
-			patch := resumeSpawnPatch("", "", "", "abc-123")
-			for _, absent := range []string{"label", "cwd", "role"} {
+			patch := resumeSpawnPatch("", "", "", "abc-123", "")
+			for _, absent := range []string{"label", "cwd", "role", "permission_mode"} {
 				_, ok := patch[absent]
 				gomega.Expect(ok).To(
 					gomega.BeFalse(),
@@ -65,6 +65,14 @@ var _ = ginkgo.Describe("spawn ledger resume", func() {
 					absent,
 				)
 			}
+		})
+
+		// The resumed child runs in the effective mode, so the row keeps naming
+		// it — a resume that changed the mode would otherwise leave the row on the
+		// old value and every mismatch read would flag it.
+		ginkgo.It("writes the effective permission mode when one was resolved", func() {
+			patch := resumeSpawnPatch("", "", "", "abc-123", "acceptEdits")
+			gomega.Expect(string(patch["permission_mode"])).To(gomega.Equal(`"acceptEdits"`))
 		})
 	})
 

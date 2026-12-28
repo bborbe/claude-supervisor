@@ -124,6 +124,10 @@ type RosterToolServer struct {
 	// Ledger records the stop attribution. Nil is legal — the tools still serve,
 	// and only the ledger write is skipped.
 	Ledger LedgerReader
+	// LedgerLookup reads a resumed session's spawn-ledger row so a resume starts
+	// in the configuration the session was spawned with. Nil leaves a resume on
+	// the wrapper defaults.
+	LedgerLookup LedgerLookup
 	// Decider records a manager answer. Nil is legal — the answer still lands,
 	// and only its audit row is skipped.
 	Decider *PermissionDecider
@@ -479,11 +483,13 @@ func (s *RosterToolServer) invoke(
 // deploy in a shipping worker.
 const ShippingPermissionMode = "acceptEdits"
 
-// The two values `permission_mode_source` reports, so a caller can tell a mode the flag
-// decided from the daemon's default. A dropped flag is then visible in the reply.
+// The values `permission_mode_source` reports, so a caller can tell a mode the
+// flag decided from the daemon's default or the resumed session's recorded
+// mode. A dropped flag is then visible in the reply.
 const (
 	PermissionModeSourceShipping = "shipping"
 	PermissionModeSourceDefault  = "default"
+	PermissionModeSourceLedger   = "ledger"
 )
 
 // headlessPermissionMode maps `shipping` to the mode a headless child starts in.
@@ -495,6 +501,42 @@ func headlessPermissionMode(shipping bool) (mode, source string) {
 		return ShippingPermissionMode, PermissionModeSourceShipping
 	}
 	return DefaultPermissionMode, PermissionModeSourceDefault
+}
+
+// headlessSpawnPermissionMode resolves the mode a headless spawn runs in.
+//
+// A fresh spawn keeps the `shipping` mapping. A RESUME reads the mode the
+// session's spawn-ledger row recorded — patched on every mode switch, so the
+// last value wins — instead of reverting to the wrapper default; an explicit
+// `shipping` request still wins as the later decision. A missing row or field
+// defaults to today's mode with a visible log line, and an unknown or tampered
+// value is defaulted, never widened.
+func (s *RosterToolServer) headlessSpawnPermissionMode(
+	ctx context.Context,
+	body spawnAgentArgs,
+) (string, string) {
+	if body.Shipping {
+		return headlessPermissionMode(true)
+	}
+	if strings.TrimSpace(body.Resume) != "" && s.LedgerLookup != nil {
+		row, err := s.LedgerLookup.Lookup(ctx, body.Resume)
+		if err != nil {
+			log.Printf(
+				"WARNING: resume of %s: spawn-ledger lookup failed (%v) — using default permission mode",
+				shortSessionID(body.Resume), err,
+			)
+		} else if row != nil {
+			if value := recordedPermissionMode(body.Resume, row.PermissionMode); value != "" {
+				return value, PermissionModeSourceLedger
+			}
+		} else {
+			log.Printf(
+				"WARNING: resume of %s: no spawn-ledger row — using default permission mode",
+				shortSessionID(body.Resume),
+			)
+		}
+	}
+	return headlessPermissionMode(false)
 }
 
 func (s *RosterToolServer) spawnLocalAgent(
@@ -1356,6 +1398,11 @@ func (s *RosterToolServer) refuseUnheldSwitchTarget(
 // a mode nobody recorded is still the mode the worker holds. The reply carries
 // `recorded: false` and the daemon log gets one line, so the gap is visible
 // rather than implied to be absent.
+//
+// The spawn-ledger row is patched with the child's reported mode so a later
+// resume reads the switched value — the last value wins — instead of the
+// spawn-time one. The patch is best-effort like the audit line: a failed patch
+// is logged and never undoes a switch that already reached the child.
 func (s *RosterToolServer) recordPermissionModeChange(
 	ctx context.Context,
 	agentID string,
@@ -1407,6 +1454,10 @@ type spawnAgentArgs struct {
 	Role        string            `json:"role"`
 	Env         map[string]string `json:"env"`
 	Shipping    bool              `json:"shipping"`
+	// AllowedTools is the tool allowlist the child is spawned with
+	// (`--allowedTools`), recorded on the spawn-ledger row so a resume restores
+	// it. Empty leaves the flag off, the behaviour every spawn without it had.
+	AllowedTools []string `json:"allowed_tools,omitempty"`
 	// OperatorNamed is the CALLER's assertion that the operator named this task
 	// by hand — the exemption that lets one task open between the soft and hard
 	// caps. Never inferred here; absent means an ordinary spawn.
