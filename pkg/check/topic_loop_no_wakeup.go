@@ -13,10 +13,15 @@ import (
 )
 
 // topicLoopNoWakeupFiles are the topic-tier loop files that must arm no model
-// wakeup: the detached sweep gate is the topic tier's sole wake source.
+// wakeup: the detached sweep gate is the topic tier's sole wake source. The
+// round's own steps (round-quiet, round-tail) are included because the topic
+// round reads them — a residual arm instruction there was the hole a review
+// found.
 var topicLoopNoWakeupFiles = []string{
 	"commands/topic-loop.md",
 	"commands/topic-drive.md",
+	"commands/steps/round-quiet.md",
+	"commands/steps/round-tail.md",
 }
 
 // topicLoopNoWakeupTokens are the wakeup-arm tokens that must not appear in

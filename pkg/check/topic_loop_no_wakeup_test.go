@@ -69,6 +69,14 @@ var _ = ginkgo.Describe("topic-loop-no-wakeup", func() {
 		gomega.Expect(stderr).To(gomega.ContainSubstring("CronCreate"))
 	})
 
+	ginkgo.It("fails when round-quiet.md arms a wakeup again", func() {
+		tlnwAppend(root, "commands/steps/round-quiet.md", "\n`ScheduleWakeup` with that delay.\n")
+		_, stderr, code := runCheck(runTopicLoopNoWakeup, root)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("commands/steps/round-quiet.md:"))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("ScheduleWakeup"))
+	})
+
 	ginkgo.It("fails when a file drops the sole-wake-source sentence", func() {
 		path := filepath.Join(root, "commands/topic-loop.md")
 		data, err := os.ReadFile(path)
