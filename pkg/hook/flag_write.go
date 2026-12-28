@@ -177,7 +177,7 @@ func argWords(word *syntax.Word, values map[string]string) []string {
 	}
 	fields := partsFields(word.Parts, values)
 	for i, field := range fields {
-		if field != unknownWord && (hasBraceExpansion(field) || strings.ContainsAny(field, "*?[")) {
+		if field != unknownWord && (hasBraceExpansion(field) || hasGlob(field)) {
 			// The shell globs or brace-expands the expanded text too.
 			fields[i] = unknownWord
 		}
@@ -274,7 +274,7 @@ func partsValue(parts []syntax.WordPart, values map[string]string, quoted bool) 
 		text := unknownWord
 		switch typed := part.(type) {
 		case *syntax.Lit:
-			if !quoted && (hasBraceExpansion(typed.Value) || strings.ContainsAny(typed.Value, "*?[")) {
+			if !quoted && (hasBraceExpansion(typed.Value) || hasGlob(typed.Value)) {
 				// Brace expansion (`{flag,flag}`, `{a..b}`) and pathname globs (`fla?`,
 				// `*`) are done by the shell, not the parser: an unquoted word that
 				// expands could stand for anything. `{}` and `{name}` stay literal.
@@ -298,6 +298,16 @@ func partsValue(parts []syntax.WordPart, values map[string]string, quoted bool) 
 		out.WriteString(text)
 	}
 	return out.String()
+}
+
+// hasGlob reports an unquoted pathname glob: `*`, `?`, or a bracket expression
+// `[a-z]`. A lone `[` (the test command) is not a glob.
+func hasGlob(text string) bool {
+	if strings.ContainsAny(text, "*?") {
+		return true
+	}
+	i := strings.IndexByte(text, '[')
+	return i >= 0 && strings.IndexByte(text[i+1:], ']') >= 0
 }
 
 // hasBraceExpansion reports an unquoted brace expansion: `{a,b}` or `{a..b}`.
@@ -370,7 +380,7 @@ var shellPrograms = map[string]bool{
 var vaultCLIWord = regexp.MustCompile(`(^|[^A-Za-z0-9_-])vault-cli([^A-Za-z0-9_-]|$)`)
 
 // dequotedMentionsFlagWrite reports a command the parser could not read that still
-// names vault-cli and a flag once quotes and backslashes are dropped.
+// names vault-cli once quotes and backslashes are dropped.
 func dequotedMentionsFlagWrite(command string) bool {
 	var out strings.Builder
 	for i := 0; i < len(command); i++ {
@@ -380,8 +390,7 @@ func dequotedMentionsFlagWrite(command string) bool {
 		}
 		out.WriteByte(command[i])
 	}
-	text := out.String()
-	return vaultCLIWord.MatchString(text) && strings.Contains(text, "flag")
+	return vaultCLIWord.MatchString(out.String())
 }
 
 // stmtShellReadsStdin reports a statement whose command is a shell (or a computed
@@ -465,6 +474,12 @@ func wordsReadStdin(words []string, depth int, fedByPipe, sourceMentionsWrite bo
 	}
 	base := path.Base(words[u.index])
 	programUnknown := words[u.index] == unknownWord
+	if programUnknown {
+		if _, _, _, hasS := parseShellOptions(words[u.index+1:], false); hasS {
+			// `-s` names stdin as the script, whatever the pipe carried.
+			return true
+		}
+	}
 	if base == "eval" {
 		if len(words) < 2 {
 			return false
@@ -1095,22 +1110,28 @@ func parseShellOptions(words []string, fish bool) (string, payloadState, bool, b
 		}
 		if strings.HasPrefix(w, "-") && len(w) > 1 {
 			cluster := w[1:]
+			known := "abefhiklmnprstuvxBCEHPT"
+			if fish {
+				known = "nliPNhv"
+			}
 			for k := 0; k < len(cluster); k++ {
-				switch cluster[k] {
-				case 'c':
+				ch := cluster[k]
+				switch {
+				case ch == 'c':
 					hasC = true
-				case 'C':
-					if fish {
-						// fish -C runs a command string.
-						hasC = true
-					}
-				case 's':
+				case ch == 'C' && fish:
+					// fish -C runs a command string.
+					hasC = true
+				case ch == 's' && !fish:
 					hasS = true
-				case 'o', 'O':
+				case (ch == 'o' || ch == 'O') && !fish:
 					if k == len(cluster)-1 {
 						i++ // its argument is the next word
 					}
 					k = len(cluster) // the rest of the cluster is the argument
+				case strings.IndexByte(known, ch) >= 0:
+				default:
+					return "", unknownPayload, false, false
 				}
 			}
 			continue
@@ -1193,6 +1214,13 @@ func callWrites(words []string, depth int) []FlagWrite {
 	case unknownWord:
 		return unknownProgramWrites(rest, depth)
 	default:
+		if base == "source" || base == "." {
+			for _, w := range rest[1:] {
+				if w == "/dev/stdin" || w == "/dev/fd/0" || w == "-" {
+					return []FlagWrite{{Unresolved: true}}
+				}
+			}
+		}
 		if base == "find" {
 			// find runs a command only through -exec and its variants.
 			if slices.ContainsFunc(rest[1:], isFindExecFlag) &&
@@ -1212,7 +1240,7 @@ func callWrites(words []string, depth int) []FlagWrite {
 func callChangesDir(words []string) bool {
 	for _, w := range words {
 		switch path.Base(w) {
-		case "cd", "pushd", "popd":
+		case "cd", "pushd", "popd", "eval", "source", ".":
 			return true
 		}
 		if strings.Contains(w, "cd ") || strings.HasPrefix(w, "cd\t") {
@@ -1223,69 +1251,20 @@ func callChangesDir(words []string) bool {
 }
 
 // hasXargsPlaceholder reports a shell command string carrying an xargs
-// placeholder in command position (`bash -c '{}'`), where xargs substitutes its
-// input to be run as a command. A placeholder passed as data (`echo {}`) is not.
+// placeholder: xargs substitutes its input into the string before the shell runs
+// it, so the string is not the command that actually runs.
 func hasXargsPlaceholder(words []string, payload string) bool {
-	placeholders := []string{"{}"}
+	if strings.Contains(payload, "{}") {
+		return true
+	}
 	for i, w := range words {
-		if (w == "-I" || w == "-i" || w == "--replace") && i+1 < len(words) && words[i+1] != "" {
-			placeholders = append(placeholders, words[i+1])
+		if (w == "-I" || w == "-i" || w == "--replace") && i+1 < len(words) &&
+			words[i+1] != "" && strings.Contains(payload, words[i+1]) {
+			return true
 		}
-		if strings.HasPrefix(w, "-I") && len(w) > 2 {
-			placeholders = append(placeholders, w[2:])
+		if strings.HasPrefix(w, "-I") && len(w) > 2 && strings.Contains(payload, w[2:]) {
+			return true
 		}
-	}
-	for _, ph := range placeholders {
-		for i := 0; i+len(ph) <= len(payload); i++ {
-			if payload[i:i+len(ph)] == ph && atCommandPosition(payload[:i]) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// atCommandPosition reports whether the text before a word leaves it in command
-// position: at the start, after a separator or subshell opener, or after a shell
-// keyword.
-func atCommandPosition(prefix string) bool {
-	trimmed := strings.TrimRight(prefix, " \t")
-	if trimmed == "" {
-		return true
-	}
-	if strings.IndexByte(";&|(\n`{}", trimmed[len(trimmed)-1]) >= 0 {
-		return true
-	}
-	if strings.HasSuffix(trimmed, "$(") {
-		return true
-	}
-	fields := strings.Fields(trimmed)
-	if len(fields) == 0 {
-		return true
-	}
-	switch fields[len(fields)-1] {
-	case "then", "do", "else", "if", "while", "until", "!", "time":
-		return true
-	}
-	first := 0
-	for first < len(fields) && strings.Contains(fields[first], "=") &&
-		!strings.HasPrefix(fields[first], "=") {
-		first++
-	}
-	if first < len(fields) && isWrapperWord(fields[first]) {
-		// The command runs through a wrapper (`sudo -u root {}`, `env {}`): the
-		// placeholder is likely the command the wrapper runs.
-		return true
-	}
-	return false
-}
-
-// isWrapperWord reports a program that runs the command given as its argument.
-func isWrapperWord(w string) bool {
-	switch path.Base(w) {
-	case "env", "sudo", "doas", "exec", "command", "nohup", "nice", "timeout", "setsid",
-		"stdbuf", "eval", "xargs", "bash", "sh", "zsh", "dash", "ksh", "ash", "fish":
-		return true
 	}
 	return false
 }
@@ -1319,7 +1298,7 @@ var commandRunners = map[string]bool{
 	"watch": true, "su": true, "script": true, "parallel": true, "flock": true,
 	"taskset": true, "ionice": true, "chrt": true, "runuser": true, "strace": true,
 	"ltrace": true, "unbuffer": true, "chronic": true, "busybox": true, "find": true,
-	"source": true, ".": true, "builtin": true,
+	"source": true, ".": true, "builtin": true, "trap": true,
 }
 
 // isFindExecFlag reports a find option that runs a command.
@@ -1345,6 +1324,11 @@ func mentionsRunnerCommand(words []string) bool {
 func unknownProgramWrites(words []string, depth int) []FlagWrite {
 	if len(words) == 1 {
 		// A bare computed word can be a whole command line.
+		return []FlagWrite{{Unresolved: true}}
+	}
+	next := path.Base(words[1])
+	if next == vaultCLI || shellPrograms[next] || words[1] == unknownWord {
+		// The computed word can be empty, leaving the next word as the program.
 		return []FlagWrite{{Unresolved: true}}
 	}
 	// The program may be a shell: read its options the same way.
@@ -1472,7 +1456,8 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 		value := operand(4)
 		write.Unresolved = write.Unresolved || value == unknownWord
 		switch strings.ToLower(strings.TrimSpace(value)) {
-		case "true", "yes":
+		case "true", "yes", "on", "y", "1":
+			// The repo's YAML truth sets for task, goal and topic flags.
 			write.AsOperator = isOperatorActor(write.By)
 		}
 	}

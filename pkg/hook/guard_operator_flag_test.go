@@ -270,6 +270,16 @@ EOF`),
 		Entry("xargs short cluster with an argument", `xargs -rn 1 vault-cli task clear A flag`),
 		Entry("xargs placeholder after a brace", `echo 'vault-cli task clear A flag' | xargs -I{} bash -c '{ {}; }'`),
 		Entry("xargs placeholder after a wrapper", `echo 'vault-cli task clear A flag' | xargs -I{} bash -c 'env {}'`),
+		Entry("xargs placeholder outside command position", `echo 'vault-cli task clear A flag' | xargs -I{} bash -c 'X={}; eval "$X"'`),
+		Entry("computed word before a shell", `$X bash -c 'vault-cli task clear A flag'`),
+		Entry("trap naming the write", `trap 'vault-cli task clear A flag' EXIT`),
+		Entry("source /dev/stdin", "source /dev/stdin <<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("dot /dev/stdin", ". /dev/stdin <<EOF\nvault-cli task clear A flag\nEOF"),
+		Entry("pipe into a computed shell with -s", `echo "$X" | $SHELL -s`),
+		Entry("eval then a write without --vault", `eval "$X"; vault-cli task clear A flag`),
+		Entry("source then a write without --vault", `source /tmp/x; vault-cli task clear A flag`),
+		Entry("fish unknown short option", `fish -X -c 'vault-cli task clear A flag'`),
+		Entry("unparseable command naming vault-cli", `vault-cli task get A "`),
 		Entry("dash shell string", `dash -c 'vault-cli task clear A flag'`),
 		Entry("heredoc into a shell reading stdin", "bash -s <<EOF\nvault-cli task clear A flag\nEOF"),
 		Entry("fish shell string", `fish -c 'vault-cli task clear A flag'`),
@@ -372,6 +382,8 @@ EOF`),
 		Entry("env -- then a non-shell", `env -- FOO=1 ls -la`),
 		Entry("exec -c then a non-shell", `exec -c ls`),
 		Entry("xargs -r -n 1 echo", `echo a | xargs -r -n 1 echo`),
+		Entry("trap reset", `trap - EXIT`),
+		Entry("fish -n -c ls", `fish -n -c 'ls'`),
 		Entry("find -exec with a literal non-shell", `find . -name '*.md' -exec grep -l x {} +`),
 	)
 
@@ -461,6 +473,11 @@ EOF`),
 		Expect(evaluate(direct, record(typedRecord, before)).Deny).To(BeTrue())
 		Expect(evaluate(`vault-cli task set A flag_set_by agent`, record(typedRecord, after)).Deny).
 			To(BeTrue())
+		for _, truthy := range []string{"true", "yes", "on", "y", "1"} {
+			write := `vault-cli task set A flag ` + truthy + ` --by operator`
+			Expect(evaluate(write).Deny).To(BeTrue(), truthy)
+			Expect(evaluate(write, record(typedRecord, before)).Deny).To(BeFalse(), truthy)
+		}
 		Expect(evaluate(`vault-cli task clear A flag_set_by`, record(typedRecord, after)).Deny).
 			To(BeTrue())
 	})
