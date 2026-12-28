@@ -184,6 +184,13 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("heredoc into a shell", "bash <<EOF\nvault-cli task clear A flag\nEOF"),
 		Entry("stdin redirection into a shell", `bash < /tmp/script`),
 		Entry("here-string into a shell", `sh <<< 'vault-cli task clear A flag'`),
+		Entry("bash -cl cluster", `bash -cl 'vault-cli task clear A flag'`),
+		Entry("bash -ce cluster", `bash -ce 'vault-cli task clear A flag'`),
+		Entry("sh -lc cluster", `sh -lc 'vault-cli task clear A flag'`),
+		Entry("setsid long option", `setsid --wait vault-cli task clear A flag`),
+		Entry("setsid after --", `setsid -- vault-cli task clear A flag`),
+		Entry("setsid short flag", `setsid -w vault-cli task clear A flag`),
+		Entry("nohup after --", `nohup -- vault-cli task clear A flag`),
 		Entry("dash shell string", `dash -c 'vault-cli task clear A flag'`),
 		Entry("heredoc into a shell reading stdin", "bash -s <<EOF\nvault-cli task clear A flag\nEOF"),
 		Entry("fish shell string", `fish -c 'vault-cli task clear A flag'`),
@@ -261,6 +268,9 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("shell running a script file with stdin", `xargs -P 6 -n 1 bash /tmp/post.sh < /tmp/rest.names`),
 		Entry("braces in a quoted argument", `echo "{a,b}"`),
 		Entry("braces in a single-quoted argument", `awk '{print $1}'`),
+		Entry("setsid flag then a non-shell command", `setsid -f sleep 5`),
+		Entry("nohup then a non-shell command", `nohup -- ls`),
+		Entry("nohup query", `nohup --help`),
 	)
 
 	It("lets a session remove a flag the operator did not set", func() {
@@ -307,6 +317,20 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Expect(decision.Deny).To(BeTrue())
 		Expect(decision.Reason).To(ContainSubstring("missing or unreadable"))
 		Expect(evaluate(remove).Deny).To(BeTrue())
+	})
+
+	It("does not count a typed slash command as the operator's word", func() {
+		typedSlash := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
+			`"origin":{"kind":"human"},"promptSource":"typed",` +
+			`"message":{"content":"/rename x"}}`
+		typedCommand := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
+			`"origin":{"kind":"human"},"promptSource":"typed",` +
+			`"message":{"content":"<command-message>vault-cli:work-on-task</command-message>"}}`
+		Expect(evaluate(remove, typedSlash, typedCommand).Deny).To(BeTrue())
+		blocks := `{"type":"user","timestamp":"` + after + `","entrypoint":"cli",` +
+			`"origin":{"kind":"human"},"promptSource":"typed",` +
+			`"message":{"content":[{"type":"text","text":"unflag it"}]}}`
+		Expect(evaluate(remove, blocks).Deny).To(BeFalse())
 	})
 
 	It("does not count a malformed busy message as the operator's word", func() {
@@ -376,6 +400,18 @@ case "$*" in *flag_set_by) echo operator ;; *flag_set_at) echo "2026-12-27 13:53
 			decision := hook.NewOperatorFlagGuard().Evaluate(bashInput(foreign + ` task clear A flag`))
 			Expect(decision.Deny).To(BeTrue())
 			Expect(marker).NotTo(BeAnExistingFile())
+		})
+
+		It("refuses when the transcript cannot be read in full", func() {
+			dir := GinkgoT().TempDir()
+			script := `#!/bin/sh
+case "$*" in *flag_set_by) echo operator ;; *flag_set_at) echo "2026-12-27 13:53:15 +0100 CET" ;; esac
+`
+			Expect(os.WriteFile(filepath.Join(dir, "vault-cli"), []byte(script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
+			GinkgoT().Setenv("PATH", dir+":/usr/bin:/bin")
+			input := bashInput(`vault-cli task clear A flag`)
+			input.TranscriptPath = GinkgoT().TempDir() // a directory: reading fails after nothing was read
+			Expect(hook.NewOperatorFlagGuard().Evaluate(input).Deny).To(BeTrue())
 		})
 
 		It("refuses when the page cannot be read", func() {

@@ -32,7 +32,10 @@ type operatorInputRecord struct {
 	IsMeta       bool         `json:"isMeta"`
 	PromptSource string       `json:"promptSource"`
 	Origin       recordOrigin `json:"origin"`
-	Attachment   struct {
+	Message      struct {
+		Content json.RawMessage `json:"content"`
+	} `json:"message"`
+	Attachment struct {
 		Type   string       `json:"type"`
 		Origin recordOrigin `json:"origin"`
 		Prompt any          `json:"prompt"`
@@ -69,7 +72,7 @@ func ReadOperatorInput(ctx context.Context, transcriptPath string) (OperatorInpu
 	reader := bufio.NewReaderSize(file, 1<<20)
 	for {
 		if ctxErr := ctx.Err(); ctxErr != nil {
-			return input, errors.Wrapf(ctx, ctxErr, "read transcript")
+			return OperatorInput{}, errors.Wrapf(ctx, ctxErr, "read transcript")
 		}
 		line, err := reader.ReadBytes('\n')
 		if bytes.Contains(line, []byte(headlessRecordMark)) {
@@ -84,7 +87,7 @@ func ReadOperatorInput(ctx context.Context, transcriptPath string) (OperatorInpu
 			return input, nil
 		}
 		if err != nil {
-			return input, errors.Wrapf(ctx, err, "read transcript")
+			return OperatorInput{}, errors.Wrapf(ctx, err, "read transcript")
 		}
 	}
 }
@@ -104,7 +107,8 @@ func operatorInputAt(line []byte) (time.Time, bool) {
 	}
 	switch record.Type {
 	case "user":
-		written := record.Origin.Kind == "human" && isWrittenPrompt(record.PromptSource)
+		written := record.Origin.Kind == "human" && isWrittenPrompt(record.PromptSource) &&
+			!isSlashText(record.Message.Content)
 		return record.Timestamp, written || hasAnswers(record.ToolUseResult)
 	case "attachment":
 		prompt, ok := record.Attachment.Prompt.(string)
@@ -113,10 +117,36 @@ func operatorInputAt(line []byte) (time.Time, bool) {
 		}
 		return record.Timestamp, record.Attachment.Type == "queued_command" &&
 			record.Attachment.Origin.Kind == "human" &&
-			!strings.HasPrefix(strings.TrimSpace(prompt), "/") &&
-			!strings.HasPrefix(strings.TrimSpace(prompt), "<command-")
+			!isSlashPrompt(prompt)
 	}
 	return time.Time{}, false
+}
+
+// isSlashText reports a message that is a slash command, from its content (a
+// string or a list of blocks).
+func isSlashText(content json.RawMessage) bool {
+	if len(content) == 0 {
+		return false
+	}
+	var text string
+	if err := json.Unmarshal(content, &text); err != nil {
+		var blocks []struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(content, &blocks); err != nil {
+			return false
+		}
+		for _, block := range blocks {
+			text += block.Text
+		}
+	}
+	return isSlashPrompt(text)
+}
+
+// isSlashPrompt reports a prompt that is a slash command or a command message.
+func isSlashPrompt(prompt string) bool {
+	trimmed := strings.TrimSpace(prompt)
+	return strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "<command-")
 }
 
 // isWrittenPrompt reports a prompt that was typed, typed ahead, or accepted from a

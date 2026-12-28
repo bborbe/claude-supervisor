@@ -82,8 +82,12 @@ func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), operatorFlagTranscriptTimeout)
 	defer cancel()
-	// An unreadable transcript yields the zero value: no word from the operator.
-	spoke, _ := ReadOperatorInput(ctx, input.TranscriptPath)
+	// A transcript that cannot be read in full (missing, unreadable, timed out)
+	// proves no word from the operator: the zero value denies.
+	spoke, err := ReadOperatorInput(ctx, input.TranscriptPath)
+	if err != nil {
+		spoke = OperatorInput{}
+	}
 	for _, write := range writes {
 		if decision := g.evaluateWrite(ctx, write, spoke); decision.Deny {
 			return decision

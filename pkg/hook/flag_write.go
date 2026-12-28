@@ -239,7 +239,7 @@ func stmtFeedsShellStdin(stmt *syntax.Stmt, values map[string]string) bool {
 			break
 		}
 		if strings.HasPrefix(w, "-") {
-			if !strings.HasPrefix(w, "--") && strings.HasSuffix(w, "c") {
+			if hasCommandFlag(w) {
 				return false
 			}
 			continue
@@ -301,7 +301,11 @@ func unwrap(words []string) unwrapped {
 			}
 			i = next
 		case "nohup":
-			i++
+			next, runs := skipNohup(words, i+1)
+			if !runs {
+				return unwrapped{index: -1}
+			}
+			i = next
 		case "sudo", "doas":
 			next, ok := skipSudo(words, i+1)
 			if !ok {
@@ -327,7 +331,11 @@ func unwrap(words []string) unwrapped {
 			}
 			i = next
 		case "setsid":
-			i = skipSimpleFlags(words, i+1)
+			next, ok := skipSetsid(words, i+1)
+			if !ok {
+				return unwrapped{unknown: true}
+			}
+			i = next
 		default:
 			return unwrapped{index: i}
 		}
@@ -445,16 +453,45 @@ func skipNice(words []string, j int) (int, bool) {
 	return j, true
 }
 
-// skipSimpleFlags skips short flags only (setsid).
-func skipSimpleFlags(words []string, j int) int {
+// skipSetsid skips setsid's options: -c, -f, -w (and clusters of them), --ctty,
+// --fork, --wait and --. An option it does not know comes back false.
+func skipSetsid(words []string, j int) (int, bool) {
 	for j < len(words) {
 		w := words[j]
-		if !strings.HasPrefix(w, "-") || w == "-" || strings.HasPrefix(w, "--") {
-			return j
+		switch {
+		case w == "--":
+			return j + 1, true
+		case w == "-c" || w == "-f" || w == "-w" || w == "--ctty" || w == "--fork" || w == "--wait":
+			j++
+		case strings.HasPrefix(w, "--"):
+			return j, false
+		case strings.HasPrefix(w, "-") && len(w) > 1:
+			for k := 1; k < len(w); k++ {
+				if w[k] != 'c' && w[k] != 'f' && w[k] != 'w' {
+					return j, false
+				}
+			}
+			j++
+		default:
+			return j, true
 		}
-		j++
 	}
-	return j
+	return j, true
+}
+
+// skipNohup skips nohup's `--` and reports false for a query that runs nothing.
+func skipNohup(words []string, j int) (int, bool) {
+	for j < len(words) {
+		switch words[j] {
+		case "--":
+			return j + 1, true
+		case "--help", "--version":
+			return j, false
+		default:
+			return j, true
+		}
+	}
+	return j, true
 }
 
 // skipStdoutBuffer skips stdbuf's options (-i, -o, -e take a value).
@@ -651,8 +688,7 @@ func shellPayload(words []string) (string, payloadState) {
 			if w == "--" {
 				break
 			}
-			if strings.HasPrefix(w, "-") && !strings.HasPrefix(w, "--") &&
-				strings.HasSuffix(w, "c") {
+			if hasCommandFlag(w) {
 				if words[i+1] == unknownWord {
 					return "", unknownPayload
 				}
@@ -661,6 +697,15 @@ func shellPayload(words []string) (string, payloadState) {
 		}
 	}
 	return "", noPayload
+}
+
+// hasCommandFlag reports a shell short-option cluster carrying `c` (`-c`, `-lc`,
+// `-cl`, `-ce`): the next word is the command string.
+func hasCommandFlag(word string) bool {
+	if !strings.HasPrefix(word, "-") || strings.HasPrefix(word, "--") || len(word) < 2 {
+		return false
+	}
+	return strings.IndexByte(word[1:], 'c') >= 0
 }
 
 // callWrites reads one simple command: the vault-cli call it runs, the shell

@@ -140,9 +140,10 @@ is refused, as is a write nested more than three shells deep. So is a shell fed 
 stdin (a heredoc or redirection), and a command the bash parser cannot read that still
 names vault-cli and a flag (zsh-only syntax).
 
-A flag that is not the operator's can be removed freely. The operator's board and own
-terminal do not run this hook. A refused session posts the command as an approval card
-with `attention-controller-approve-run`, which runs it outside the hook.
+A flag that is not the operator's can be removed freely. The operator's board does not
+run this hook, and neither does a shell outside Claude Code; a command run inside any
+Claude Code session does. A refused session posts the command as an approval card with
+`attention-controller-approve-run`, which runs it outside the hook.
 
 **The proof is the transcript, never the caller.** `ReadOperatorInput` counts a written
 message (`origin.kind: human` with `promptSource` `typed`, `queued` or
