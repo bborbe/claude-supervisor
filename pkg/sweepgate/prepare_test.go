@@ -7,6 +7,7 @@ package sweepgate
 import (
 	"context"
 	"path/filepath"
+	"time"
 
 	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
@@ -83,6 +84,28 @@ var _ = ginkgo.Describe("prepares one subject", func() {
 		}
 		gomega.Expect(deferred["Deferred Task"]).To(gomega.BeTrue())
 		gomega.Expect(deferred["Next Task"]).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("moves the digest when the fixture's defer date crosses due", func() {
+		early, err := Prepare(ctx, prepareConfig())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		lateCfg := prepareConfig()
+		lateCfg.Now = libtime.CurrentDateTimeGetterFunc(func() libtime.DateTime {
+			return libtime.DateTime(time.Date(2100, 1, 1, 12, 0, 0, 0, time.Local))
+		})
+		late, err := Prepare(ctx, lateCfg)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		deferredOf := func(tasks []Task) bool {
+			for _, task := range tasks {
+				if task.Name == "Deferred Task" {
+					return task.Deferred
+				}
+			}
+			return false
+		}
+		gomega.Expect(deferredOf(early.Tasks)).To(gomega.BeTrue())
+		gomega.Expect(deferredOf(late.Tasks)).To(gomega.BeFalse())
+		gomega.Expect(late.Digest).NotTo(gomega.Equal(early.Digest))
 	})
 
 	ginkgo.It("errors when the subject cannot resolve", func() {

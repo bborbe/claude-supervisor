@@ -60,6 +60,14 @@ func isGateTier(s string) bool {
 	return strings.HasPrefix(s, "goal--") || strings.HasPrefix(s, "topic--")
 }
 
+// gateTierName names the gate tier a subject slug belongs to, for the basis text.
+func gateTierName(s string) string {
+	if strings.HasPrefix(s, "topic--") {
+		return "topic"
+	}
+	return "goal"
+}
+
 // readSessionMarker is the session id this subject's arm record names, or "".
 func (r *Runner) readSessionMarker(s string) (string, bool) {
 	marker, _ := r.stateResolve(s, "session")
@@ -243,8 +251,8 @@ func (r *Runner) classify(
 	if isGateTier(s) && hasPeriod {
 		bound = GoalBoundK * period
 		limit = period + Slack
-		basis = fmt.Sprintf("period=%ds(goal-tier observed) bound=%ds(%dx observed)",
-			int(period), int(bound), GoalBoundK)
+		basis = fmt.Sprintf("period=%ds(%s-tier observed) bound=%ds(%dx observed)",
+			int(period), gateTierName(s), int(bound), GoalBoundK)
 	} else {
 		bound = float64(DeclaredK * interval)
 		switch {
