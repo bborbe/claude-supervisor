@@ -124,14 +124,23 @@ row, or a `running: false` row without the operator's flag and with a live sessi
 The tick's reconcile facts also carry the wanted and actual mode: `FlaggedRow.Mode`
 is the page's `mode:`, and `FlaggedTick.ModeLiveness` measures a live session's
 actual mode through the same `LiveVerdictLiveness` the endpoint reads. When
-`DecideReconcile` says `switch`, the tick runs the same `switchSessionMode`
-helper the endpoint runs (same restart primitive and guards), logs one
-`flagged-tick mode-switch vault=… kind=… name=… session=… mode=… actual_mode=…
-result=… detail=…` line, and skips the row — so a dropped nudge, or a nudge
-refused `busy-target` while the session was mid-turn, lands on a later tick.
-A refusal is not retried inside one tick; the next tick's same decision is the
-retry. The read-only `/api/1.0/openable` path reports `mode-switch` without
-calling the restarter.
+`DecideReconcile` says `switch`, the tick re-reads the page first through the
+optional `WantedModeConfirmer` half of `WantedRows` (`ConfirmWantedMode`, which
+reads ConfirmWanted's fields plus `mode`) and runs `DecideReconcile` again on
+the fresh page and the measured actual mode. The cached list row can still carry
+the old `mode` after a board click, and switching on it would undo the
+operator's switch. Only when the fresh page still asks for a switch does the
+tick run the same `switchSessionMode` helper the endpoint runs (same restart
+primitive and guards) with the page's wanted mode; a page that no longer wants
+the switch is skipped as `page-changed` (`result=skipped:page-changed`), and an
+unreadable page refuses the switch (`result=refused:page-unreadable`). Every
+attempt logs one `flagged-tick mode-switch vault=… kind=… name=… session=…
+mode=… actual_mode=… result=… detail=…` line carrying the wanted mode, the
+session's measured actual mode and the result, and skips the row — so a dropped
+nudge, or a nudge refused `busy-target` while the session was mid-turn, lands on
+a later tick. A refusal is not retried inside one tick; the next tick's same
+decision is the retry. The read-only `/api/1.0/openable` path reports
+`mode-switch` without calling the restarter.
 
 ## Response
 

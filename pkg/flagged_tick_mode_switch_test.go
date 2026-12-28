@@ -51,6 +51,29 @@ func (r *recordingRestarter) RestartSession(_ context.Context, args json.RawMess
 	return []byte("resumed session in " + body.Mode), nil
 }
 
+// fakeWantedMode answers the page re-read a mode switch runs: the mode the page
+// wants now and whether the page still asks for a switch. It also carries the
+// WantedRowConfirmer half so it can sit in FlaggedTick.WantedRows.
+type fakeWantedMode struct {
+	mode         RowMode
+	switchWanted bool
+	err          error
+	calls        int
+	actual       []RowMode
+}
+
+func (f *fakeWantedMode) ConfirmWanted(context.Context, FlaggedRow) (bool, error) {
+	return f.switchWanted, f.err
+}
+
+func (f *fakeWantedMode) ConfirmWantedMode(
+	_ context.Context, _ FlaggedRow, actualMode RowMode,
+) (RowMode, bool, error) {
+	f.calls++
+	f.actual = append(f.actual, actualMode)
+	return f.mode, f.switchWanted, f.err
+}
+
 var _ = ginkgo.Describe("the tick carries the wanted and actual mode", func() {
 	ctx := context.Background()
 	now := time.Date(2026, 12, 22, 16, 0, 0, 0, time.UTC)
@@ -168,6 +191,8 @@ var _ = ginkgo.Describe("the tick carries the wanted and actual mode", func() {
 			row.Key() + ": " + reasonModeSwitchRefused + ":busy-target",
 		))
 		gomega.Expect(lines).To(gomega.HaveLen(1))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("mode=interactive"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("actual_mode=headless"))
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=refused:busy-target"))
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("detail="))
 
@@ -202,6 +227,82 @@ var _ = ginkgo.Describe("the tick carries the wanted and actual mode", func() {
 
 		gomega.Expect(restarter.calls).To(gomega.BeEmpty())
 		gomega.Expect(result.Skipped).To(gomega.ContainElement(row.Key() + ": " + reasonNotAbsent))
+	})
+
+	ginkgo.Describe("the page is re-read before a switch", func() {
+		ginkgo.It("performs no switch when the cached row names the old mode and the page reads the new one", func() {
+			var lines []string
+			restarter := &recordingRestarter{}
+			row := liveRow(SpawnModeHeadless) // the cached list row still names the old mode
+			tick := newModeTick(row, restarter, &fakeModeLiveness{mode: RowModeInteractive}, &lines)
+			confirmer := &fakeWantedMode{mode: RowModeInteractive, switchWanted: false}
+			tick.WantedRows = confirmer
+
+			result := tick.tickFromRows(ctx, []FlaggedRow{row})
+
+			gomega.Expect(confirmer.calls).To(gomega.Equal(1))
+			gomega.Expect(confirmer.actual).To(gomega.Equal([]RowMode{RowModeInteractive}))
+			gomega.Expect(restarter.calls).To(gomega.BeEmpty())
+			gomega.Expect(result.Skipped).To(gomega.ContainElement(row.Key() + ": " + reasonPageChanged))
+			gomega.Expect(result.Opened).To(gomega.BeEmpty())
+			gomega.Expect(lines).To(gomega.HaveLen(1))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("flagged-tick mode-switch"))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("mode=interactive"))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("actual_mode=interactive"))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=skipped:page-changed"))
+		})
+
+		ginkgo.It("switches to the page's wanted mode when the page still wants the switch", func() {
+			var lines []string
+			restarter := &recordingRestarter{}
+			row := liveRow(SpawnModeInteractive)
+			tick := newModeTick(row, restarter, &fakeModeLiveness{mode: RowModeHeadless}, &lines)
+			tick.WantedRows = &fakeWantedMode{mode: RowModeInteractive, switchWanted: true}
+
+			result := tick.tickFromRows(ctx, []FlaggedRow{row})
+
+			gomega.Expect(restarter.calls).To(gomega.HaveLen(1))
+			gomega.Expect(restarter.calls[0].Mode).To(gomega.Equal(SpawnModeInteractive))
+			gomega.Expect(result.Skipped).To(gomega.ContainElement(row.Key() + ": " + reasonModeSwitch))
+			gomega.Expect(lines).To(gomega.HaveLen(1))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("mode=interactive"))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("actual_mode=headless"))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=switched"))
+		})
+
+		ginkgo.It("switches nothing when the page no longer asks for a session", func() {
+			var lines []string
+			restarter := &recordingRestarter{}
+			row := liveRow(SpawnModeInteractive)
+			tick := newModeTick(row, restarter, &fakeModeLiveness{mode: RowModeHeadless}, &lines)
+			tick.WantedRows = &fakeWantedMode{mode: RowModeInteractive, switchWanted: false}
+
+			result := tick.tickFromRows(ctx, []FlaggedRow{row})
+
+			gomega.Expect(restarter.calls).To(gomega.BeEmpty())
+			gomega.Expect(result.Skipped).To(gomega.ContainElement(row.Key() + ": " + reasonPageChanged))
+			gomega.Expect(lines).To(gomega.HaveLen(1))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=skipped:page-changed"))
+		})
+
+		ginkgo.It("refuses the switch when the page cannot be read", func() {
+			var lines []string
+			restarter := &recordingRestarter{}
+			row := liveRow(SpawnModeInteractive)
+			tick := newModeTick(row, restarter, &fakeModeLiveness{mode: RowModeHeadless}, &lines)
+			tick.WantedRows = &fakeWantedMode{err: stderrors.New("vault-cli failed")}
+
+			result := tick.tickFromRows(ctx, []FlaggedRow{row})
+
+			gomega.Expect(restarter.calls).To(gomega.BeEmpty())
+			gomega.Expect(result.Skipped).To(gomega.ContainElement(
+				row.Key() + ": " + reasonModeSwitchRefused + ":page-unreadable",
+			))
+			gomega.Expect(lines).To(gomega.HaveLen(1))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("mode=interactive"))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("actual_mode=headless"))
+			gomega.Expect(lines[0]).To(gomega.ContainSubstring("result=refused:page-unreadable"))
+		})
 	})
 
 	ginkgo.It("does not switch on the read-only openable path", func() {
