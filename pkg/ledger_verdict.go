@@ -285,8 +285,22 @@ func (c *child) applyVerdict(
 	// Carry the child's current reported mode on a terminal write, so a switch
 	// whose own ledger patch was lost heals at the next turn end (or the exit /
 	// reap verdict). An empty or unknown mode never overwrites a valid row value.
+	// ⚠️ The read and the write are serialized under the owner's permissionModeMu
+	// and the mode is resolved from the owner's CURRENT child for the id, so an
+	// older child's late verdict never overwrites a resumed child's mode or a
+	// newer switch.
+	if terminal && c.owner != nil {
+		c.owner.permissionModeMu.Lock()
+		defer c.owner.permissionModeMu.Unlock()
+	}
 	if terminal {
-		if mode := strings.TrimSpace(c.snapshot().PermissionMode); isWritablePermissionMode(mode) {
+		mode := ""
+		if c.owner != nil {
+			mode = strings.TrimSpace(c.owner.currentPermissionModeLocked(c.id, c))
+		} else {
+			mode = strings.TrimSpace(c.snapshot().PermissionMode)
+		}
+		if isWritablePermissionMode(mode) {
 			patch["permission_mode"] = json.RawMessage(strconv.Quote(mode))
 		}
 	}

@@ -1272,8 +1272,9 @@ func (s *RosterToolServer) setAgentPermissionMode(
 	previous := session.PermissionMode
 	var reported string
 	ledgerRecorded := false
+	ledgerWriteFailed := false
 	if recorder, ok := s.Supervisor.(PermissionModeLedgerRecorder); ok {
-		reported, ledgerRecorded, err = recorder.SetPermissionModeRecorded(
+		reported, ledgerRecorded, ledgerWriteFailed, err = recorder.SetPermissionModeRecorded(
 			ctx, session.ID, body.Mode,
 		)
 	} else {
@@ -1295,11 +1296,13 @@ func (s *RosterToolServer) setAgentPermissionMode(
 		"requested":       body.Mode,
 		"recorded":        recorded,
 		// ledger_recorded reports whether the spawn-ledger row carries the
-		// switched mode — the value a resume reads. It is false when the patch
-		// could not land, and the warning says what that means.
+		// switched mode — the value a resume reads. It is false when no ledger is
+		// wired or the row still names another mode; ledger_warning is set ONLY
+		// when a real write failed (never for an unconfigured ledger or an
+		// empty/unknown mode, which are not write failures).
 		"ledger_recorded": ledgerRecorded,
 	}
-	if !ledgerRecorded {
+	if ledgerWriteFailed {
 		reply["ledger_warning"] = "the permission mode could not be recorded on the spawn ledger — " +
 			"a resume could use the old mode"
 	}
