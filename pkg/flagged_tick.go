@@ -648,7 +648,9 @@ type FlaggedTick struct {
 	// for a finished row. Nil closes none of them.
 	DetachedSessions DetachedSessionReader
 	// WantedRows re-reads an admitted row's page before it is opened, so a stale
-	// list row never undoes the operator's stop. Nil skips the re-read.
+	// list row never undoes the operator's stop. Its optional WantedModeConfirmer
+	// half re-reads the page before a mode switch, so a stale list row never
+	// undoes a switch the operator just made. Nil skips the re-read.
 	WantedRows WantedRowConfirmer
 	// Restarter runs a mode switch through the restart primitive — the same
 	// guarded kill+resume the reconcile endpoint uses — so a switch whose nudge
@@ -2386,17 +2388,46 @@ func decision(
 // was dropped, or was refused busy-target while the session was mid-turn, lands
 // on a later tick. A refusal is logged and retried on the next tick by the same
 // decision; nothing is retried inside one tick.
+//
+// The page is re-read before the switch when WantedRows carries the optional
+// WantedModeConfirmer half, because the decision that chose the switch came
+// from vault-api's cached list row: a mode the operator just changed from the
+// board still reads as the old mode in the list, and switching on it would undo
+// the operator's switch. The page's wanted mode is what the switch targets, and
+// a page that no longer wants a switch is skipped as page-changed.
 func (t *FlaggedTick) switchModeRow(ctx context.Context, row FlaggedRow, actualMode RowMode) string {
-	result, detail := switchSessionMode(ctx, t.Restarter, row.Kind, row.Name, row.SessionID, row.Mode)
-	t.logf(
-		"flagged-tick mode-switch vault=%s kind=%s name=%s session=%s mode=%s actual_mode=%s result=%s detail=%q",
-		row.Vault, row.Kind, strconvQuote(row.Name), row.SessionID, row.Mode, actualMode,
-		result, truncateRunes(detail, maxAutoCloseLogDetail),
-	)
+	wantedMode := row.Mode
+	if confirmer, ok := t.WantedRows.(WantedModeConfirmer); ok {
+		pageMode, switchWanted, err := confirmer.ConfirmWantedMode(ctx, row, actualMode)
+		if err != nil {
+			t.logModeSwitch(row, row.Mode, actualMode, "refused:page-unreadable", err.Error())
+			return reasonModeSwitchRefused + ":page-unreadable"
+		}
+		if !switchWanted {
+			t.logModeSwitch(row, string(pageMode), actualMode, "skipped:"+reasonPageChanged, "")
+			return reasonPageChanged
+		}
+		wantedMode = string(pageMode)
+	}
+	result, detail := switchSessionMode(ctx, t.Restarter, row.Kind, row.Name, row.SessionID, wantedMode)
+	t.logModeSwitch(row, wantedMode, actualMode, result, detail)
 	if strings.HasPrefix(result, "refused:") {
 		return reasonModeSwitchRefused + ":" + strings.TrimPrefix(result, "refused:")
 	}
 	return reasonModeSwitch
+}
+
+// logModeSwitch writes the one mode-switch line for a row: the wanted mode, the
+// session's measured actual mode and the result — switched, refused or skipped —
+// so a switch-back is visible in the daemon log rather than silent.
+func (t *FlaggedTick) logModeSwitch(
+	row FlaggedRow, wantedMode string, actualMode RowMode, result, detail string,
+) {
+	t.logf(
+		"flagged-tick mode-switch vault=%s kind=%s name=%s session=%s mode=%s actual_mode=%s result=%s detail=%q",
+		row.Vault, row.Kind, strconvQuote(row.Name), row.SessionID, wantedMode, actualMode,
+		result, truncateRunes(detail, maxAutoCloseLogDetail),
+	)
 }
 
 // reconcileFactsForDecision projects one tick row onto the shared reconcile

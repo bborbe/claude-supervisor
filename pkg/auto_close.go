@@ -143,6 +143,21 @@ type WantedRowConfirmer interface {
 	ConfirmWanted(ctx context.Context, row FlaggedRow) (bool, error)
 }
 
+// WantedModeConfirmer re-reads one row's page right before the tick switches
+// its session's mode, because the decision that chose the switch came from
+// vault-api's cached list row.
+//
+// The cached row can still carry the old `mode`: a board click the operator just
+// made has not reached the list yet, and switching on that stale row would undo
+// the operator's switch. A page that already matches the session — or that
+// stopped asking for a session — is not switched.
+type WantedModeConfirmer interface {
+	// ConfirmWantedMode reports whether the fresh page still asks for a mode
+	// switch, given the live session's actual mode, and the mode it wants. An
+	// error means the page could not be read.
+	ConfirmWantedMode(ctx context.Context, row FlaggedRow, actualMode RowMode) (RowMode, bool, error)
+}
+
 // VaultCLIStoppedRowConfirmer confirms a stopped or a wanted row from the page
 // file itself, through the page read and the decision the reconcile endpoint uses.
 type VaultCLIStoppedRowConfirmer struct {
@@ -188,6 +203,29 @@ func (c VaultCLIStoppedRowConfirmer) ConfirmWanted(
 		Actual:          RowActualAbsent,
 		HoldOrDeferred:  pageHoldOrDeferred(page, c.Now),
 	}) == ReconcileOpen, nil
+}
+
+// ConfirmWantedMode implements WantedModeConfirmer.
+func (c VaultCLIStoppedRowConfirmer) ConfirmWantedMode(
+	ctx context.Context, row FlaggedRow, actualMode RowMode,
+) (RowMode, bool, error) {
+	page, err := readReconcilePageKeys(
+		ctx, c.VaultCLI, row.Vault, row.Kind, row.Name, reconcileConfirmWantedModeKeys,
+	)
+	if err != nil {
+		return RowModeUnknown, false, errors.Wrapf(ctx, err, "confirm wanted mode %s %q", row.Kind, row.Name)
+	}
+	action := DecideReconcile(ReconcileFacts{
+		Running:         page.Running,
+		RunningSet:      page.RunningSet,
+		OperatorFlagged: page.operatorFlagged(),
+		Terminal:        terminalTaskStatus(page.Status),
+		Actual:          RowActualLive,
+		HoldOrDeferred:  pageHoldOrDeferred(page, c.Now),
+		Mode:            page.Mode,
+		ActualMode:      actualMode,
+	})
+	return RowMode(page.Mode), action == ReconcileSwitch, nil
 }
 
 // closeHeldAndDeferred closes the live session of every held or beyond-floor

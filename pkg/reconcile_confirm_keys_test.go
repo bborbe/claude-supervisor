@@ -39,6 +39,37 @@ var _ = ginkgo.Describe("the reconcile confirmers read only the fields their dec
 		}))
 	})
 
+	ginkgo.It("ConfirmWantedMode reads ConfirmWanted's fields plus mode", func() {
+		runner := &keyRecordingRunner{fields: map[string]string{
+			"status": "in_progress", "running": "true", "flag": "true", "flag_set_by": "operator", "mode": "interactive",
+		}}
+		mode, wanted, err := VaultCLIStoppedRowConfirmer{VaultCLI: runner}.ConfirmWantedMode(
+			context.Background(),
+			FlaggedRow{Kind: "task", Vault: "v", Name: "Row", Mode: SpawnModeHeadless},
+			RowModeHeadless,
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mode).To(gomega.Equal(RowModeInteractive))
+		gomega.Expect(wanted).To(gomega.BeTrue())
+		gomega.Expect(runner.keys).To(gomega.Equal([]string{
+			"status", "flag", "flag_set_by", "defer_date", "running", "mode",
+		}))
+	})
+
+	ginkgo.It("ConfirmWantedMode answers no switch when the page's mode already matches the actual mode", func() {
+		runner := &keyRecordingRunner{fields: map[string]string{
+			"status": "in_progress", "running": "true", "flag": "true", "flag_set_by": "operator", "mode": "interactive",
+		}}
+		mode, wanted, err := VaultCLIStoppedRowConfirmer{VaultCLI: runner}.ConfirmWantedMode(
+			context.Background(),
+			FlaggedRow{Kind: "task", Vault: "v", Name: "Row", Mode: SpawnModeHeadless},
+			RowModeInteractive,
+		)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(mode).To(gomega.Equal(RowModeInteractive))
+		gomega.Expect(wanted).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("ConfirmStopped reads the six fields DecideReconcile consumes", func() {
 		runner := &keyRecordingRunner{fields: map[string]string{
 			"status": "in_progress", "claude_session_id": "s1", "running": "false",

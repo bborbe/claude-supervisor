@@ -21,4 +21,8 @@ var _ = ginkgo.It("the flagged tick re-reads a page before it opens or closes it
 	)
 	gomega.Expect(tick.StoppedRows).NotTo(gomega.BeNil())
 	gomega.Expect(tick.WantedRows).NotTo(gomega.BeNil())
+	// The same confirmer carries the mode re-read the tick runs before a switch.
+	confirmer, ok := tick.WantedRows.(pkg.WantedModeConfirmer)
+	gomega.Expect(ok).To(gomega.BeTrue())
+	gomega.Expect(confirmer).NotTo(gomega.BeNil())
 })
