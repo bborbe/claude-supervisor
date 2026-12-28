@@ -103,7 +103,8 @@ func CommandMismatch(tool string, cardInput, parkInput map[string]any, payload s
 		return ""
 	}
 	if runesLen(payload) >= CardPayloadCap {
-		if strings.HasPrefix(fmt.Sprint(parked), fmt.Sprint(displayed)) {
+		if shown := fmt.Sprint(displayed); shown != "" &&
+			strings.HasPrefix(fmt.Sprint(parked), shown) {
 			return ""
 		}
 		return fmt.Sprintf("card payload truncated at %d runes — cannot verify it names this park's %s",

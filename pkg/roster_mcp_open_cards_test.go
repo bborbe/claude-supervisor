@@ -246,6 +246,29 @@ var _ = ginkgo.Describe("CachedOpenCards", func() {
 		gomega.Expect(err).To(gomega.MatchError(context.Canceled))
 	})
 
+	ginkgo.It("serves OpenCards from the same cache entry OpenSessionIDs fills", func() {
+		inner := &fakeOpenCardList{
+			fakeOpenCards: fakeOpenCards{ids: map[string]struct{}{"a": {}}},
+			cards: []BoardItem{{
+				ItemID: "card-1", ProducerID: "a", AnswerMechanism: "permission",
+			}},
+		}
+		now := time.Unix(0, 0)
+		reader := NewCachedOpenCards(inner, time.Second, func() time.Time { return now })
+		_, err := reader.OpenSessionIDs(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+
+		inner.cards = nil
+		lister, ok := reader.(interface {
+			OpenCards(context.Context) ([]BoardItem, error)
+		})
+		gomega.Expect(ok).To(gomega.BeTrue())
+		cached, err := lister.OpenCards(context.Background())
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(cached).To(gomega.HaveLen(1))
+		gomega.Expect(cached[0].ItemID).To(gomega.Equal("card-1"))
+	})
+
 	ginkgo.It("returns nil for a nil inner", func() {
 		gomega.Expect(NewCachedOpenCards(nil, time.Second, nil)).To(gomega.BeNil())
 	})

@@ -59,6 +59,14 @@ func (c *CachedOpenCards) OpenSessionIDs(
 	if !c.at.IsZero() && c.now().Sub(c.at) < c.ttl {
 		return c.ids, nil
 	}
+	if lister, ok := c.inner.(interface {
+		OpenCards(context.Context) ([]BoardItem, error)
+	}); ok {
+		if _, err := c.refreshCardsLocked(ctx, lister); err != nil {
+			return nil, err
+		}
+		return c.ids, nil
+	}
 	ids, err := c.inner.OpenSessionIDs(ctx)
 	if err != nil {
 		return nil, err
@@ -72,7 +80,7 @@ func (c *CachedOpenCards) OpenSessionIDs(
 func (c *CachedOpenCards) OpenCards(ctx context.Context) ([]BoardItem, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.at.IsZero() && c.now().Sub(c.at) < c.ttl {
+	if !c.at.IsZero() && c.now().Sub(c.at) < c.ttl && c.cards != nil {
 		return c.cards, nil
 	}
 	lister, ok := c.inner.(interface {
@@ -81,6 +89,18 @@ func (c *CachedOpenCards) OpenCards(ctx context.Context) ([]BoardItem, error) {
 	if !ok {
 		return nil, errors.Errorf(ctx, "open card lister is not wired")
 	}
+	return c.refreshCardsLocked(ctx, lister)
+}
+
+// refreshCardsLocked reads the open cards through lister and fills both cache
+// views (the cards and the producer-id set derived from them). The caller holds
+// c.mu.
+func (c *CachedOpenCards) refreshCardsLocked(
+	ctx context.Context,
+	lister interface {
+		OpenCards(context.Context) ([]BoardItem, error)
+	},
+) ([]BoardItem, error) {
 	cards, err := lister.OpenCards(ctx)
 	if err != nil {
 		return nil, err
