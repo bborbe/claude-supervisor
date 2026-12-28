@@ -147,11 +147,11 @@ func noteStaleCachedRows(
 func rowSetMismatchError(ctx context.Context, rows []sweepgate.Row, tracked []string) error {
 	classified := make(map[string]bool, len(rows))
 	for _, row := range rows {
-		classified[row.Name] = true
+		classified[strings.TrimSpace(row.Name)] = true
 	}
 	trackedSet := make(map[string]bool, len(tracked))
 	for _, name := range tracked {
-		trackedSet[name] = true
+		trackedSet[strings.TrimSpace(name)] = true
 	}
 	missing := make([]string, 0)
 	for name := range trackedSet {

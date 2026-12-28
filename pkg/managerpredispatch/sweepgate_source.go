@@ -171,12 +171,17 @@ func (s *sweepgateSubjectSource) Page(
 }
 
 func sweepgateSubjectKindAndName(relPath string) (kind, id string, ok bool) {
+	// The page id is the name WITHOUT its `.md` suffix: the content route is
+	// addressed `/topics/<id>/content` and the row lookup keys on the bare name,
+	// so keeping the suffix would request `/topics/<name>.md/content` and match no
+	// row. Trim exactly one suffix, so a page whose name ends in `.md` keeps it.
+	clean := strings.TrimSuffix(relPath, ".md")
 	for _, candidate := range []struct{ dir, kind string }{
 		{"23 Topics/", sweepgate.SubjectKindTopic},
 		{"24 Goals/", sweepgate.SubjectKindGoal},
 	} {
-		if strings.HasPrefix(relPath, candidate.dir) && len(relPath) > len(candidate.dir) {
-			return candidate.kind, relPath[len(candidate.dir):], true
+		if strings.HasPrefix(clean, candidate.dir) && len(clean) > len(candidate.dir) {
+			return candidate.kind, clean[len(candidate.dir):], true
 		}
 	}
 	return "", "", false
