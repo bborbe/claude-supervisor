@@ -117,6 +117,10 @@ This is the intended behavior. It does not hold in every case today.
 excluded and a budget. Compare standstill and prompts with the numbers from before. No code changes
 for it.
 
+**Decided by the operator on 2026-12-28, not built yet:** inside an approved plan, one worker per
+*part* of a box instead of one per box, and all missing tasks created at once instead of one per
+round. Outside an approved plan, today's stricter limits stay.
+
 **Not decided yet, each one separately:**
 
 - the service checks open boxes itself and starts approved work (R3, R6)
