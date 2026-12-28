@@ -159,29 +159,89 @@ func callWords(call *syntax.CallExpr, values map[string]string) []string {
 	return words
 }
 
-// argWords returns the words one argument becomes.
+// argWords returns the words one argument becomes. Only the text of unquoted
+// parameter expansions is split on whitespace, the way the shell splits it; quoted
+// spans and literals stay in their word.
 func argWords(word *syntax.Word, values map[string]string) []string {
 	if word == nil {
 		return []string{unknownWord}
 	}
-	value := partsValue(word.Parts, values, false)
-	if value == unknownWord {
-		return []string{unknownWord}
-	}
 	if !hasUnquotedExpansion(word.Parts, false) {
+		value := partsValue(word.Parts, values, false)
+		if value == unknownWord {
+			return []string{unknownWord}
+		}
 		return []string{value}
 	}
-	fields := strings.Fields(value)
-	if len(fields) == 0 {
-		return nil
-	}
+	fields := partsFields(word.Parts, values)
 	for i, field := range fields {
-		if hasBraceExpansion(field) || strings.ContainsAny(field, "*?[") {
+		if field != unknownWord && (hasBraceExpansion(field) || strings.ContainsAny(field, "*?[")) {
 			// The shell globs or brace-expands the expanded text too.
 			fields[i] = unknownWord
 		}
 	}
 	return fields
+}
+
+// partsFields splits a word the way the shell does: an unquoted parameter
+// expansion's value is split on whitespace; a quoted span or literal is not.
+func partsFields(parts []syntax.WordPart, values map[string]string) []string {
+	var fields []string
+	var cur strings.Builder
+	hasCur := false
+	flush := func() {
+		if hasCur {
+			fields = append(fields, cur.String())
+			cur.Reset()
+			hasCur = false
+		}
+	}
+	for _, part := range parts {
+		expansion, isExpansion := part.(*syntax.ParamExp)
+		if !isExpansion {
+			text := partsValue([]syntax.WordPart{part}, values, false)
+			if text == unknownWord {
+				flush()
+				fields = append(fields, unknownWord)
+				continue
+			}
+			cur.WriteString(text)
+			hasCur = true
+			continue
+		}
+		value, known := values[plainParameter(expansion)]
+		if !known || value == unknownWord {
+			flush()
+			fields = append(fields, unknownWord)
+			continue
+		}
+		leading := len(value) > 0 && isShellSpace(value[0])
+		trailing := len(value) > 0 && isShellSpace(value[len(value)-1])
+		pieces := strings.Fields(value)
+		if len(pieces) == 0 {
+			flush()
+			continue
+		}
+		if leading {
+			flush()
+		}
+		cur.WriteString(pieces[0])
+		hasCur = true
+		for _, piece := range pieces[1:] {
+			flush()
+			cur.WriteString(piece)
+			hasCur = true
+		}
+		if trailing {
+			flush()
+		}
+	}
+	flush()
+	return fields
+}
+
+func isShellSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\v' || b == '\f'
 }
 
 // hasUnquotedExpansion reports an unquoted parameter expansion in parts, which the
@@ -374,32 +434,82 @@ func callShellReadsStdin(
 	if call == nil || len(call.Args) == 0 {
 		return false
 	}
-	words := callWords(call, values)
-	u := unwrap(words)
-	if u.index < 0 || u.index >= len(words) {
+	if !fedByPipe && !stdinFed {
 		return false
+	}
+	return wordsReadStdin(callWords(call, values), 0, fedByPipe, sourceMentionsWrite)
+}
+
+// wordsReadStdin reports a command that reads its script from stdin: a shell with
+// no -c string and no script operand (or with -s), also reached through a wrapper
+// or a command string (`sudo -s`, `env -S`, `eval`).
+func wordsReadStdin(words []string, depth int, fedByPipe, sourceMentionsWrite bool) bool {
+	if depth > flagWriteMaxDepth {
+		return true
+	}
+	u := unwrap(words)
+	if u.unknown {
+		return true
+	}
+	if u.hasPayload {
+		if u.payload == unknownWord {
+			return true
+		}
+		return commandStringReadsStdin(u.payload, depth+1, fedByPipe, sourceMentionsWrite)
+	}
+	if u.index < 0 || u.index >= len(words) {
+		// e.g. `sudo -s` with no command: a shell reading stdin.
+		return true
 	}
 	base := path.Base(words[u.index])
 	programUnknown := words[u.index] == unknownWord
-	if !shellPrograms[base] && !programUnknown {
-		return false
-	}
-	if shellPrograms[base] {
-		_, state, hasOperand, hasS := parseShellOptions(words[u.index+1:], base == "fish")
-		if state != noPayload {
-			return false // a -c string, or an option form the CallExpr refuses
+	if base == "eval" {
+		if len(words) < 2 {
+			return false
 		}
-		if hasOperand && !hasS {
-			return false // a script file operand
+		if slices.Contains(words[1:], unknownWord) {
+			return true
 		}
+		return commandStringReadsStdin(
+			strings.Join(words[1:], " "), depth+1, fedByPipe, sourceMentionsWrite,
+		)
 	}
-	if fedByPipe {
-		// A literal shell on the right of a pipe reads the script from the pipe.
-		// A computed program is only refused when the pipe's left side names
-		// vault-cli or a flag: `tr … | $RUNNER` is a script, not a shell.
-		return !programUnknown || sourceMentionsWrite
+	if !shellPrograms[base] {
+		return programUnknown && (!fedByPipe || sourceMentionsWrite)
 	}
-	return stdinFed
+	_, state, hasOperand, hasS := parseShellOptions(words[u.index+1:], base == "fish")
+	if state != noPayload {
+		return false // a -c string, or an option form the CallExpr refuses
+	}
+	if hasOperand && !hasS {
+		return false // a script file operand
+	}
+	if fedByPipe && programUnknown {
+		return sourceMentionsWrite
+	}
+	return true
+}
+
+// commandStringReadsStdin reports a command string that runs a shell reading stdin.
+func commandStringReadsStdin(command string, depth int, fedByPipe, sourceMentionsWrite bool) bool {
+	file, err := syntax.NewParser(syntax.Variant(syntax.LangBash)).
+		Parse(strings.NewReader(command), "")
+	if err != nil {
+		return dequotedMentionsFlagWrite(command)
+	}
+	found := false
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if found {
+			return false
+		}
+		if call, ok := node.(*syntax.CallExpr); ok && call != nil && len(call.Args) > 0 {
+			if wordsReadStdin(callWords(call, nil), depth, fedByPipe, sourceMentionsWrite) {
+				found = true
+			}
+		}
+		return !found
+	})
+	return found
 }
 
 // stmtMentionsWrite reports whether a statement names vault-cli or a flag in its
@@ -936,7 +1046,9 @@ func parseShellOptions(words []string, fish bool) (string, payloadState, bool, b
 			}
 			switch name {
 			case "rcfile", "init-file":
-				i++
+				if !hasValue {
+					i++
+				}
 			case "login", "noprofile", "norc", "posix", "verbose", "version", "help",
 				"restricted", "debugger", "dump-strings", "dump-po-strings", "noediting":
 			default:
@@ -1030,6 +1142,10 @@ func callWrites(words []string, depth int) []FlagWrite {
 		case unknownPayload:
 			return []FlagWrite{{Unresolved: true}}
 		case literalPayload:
+			if u.viaXargs && hasXargsPlaceholder(words, payload) {
+				// xargs substitutes its input into the command string.
+				return []FlagWrite{{Unresolved: true}}
+			}
 			return flagWrites(payload, depth+1)
 		}
 		if u.viaXargs {
@@ -1065,6 +1181,54 @@ func callChangesDir(words []string) bool {
 		if strings.Contains(w, "cd ") || strings.HasPrefix(w, "cd\t") {
 			return true
 		}
+	}
+	return false
+}
+
+// hasXargsPlaceholder reports a shell command string carrying an xargs
+// placeholder in command position (`bash -c '{}'`), where xargs substitutes its
+// input to be run as a command. A placeholder passed as data (`echo {}`) is not.
+func hasXargsPlaceholder(words []string, payload string) bool {
+	placeholders := []string{"{}"}
+	for i, w := range words {
+		if (w == "-I" || w == "-i" || w == "--replace") && i+1 < len(words) && words[i+1] != "" {
+			placeholders = append(placeholders, words[i+1])
+		}
+		if strings.HasPrefix(w, "-I") && len(w) > 2 {
+			placeholders = append(placeholders, w[2:])
+		}
+	}
+	for _, ph := range placeholders {
+		for i := 0; i+len(ph) <= len(payload); i++ {
+			if payload[i:i+len(ph)] == ph && atCommandPosition(payload[:i]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// atCommandPosition reports whether the text before a word leaves it in command
+// position: at the start, after a separator or subshell opener, or after a shell
+// keyword.
+func atCommandPosition(prefix string) bool {
+	trimmed := strings.TrimRight(prefix, " \t")
+	if trimmed == "" {
+		return true
+	}
+	if strings.IndexByte(";&|(\n`", trimmed[len(trimmed)-1]) >= 0 {
+		return true
+	}
+	if strings.HasSuffix(trimmed, "$(") {
+		return true
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return true
+	}
+	switch fields[len(fields)-1] {
+	case "then", "do", "else", "if", "while", "until", "!", "time":
+		return true
 	}
 	return false
 }
@@ -1205,7 +1369,12 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 	kind, verb, field := operand(0), operand(1), operand(3)
 	write.Kind, write.Page = kind, operand(2)
 	switch kind {
-	case "task", "goal", "topic", unknownWord:
+	case "task", "goal", "topic":
+	case unknownWord:
+		// An unquoted expansion can split into several words and shift every
+		// operand after it.
+		write.Unresolved = true
+		return write, true
 	default:
 		return FlagWrite{}, false
 	}
