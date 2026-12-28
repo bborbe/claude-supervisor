@@ -519,7 +519,9 @@ func (s *supervisor) fillResumeOptionsFromLedger(
 	if options.Model == "" {
 		options.Model = row.Model
 	}
-	if options.Policy == "" {
+	// A PTY resume refuses a policy (validatePTYOptions: policy reaches a headless
+	// worker only), so the recorded policy is filled for headless resumes only.
+	if options.Policy == "" && options.Multiplexer == "" {
 		options.Policy = row.Policy
 	}
 	if options.Vault == "" {

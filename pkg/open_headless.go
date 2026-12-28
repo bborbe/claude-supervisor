@@ -187,7 +187,17 @@ func (s *RosterToolServer) applyRecordedResumeConfig(
 		options.Policy = row.Policy
 	}
 	if strings.TrimSpace(body.Vault) == "" && row.Vault != "" {
-		options.Vault = row.Vault
+		// ⚠️ The vault-family guard ran on the REQUEST's vault, so a recorded
+		// vault from another family would bypass it if adopted unchecked. Validate
+		// the recorded vault with the same guard before applying it.
+		if err := RefuseForeignVault(ctx, s.OwnVault, row.Vault, ""); err != nil {
+			log.Printf(
+				"WARNING: resume of %s: recorded vault %q is outside this daemon's family — ignoring it",
+				shortSessionID(body.Resume), row.Vault,
+			)
+		} else {
+			options.Vault = row.Vault
+		}
 	}
 	return options
 }

@@ -137,6 +137,18 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 			gomega.Expect(logs.String()).To(gomega.ContainSubstring("launcher"))
 		})
 
+		// A PTY resume refuses a policy (validatePTYOptions), so the recorded
+		// policy must not be filled for one.
+		ginkgo.It("does not fill the recorded policy on a PTY resume", func() {
+			sup := newSupervisorWithLedger(map[string]LedgerRow{
+				resumed: {SessionID: resumed, Policy: "/tmp/policy.json"},
+			}, nil)
+			got := sup.fillResumeOptionsFromLedger(context.Background(), resumed, SpawnOptions{
+				Multiplexer: MultiplexerTmux,
+			})
+			gomega.Expect(got.Policy).To(gomega.BeEmpty())
+		})
+
 		ginkgo.It("keeps explicit request values over the recorded ones", func() {
 			sup := newSupervisorWithLedger(map[string]LedgerRow{
 				resumed: {
@@ -374,6 +386,23 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 			}, SpawnOptions{Launcher: "/usr/local/bin/cc-derived"})
 			gomega.Expect(got.Launcher).To(gomega.Equal("/usr/local/bin/cc-derived"))
 			gomega.Expect(logs.String()).To(gomega.ContainSubstring("launcher"))
+		})
+
+		// The vault-family guard ran on the REQUEST's vault; a recorded vault from
+		// another family must not bypass it.
+		ginkgo.It("ignores a recorded vault outside this daemon's family", func() {
+			logs := captureLog()
+			server := &RosterToolServer{
+				OwnVault: DaemonVault{Name: "private-personal"},
+				LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
+					resumed: {SessionID: resumed, Vault: "seibert-personal"},
+				}},
+			}
+			got := server.applyRecordedResumeConfig(context.Background(), spawnAgentArgs{
+				Resume: resumed,
+			}, SpawnOptions{Vault: "private-personal"})
+			gomega.Expect(got.Vault).To(gomega.Equal("private-personal"))
+			gomega.Expect(logs.String()).To(gomega.ContainSubstring("family"))
 		})
 
 		ginkgo.It("keeps the values the request named explicitly", func() {
