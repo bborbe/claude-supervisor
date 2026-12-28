@@ -318,32 +318,41 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 	})
 
 	ginkgo.Describe("SpawnOpenHeadless resume", func() {
-		ginkgo.It("does not apply the page shipping default over the recorded mode", func() {
-			dir := ginkgo.GinkgoT().TempDir()
-			launcher := writeResumeLauncher(dir, "cc-test")
-			supervisor := &toolSupervisor{live: make(chan Event, 64)}
-			server := withAnswerPath(&RosterToolServer{
-				Supervisor: supervisor,
-				Spawner:    &fakeSpawner{},
-				Vaults: &fakeVaults{vaults: []Vault{{
-					Name: "test-vault", Path: dir, WorkerLauncher: launcher,
-				}}},
-				VaultAPI: &fakeVaultTaskRows{},
-				LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
-					resumed: {SessionID: resumed, PermissionMode: "auto"},
-				}},
-			})
-			_, _, err := server.SpawnOpenHeadless(context.Background(), OpenHeadlessRequest{
-				Vault:    "test-vault",
-				Task:     "Some Task",
-				Resume:   resumed,
-				Prompt:   "continue",
-				Shipping: true,
-			})
-			gomega.Expect(err).To(gomega.BeNil())
-			gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
-			gomega.Expect(supervisor.spawned[0].PermissionMode).To(gomega.Equal("auto"))
-		})
+		// The open route's resume (open_rows / the open endpoint) starts the child
+		// in the recorded mode: a worker recorded acceptEdits stays acceptEdits
+		// even when the task page carries no shipping flag, and the page's
+		// shipping default never overrides a recorded auto.
+		ginkgo.DescribeTable("starts the resumed child in the recorded mode",
+			func(recorded string, pageShipping bool, wantMode string) {
+				dir := ginkgo.GinkgoT().TempDir()
+				launcher := writeResumeLauncher(dir, "cc-test")
+				supervisor := &toolSupervisor{live: make(chan Event, 64)}
+				server := withAnswerPath(&RosterToolServer{
+					Supervisor: supervisor,
+					Spawner:    &fakeSpawner{},
+					Vaults: &fakeVaults{vaults: []Vault{{
+						Name: "test-vault", Path: dir, WorkerLauncher: launcher,
+					}}},
+					VaultAPI: &fakeVaultTaskRows{},
+					LedgerLookup: fakeLedgerLookup{rows: map[string]LedgerRow{
+						resumed: {SessionID: resumed, PermissionMode: recorded},
+					}},
+				})
+				_, _, err := server.SpawnOpenHeadless(context.Background(), OpenHeadlessRequest{
+					Vault:    "test-vault",
+					Task:     "Some Task",
+					Resume:   resumed,
+					Prompt:   "continue",
+					Shipping: pageShipping,
+				})
+				gomega.Expect(err).To(gomega.BeNil())
+				gomega.Expect(supervisor.spawned).To(gomega.HaveLen(1))
+				gomega.Expect(supervisor.spawned[0].PermissionMode).To(gomega.Equal(wantMode))
+			},
+			ginkgo.Entry("recorded acceptEdits, no shipping flag", "acceptEdits", false, "acceptEdits"),
+			ginkgo.Entry("recorded acceptEdits, page shipping true", "acceptEdits", true, "acceptEdits"),
+			ginkgo.Entry("recorded auto, page shipping true", "auto", true, "auto"),
+		)
 	})
 
 	ginkgo.Describe("applyRecordedResumeConfig", func() {
