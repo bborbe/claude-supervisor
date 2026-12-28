@@ -114,6 +114,9 @@ func Main(ctx context.Context, argv []string, out, errOut io.Writer) int {
 			Seen: seen, SeenUnreadable: seenUnreadable, Answering: answering,
 			Expect: expect, MaxTier: opts.maxTier, RoleHuman: roleHuman, SpawnEdge: spawnEdge,
 			ScopeAdmission: loaded.scopeAdmit,
+			ParkByRequestID: func(producer, requestID string) *BoundPark {
+				return readBoundPark(loaded.wrapperBase, loaded.timeout, producer, requestID)
+			},
 		})
 		_, _ = fmt.Fprintln(out, mustJSON(verdict))
 		return verdict
@@ -344,6 +347,37 @@ func httpGetJSON(url string, timeout time.Duration) (any, int, bool) {
 		return nil, resp.StatusCode, false
 	}
 	return body, resp.StatusCode, true
+}
+
+// readBoundPark reads the wrapper's own record for one pending request id.
+//
+// ⚠️ The session list reports only the question the child registered LAST; a
+// worker can hold more than one pending permission request (its own park plus a
+// helper's), so the park a card is BOUND to is not always `row["question"]`.
+// The wrapper keeps every pending request keyed by its request id and exposes
+// it at `/api/1.0/sessions/{id}/question/{request_id}`. A request the wrapper
+// does not hold reads back as a zero question, so a mismatched id returns nil
+// and the caller falls back to the current question.
+func readBoundPark(wrapperBase string, timeout time.Duration, producer, requestID string) *BoundPark {
+	body, status, ok := httpGetJSON(
+		wrapperBase+"/api/1.0/sessions/"+producer+"/question/"+requestID, timeout,
+	)
+	if !ok || status != http.StatusOK {
+		return nil
+	}
+	payload, ok := body.(map[string]any)
+	if !ok {
+		return nil
+	}
+	question, _ := payload["question"].(map[string]any)
+	if question == nil {
+		return nil
+	}
+	if id, _ := question["request_id"].(string); id != requestID {
+		return nil
+	}
+	answered, _ := payload["answered"].(bool)
+	return &BoundPark{Question: question, Answered: answered}
 }
 
 func readItem(storeBase string, timeout time.Duration, itemID string) (map[string]any, bool) {
