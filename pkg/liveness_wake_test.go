@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"os"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -96,6 +97,21 @@ var _ = ginkgo.Describe("manager wake", func() {
 		gomega.Expect(*typed).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("refuses a live manager running as a background (bg) session", func() {
+		// ⚠️ A bg session holds a pty from the harness's bg-pty-host, not a WezTerm pane,
+		// so the pane wake can never reach it. Refused by name rather than left as a
+		// NO-PANE lookup miss.
+		fx, typed := newWake()
+		fx.ResolvePane = func(context.Context, string) (string, PaneMiss) {
+			return "", PaneMissTTYNotAPanePrefix + "ttys019"
+		}
+		fx.IsBackgroundSession = func(context.Context, string) bool { return true }
+		run := RunWake(ctx, "Some Goal", "auto", "15", false, fx)
+		gomega.Expect(run.Line).To(gomega.Equal(
+			`REFUSED reason=bg-session subject="Some Goal" session=11111111 live=yes`))
+		gomega.Expect(*typed).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("names the reason when the pane lookup misses a live manager", func() {
 		fx, _ := newWake()
 		fx.ResolvePane = func(context.Context, string) (string, PaneMiss) {
@@ -126,6 +142,20 @@ var _ = ginkgo.Describe("manager wake", func() {
 		run := RunWake(ctx, "Some Goal", "auto", "15", false, fx)
 		gomega.Expect(run.Line).To(gomega.Equal("woke session=11111111 live=unknown"))
 		gomega.Expect(*typed).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("reads kind: bg from the session registry record", func() {
+		dir, err := os.MkdirTemp("", "sessions-*")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		ginkgo.DeferCleanup(func() { _ = os.RemoveAll(dir) })
+		bg := `{"pid":91644,"sessionId":"` + sid + `","kind":"bg"}`
+		interactive := `{"pid":52848,"sessionId":"22222222-3333-4444-8555-666666666666","kind":"interactive"}`
+		gomega.Expect(os.WriteFile(dir+"/91644.json", []byte(bg), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(dir+"/52848.json", []byte(interactive), 0o600)).To(gomega.Succeed())
+		read := NewBackgroundSessionReader(dir)
+		gomega.Expect(read(ctx, sid)).To(gomega.BeTrue())
+		gomega.Expect(read(ctx, "22222222-3333-4444-8555-666666666666")).To(gomega.BeFalse())
+		gomega.Expect(read(ctx, "33333333-3333-4444-8555-666666666666")).To(gomega.BeFalse())
 	})
 
 	ginkgo.It("refuses an unexpected branch", func() {
