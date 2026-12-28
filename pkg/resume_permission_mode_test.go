@@ -272,8 +272,9 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 	ginkgo.Describe("permission mode switch", func() {
 		ginkgo.It("patches permission_mode on the session's ledger row", func() {
 			ledger := &rosterLedger{}
-			sup := &supervisor{ledger: ledger}
-			sup.patchLedgerPermissionMode(context.Background(), "worker-1", func() string { return "acceptEdits" })
+			sup := &supervisor{ledger: ledger, sessions: map[string]*child{}}
+			c := testChild(sup, "worker-1", "acceptEdits")
+			sup.patchLedgerPermissionMode(context.Background(), "worker-1", c)
 			gomega.Expect(ledger.patches).To(gomega.HaveLen(1))
 			gomega.Expect(string(ledger.patches[0]["permission_mode"])).
 				To(gomega.Equal(`"acceptEdits"`))
@@ -283,8 +284,9 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 		// spawn-time one when the session is resumed.
 		ginkgo.It("resumes the switched mode — the last value wins", func() {
 			ledger := mutableLedger()
-			sup := &supervisor{ledger: ledger, resumeLedger: ledger}
-			sup.patchLedgerPermissionMode(context.Background(), resumed, func() string { return "acceptEdits" })
+			sup := &supervisor{ledger: ledger, resumeLedger: ledger, sessions: map[string]*child{}}
+			c := testChild(sup, resumed, "acceptEdits")
+			sup.patchLedgerPermissionMode(context.Background(), resumed, c)
 			got := sup.fillResumeOptionsFromLedger(context.Background(), resumed, SpawnOptions{})
 			gomega.Expect(got.PermissionMode).To(gomega.Equal("acceptEdits"))
 		})
@@ -461,10 +463,10 @@ var _ = ginkgo.Describe("resume from the spawn ledger", func() {
 			supervisor := &toolSupervisor{live: make(chan Event, 64)}
 			ledger := &rosterLedger{}
 			server := withAnswerPath(&RosterToolServer{
-				Supervisor: supervisor,
-				Spawner:    &fakeSpawner{},
-				Ledger:     ledger,
-				VaultAPI:   &fakeVaultTaskRows{},
+				Supervisor:   supervisor,
+				Spawner:      &fakeSpawner{},
+				Ledger:       ledger,
+				VaultAPI:     &fakeVaultTaskRows{},
 				LedgerLookup: fakeLedgerLookup{err: os.ErrClosed},
 			})
 			_, err := server.spawnAgent(context.Background(), json.RawMessage(

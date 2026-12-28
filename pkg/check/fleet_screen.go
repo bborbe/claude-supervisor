@@ -205,6 +205,16 @@ func fleetScreenLive(screenPath, renderPath, boardURL string, stdout, stderr io.
 	if !strings.Contains(screen, filepath.Base(renderPath)) {
 		problems = append(problems, "screen does not name the render path")
 	}
+	if !fleetscreen.FirstLineIsMarker(render) {
+		problems = append(problems, "render does not start with the fleet round marker line")
+	}
+	if !fleetscreen.RosterBeforeFirstHeading(render) {
+		problems = append(problems, "render does not carry the roster table before the first `## ` heading")
+	}
+	for _, heading := range fleetscreen.MissingCanonicalHeadings(render) {
+		problems = append(problems, fmt.Sprintf(
+			"render does not carry the canonical heading %q exactly once", heading))
+	}
 	for _, line := range lines {
 		t := strings.TrimSpace(line)
 		if strings.HasPrefix(t, "truncated:") &&

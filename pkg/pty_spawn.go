@@ -304,6 +304,7 @@ func (s *supervisor) newPTYChild(
 ) *child {
 	return &child{
 		id:           id,
+		owner:        s,
 		pid:          serverPID,
 		procStart:    childStart,
 		now:          s.now,
@@ -332,6 +333,7 @@ func (s *supervisor) newPTYChild(
 func (s *supervisor) adoptedPTYChild(record SessionRecord, currentStart time.Time) *child {
 	return &child{
 		id:           record.ID,
+		owner:        s,
 		pid:          record.Multiplexer.ServerPID,
 		procStart:    currentStart,
 		now:          s.now,
