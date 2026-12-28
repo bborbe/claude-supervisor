@@ -62,7 +62,7 @@ Refer to a rule by its number instead of repeating it.
 | **R4** | Every unfinished piece of work has a next trigger: it runs, it can start, or it waits for something named. | Partly: some waits give no reason |
 | **R5** | Work that waits is not restarted before its trigger changes. | Partly: some waiting tasks are reopened again and again |
 | **R6** | Approved work that is needed and can start does start, without another question. | Partly: only if a round notices it |
-| **R7** | Production, irreversible and credential steps are asked one by one, just before they run. No plan approval covers them. | Yes |
+| **R7** | Production, irreversible and credential steps are asked one by one, just before they run. No plan approval covers them. | Partly: workers follow it as a written rule, and some commands are blocked by hooks; nothing stops a worker at every step marked `production-touching` |
 | **R8** | Only the operator changes a box, a goal sentence or the limits of an approval. | Yes |
 | **R9** | Healthy means that the last round finished recently. A sign of life is not enough. | No: a loop can stop while its check still reads OK |
 | **R10** | A manager opens the approved work that its own open boxes need: a topic manager opens goals, a goal manager opens tasks and their workers. It opens nothing for another topic or goal. | Partly: goal managers open their workers; no topic round starts a goal manager yet |
