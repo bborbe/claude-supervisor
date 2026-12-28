@@ -103,22 +103,68 @@ func flagWrites(command string, depth int) []FlagWrite {
 				values[typed.Name.Value] = unknownWord
 			}
 		case *syntax.Stmt:
-			if typed != nil && stmtFeedsShellStdin(typed, values) {
+			if typed != nil && stmtShellReadsStdin(typed, values, false, false) {
+				writes = append(writes, FlagWrite{Unresolved: true})
+			}
+		case *syntax.BinaryCmd:
+			if typed != nil && (typed.Op == syntax.Pipe || typed.Op == syntax.PipeAll) &&
+				stmtShellReadsStdin(typed.Y, values, true, stmtMentionsWrite(typed.X, values)) {
 				writes = append(writes, FlagWrite{Unresolved: true})
 			}
 		case *syntax.CallExpr:
 			if typed == nil || len(typed.Args) == 0 {
 				return true
 			}
-			words := make([]string, 0, len(typed.Args))
-			for _, arg := range typed.Args {
-				words = append(words, wordValue(arg, values))
-			}
+			words := callWords(typed, values)
 			writes = append(writes, callWrites(words, depth)...)
 		}
 		return true
 	})
 	return writes
+}
+
+// callWords returns the words a call's arguments become after the shell expands
+// them. An unquoted parameter expansion is split on whitespace: `$CMD` holding
+// "task clear A flag" is four words, not one.
+func callWords(call *syntax.CallExpr, values map[string]string) []string {
+	words := make([]string, 0, len(call.Args))
+	for _, arg := range call.Args {
+		words = append(words, argWords(arg, values)...)
+	}
+	return words
+}
+
+// argWords returns the words one argument becomes.
+func argWords(word *syntax.Word, values map[string]string) []string {
+	if word == nil {
+		return []string{unknownWord}
+	}
+	value := partsValue(word.Parts, values, false)
+	if value == unknownWord {
+		return []string{unknownWord}
+	}
+	if !hasUnquotedExpansion(word.Parts, false) {
+		return []string{value}
+	}
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return nil
+	}
+	return fields
+}
+
+// hasUnquotedExpansion reports an unquoted parameter expansion in parts, which the
+// shell word-splits.
+func hasUnquotedExpansion(parts []syntax.WordPart, quoted bool) bool {
+	if quoted {
+		return false
+	}
+	for _, part := range parts {
+		if _, ok := part.(*syntax.ParamExp); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // wordValue returns the text the shell passes for word, or unknownWord.
@@ -135,9 +181,10 @@ func partsValue(parts []syntax.WordPart, values map[string]string, quoted bool) 
 		text := unknownWord
 		switch typed := part.(type) {
 		case *syntax.Lit:
-			if !quoted && strings.ContainsAny(typed.Value, "{}") {
+			if !quoted && hasBraceExpansion(typed.Value) {
 				// Brace expansion (`{flag,flag}`, `{a..b}`) is done by the shell, not
-				// the parser: an unquoted word with braces could stand for anything.
+				// the parser: an unquoted word that expands could stand for anything.
+				// `{}` and `{name}` do not expand and stay literal.
 				return unknownWord
 			}
 			text = unescape(typed.Value, quoted)
@@ -158,6 +205,33 @@ func partsValue(parts []syntax.WordPart, values map[string]string, quoted bool) 
 		out.WriteString(text)
 	}
 	return out.String()
+}
+
+// hasBraceExpansion reports an unquoted brace expansion: `{a,b}` or `{a..b}`.
+func hasBraceExpansion(text string) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] != '{' {
+			continue
+		}
+		depth := 0
+		for j := i; j < len(text); j++ {
+			switch text[j] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					inner := text[i+1 : j]
+					if strings.Contains(inner, ",") || strings.Contains(inner, "..") {
+						return true
+					}
+					i = j
+					j = len(text)
+				}
+			}
+		}
+	}
+	return false
 }
 
 // plainParameter returns the name in `$name` or `${name}`, or "" for any other form.
@@ -217,34 +291,44 @@ func dequotedMentionsFlagWrite(command string) bool {
 	return vaultCLIWord.MatchString(text) && strings.Contains(text, "flag")
 }
 
-// stmtFeedsShellStdin reports a shell whose script arrives on stdin (a heredoc or a
-// redirection) instead of a `-c` string, so its content cannot be read.
-func stmtFeedsShellStdin(stmt *syntax.Stmt, values map[string]string) bool {
+// stmtShellReadsStdin reports a statement whose command is a shell (or a computed
+// program that could be one) reading its script from stdin: a pipe on its left,
+// or a heredoc or redirection on the statement. A `-c` string or a script operand
+// means stdin is only data.
+func stmtShellReadsStdin(
+	stmt *syntax.Stmt, values map[string]string, fedByPipe, sourceMentionsWrite bool,
+) bool {
+	if stmt == nil {
+		return false
+	}
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
 	if !ok || call == nil || len(call.Args) == 0 {
 		return false
 	}
-	words := make([]string, 0, len(call.Args))
-	for _, arg := range call.Args {
-		words = append(words, wordValue(arg, values))
-	}
+	words := callWords(call, values)
 	u := unwrap(words)
-	if u.index < 0 || u.index >= len(words) || !shellPrograms[path.Base(words[u.index])] {
+	if u.index < 0 || u.index >= len(words) {
 		return false
 	}
-	// A `-c` string or a script operand is the script; stdin is only data then.
-	// A shell with neither (or with `-s`) reads its script from stdin.
-	for _, w := range words[u.index+1:] {
-		if w == "-s" || w == "--" {
-			break
-		}
-		if strings.HasPrefix(w, "-") {
-			if hasCommandFlag(w) {
-				return false
-			}
-			continue
-		}
+	base := path.Base(words[u.index])
+	programUnknown := words[u.index] == unknownWord
+	if !shellPrograms[base] && !programUnknown {
 		return false
+	}
+	if shellPrograms[base] {
+		_, state, hasOperand, hasS := parseShellOptions(words[u.index+1:])
+		if state != noPayload {
+			return false // a -c string, or an option form the CallExpr refuses
+		}
+		if hasOperand && !hasS {
+			return false // a script file operand
+		}
+	}
+	if fedByPipe {
+		// A literal shell on the right of a pipe reads the script from the pipe.
+		// A computed program is only refused when the pipe's left side names
+		// vault-cli or a flag: `tr … | $RUNNER` is a script, not a shell.
+		return !programUnknown || sourceMentionsWrite
 	}
 	for _, redir := range stmt.Redirs {
 		if redir == nil {
@@ -254,6 +338,25 @@ func stmtFeedsShellStdin(stmt *syntax.Stmt, values map[string]string) bool {
 		case syntax.Hdoc, syntax.DashHdoc, syntax.RdrIn, syntax.RdrInOut, syntax.WordHdoc:
 			return true
 		}
+	}
+	return false
+}
+
+// stmtMentionsWrite reports whether a statement names vault-cli or a flag in its
+// own words, so a pipe from it could carry a flag write into a shell.
+func stmtMentionsWrite(stmt *syntax.Stmt, values map[string]string) bool {
+	if stmt == nil {
+		return false
+	}
+	switch cmd := stmt.Cmd.(type) {
+	case *syntax.CallExpr:
+		for _, word := range callWords(cmd, values) {
+			if strings.Contains(word, vaultCLI) || strings.Contains(word, "flag") {
+				return true
+			}
+		}
+	case *syntax.BinaryCmd:
+		return stmtMentionsWrite(cmd.X, values) || stmtMentionsWrite(cmd.Y, values)
 	}
 	return false
 }
@@ -405,6 +508,28 @@ func skipEnv(words []string, j int) (int, string, bool, bool) {
 				return len(words), "", false, true
 			}
 		case strings.HasPrefix(w, "-") && len(w) > 1:
+			cluster := w[1:]
+			for k := 0; k < len(cluster); k++ {
+				switch cluster[k] {
+				case 'i', '0', 'v':
+				case 'S':
+					payload := cluster[k+1:]
+					if payload == "" {
+						if j+1 >= len(words) {
+							return len(words), "", false, false
+						}
+						payload = words[j+1]
+					}
+					return 0, payload, true, payload == unknownWord
+				case 'u', 'C':
+					if k == len(cluster)-1 {
+						j++ // its argument is the next word
+					}
+					k = len(cluster) // the rest of the cluster is the argument
+				default:
+					return len(words), "", false, true
+				}
+			}
 			j++
 		case strings.Contains(w, "=") && !strings.HasPrefix(w, "="):
 			j++
@@ -683,29 +808,72 @@ func shellPayload(words []string) (string, payloadState) {
 		return strings.Join(words[1:], " "), literalPayload
 	}
 	if shellPrograms[path.Base(words[0])] {
-		for i := 1; i+1 < len(words); i++ {
-			w := words[i]
-			if w == "--" {
-				break
-			}
-			if hasCommandFlag(w) {
-				if words[i+1] == unknownWord {
-					return "", unknownPayload
-				}
-				return words[i+1], literalPayload
-			}
-		}
+		payload, state, _, _ := parseShellOptions(words[1:])
+		return payload, state
 	}
 	return "", noPayload
 }
 
-// hasCommandFlag reports a shell short-option cluster carrying `c` (`-c`, `-lc`,
-// `-cl`, `-ce`): the next word is the command string.
-func hasCommandFlag(word string) bool {
-	if !strings.HasPrefix(word, "-") || strings.HasPrefix(word, "--") || len(word) < 2 {
-		return false
+// parseShellOptions reads a shell's options up to its first operand. It returns
+// the `-c` command string (the first operand when `c` is set), whether an operand
+// is present (a script file otherwise), and whether `-s` asks for stdin. `-o` and
+// `-O` take an argument, alone or attached (`-co NAME`); an option it does not
+// know comes back unknown, so the caller refuses rather than guesses.
+func parseShellOptions(words []string) (string, payloadState, bool, bool) {
+	hasC := false
+	hasS := false
+	for i := 0; i < len(words); i++ {
+		w := words[i]
+		if w == "--" {
+			if i+1 < len(words) {
+				if hasC {
+					return shellPayloadWord(words[i+1])
+				}
+				return "", noPayload, true, hasS
+			}
+			break
+		}
+		if strings.HasPrefix(w, "--") {
+			switch strings.TrimPrefix(w, "--") {
+			case "rcfile", "init-file":
+				i++
+			case "login", "noprofile", "norc", "posix", "verbose", "version", "help",
+				"restricted", "debugger", "dump-strings", "dump-po-strings", "noediting":
+			default:
+				return "", unknownPayload, false, false
+			}
+			continue
+		}
+		if strings.HasPrefix(w, "-") && len(w) > 1 {
+			cluster := w[1:]
+			for k := 0; k < len(cluster); k++ {
+				switch cluster[k] {
+				case 'c':
+					hasC = true
+				case 's':
+					hasS = true
+				case 'o', 'O':
+					if k == len(cluster)-1 {
+						i++ // its argument is the next word
+					}
+					k = len(cluster) // the rest of the cluster is the argument
+				}
+			}
+			continue
+		}
+		if hasC {
+			return shellPayloadWord(w)
+		}
+		return "", noPayload, true, hasS
 	}
-	return strings.IndexByte(word[1:], 'c') >= 0
+	return "", noPayload, false, hasS
+}
+
+func shellPayloadWord(word string) (string, payloadState, bool, bool) {
+	if word == unknownWord {
+		return "", unknownPayload, true, false
+	}
+	return word, literalPayload, true, false
 }
 
 // callWrites reads one simple command: the vault-cli call it runs, the shell
@@ -755,12 +923,16 @@ func callWrites(words []string, depth int) []FlagWrite {
 // unknownProgramWrites covers a command whose program the shell computes. It may
 // be vault-cli or a shell, so a flag write behind it is refused.
 func unknownProgramWrites(words []string, depth int) []FlagWrite {
-	if len(words) >= 2 && strings.HasPrefix(words[1], "-") &&
-		!strings.HasPrefix(words[1], "--") && strings.HasSuffix(words[1], "c") {
-		if len(words) < 3 || words[2] == unknownWord {
+	if len(words) == 1 {
+		// A bare computed word can be a whole command line.
+		return []FlagWrite{{Unresolved: true}}
+	}
+	// The program may be a shell: read its options the same way.
+	if payload, state, _, _ := parseShellOptions(words[1:]); state != noPayload {
+		if state == unknownPayload {
 			return []FlagWrite{{Unresolved: true}}
 		}
-		return flagWrites(words[2], depth+1)
+		return flagWrites(payload, depth+1)
 	}
 	for i := 1; i+1 < len(words); i++ {
 		kind, verb := words[i], words[i+1]
@@ -770,11 +942,20 @@ func unknownProgramWrites(words []string, depth int) []FlagWrite {
 			return []FlagWrite{{Unresolved: true}}
 		}
 	}
+	for _, w := range words[1:] {
+		if w == "set" || w == "clear" || isFlagField(w) {
+			return []FlagWrite{{Unresolved: true}}
+		}
+	}
 	return nil
 }
 
 // parseFlagWrite reads one vault-cli call.
 func parseFlagWrite(words []string) (FlagWrite, bool) {
+	if slices.ContainsFunc(words[1:], isHelpFlag) {
+		// `--help` prints help and runs nothing.
+		return FlagWrite{}, false
+	}
 	var write FlagWrite
 	var operands []string
 	for i := 1; i < len(words); i++ {
@@ -783,7 +964,7 @@ func parseFlagWrite(words []string) (FlagWrite, bool) {
 			operands = append(operands, words[i+1:]...)
 			break
 		}
-		if !strings.HasPrefix(word, "--") {
+		if !strings.HasPrefix(word, "-") || word == "-" {
 			operands = append(operands, word)
 			continue
 		}
@@ -828,6 +1009,13 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 		// `task "$@"` in a wrapper function hides the verb and all that follows.
 		write.Unresolved = true
 		return write, true
+	case "":
+		if kind == unknownWord {
+			// `vault-cli $CMD` hides the kind and verb in one word.
+			write.Unresolved = true
+			return write, true
+		}
+		return FlagWrite{}, false
 	default:
 		return FlagWrite{}, false
 	}
@@ -850,6 +1038,11 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 		}
 	}
 	return write, true
+}
+
+// isHelpFlag reports a flag that only prints help.
+func isHelpFlag(word string) bool {
+	return word == "--help" || word == "-h"
 }
 
 // isFlagField reports a field that holds the flag or its provenance.

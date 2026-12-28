@@ -137,8 +137,9 @@ followed an answer from the day before.
 `bash -c` and `eval` strings are read too, also behind wrappers such as `env`, `sudo`
 and `timeout`. A page, field, value, vault, program or shell string the command computes
 is refused, as is a write nested more than three shells deep. So is a shell fed on
-stdin (a heredoc or redirection), and a command the bash parser cannot read that still
-names vault-cli and a flag (zsh-only syntax).
+stdin (a heredoc, redirection or pipe), and a command the bash parser cannot read that
+still names vault-cli and a flag (zsh-only syntax). An unquoted variable holding a
+command line is split the way the shell splits it.
 
 A flag that is not the operator's can be removed freely. The operator's board does not
 run this hook, and neither does a shell outside Claude Code; a command run inside any
