@@ -87,8 +87,16 @@ TAKEN="$TO_OPEN.$(date -u +%Y%m%dT%H%M%SZ)"
 [ -s "$TO_OPEN" ] && mv "$TO_OPEN" "$TAKEN" && sort -u "$TAKEN"
 ```
 
-For each `vault|name` line printed, run `/supervisor:open --task --vault <vault> "<name>"` and add one
-line per row to the render: `flagged drive: opened <name>`, or the refusal the open printed.
+For each `vault|name` line printed, run `/supervisor:open --task --vault <vault> "<name>"` and record
+one line per row — `flagged drive: opened <name>`, or the refusal the open printed — by writing the
+lines to a temp file and running `claude-wrapper fleet-screen --round <round> --append-lines <file>`.
+The helper appends each line to both `<round>.screen` and `<round>.render`, refuses a round that does
+not exist or an empty file, and prints every line with the files it went to. ⚠️ **Never name or read
+`<round>.render` in your own command** — the helper takes the round id, and its printed output is the
+confirmation the line landed; do not look into the file afterwards. ⚠️ **A non-zero exit is a visible
+failure, never a fallback** — an old `claude-wrapper` without `--append-lines` refuses the flag with
+exit 2, and a missing round or unwritable file does the same: report the helper's error in the tail
+and never write the lines to the file yourself.
 
 ⚠️ **Move the file before opening, never after.** A round that dies mid-list must not re-open the
 rows it already opened; the timestamped copy is the record of what this round took.

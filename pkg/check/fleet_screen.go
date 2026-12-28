@@ -50,6 +50,25 @@ var fleetScreenManagerDocs = []string{
 var fleetScreenVerbatimRe = regexp.MustCompile(
 	`(?i)print(?:s|ed|ing)?\s+that\s+file\s+verbatim|print(?:s|ed|ing)?\s+verbatim\s+by\s+the\s+manager|print(?:s|ed|ing)?\s+the\s+render\b`)
 
+// fleetScreenManagerSteps are the manager-facing docs whose instructions must never tell the
+// manager to name or read a fleet-handback path other than <round>.screen and <round>.digest
+// in its own command — the render is written and read through the round-id helpers and the
+// digest (SC2: the manager's tool inputs carry no `.render` and no other fleet-handback path).
+var fleetScreenManagerSteps = []string{
+	"commands/steps/fleet-round-tail.md",
+	"commands/steps/needs-input.md",
+	"commands/steps/round-dispatch.md",
+	"commands/fleet-drive.md",
+	"docs/handback-contract.md",
+	"docs/fleet-surface.md",
+}
+
+// fleetScreenDirectRenderRe matches the pre-fix manager-facing phrases that made the manager
+// name the render or parks file itself: the flagged-drive line written straight to the
+// render, a read of the render file, and a read at the parks= path.
+var fleetScreenDirectRenderRe = regexp.MustCompile(
+	`(?is)one\s+line\s+per\s+row\s+to\s+the\s+render|read\s+from\s+the\s+render\s+file|read\s+at\s+the\s+` + "`parks=`" + `\s+path`)
+
 var fleetScreenChangedRe = regexp.MustCompile(`(?m)^changed: `)
 var fleetScreenDoneRe = regexp.MustCompile(`(?m)^done: `)
 var fleetScreenOperatorRe = regexp.MustCompile(`(?m)^operator: `)
@@ -150,6 +169,27 @@ func fleetScreenStatic(root string, stdout, stderr io.Writer) int {
 		if loc := fleetScreenVerbatimRe.FindIndex(data); loc != nil {
 			problems = append(problems, fmt.Sprintf(
 				"%s: still carries the verbatim-print phrase %q", rel, string(data[loc[0]:loc[1]])))
+		}
+	}
+	for _, rel := range fleetScreenManagerSteps {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			continue
+		}
+		if loc := fleetScreenDirectRenderRe.FindIndex(data); loc != nil {
+			problems = append(problems, fmt.Sprintf(
+				"%s: tells the manager to name or read the render/parks file directly (%q) — use the round-id helper or the digest",
+				rel, strings.Join(strings.Fields(string(data[loc[0]:loc[1]])), " ")))
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "commands/steps/fleet-round-tail.md")); err == nil {
+		if !strings.Contains(string(data), "--append-lines") {
+			problems = append(problems, "commands/steps/fleet-round-tail.md: does not name the round-id --append-lines helper")
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(root, "commands/steps/needs-input.md")); err == nil {
+		if !strings.Contains(string(data), "NEEDS-INPUT ROUTED") {
+			problems = append(problems, "commands/steps/needs-input.md: does not name the digest's NEEDS-INPUT ROUTED block")
 		}
 	}
 	if len(problems) > 0 {
