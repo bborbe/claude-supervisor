@@ -1,0 +1,134 @@
+# How the supervisor system works
+
+The one-page design of the system: its parts, its rules and what we want to change. Details live in
+the pages linked at the end. If a detail page disagrees with a rule marked **Yes** in section 4, one
+of the two is a defect.
+
+**Status: draft.** This page changes no behavior. Each rule says whether it holds today.
+
+## 1. Purpose
+
+Bring every approved topic, goal and task to done as quickly as possible, with as little operator
+attention as possible.
+
+**Done** means that every closing box is met: Success Criteria and Definition of Done on a task or
+goal, Success Criteria and Completion Gate on a topic. Child items only track the work.
+
+Not the purpose: keeping sessions busy, or starting as much work as possible.
+
+## 2. Big picture
+
+```
+                        operator
+                          ▲ │
+                questions │ │ answers, approvals
+                          │ ▼
+                   attention board
+                          ▲ │
+                          │ ▼
+  fleet manager ── topic managers ── goal managers ── workers
+        ▲                 ▲                ▲              ▲
+        └─────────────────┴─── wakes, resumes, closes ────┘
+                          │
+                  background service ── reads ──► pages (topic, goal, task)
+```
+
+Managers and workers write their progress to the pages. Reviews, builds and releases happen outside
+this picture; the system only waits for them.
+
+## 3. Parts
+
+| Part | Owns | Never does |
+|---|---|---|
+| **Pages** in the vault | Goal sentence, boxes, plan, evidence. The only truth about progress. | – |
+| **Background service** (`claude-wrapper`) | Sessions: opening flagged work, waking, resuming, closing. Uses no model. | Judge whether a result is good |
+| **Attention board** (`attention-controller`) | Every question to the operator, and its answer | Decide |
+| **Worker** | One task, from plan to evidence | Open other sessions |
+| **Goal manager** | One goal: every box has work that closes it | Do the task's work itself |
+| **Topic manager** | One topic: every box has a goal or task that closes it | Do the task's work itself |
+| **Fleet manager** | Everything without its own manager, conflicts, shared bottlenecks | Do the task's work itself |
+
+Topic and goal managers are both fixed parts of the design. Which of them may open a session is
+described in [session-tiers.md](session-tiers.md).
+
+## 4. Rules
+
+Refer to a rule by its number instead of repeating it.
+
+| # | Rule | Holds today |
+|---|---|---|
+| **R1** | Only the closing boxes decide whether an item is done. | Yes |
+| **R2** | A box is either open or proven. Proven needs evidence that was read, not remembered. | Yes |
+| **R3** | Every open box has someone responsible and a credible way to prove it. | Partly: goal rounds look for uncovered boxes, topic rounds do not create the missing work |
+| **R4** | Every unfinished piece of work has a next trigger: it runs, it can start, or it waits for something named. | Partly: some waits give no reason |
+| **R5** | Work that waits is not restarted before its trigger changes. | Partly: some waiting tasks are reopened again and again |
+| **R6** | Approved work that is needed and can start does start, without another question. | Partly: only if a round notices it |
+| **R7** | Production, irreversible and credential steps are asked one by one, just before they run. No plan approval covers them. | Yes |
+| **R8** | Only the operator changes a box, a goal sentence or the limits of an approval. | Yes |
+| **R9** | Healthy means that the last round finished recently. A sign of life is not enough. | No: a loop can stop while its check still reads OK |
+
+"Running", "ready" and "waiting" describe **work**, not boxes: part of a box can be running while
+another part waits.
+
+## 5. Flows
+
+**A goal**
+
+1. **Plan:** each box gets work that closes it, a proof and an earliest date.
+2. **Approve:** the operator says yes.
+3. **Run:** approved work starts when nothing blocks it.
+4. **Prove:** the manager reads the evidence and ticks the box.
+5. **Close:** when every box is proven, the goal closes. Leftover tasks do not hold it up.
+
+A topic works the same way, with goals instead of tasks.
+
+**A question:** a session asks. The responsible manager answers if it may. Otherwise the question
+becomes one card on the board, and the answer goes back to the session that asked.
+
+**A wait:** the session records what it waits for and until when, and may then end. The service
+brings it back when that changes or the date is reached. A missed date means "look again", not
+"restart".
+
+## 6. When something fails
+
+This is the intended behavior. It does not hold in every case today.
+
+| Failure | What should happen |
+|---|---|
+| A worker or manager session dies | The same session is resumed |
+| The fleet manager dies | The operator gets a card; it is not restarted automatically |
+| An answer does not reach its session | It is reported as not delivered |
+| An outside service is down | The work waits with a named reason (R4) |
+| A box cannot be met as written | One card with a proposed new wording (R8) |
+
+## 7. How we know that it works
+
+| Question | Measure |
+|---|---|
+| Do goals finish quickly? | Median time from start to finish |
+| Do goals stand still? | Share of goal time with no task running, split into not approved, not written and not started |
+| Does it cost too much attention? | Prompts to the operator per delivered result |
+| Is work restarted for nothing? | Restarts without a changed trigger |
+
+## 8. What changes
+
+**Proposed first step, kept small:** try *approve the goal once, with its plan* (flow step 2) on
+**one** goal, with the commands that exist today. The approval names what is allowed, what is
+excluded and a budget. Compare standstill and prompts with the numbers from before. No code changes
+for it.
+
+**Not decided yet, each one separately:**
+
+- the service checks open boxes itself and starts approved work (R3, R6)
+- one common guard against restarts without a reason (R5)
+- health measured by finished rounds (R9)
+- no fixed fleet round, only events and a slow catch-up pass
+
+## 9. Details
+
+- Who may run what: [session-tiers.md](session-tiers.md)
+- How progress is measured: [session-progress.md](session-progress.md)
+- How waits work: [parked-waits.md](parked-waits.md)
+- How sessions are opened: [open-endpoint.md](open-endpoint.md)
+- How managers are woken: [sweep-gate.md](sweep-gate.md)
+- How questions reach someone: [worker-question-routing.md](worker-question-routing.md), [permission-allowlist.md](permission-allowlist.md)
