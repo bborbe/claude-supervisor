@@ -628,6 +628,18 @@ var reconcileConfirmWantedKeys = []string{
 	"running",
 }
 
+// reconcileConfirmWantedModeKeys are the fields ConfirmWantedMode's decision
+// reads: ConfirmWanted's plus mode, which the mode switch compares with the
+// session's measured actual mode.
+var reconcileConfirmWantedModeKeys = []string{
+	"status",
+	"flag",
+	"flag_set_by",
+	"defer_date",
+	"running",
+	"mode",
+}
+
 // reconcileConfirmStoppedKeys are the fields ConfirmStopped's decision reads:
 // ConfirmWanted's plus claude_session_id, which it compares with the row's.
 var reconcileConfirmStoppedKeys = []string{
