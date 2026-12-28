@@ -177,6 +177,21 @@ type DecideInput struct {
 	SpawnEdge SpawnEdge
 	// ScopeAdmission decides whether the producer falls in this manager's subject.
 	ScopeAdmission func(producer, target string) (bool, string)
+	// ParkByRequestID resolves the wrapper's own record for the gate a card is
+	// BOUND to (`item["request_id"]`), when that gate is not the session's
+	// current question. A worker can hold more than one pending permission
+	// request (its own park plus a helper's), and the session list reports only
+	// the one registered LAST — so the park the card belongs to is not always
+	// `row["question"]`. nil falls back to the current question.
+	ParkByRequestID func(producer, requestID string) *BoundPark
+}
+
+// BoundPark is the wrapper's record for one pending request id.
+type BoundPark struct {
+	// Question is the parked question, nil when the request is unknown.
+	Question map[string]any
+	// Answered is true when the park was already settled.
+	Answered bool
 }
 
 // Decide returns one verdict dict in the Python's shape.
@@ -339,6 +354,23 @@ func Decide(in DecideInput) map[string]any {
 		return done(Skip, fmt.Sprintf("wrapper holds no session %s", shortID(producer)))
 	}
 	question, _ := row["question"].(map[string]any)
+	// A card that names its own gate is judged against THAT park, not against
+	// whatever park the session registered last. The freshness refusal exists to
+	// stop an answer for an earlier gate settling a newer one; comparing the
+	// card to the current question instead of the bound gate refused cards whose
+	// own gate was still pending behind another park.
+	cardRequestID, _ := in.Item["request_id"].(string)
+	currentRequestID, _ := question["request_id"].(string)
+	if cardRequestID != "" && cardRequestID != currentRequestID && in.ParkByRequestID != nil {
+		if bound := in.ParkByRequestID(producer, cardRequestID); bound != nil && bound.Question != nil {
+			if id, _ := bound.Question["request_id"].(string); id == cardRequestID {
+				if bound.Answered {
+					return done(Skip, fmt.Sprintf("gate %s already answered — nothing to answer", cardRequestID))
+				}
+				question = bound.Question
+			}
+		}
+	}
 	if question == nil {
 		return done(Skip, fmt.Sprintf("wrapper holds no parked question for %s", shortID(producer)))
 	}
