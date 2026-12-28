@@ -106,6 +106,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 		return Prepared{}, err
 	}
 	ApplyBlockedUpstream(tasks, statuses)
+	ApplyDeferred(tasks, now)
 
 	return Prepared{
 		Snapshot:    Snapshot{Branch: branch, Members: members, Tasks: tasks},

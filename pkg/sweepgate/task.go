@@ -218,6 +218,12 @@ type Task struct {
 	// enriched them (the fixture calls the digest before enrichment).
 	Liveness string
 	Stuck    bool
+	// Deferred is IsDeferred(now, t) at the tick's instant — the row's
+	// defer_date is still ahead. Set by ApplyDeferred in PrepareShared and an
+	// input to Digest, so a defer date crossing from future to due flips this
+	// bit and moves the digest: that crossing is how a due defer_date wakes the
+	// manager now that the gate is the only wake source.
+	Deferred bool
 
 	// The render-only flags below are set by the classification pass and are NOT
 	// inputs to Digest. Adding one to Digest would silently change what "unchanged"

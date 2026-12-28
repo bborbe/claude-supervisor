@@ -74,6 +74,17 @@ var _ = ginkgo.Describe("prepares one subject", func() {
 		gomega.Expect(labels["Multi Goal Task"]).To(gomega.Equal("🚀 ready-to-start"))
 	})
 
+	ginkgo.It("records each row's deferred state at the tick's instant", func() {
+		prepared, err := Prepare(ctx, prepareConfig())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		deferred := map[string]bool{}
+		for _, task := range prepared.Tasks {
+			deferred[task.Name] = task.Deferred
+		}
+		gomega.Expect(deferred["Deferred Task"]).To(gomega.BeTrue())
+		gomega.Expect(deferred["Next Task"]).To(gomega.BeFalse())
+	})
+
 	ginkgo.It("errors when the subject cannot resolve", func() {
 		cfg := prepareConfig()
 		cfg.Subject = "Missing Subject"
