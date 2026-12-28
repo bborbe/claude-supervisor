@@ -119,6 +119,26 @@ var _ = ginkgo.Describe("--check", func() {
 		gomega.Expect(readPending()).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("treats an idle topic-tier manager as IDLE while the sweep gate watches it", func() {
+		// The topic tier's model timer is gone: an idle topic manager produces no
+		// rounds between changes, so the gate-driven exemption covers topic-- too.
+		write("state/topic--idle-topic.cadence", "60\n", 400)
+		write("gate/vault/idle-topic.heartbeat", "", 100)
+
+		code := runner.Run(ctx, []string{"--check"})
+		gomega.Expect(code).To(gomega.Equal(0))
+		gomega.Expect(stdout.String()).ToNot(gomega.ContainSubstring("STALE"))
+		gomega.Expect(readPending()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("still reads STALE for an idle topic manager the gate does not watch", func() {
+		write("state/topic--unwatched-topic.cadence", "60\n", 400)
+
+		code := runner.Run(ctx, []string{"--check"})
+		gomega.Expect(code).To(gomega.Equal(managerliveness.ExitStale))
+		gomega.Expect(stdout.String()).To(gomega.ContainSubstring("STALE topic--unwatched-topic "))
+	})
+
 	ginkgo.It("raises no lapse for a stood-down manager or a terminal subject", func() {
 		// Stood down: a stale cadence plus the .reset record --stop writes.
 		write("state/goal--stood-down-goal.cadence", "60\n", 400)
