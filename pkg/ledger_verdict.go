@@ -10,6 +10,8 @@ import (
 	stderrors "errors"
 	"fmt"
 	"log"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -279,6 +281,14 @@ func (c *child) applyVerdict(
 	c.ledgerSeq = turn
 	if terminal {
 		c.ledgerTerminalTurn = turn
+	}
+	// Carry the child's current reported mode on a terminal write, so a switch
+	// whose own ledger patch was lost heals at the next turn end (or the exit /
+	// reap verdict). An empty or unknown mode never overwrites a valid row value.
+	if terminal {
+		if mode := strings.TrimSpace(c.snapshot().PermissionMode); isWritablePermissionMode(mode) {
+			patch["permission_mode"] = json.RawMessage(strconv.Quote(mode))
+		}
 	}
 	err := c.ledger.Patch(ctx, c.id, patch)
 	if err == nil {

@@ -1270,14 +1270,22 @@ func (s *RosterToolServer) setAgentPermissionMode(
 	// Read BEFORE the call: the reply reports what the session held, and after a
 	// switch the daemon's own listing already holds the new value.
 	previous := session.PermissionMode
-	reported, err := s.Supervisor.SetPermissionMode(ctx, session.ID, body.Mode)
+	var reported string
+	ledgerRecorded := false
+	if recorder, ok := s.Supervisor.(PermissionModeLedgerRecorder); ok {
+		reported, ledgerRecorded, err = recorder.SetPermissionModeRecorded(
+			ctx, session.ID, body.Mode,
+		)
+	} else {
+		reported, err = s.Supervisor.SetPermissionMode(ctx, session.ID, body.Mode)
+	}
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "switch permission mode failed")
 	}
 	recorded := s.recordPermissionModeChange(
 		ctx, session.ID, callerSessionID, previous, body.Mode, reported,
 	)
-	return marshalJSON(ctx, map[string]any{
+	reply := map[string]any{
 		"agent_id": session.ID,
 		// ⚠️ The child's own answer, never the request echoed back: a child that
 		// refused the mode must not read as a success, and a child that answered a
@@ -1286,7 +1294,16 @@ func (s *RosterToolServer) setAgentPermissionMode(
 		"previous_mode":   previous,
 		"requested":       body.Mode,
 		"recorded":        recorded,
-	})
+		// ledger_recorded reports whether the spawn-ledger row carries the
+		// switched mode — the value a resume reads. It is false when the patch
+		// could not land, and the warning says what that means.
+		"ledger_recorded": ledgerRecorded,
+	}
+	if !ledgerRecorded {
+		reply["ledger_warning"] = "the permission mode could not be recorded on the spawn ledger — " +
+			"a resume could use the old mode"
+	}
+	return marshalJSON(ctx, reply)
 }
 
 // switchableSession returns the held child a mode switch may target, or the

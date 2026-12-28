@@ -26,6 +26,7 @@ import (
 
 	"github.com/bborbe/attention-controller/pkg/windows"
 	"github.com/bborbe/errors"
+	"github.com/bborbe/run"
 	libtime "github.com/bborbe/time"
 )
 
@@ -282,6 +283,12 @@ func NewSupervisorWithPolicy(
 	if now != nil {
 		s.transcripts = NewTranscriptReader(now)
 	}
+	// Tracked background retries for the permission-mode ledger patch: the runner
+	// owns the goroutine and uses the process-lifetime ctx, so a draining daemon
+	// stops them instead of leaving them to outlive it.
+	if ctx != nil {
+		s.permissionModeRetry = run.NewBackgroundRunner(ctx)
+	}
 	for _, opt := range opts {
 		opt(s)
 	}
@@ -292,8 +299,12 @@ type supervisor struct {
 	// ctx is the process lifetime. Goroutines the supervisor starts on its own
 	// behalf — the policy timeout, the drain — read it so a draining daemon stops
 	// them rather than leaving them to fire against a dead process.
-	ctx       context.Context
-	claudeBin string
+	ctx context.Context
+	// permissionModeRetry runs the bounded background retry of a failed
+	// permission-mode ledger patch under the process-lifetime ctx. Nil (a
+	// supervisor built without the constructor) skips the background retry.
+	permissionModeRetry run.BackgroundRunner
+	claudeBin           string
 	now       libtime.CurrentDateTimeGetter
 	// attentionURL is the attention controller's base URL. Empty disables the
 	// per-child token: no token is minted and no registration is attempted, so
@@ -781,6 +792,32 @@ func (s *supervisor) Send(ctx context.Context, id string, text string) error {
 	return c.send(ctx, text)
 }
 
+// PermissionModeLedgerRecorder is the optional supervisor face a switch caller
+// uses to learn whether the switched mode reached the spawn-ledger row.
+//
+// The plain Supervisor interface keeps SetPermissionMode's (reported, error)
+// shape for every existing implementation; a caller that can read the outcome
+// (set_agent_permission_mode) type-asserts this interface instead, so the reply
+// can say ledger_recorded: false when the row still names the old mode.
+type PermissionModeLedgerRecorder interface {
+	SetPermissionModeRecorded(ctx context.Context, id string, mode string) (
+		reported string, ledgerRecorded bool, err error,
+	)
+}
+
+// permissionModeLedgerPatchBackoff is the synchronous retry schedule for the
+// switch's ledger patch. The controller can be mid-restart (connection refused)
+// and a lost switch leaves the row naming the old mode; three attempts over
+// about 3 s cover a short blip without holding the tool call.
+var permissionModeLedgerPatchBackoff = []time.Duration{0, time.Second, 2 * time.Second}
+
+// permissionModeLedgerBackgroundBackoff is the bounded retry after the
+// synchronous attempts fail. It runs in the background and the caller has
+// already answered ledger_recorded: false.
+var permissionModeLedgerBackgroundBackoff = []time.Duration{
+	5 * time.Second, 10 * time.Second, 20 * time.Second, 30 * time.Second,
+}
+
 // SetPermissionMode changes the permission mode of a running child and returns
 // the mode the child itself reports for it.
 func (s *supervisor) SetPermissionMode(
@@ -788,39 +825,159 @@ func (s *supervisor) SetPermissionMode(
 	id string,
 	mode string,
 ) (string, error) {
+	reported, _, err := s.SetPermissionModeRecorded(ctx, id, mode)
+	return reported, err
+}
+
+// SetPermissionModeRecorded is SetPermissionMode plus whether the switched mode
+// reached the spawn-ledger row.
+func (s *supervisor) SetPermissionModeRecorded(
+	ctx context.Context,
+	id string,
+	mode string,
+) (string, bool, error) {
 	if !isPermissionMode(mode) {
-		return "", errors.Wrapf(ctx, ErrInvalidSessionChange,
+		return "", false, errors.Wrapf(ctx, ErrInvalidSessionChange,
 			"permission mode %q is not one of %v", mode, AvailablePermissionModes())
 	}
 	s.mutex.RLock()
 	c, ok := s.sessions[id]
 	s.mutex.RUnlock()
 	if !ok {
-		return "", errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
+		return "", false, errors.Wrapf(ctx, ErrSessionNotFound, "unknown session %q", id)
 	}
 	reported, err := c.setPermissionMode(ctx, mode)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	// Patch the spawn-ledger row so every resume reads the switched mode — the
 	// last value wins — whichever of the three switch faces called here. The
 	// child's own reported mode is recorded, never the request echoed back.
-	s.patchLedgerPermissionMode(ctx, id, reported)
-	return reported, nil
+	ledgerRecorded := s.patchLedgerPermissionMode(ctx, id, func() string {
+		return c.snapshot().PermissionMode
+	})
+	return reported, ledgerRecorded, nil
 }
 
-// patchLedgerPermissionMode writes the child's reported permission mode onto
-// the session's spawn-ledger row. Best-effort: a failed patch is logged and
-// never undoes a switch that already reached the child.
-func (s *supervisor) patchLedgerPermissionMode(ctx context.Context, id, reported string) {
-	if s.ledger == nil || strings.TrimSpace(reported) == "" {
+// patchLedgerPermissionMode writes the child's CURRENT reported permission mode
+// onto the session's spawn-ledger row, retrying briefly, and reports whether
+// the row was written synchronously.
+//
+// ⚠️ The mode is read through currentMode on EVERY attempt, never captured at
+// the first attempt: a late retry of an older switch must never overwrite a
+// newer one. An empty or unknown mode is never written over a valid row value.
+//
+// A failure after the synchronous attempts is retried in the background; the
+// caller has already reported ledger_recorded: false by then.
+func (s *supervisor) patchLedgerPermissionMode(
+	ctx context.Context,
+	id string,
+	currentMode func() string,
+) bool {
+	if s.ledger == nil {
+		return false
+	}
+	if s.patchLedgerPermissionModeSync(ctx, id, currentMode) {
+		return true
+	}
+	if len(permissionModeLedgerBackgroundBackoff) > 0 {
+		s.runPermissionModeRetry(id, currentMode)
+	}
+	return false
+}
+
+// runPermissionModeRetry starts the bounded background retry through the
+// supervisor's tracked background runner, so it runs under the process-lifetime
+// context and stops with the daemon instead of outliving it. A supervisor built
+// without a runner (a test constructing the struct directly) skips the retry.
+func (s *supervisor) runPermissionModeRetry(id string, currentMode func() string) {
+	if s.permissionModeRetry == nil {
 		return
 	}
-	if err := s.ledger.Patch(ctx, id, LedgerPatch{
-		"permission_mode": json.RawMessage(strconv.Quote(reported)),
-	}); err != nil {
-		log.Printf("WARNING: permission mode ledger patch for %s failed: %v", id, err)
+	_ = s.permissionModeRetry.Run(func(ctx context.Context) error {
+		s.retryLedgerPermissionMode(ctx, id, currentMode)
+		return nil
+	})
+}
+
+// patchLedgerPermissionModeSync runs the synchronous attempts.
+func (s *supervisor) patchLedgerPermissionModeSync(
+	ctx context.Context,
+	id string,
+	currentMode func() string,
+) bool {
+	for attempt, delay := range permissionModeLedgerPatchBackoff {
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return false
+			case <-timer.C:
+			}
+		}
+		mode := strings.TrimSpace(currentMode())
+		if !isWritablePermissionMode(mode) {
+			// Never write an empty or unknown mode over a valid row value.
+			return false
+		}
+		err := s.ledger.Patch(ctx, id, LedgerPatch{
+			"permission_mode": json.RawMessage(strconv.Quote(mode)),
+		})
+		if err == nil {
+			return true
+		}
+		log.Printf(
+			"WARNING: permission mode ledger patch for %s failed (attempt %d/%d): %v",
+			id, attempt+1, len(permissionModeLedgerPatchBackoff), err,
+		)
 	}
+	return false
+}
+
+// retryLedgerPermissionMode keeps trying the patch after the synchronous
+// attempts failed. It re-reads the child's current mode on every attempt, so a
+// newer switch is never overwritten by this older one's retry. It runs under the
+// supervisor's process-lifetime context and stops with the daemon.
+func (s *supervisor) retryLedgerPermissionMode(
+	ctx context.Context,
+	id string,
+	currentMode func() string,
+) {
+	for attempt, delay := range permissionModeLedgerBackgroundBackoff {
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+		mode := strings.TrimSpace(currentMode())
+		if !isWritablePermissionMode(mode) {
+			return
+		}
+		err := s.ledger.Patch(ctx, id, LedgerPatch{
+			"permission_mode": json.RawMessage(strconv.Quote(mode)),
+		})
+		if err == nil {
+			return
+		}
+		log.Printf(
+			"WARNING: permission mode ledger retry for %s failed (attempt %d/%d): %v",
+			id, attempt+1, len(permissionModeLedgerBackgroundBackoff), err,
+		)
+	}
+	log.Printf(
+		"ERROR: permission mode ledger patch for %s failed after all retries — the row keeps the old mode; a resume could use it",
+		id,
+	)
+}
+
+// isWritablePermissionMode reports whether mode is a known permission mode a
+// ledger row may be written with. Empty and unknown values are refused: they
+// must never overwrite a valid recorded mode.
+func isWritablePermissionMode(mode string) bool {
+	return mode != "" && isPermissionMode(mode)
 }
 
 // RegisterQuestion records a permission request raised by the child's MCP tool.
