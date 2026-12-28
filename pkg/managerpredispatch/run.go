@@ -175,7 +175,7 @@ func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.
 	case "write-tracked":
 		return runWriteTracked(ctx, options.subject, stdin, stdout, stderr)
 	case "write-buckets":
-		return runWriteBuckets(ctx, options.vault, options.subject, options.runbook, stdin, stdout, stderr)
+		return runWriteBuckets(ctx, options.vault, options.subject, options.runbook, stdout, stderr)
 	case "write-verdicts":
 		return runWriteVerdicts(ctx, options.vault, options.subject, stdin, stdout, stderr)
 	case "write-payload":

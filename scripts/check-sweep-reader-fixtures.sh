@@ -9,6 +9,13 @@
 # reads the bucket file it writes, and exits non-zero on any difference from the
 # settled expected bucket.
 #
+# ⚠️ `--write-buckets` now classifies the subject through pkg/sweepgate via
+# vault-api (on demand, for any subject), so the bucket half of this check needs
+# a vault-api serving the scratch fixture vault (set VAULT_API_URL); without one
+# the reader's `--write-buckets` call refuses and this script exits non-zero.
+# The classifier's own agreement with the settled buckets is pinned by
+# pkg/sweepgate/reader_agreement_test.go.
+#
 # HOME is NOT overridden: the claude CLI needs the operator's auth under
 # ~/.claude. Every reader input is supplied in the prompt, and all reader state
 # (readings, bucket file, tracked set) lives under the isolated XDG dirs.
@@ -149,7 +156,9 @@ Sweep the tracked set below in mode: snapshot. All inputs are supplied; do not p
 - topic member goals: none
 - declared-optional set: none
 
-Render the table and persist the classification with:
+Render the table and persist it with:
+  claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-payload
+Then run the classifier-backed bucket write (no stdin):
   claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-buckets
 EOF
 
