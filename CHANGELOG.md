@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the manager-predispatch loop snapshot carries the `deferred` bit the sweep gate classifier reads, so a predispatch round no longer erases a deferred→due crossing.** `pkg/managerpredispatch/store.go` `snapshotTasks(tracked, now)` sets `deferred` from `pkg.DeferState(ctx, item.DeferDate, now)` (true when `DeferDeferred`), and `saveLoopSnapshot` passes the current instant. The gate classifier's `defer due` transition reads the same `sweep-gate-loop/<vault>/<slug>.snapshot.json` the predispatch writer overwrites; a snapshot written without the bit made the event unreachable between two gate ticks. The parity test drops the Go-only `deferred` line before comparing against the Python goldens (`parityDeferred`). Tests: `pkg/managerpredispatch/loop_snapshot_deferred_test.go`. Task: 950a0c7c-252e-4ed2-8dcf-39433b873f35
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning

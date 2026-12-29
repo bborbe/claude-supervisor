@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // encodePythonJSON renders a value exactly as Python's json.dump(..., indent=N)
@@ -345,7 +347,7 @@ func (e *gateEnv) advanceRecordedAt(subject string, recordedAt *string) error {
 	return nil
 }
 
-func (e *gateEnv) snapshotTasks(tracked []*task) *jsonObject {
+func (e *gateEnv) snapshotTasks(tracked []*task, now time.Time) *jsonObject {
 	tasks := newJSONObject()
 	for _, item := range tracked {
 		entry := newJSONObject()
@@ -360,6 +362,15 @@ func (e *gateEnv) snapshotTasks(tracked []*task) *jsonObject {
 		entry.set("stuck", item.Stuck)
 		entry.set("progress_hash", item.ProgressHash)
 		entry.set("met", item.Met)
+		// ⚠️ The sweep gate classifier reads this snapshot too: it emits the
+		// `defer due` transition on a row crossing from deferred to due. A
+		// snapshot written without the bit would erase the crossing between two
+		// gate ticks, so the predispatch snapshot carries the same field.
+		deferred := false
+		if state, _, err := pkg.DeferState(e.ctx, item.DeferDate, now); err == nil && state == pkg.DeferDeferred {
+			deferred = true
+		}
+		entry.set("deferred", deferred)
 		tasks.set(item.Name, entry)
 	}
 	return tasks
@@ -377,7 +388,7 @@ func (e *gateEnv) saveLoopSnapshot(vault, subject string, tracked []*task, recor
 	payload.set("writer", "claude-wrapper manager-predispatch")
 	payload.set("fail_open", nil)
 	payload.set("events", []any{})
-	payload.set("tasks", e.snapshotTasks(tracked))
+	payload.set("tasks", e.snapshotTasks(tracked, time.Now()))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return path, err
 	}
