@@ -248,6 +248,11 @@ func newInboxItem(
 // acceptInboxItem appends item to a session's items, or returns the one already
 // there that it repeats. Both kinds of session record through it, so what
 // collapses and when an inbox is full cannot differ between them.
+//
+// The caller holds the lock of items, so the order is decided here. The item's time
+// was taken before that lock: of two requests at once, the later one in the queue can
+// carry the earlier time. It is moved behind the item before it, so that sorting by
+// accepted_at gives the order of delivery.
 func acceptInboxItem(
 	ctx context.Context,
 	sessionID string,
@@ -260,6 +265,9 @@ func acceptInboxItem(
 	if pending := pendingInboxItems(items); pending >= InboxMaxPending {
 		return nil, InboxItem{}, false, errors.Wrapf(ctx, ErrInboxFull,
 			"session %q already holds %d unsettled inbox items", sessionID, pending)
+	}
+	if last := len(items) - 1; last >= 0 && !item.AcceptedAt.After(items[last].AcceptedAt) {
+		item.AcceptedAt = items[last].AcceptedAt.Add(libtime.Duration(time.Microsecond))
 	}
 	return trimInboxItems(append(items, item)), item, false, nil
 }

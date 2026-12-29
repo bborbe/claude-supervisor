@@ -152,6 +152,27 @@ var _ = ginkgo.Describe("inbox item types", func() {
 		gomega.Expect(SessionEndedInboxItemState.String()).To(gomega.Equal("session-ended"))
 	})
 
+	// The time of a request is taken before the lock that decides the order.
+	ginkgo.DescribeTable("orders accepted_at like the queue",
+		func(offset time.Duration, expected time.Duration) {
+			first := libtime.DateTime(time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC))
+			var items []InboxItem
+			for _, now := range []libtime.DateTime{first, first.Add(libtime.Duration(offset))} {
+				item, err := newInboxItem(ctx, InboxRequest{Text: "hello"}, now)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				var stored InboxItem
+				items, stored, _, err = acceptInboxItem(ctx, "session", items, item)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				gomega.Expect(stored).To(gomega.Equal(items[len(items)-1]))
+			}
+			gomega.Expect(items).To(gomega.HaveLen(2))
+			gomega.Expect(items[1].AcceptedAt).To(gomega.Equal(first.Add(libtime.Duration(expected))))
+		},
+		ginkgo.Entry("later", time.Second, time.Second),
+		ginkgo.Entry("the same time", time.Duration(0), time.Microsecond),
+		ginkgo.Entry("earlier", -2*time.Microsecond, time.Microsecond),
+	)
+
 	ginkgo.It("renders an item with snake_case fields and omits the unset ones", func() {
 		now := libtime.DateTime(time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC))
 		item, err := newInboxItem(ctx, InboxRequest{Text: "hello"}, now)

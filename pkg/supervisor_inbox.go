@@ -179,7 +179,7 @@ func (c *child) acceptInbox(
 		return stored, true, false, nil
 	}
 	c.inbox.items = updated
-	return item, false, c.reserveInboxLocked(), nil
+	return stored, false, c.reserveInboxLocked(), nil
 }
 
 // inboxPendingLocked reports whether the child still owes a delivery. The caller
