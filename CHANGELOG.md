@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.613.0
 
 - feat: **the session inbox reaches sessions that Claude Code moved to the background, and lends its lock for menu keys.** A message to a background session waited until it expired, because that session's own terminal is one nobody sees. It is now typed into the terminal of the interactive session that shows it, when the registry names exactly one (`parkedJobId`) and that session's transcript ends with its continuation in exactly this session; otherwise it waits with the reason. The interactive session itself gets no message meanwhile, because it would reach the background session. `POST /api/1.0/sessions/{id}/typing-turn` takes the session's lock for a program that answers an open menu with key presses, for 15 seconds by default and at most 60, and `DELETE …/typing-turn/{turn_id}` returns it; the inbox types nothing meanwhile (`docs/inbox.md` § Tab sessions)
 
