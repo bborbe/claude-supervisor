@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - fix: **a due `defer_date` now wakes the manager: the sweep gate classifier gains the `defer due` transition.** `pkg/sweepgate/mode_classify.go` `classifyTask` gains `Deferred` (from `Task.Deferred`, set by `ApplyDeferred(now)`), `classifyState` copies it, and `ClassifyEvents` emits `defer due: <name>` when a row crosses from deferred to due — the sixth actionable transition, so a due `defer_date` lands `wake=WOKEN` instead of `progress-only wake=none`. The classify parity test compares the shared fields and asserts the Go-only `deferred` bit separately (the Python reference has no defer-date classification). Tests: `pkg/sweepgate/mode_classify_test.go` (`defer due` on a crossing; no event while still deferred). Task: 950a0c7c-252e-4ed2-8dcf-39433b873f35
+- fix: skip the readiness gate on a flagged reopen when the task is already past planning (`phase: execution`, `ai_review` or `human_review`): `readinessFirstStep` returns the empty string for those three phases, so `reopenPrompt` and `workCommand` send only `/vault-cli:work-on-task "<name>"`; `todo`, `planning`, empty and unreadable phases keep the gate unchanged (fail closed). Tests: `pkg/flagged_reopen_test.go`.
 
 ## v0.607.1
 
