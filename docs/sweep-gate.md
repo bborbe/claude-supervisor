@@ -293,6 +293,14 @@ every read at a temporary tree.
   classify fixture's task now carries a `metrics_sessions` id so the stuck
   branch still has a worker (its `session` field stays `""`, so the golden
   tasks map is unchanged).
+- **The frame carries a HELD self-check line (2026-12-29).** After the box, the
+  frame prints `HELD: <rendered> rendered · <held> held in store` — the HELD
+  Status cells the table text actually rendered against the tracked rows whose
+  `claude_session_id` the hold store holds — or `⚠️ HELD mismatch: …` when the
+  two differ, so a dropped overlay is named rather than silent. The reference has
+  no such line; the `parity-topic` goldens and the hand-derived `Second Topic`
+  frame carry it, and that golden's provenance line gains the `; HELD self-check
+  line (2026-12-29)` suffix.
 
 Both reference copies are kept permanently. `generate.sh` stays re-runnable against
 them, and the line numbers cited in this page stay checkable after the vault's own
