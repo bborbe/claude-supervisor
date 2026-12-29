@@ -87,8 +87,8 @@ if grep -q 'must_succeed: false' "$cask_template"; then
 fi
 
 mandatory=$(grep -c 'must_succeed: true' "$cask_template" || true)
-[ "$mandatory" -ge 3 ] || die "expected 3 mandatory hook steps, found $mandatory"
-ok "cask is rendered by push-cask.sh with no binary stanza, is mandatory (3 steps), strips quarantine, creates the symlink only when absent, and has no codesign step or --version probe"
+[ "$mandatory" -ge 4 ] || die "expected 4 mandatory hook steps, found $mandatory"
+ok "cask is rendered by push-cask.sh with no binary stanza, is mandatory (4 steps), strips quarantine, links or re-points the symlink unless a real file is installed, and has no codesign step or --version probe"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "  · dynamic half skipped (xattr is macOS-only)"

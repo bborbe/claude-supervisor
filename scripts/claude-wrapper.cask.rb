@@ -56,9 +56,13 @@ cask "claude-wrapper" do
   #      exists with a pid and a handful of descriptors, never binds its listener,
   #      and `--version` never returns (measured 2026-12-14 on v0.484.2: EXIT=124,
   #      7 file descriptors, no sockets, empty stdout and stderr).
-  #   2. create the /opt/homebrew/bin/<name> symlink ONLY when the path is absent —
-  #      a fresh install still gets a usable binary; an upgrade leaves the live
-  #      path alone so the autosign's atomic rename is what switches versions.
+  #   2. create or re-point the #{HOMEBREW_PREFIX}/bin/<name> symlink unless a real
+  #      file is already installed there: a fresh install and a plain Homebrew
+  #      upgrade (where the previous symlink points into the purged old version
+  #      dir) both get a working symlink to the staged binary, while this Mac's
+  #      live path — a real signed file installed by the local autosign — is left
+  #      alone so the autosign's atomic rename is what switches versions. Linux
+  #      has no xattr to strip, so its block is the symlink step only.
   #   3. no codesign step: inside the cask sandbox HOME is a temp dir and
   #      $HOME/Library/Keychains is read-denied, so `codesign --force --sign` prints
   #      `no identity found` (measured 2026-12-29 in a real cask sandbox: rc=1).
@@ -71,7 +75,10 @@ cask "claude-wrapper" do
     on_macos do
       run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{staged_path}}/claude-wrapper"], must_succeed: true
       run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{staged_path}}/claude-supervisor-hook"], must_succeed: true
-      run "/bin/sh", args: ["-c", "for n in claude-wrapper claude-supervisor-hook; do p=\"#{HOMEBREW_PREFIX}/bin/$n\"; [ -e \"$p\" ] || [ -L \"$p\" ] || /bin/ln -s \"$1/$n\" \"$p\"; done", "sh", "{{staged_path}}"], must_succeed: true
+      run "/bin/sh", args: ["-c", "for n in claude-wrapper claude-supervisor-hook; do p=\"#{HOMEBREW_PREFIX}/bin/$n\"; if [ -L \"$p\" ] || [ ! -e \"$p\" ]; then /bin/ln -sfn \"$1/$n\" \"$p\"; fi; done", "sh", "{{staged_path}}"], must_succeed: true
+    end
+    on_linux do
+      run "/bin/sh", args: ["-c", "for n in claude-wrapper claude-supervisor-hook; do p=\"#{HOMEBREW_PREFIX}/bin/$n\"; if [ -L \"$p\" ] || [ ! -e \"$p\" ]; then /bin/ln -sfn \"$1/$n\" \"$p\"; fi; done", "sh", "{{staged_path}}"], must_succeed: true
     end
   end
 

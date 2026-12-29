@@ -6,10 +6,12 @@
 # from this machine. Run this only when that workflow failed and the release has to
 # be completed without waiting for a re-run.
 #
-# No signing happens here. The CI build ships ad-hoc-signed binaries and the Homebrew
-# cask signs the installed binary on this Mac (`homebrew_casks[0].hooks.post.
-# install_steps` in `.goreleaser.yaml`) — the release identity never leaves the
-# login keychain, and this repository is public, so it is never a CI secret.
+# No signing happens here. The CI build ships ad-hoc-signed binaries and the local
+# autosign signs the installed binary on this Mac — the release identity never
+# leaves the login keychain, and this repository is public, so it is never a CI
+# secret. GoReleaser does not generate the cask: scripts/push-cask.sh renders
+# scripts/claude-wrapper.cask.rb from dist/checksums.txt and commits it to
+# bborbe/homebrew-tap (the release workflow does the same).
 #
 # Both tokens come from `gh auth token`, so no second credential is stored anywhere.
 #
@@ -24,4 +26,6 @@ if [ -z "$(git tag --points-at HEAD)" ]; then
   exit 1
 fi
 token="$(gh auth token)"
-exec env GITHUB_TOKEN="$token" HOMEBREW_TAP_TOKEN="$token" goreleaser release --clean
+env GITHUB_TOKEN="$token" goreleaser release --clean
+tag="$(git describe --tags --exact-match)"
+HOMEBREW_TAP_TOKEN="$token" bash "$(dirname "$0")/push-cask.sh" dist/checksums.txt "$tag"
