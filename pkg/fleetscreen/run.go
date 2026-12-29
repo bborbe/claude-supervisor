@@ -30,16 +30,18 @@ var (
 )
 
 type options struct {
-	round      string
-	session    string
-	dir        string
-	ledgerPath string
-	boardURL   string
-	appendTail string
+	round       string
+	session     string
+	dir         string
+	ledgerPath  string
+	boardURL    string
+	appendTail  string
+	appendLines string
 }
 
 // Run is `fleet-screen --round ROUND [--session SID] [--dir DIR] [--ledger PATH] [--board URL]`
-// or `fleet-screen --round ROUND --append-tail FILE [--dir DIR]`. now supplies the
+// or `fleet-screen --round ROUND --append-tail FILE [--dir DIR]` or
+// `fleet-screen --round ROUND --append-lines FILE [--dir DIR]`. now supplies the
 // timestamp a ledger heal writes; package main passes the clock.
 func Run(argv []string, out, errOut io.Writer, now func() string) int {
 	opts, code, ok := parseArgs(argv, errOut)
@@ -59,6 +61,9 @@ func Run(argv []string, out, errOut io.Writer, now func() string) int {
 	if opts.appendTail != "" {
 		return runAppendTail(opts, screenPath, renderPath, out, errOut, now)
 	}
+	if opts.appendLines != "" {
+		return runAppendLines(opts, screenPath, renderPath, out, errOut)
+	}
 	return runRender(opts, screenPath, renderPath, out, errOut, now)
 }
 
@@ -66,17 +71,18 @@ func Run(argv []string, out, errOut io.Writer, now func() string) int {
 func parseArgs(argv []string, errOut io.Writer) (options, int, bool) {
 	var opts options
 	usage := func(message string) (options, int, bool) {
-		fmt.Fprintln(errOut, "usage: fleet-screen --round ROUND [--session SID] [--dir DIR] [--ledger PATH] [--board URL] | --round ROUND --append-tail FILE [--dir DIR]")
+		fmt.Fprintln(errOut, "usage: fleet-screen --round ROUND [--session SID] [--dir DIR] [--ledger PATH] [--board URL] | --round ROUND --append-tail FILE [--dir DIR] | --round ROUND --append-lines FILE [--dir DIR]")
 		fmt.Fprintf(errOut, "fleet-screen: error: %s\n", message)
 		return options{}, ExitFailed, false
 	}
 	flags := map[string]*string{
-		"--round":       &opts.round,
-		"--session":     &opts.session,
-		"--dir":         &opts.dir,
-		"--ledger":      &opts.ledgerPath,
-		"--board":       &opts.boardURL,
-		"--append-tail": &opts.appendTail,
+		"--round":        &opts.round,
+		"--session":      &opts.session,
+		"--dir":          &opts.dir,
+		"--ledger":       &opts.ledgerPath,
+		"--board":        &opts.boardURL,
+		"--append-tail":  &opts.appendTail,
+		"--append-lines": &opts.appendLines,
 	}
 	for index := 0; index < len(argv); index++ {
 		name, inline, inlineSet := strings.Cut(argv[index], "=")
@@ -96,6 +102,9 @@ func parseArgs(argv []string, errOut io.Writer) (options, int, bool) {
 	}
 	if opts.round == "" {
 		return usage("argument --round is required")
+	}
+	if opts.appendTail != "" && opts.appendLines != "" {
+		return usage("argument --append-tail and --append-lines cannot be combined")
 	}
 	if !roundNameRe.MatchString(opts.round) {
 		return usage("argument --round: unsafe round name " + opts.round)
@@ -198,6 +207,81 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 		return ExitOverflow
 	}
 	fmt.Fprintln(out, screenPath)
+	return 0
+}
+
+// runAppendLines appends every non-empty line of a file (the tail's flagged-drive lines) to
+// both <round>.render and <round>.screen, so the manager's command names the round id and
+// never the render path. It refuses a round that does not exist (either artifact missing) and
+// an input with no line to append — never succeeding silently — and prints each line with
+// the files it went to, which is the confirmation the manager reads instead of the files.
+func runAppendLines(opts options, screenPath, renderPath string, out, errOut io.Writer) int {
+	data, err := os.ReadFile(opts.appendLines)
+	if err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", opts.appendLines, err)
+		return ExitFailed
+	}
+	lines := []string{}
+	for _, raw := range strings.Split(string(data), "\n") {
+		if line := strings.TrimSpace(raw); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) == 0 {
+		fmt.Fprintf(errOut, "fleet-screen: no lines to append in %s\n", opts.appendLines)
+		return ExitFailed
+	}
+	render, renderExists, err := readOptional(renderPath)
+	if err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", renderPath, err)
+		return ExitFailed
+	}
+	screen, screenExists, err := readOptional(screenPath)
+	if err != nil {
+		fmt.Fprintf(errOut, "fleet-screen: cannot read %s: %v\n", screenPath, err)
+		return ExitFailed
+	}
+	if !renderExists || !screenExists {
+		missing := renderPath
+		if renderExists {
+			missing = screenPath
+		}
+		fmt.Fprintf(errOut, "fleet-screen: round %s does not exist: %s missing\n", opts.round, missing)
+		return ExitFailed
+	}
+	newScreen, newRender := screen, render
+	for _, line := range lines {
+		changed := false
+		if !hasLine(newRender, line) {
+			newRender = appendLine(newRender, line)
+			changed = true
+		}
+		if !hasLine(newScreen, line) {
+			newScreen = appendLine(newScreen, line)
+			changed = true
+		}
+		if changed {
+			fmt.Fprintf(out, "appended: %s — %s, %s\n", line, renderPath, screenPath)
+		} else {
+			fmt.Fprintf(out, "already present: %s — %s, %s\n", line, renderPath, screenPath)
+		}
+	}
+	if newRender != render {
+		if err := writeFileKeepingMode(renderPath, []byte(newRender)); err != nil {
+			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", renderPath, err)
+			return ExitFailed
+		}
+	}
+	if newScreen != screen {
+		if err := writeFileKeepingMode(screenPath, []byte(newScreen)); err != nil {
+			fmt.Fprintf(errOut, "fleet-screen: cannot write %s: %v\n", screenPath, err)
+			return ExitFailed
+		}
+	}
+	if ScreenOverflow(newScreen) {
+		fmt.Fprintf(errOut, "fleet-screen: %v — screen written to %s\n", ErrOverflow, screenPath)
+		return ExitOverflow
+	}
 	return 0
 }
 

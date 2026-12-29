@@ -77,8 +77,8 @@ row 5d and hands back `parks-answered` / `parks-routed` / `parks-escalated` plus
 path; row 7 routes what it finds there and **you** answer it at row 11, because a headless
 delegate must not speak in the operator's voice. ⚠️ **The routed parks and a routed row-8 spawn
 are the two material sources row 11 batches besides the attention feed's `BLOCKED` set** —
-`commands/steps/needs-input.md` names them, and the render's Needs-input item carries them, so
-nothing routes to a row that never reads it. Nothing else carries those parks, so a round that
+`commands/steps/needs-input.md` names them, and the `NEEDS-INPUT ROUTED` block the delegate
+appends to `<round>.digest` carries them, so nothing routes to a row that never reads it. Nothing else carries those parks, so a round that
 skips the read leaves a class-C question to the 15-minute timeout.
 
 ⚠️ **The digest path is the delegate's to derive, never yours to pass.** It is
