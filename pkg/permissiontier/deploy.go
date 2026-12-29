@@ -114,3 +114,321 @@ func DeployForm(env map[string]string, argv []string) string {
 	}
 	return ""
 }
+
+// ownDaemonCasks are the Homebrew casks that install this machine's own daemons
+// — the attention board and the wrapper. Installing, upgrading or reinstalling
+// one replaces a running daemon the whole fleet depends on, so it is the
+// operator's call, never a manager's.
+var ownDaemonCasks = map[string]bool{
+	"attention-controller": true,
+	"claude-wrapper":       true,
+}
+
+// brewInstallVerbs are the Homebrew verbs that install or replace a cask.
+var brewInstallVerbs = map[string]bool{
+	"install": true, "upgrade": true, "reinstall": true,
+}
+
+// brewValueFlags are the Homebrew flags whose next argument is a value, not a
+// cask operand: `brew upgrade --appdir /Applications` names no cask.
+var brewValueFlags = map[string]bool{
+	"--appdir": true, "--language": true, "--os": true, "--arch": true, "--cc": true,
+	"--cache": true, "--prefix": true, "--repository": true, "--cellar": true,
+}
+
+// ownDaemonInstallForm returns "own-daemon-install" when a clean brew argv (the
+// SegmentWordsClean view, redirect targets already removed) names one of our
+// own daemon casks under install/upgrade/reinstall, "unverifiable" when an
+// operand carries a shell expansion or glob the check cannot resolve, or ""
+// otherwise.
+//
+// ⚠️ Only an explicit cask operand matches, never a substring: `brew info
+// attention-controller` reads and stays manager, and `brew install --cask
+// firefox` installs nothing of ours and stays manager. A cask may be spelled
+// `--cask=<name>`, bare after `--cask`, or tap-qualified
+// (`bborbe/tap/claude-wrapper` — matched on its basename), and a leading global
+// flag before the verb (`brew --verbose upgrade …`) does not hide it.
+//
+// ⚠️ An expansion or glob (`$CASK`, `$(echo …)`, `claude-*`) could resolve to
+// one of our casks, so it is unverifiable — the operator's, never a manager's.
+// Only the three install verbs are rated; `brew info` and `brew --cache $X`
+// keep their existing tier.
+func ownDaemonInstallForm(argv []string) string {
+	args, verbIndex, bad := ownDaemonBrewVerb(argv)
+	if bad {
+		return "unverifiable"
+	}
+	if verbIndex < 0 {
+		return ""
+	}
+	if args[verbIndex] == "bundle" {
+		// `brew bundle` / `brew bundle install` installs whatever the Brewfile
+		// lists, which can include our casks; `brew bundle exec` runs a command.
+		// Neither the Brewfile nor the command is visible here, so fail closed.
+		sub := ""
+		skipNext := false
+		for _, arg := range args[verbIndex+1:] {
+			if skipNext {
+				skipNext = false
+				continue
+			}
+			if arg == "-f" || arg == "--file" {
+				skipNext = true
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+			sub = arg
+			break
+		}
+		switch sub {
+		case "dump", "cleanup", "list", "check", "add", "remove":
+			return ""
+		default:
+			return "unverifiable"
+		}
+	}
+	if !brewInstallVerbs[args[verbIndex]] {
+		return ""
+	}
+	formulaOnly := false
+	for _, arg := range args[verbIndex+1:] {
+		if arg == "--formula" || arg == "--formulae" {
+			formulaOnly = true
+			break
+		}
+	}
+	sawOperand := false
+	skipNext := false
+	for _, arg := range args[verbIndex+1:] {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if brewValueFlags[arg] {
+			skipNext = true
+			continue
+		}
+		if arg == `\;` || arg == ";" || arg == "+" {
+			// find -exec terminators are not cask operands.
+			continue
+		}
+		if unsafeBrewOperand(arg) {
+			return "unverifiable"
+		}
+		if arg == "--formula" || arg == "--formulae" {
+			continue
+		}
+		candidate := arg
+		if strings.HasPrefix(candidate, "--cask=") {
+			candidate = strings.TrimPrefix(candidate, "--cask=")
+		} else if strings.HasPrefix(candidate, "-") {
+			continue
+		}
+		sawOperand = true
+		if !formulaOnly && ownDaemonCasks[path.Base(candidate)] {
+			return "own-daemon-install"
+		}
+	}
+	// An operand-less `brew upgrade` (with or without --cask) upgrades every
+	// outdated cask, including our own daemons. `--formula`/`--formulae` limits
+	// it to formulae, which are not our casks.
+	if args[verbIndex] == "upgrade" && !sawOperand && !formulaOnly {
+		return "own-daemon-install"
+	}
+	return ""
+}
+
+// ownDaemonBrewVerb expands env, then returns the brew arguments and the index
+// of the verb. bad reports a verb-position expansion (`brew $VERB …`) or an env
+// split string this check cannot take apart.
+func ownDaemonBrewVerb(argv []string) (args []string, verbIndex int, bad bool) {
+	expanded, err := expandEnvArgv(argv)
+	if err != nil {
+		return nil, -1, true
+	}
+	if len(expanded) == 0 || path.Base(expanded[0]) != "brew" {
+		return nil, -1, false
+	}
+	args = expanded[1:]
+	skipNext := false
+	for i, arg := range args {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if brewValueFlags[arg] {
+			skipNext = true
+			continue
+		}
+		if unsafeBrewOperand(arg) {
+			// A verb-position expansion (`brew $VERB …`) could resolve to install.
+			return args, -1, true
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		return args, i, false
+	}
+	return args, -1, false
+}
+
+// ownDaemonXargsForm reports an install verb xargs can complete with operands
+// read from stdin: `echo attention-controller | xargs brew install` runs
+// `brew install attention-controller` although the brew argv names no operand.
+// A `--formula`/`--formulae` upgrade stays formulae-only and is not ours.
+func ownDaemonXargsForm(argv []string) string {
+	args, verbIndex, bad := ownDaemonBrewVerb(argv)
+	if bad {
+		return "unverifiable"
+	}
+	if verbIndex < 0 || !brewInstallVerbs[args[verbIndex]] {
+		return ""
+	}
+	for _, arg := range args[verbIndex+1:] {
+		if arg == "--formula" || arg == "--formulae" {
+			return ""
+		}
+	}
+	return "unverifiable"
+}
+
+// xargsValueFlags are the xargs options whose next argument is a value, not the
+// command to run.
+var xargsValueFlags = map[string]bool{
+	"-n": true, "--max-args": true, "-P": true, "--max-procs": true,
+	"-L": true, "--max-lines": true, "-s": true, "--max-chars": true,
+	"-d": true, "--delimiter": true, "-E": true, "--eof": true,
+	"-a": true, "--arg-file": true, "-I": true, "--replace": true,
+	"-J": true, "--replace-str": true, "-R": true,
+}
+
+// ownDaemonUnsafeHeadForm fails closed when a command word is an expansion or
+// glob that could resolve to brew — `timeout -s KILL $CMD install
+// claude-wrapper` hides `$CMD` behind the wrapper's value flag — and the
+// remaining words read like an own-daemon install if the word were brew.
+func ownDaemonUnsafeHeadForm(argv []string) string {
+	if len(argv) == 0 || !unsafeBrewOperand(argv[0]) {
+		return ""
+	}
+	if ownDaemonInstallForm(append([]string{"brew"}, argv[1:]...)) != "" {
+		return "unverifiable"
+	}
+	return ""
+}
+
+// ownDaemonExpandedForm runs the own-daemon checks over the clean argv — the
+// env-expanded, redirect-stripped view — so `env -S 'sh -c "brew upgrade"'`,
+// `env -S 'xargs brew install'` and `env -S 'nohup brew upgrade'` reach the
+// same wrapper, shell, xargs and interpreter analysis as a plain segment.
+func ownDaemonExpandedForm(argv []string, depth int) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	if form := ownDaemonInstallForm(argv); form != "" {
+		return form
+	}
+	if form := ownDaemonUnsafeHeadForm(argv); form != "" {
+		return form
+	}
+	base := path.Base(argv[0])
+	if base == "xargs" {
+		if cmd, ok := xargsCommand(argv); ok {
+			if form := ownDaemonInstallForm(cmd); form != "" {
+				return form
+			}
+			if form := ownDaemonXargsForm(cmd); form != "" {
+				return form
+			}
+			if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
+				return form
+			}
+		}
+	}
+	if shells[base] {
+		if idx := inlineProgramIndex(argv, "c", nil); idx >= 0 && idx < len(argv) {
+			form, err := ClassifyBash(argv[idx], depth+1)
+			if err != nil {
+				return "unverifiable"
+			}
+			if form != "" {
+				return form
+			}
+		}
+		return ""
+	}
+	if interpreters[base] {
+		index := inlineProgramIndex(argv, "ce", []string{"--eval"})
+		if index >= 0 && index < len(argv) {
+			if form := scanText(argv[index]); form != "" {
+				return form
+			}
+		}
+	}
+	if base == "find" || wrappers[base] {
+		for i := 1; i < len(argv); i++ {
+			if form := ownDaemonInstallForm(argv[i:]); form != "" {
+				return form
+			}
+			if form := ownDaemonUnsafeHeadForm(argv[i:]); form != "" {
+				return form
+			}
+			if cmd, ok := xargsCommand(argv[i:]); ok {
+				if form := ownDaemonInstallForm(cmd); form != "" {
+					return form
+				}
+				if form := ownDaemonXargsForm(cmd); form != "" {
+					return form
+				}
+				if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
+					return form
+				}
+			}
+			if shells[path.Base(argv[i])] {
+				if idx := inlineProgramIndex(argv[i:], "c", nil); idx >= 0 && idx < len(argv)-i {
+					form, err := ClassifyBash(argv[i+idx], depth+1)
+					if err != nil {
+						return "unverifiable"
+					}
+					if form != "" {
+						return form
+					}
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// xargsCommand returns the command argv an xargs invocation runs, and whether
+// argv starts with xargs at all.
+func xargsCommand(argv []string) ([]string, bool) {
+	if len(argv) == 0 || path.Base(argv[0]) != "xargs" {
+		return nil, false
+	}
+	args := argv[1:]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			return args[i+1:], true
+		}
+		if strings.HasPrefix(arg, "-") {
+			if xargsValueFlags[arg] && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		return args[i:], true
+	}
+	return nil, true
+}
+
+// unsafeBrewOperand reports whether an argument carries a shell expansion,
+// glob or substitution whose value this check cannot resolve.
+func unsafeBrewOperand(arg string) bool {
+	if strings.Contains(arg, "__SUBST__") {
+		return true
+	}
+	return strings.ContainsAny(arg, "$`*?[]{}()\\")
+}

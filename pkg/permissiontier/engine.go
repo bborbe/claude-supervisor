@@ -79,14 +79,23 @@ var textForms = []textForm{
 	{"publish", regexp.MustCompile(`gog\s+(gmail|chat)\b[^\n]*\bsend\b|gh\s+release\s+create\b|` +
 		`npm\s+publish\b|docker\s+push\b`)},
 	{"live-trade", regexp.MustCompile(`\btrade-(create|close|modify)\b|trading-api-write`)},
+	{"own-daemon-install", regexp.MustCompile(
+		`\bbrew\s+(install|upgrade|reinstall)\b[^\n]*\b(attention-controller|claude-wrapper)\b`)},
 }
 
 // checkArgv is the first operator form found in one argv, or "".
-func checkArgv(env map[string]string, argv []string) (string, error) {
+//
+// ⚠️ cleanArgv is the SegmentWordsClean view — the same command with redirect
+// targets removed by position — and ONLY ownDaemonInstallForm reads it. Every
+// other rule keeps argv exactly as on origin/master, redirect targets included.
+func checkArgv(env map[string]string, argv []string, cleanArgv []string) (string, error) {
 	if form := ProdForm(env, argv); form != "" {
 		return form, nil
 	}
 	if form := DeployForm(env, argv); form != "" {
+		return form, nil
+	}
+	if form := ownDaemonInstallForm(cleanArgv); form != "" {
 		return form, nil
 	}
 	if form, err := GitForm(argv); err != nil || form != "" {
@@ -229,6 +238,46 @@ func loopWords(loops []loopBinding, varName string) ([]string, bool) {
 	return nil, false
 }
 
+// expandLoopVarSlices resolves every bound loop variable in argv, returning the
+// concrete word lists the segment can run. ok is false when argv names no bound
+// variable; at most 64 combinations are returned.
+func expandLoopVarSlices(argv []string, loops []loopBinding) ([][]string, bool, bool) {
+	results := make([][]string, 0, 4)
+	found := false
+	capped := false
+	var walk func(remaining, acc []string)
+	walk = func(remaining, acc []string) {
+		if len(results) >= 64 {
+			capped = true
+			return
+		}
+		if len(remaining) == 0 {
+			results = append(results, append([]string{}, acc...))
+			return
+		}
+		tok := remaining[0]
+		if name, ok := loopVar(tok); ok {
+			if bound, hasBound := loopWords(loops, name); hasBound {
+				found = true
+				for _, candidate := range bound {
+					fields := strings.Fields(candidate)
+					if len(fields) == 0 {
+						continue
+					}
+					walk(remaining[1:], append(append([]string{}, acc...), fields...))
+				}
+				return
+			}
+		}
+		walk(remaining[1:], append(append([]string{}, acc...), tok))
+	}
+	walk(argv, nil)
+	if !found {
+		return nil, false, false
+	}
+	return results, len(results) > 0, capped
+}
+
 // unquotedBraceExpansion reports a `{a,b}` that bash would brace-expand — i.e. one outside
 // quotes. Quoted and backslash-escaped characters are masked before the match. Fail closed: an
 // unterminated quote or trailing backslash cannot be masked reliably, so it reports true.
@@ -275,7 +324,13 @@ func unquotedBraceExpansion(segment string) bool {
 }
 
 // segmentForm is the first operator form in one segment's argv, or "".
-func segmentForm(env map[string]string, argv []string, seg string, depth int) (string, error) {
+func segmentForm(
+	env map[string]string,
+	argv []string,
+	cleanArgv []string,
+	seg string,
+	depth int,
+) (string, error) {
 	head := argv[0]
 	if strings.Contains(head, "$") || strings.Contains(head, "__SUBST__") {
 		// `git${IFS}push` hides the program mid-word.
@@ -283,6 +338,9 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 	}
 	if head == "eval" || head == "source" || head == "." {
 		return "", unverifiable("%s runs text this check cannot see", head)
+	}
+	if form := ownDaemonExpandedForm(cleanArgv, depth); form != "" {
+		return form, nil
 	}
 	base := path.Base(head)
 	if shells[base] {
@@ -316,13 +374,30 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 			}
 		}
 		if len(rest) > 0 {
-			form, err := checkArgv(env, rest)
+			// The clean view stays the unfiltered xargs argv: filtering flags here
+			// would drop `--formula` before the own-daemon view reads it.
+			form, err := checkArgv(env, rest, cleanArgv)
 			if err != nil || form != "" {
 				return form, err
 			}
 		}
+		if cmd, ok := xargsCommand(cleanArgv); ok {
+			if form := ownDaemonInstallForm(cmd); form != "" {
+				return form, nil
+			}
+			if form := ownDaemonXargsForm(cmd); form != "" {
+				return form, nil
+			}
+			if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
+				return form, nil
+			}
+		}
 	}
 	raw, err := splitWords(seg)
+	if err != nil {
+		return "", err
+	}
+	rawClean, err := splitWordsClean(seg)
 	if err != nil {
 		return "", err
 	}
@@ -334,12 +409,51 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 		firstHead = path.Base(token)
 		break
 	}
+	// The own-daemon view scans wrapper suffixes on its own clean words, so a
+	// leading redirect or wrapper option value cannot hide `brew install …` from
+	// it while every other rule keeps the master argv above.
+	cleanRaw := stripRedirectTokens(rawClean)
+	cleanFirstHead := ""
+	for _, token := range cleanRaw {
+		if envPattern.MatchString(token) {
+			continue
+		}
+		cleanFirstHead = path.Base(token)
+		break
+	}
+	if base == "find" || base == "xargs" ||
+		(firstHead != "" && wrappers[firstHead]) ||
+		(cleanFirstHead != "" && wrappers[cleanFirstHead]) {
+		for i := 1; i < len(cleanRaw); i++ {
+			if form := ownDaemonInstallForm(cleanRaw[i:]); form != "" {
+				return form, nil
+			}
+			if form := ownDaemonUnsafeHeadForm(cleanRaw[i:]); form != "" {
+				return form, nil
+			}
+			if cmd, ok := xargsCommand(cleanRaw[i:]); ok {
+				if form := ownDaemonInstallForm(cmd); form != "" {
+					return form, nil
+				}
+				if form := ownDaemonXargsForm(cmd); form != "" {
+					return form, nil
+				}
+				if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
+					return form, nil
+				}
+			}
+		}
+	}
 	// A wrapper runs the program named somewhere in its arguments, and an option VALUE can sit
 	// where the program is expected, so every suffix is checked. `find`'s action flags are the
 	// same shape.
 	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
-			form, err := checkArgv(env, raw[i:])
+			cleanSuffix := raw[i:]
+			if i < len(rawClean) {
+				cleanSuffix = rawClean[i:]
+			}
+			form, err := checkArgv(env, raw[i:], stripRedirectTokens(cleanSuffix))
 			if err != nil {
 				return "", err
 			}
@@ -357,7 +471,7 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 			}
 		}
 	}
-	return checkArgv(env, argv)
+	return checkArgv(env, argv, cleanArgv)
 }
 
 // ClassifyBash returns the first operator form found anywhere in cmd, or "".
@@ -367,6 +481,9 @@ func segmentForm(env map[string]string, argv []string, seg string, depth int) (s
 func ClassifyBash(cmd string, depth int) (string, error) {
 	if depth > 8 {
 		return "", unverifiable("substitution nesting too deep")
+	}
+	if strings.TrimSpace(cmd) == "" {
+		return "", nil
 	}
 	lexed, err := Lex(cmd)
 	if err != nil {
@@ -428,6 +545,10 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 	loops := make([]loopBinding, 0, 2)
 	for _, seg := range lexed.Segments {
 		env, argv, writes, err := SegmentWords(seg)
+		if err != nil {
+			return "", err
+		}
+		_, cleanArgv, err := SegmentWordsClean(seg)
 		if err != nil {
 			return "", err
 		}
@@ -513,7 +634,18 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					if len(argv2) == 0 {
 						continue
 					}
-					form, err := segmentForm(mergeEnv(env, env2), argv2, resolvedSeg, depth)
+					cleanBase := []string{}
+					if len(cleanArgv) > 1 {
+						cleanBase = cleanArgv[1:]
+					}
+					cleanResolvedSeg := shlexJoin(append(append([]string{}, fields...), cleanBase...))
+					_, cleanArgv2, err := SegmentWordsClean(cleanResolvedSeg)
+					if err != nil {
+						return "", err
+					}
+					form, err := segmentForm(
+						mergeEnv(env, env2), argv2, cleanArgv2, resolvedSeg, depth,
+					)
 					if err != nil || form != "" {
 						return form, err
 					}
@@ -521,7 +653,19 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 				continue
 			}
 		}
-		form, err := segmentForm(env, argv, seg, depth)
+		if len(loops) > 0 {
+			if resolved, ok, capped := expandLoopVarSlices(cleanArgv, loops); ok {
+				if capped {
+					return "", unverifiable("loop expansion exceeds 64 combinations")
+				}
+				for _, words := range resolved {
+					if form := ownDaemonExpandedForm(words, depth); form != "" {
+						return form, nil
+					}
+				}
+			}
+		}
+		form, err := segmentForm(env, argv, cleanArgv, seg, depth)
 		if err != nil || form != "" {
 			return form, err
 		}
