@@ -28,9 +28,8 @@ func newPageReader() PageReader {
 // PageReader reads vault pages. An outage is an error, never an empty list.
 //
 // ⚠️ A page whose frontmatter does not parse is served without its session id or
-// left out, so its claim is invisible here. Alone that refuses (nothing proves the
-// work is finished). It frees the session only when another page of its own is
-// finished, which the Python allowed too.
+// left out, so its claim is invisible here. That frees the session only when
+// another page of its own is finished, or when its own session-close ended clean.
 type PageReader interface {
 	ListFields(ctx context.Context, kind string, fields []string) ([]pkg.VaultAPIRow, error)
 	Page(ctx context.Context, kind, id, vault string) (pkg.VaultAPIPage, error)
@@ -69,15 +68,16 @@ func (p page) deferDate() string { return firstNonEmpty(p.row.DeferDateRaw, p.ro
 type pageScan struct {
 	held   []page // `claude_session_id` is this session
 	handed []page // listed only under `metrics_sessions`, and owned by a successor
+	left   []page // the same, but still open and owned by nobody
 }
 
 // finishedReason names why the session's work is over, or why it is not proven.
-func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (reason, refusal string) {
+func (d Deps) finishedReason(ctx context.Context, sid string, target terminal) (reason, refusal string) {
 	tasks, refusal := d.scanPages(ctx, "task", sid)
 	if refusal != "" {
 		return "", refusal
 	}
-	if headless {
+	if target.headless {
 		// A headless SDK query has no pane of its own and inherits its spawner's
 		// $WEZTERM_PANE, so exiting would close the spawner's tab. Its process ends
 		// with its turn, so it refuses on every anchor, finished or not.
@@ -97,7 +97,9 @@ func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (re
 		}
 		pages.held = append(pages.held, scan.held...)
 		pages.handed = append(pages.handed, scan.handed...)
+		pages.left = append(pages.left, scan.left...)
 	}
+	pages.left = append(pages.left, tasks.left...)
 	switch {
 	case len(pages.held) > 0:
 		return d.heldPagesReason(sid, pages.held)
@@ -106,9 +108,12 @@ func (d Deps) finishedReason(ctx context.Context, sid string, headless bool) (re
 	case len(pages.handed) > 0:
 		p := pages.handed[0]
 		return fmt.Sprintf("%s handed off to %s (session %s)", p.label(), orNone(p.row.SessionID), sid), ""
+	case len(pages.left) > 0:
+		p := pages.left[0]
+		return "", fmt.Sprintf("%s is %s, lists session %s and has no owner — nothing proves the work is finished",
+			p.label(), orNone(p.row.Status), sid)
 	}
-	return "", fmt.Sprintf(
-		"no task, goal or topic carries claude_session_id %s — nothing proves the work is finished", sid)
+	return d.noPageReason(ctx, sid, target)
 }
 
 // headlessRefusal names the page a headless SDK query is anchored on, when one is
@@ -273,9 +278,11 @@ func (d Deps) scanPages(ctx context.Context, kind, sid string) (scan pageScan, r
 		switch p := (page{kind: kind, row: row}); {
 		case row.SessionID == sid:
 			scan.held = append(scan.held, p)
-		case slices.Contains(row.MetricsSessions, sid) && (row.SessionID != "" || ended(row.Status)):
-			// With no successor and an open page nobody owns the work.
+		case !slices.Contains(row.MetricsSessions, sid):
+		case row.SessionID != "" || ended(row.Status):
 			scan.handed = append(scan.handed, p)
+		default:
+			scan.left = append(scan.left, p)
 		}
 	}
 	return scan, ""

@@ -27,6 +27,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/selfexit"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 const (
@@ -80,6 +81,8 @@ type fixture struct {
 	ended  []int
 	pages  *pages
 	deps   selfexit.Deps
+
+	holdPanes error // what listing the panes for the Hold window fails with
 }
 
 // pages is vault-api with the given pages, keyed by kind and title.
@@ -119,10 +122,12 @@ func newFixture() *fixture {
 	}
 	for name, dir := range map[string]string{
 		"SESSIONS_DIR": "sessions", "ATTENTION_STATE_DIR": "attention", "PARK_EVENT_STATE_DIR": "parks",
+		"PROJECTS_DIR": "projects/vault", "HOLDS_DIR": "holds", "CWD": "cwd",
 	} {
 		f.env[name] = filepath.Join(f.root, dir)
 		Expect(os.MkdirAll(f.env[name], 0o750)).To(Succeed())
 	}
+	f.env["PROJECTS_DIR"] = filepath.Dir(f.env["PROJECTS_DIR"]) // the transcript lies one level below
 	f.registry("cli")
 	f.deps = selfexit.Deps{
 		Getenv: func(name string) string { return f.env[name] },
@@ -135,6 +140,15 @@ func newFixture() *fixture {
 			return []selfexit.Pane{{ID: 777, TTY: "/dev/ttys777"}, {ID: 300, TTY: "/dev/ttys300"}}, nil
 		},
 		Pages: f.pages,
+		Holds: sessionholds.Deps{
+			StorePath:   filepath.Join(f.root, "holds", "holds.json"),
+			RoleMapPath: filepath.Join(f.root, "holds", "roles.json"),
+			RegistryDir: f.env["SESSIONS_DIR"],
+			Panes: func(context.Context) ([]sessionholds.Pane, error) {
+				window := 9
+				return []sessionholds.Pane{{PaneID: "777", WindowID: &window}}, f.holdPanes
+			},
+		},
 		KillPane: func(_ context.Context, pane string) error {
 			f.killed = append(f.killed, pane)
 			return nil
@@ -156,7 +170,7 @@ func (f *fixture) write(dirVar, name, content string) {
 
 func (f *fixture) registry(entrypoint string) {
 	f.write("SESSIONS_DIR", "4242.json",
-		fmt.Sprintf(`{"pid": 4242, "sessionId": %q, "entrypoint": %q}`, sid, entrypoint))
+		fmt.Sprintf(`{"pid": 4242, "sessionId": %q, "entrypoint": %q, "cwd": %q}`, sid, entrypoint, f.env["CWD"]))
 }
 
 type row = pkg.VaultAPIRow
