@@ -67,7 +67,7 @@ const (
 )
 
 // Reasons lists every refusal reason the decision can return, in the order the
-// checks run.
+// checks run: a candidate is refused by the first reason that applies.
 var Reasons = []Reason{
 	ReasonOtherTopic,
 	ReasonNoOpenItem,
@@ -173,7 +173,9 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 	closes := declaredCloses(topic.Body)
 	topicLive, topicSoft := *request.Capacity.TopicLive, *request.Capacity.TopicSoft
 	fleetLive, fleetSoft := *request.Capacity.FleetLive, d.FleetSoft
-	if topicSoft <= 0 {
+	// The per-topic bound is the R10 limit; a caller-supplied value may lower it
+	// but never raise it past DefaultPerTopic.
+	if topicSoft <= 0 || topicSoft > DefaultPerTopic {
 		topicSoft = DefaultPerTopic
 	}
 	started := 0
@@ -183,7 +185,11 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 		now = d.Now
 	}
 	for _, candidate := range request.Candidates {
+		candidate.Name = strings.TrimSpace(candidate.Name)
 		reason, item := d.judge(ctx, candidate, closes, open, now())
+		if reason == "" && ctx.Err() != nil {
+			reason = ReasonUnreadable
+		}
 		if reason == "" && seen[candidate.Name] {
 			reason = ReasonDuplicateCandidate
 		}
@@ -292,7 +298,7 @@ func parseInstant(value string) (time.Time, bool) {
 
 var (
 	boxLine  = regexp.MustCompile(`^\s*[-*+]\s+\[(.)\]\s+(.*)$`)
-	boxLabel = regexp.MustCompile(`^\W*((?:SC|G)\s*\d+[a-z]?)\b`)
+	boxLabel = regexp.MustCompile(`(?i)^\W*((?:SC|G)\s*\d+[a-z]?)\b`)
 	goalLink = regexp.MustCompile(`\[\[([^\]|#]+)`)
 	// closesRe matches the list a `## Goals` entry names after `closes`:
 	// `closes G1`, `closes G1, G2`, `closes SC2 and G3` — the comma-separated

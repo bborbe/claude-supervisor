@@ -60,6 +60,7 @@ const topicBody = `# Success Criteria
 
 - [[Goal Planning]] — ` + "`in_progress`" + ` (phase ` + "`planning`" + `) — closes G1
 - [[Goal Multi]] — ` + "`in_progress`" + ` (phase ` + "`execution`" + `) — closes SC1, G2
+- [[Goal Second]] — ` + "`in_progress`" + ` (phase ` + "`execution`" + `) — closes G2
 
 ## Related
 
@@ -89,6 +90,7 @@ func pages() fakePages {
 		"goal/Goal Terminal": {Status: "completed", Phase: "done"},
 		"goal/Goal Planning": {Status: "in_progress", Phase: "planning"},
 		"goal/Goal Multi":    {Status: "in_progress", Phase: "execution"},
+		"goal/Goal Second":   {Status: "in_progress", Phase: "execution"},
 		"goal/Goal Outside":  {Status: "in_progress", Phase: "execution"},
 	}
 }
@@ -239,6 +241,34 @@ var _ = ginkgo.Describe("topic-start decide", func() {
 		gomega.Expect(decision.Start[0].Name).To(gomega.Equal("Goal Open"))
 		gomega.Expect(refusal(decision, "Goal Planning")).
 			To(gomega.Equal(topicstart.ReasonTopicCap))
+	})
+
+	ginkgo.It("never raises the per-topic limit above 3 for a caller-supplied topic_soft", func() {
+		decision := decide(0, 10, 0, 10,
+			topicstart.Candidate{Name: "Goal Open"},
+			topicstart.Candidate{Name: "Goal Planning"},
+			topicstart.Candidate{Name: "Goal Multi"},
+			topicstart.Candidate{Name: "Goal Second"})
+		gomega.Expect(decision.Start).To(gomega.HaveLen(3))
+		gomega.Expect(refusal(decision, "Goal Second")).
+			To(gomega.Equal(topicstart.ReasonTopicCap))
+	})
+
+	ginkgo.It("reads a lowercase closing-item label in a box", func() {
+		fake := pages()
+		fake["topic/Topic"] = topicstart.Page{Body: "# Success Criteria\n\n- [ ] sc2 — open\n\n# Scope\n\n## Goals\n\n- [[Goal Lower]] — closes SC2\n"}
+		fake["goal/Goal Lower"] = topicstart.Page{Status: "in_progress", Phase: "execution"}
+		decision := topicstart.Decider{
+			Pages:     fake,
+			FleetSoft: 10,
+			Now:       func() time.Time { return time.Now() },
+		}.Decide(context.Background(), topicstart.Request{
+			Topic:      "Topic",
+			Capacity:   capacity(0, 3, 0),
+			Candidates: []topicstart.Candidate{{Name: "Goal Lower"}},
+		})
+		gomega.Expect(decision.Start).To(gomega.HaveLen(1))
+		gomega.Expect(decision.Start[0].Item).To(gomega.Equal("SC2"))
 	})
 
 	ginkgo.It("refuses every start at the per-topic limit", func() {
