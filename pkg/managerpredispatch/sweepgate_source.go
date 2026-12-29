@@ -39,6 +39,13 @@ func (s *sweepgateTaskSource) ListTasks(
 	for _, row := range rows {
 		tasks = append(tasks, sweepgate.TaskFromRow(taskRowFromVaultAPIRow(row)))
 	}
+	// A task's log file, when one exists, is the change signal — the same rule
+	// the daemon's own task source applies, so a BodyDerived list row (which
+	// ResolveTracked never sends to TaskByID) still carries the log-backed hash
+	// and mtime.
+	if err := pkg.ApplyTaskLogs(vaultPath, tasks); err != nil {
+		return nil, errors.Wrapf(ctx, err, "read task logs of vault %s", vault)
+	}
 	return tasks, nil
 }
 

@@ -66,7 +66,7 @@ func (s *VaultAPITaskSource) ListTasks(
 	// is the log's dated entry body and the change instant is the log file's own
 	// mtime. One directory listing covers the vault, so a row that carries the
 	// body-derived fields still gets the log-backed signal without a page read.
-	if err := applyTaskLogs(vaultPath, tasks); err != nil {
+	if err := ApplyTaskLogs(vaultPath, tasks); err != nil {
 		return nil, errors.Wrapf(ctx, err, "read task logs of vault %s", vault)
 	}
 	return tasks, nil

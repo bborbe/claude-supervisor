@@ -94,12 +94,19 @@ func readTaskLogPath(path string) (string, time.Time, bool, error) {
 
 // taskLogPathsInVault lists the log file of every task that has one, keyed by
 // the task's page name — one directory listing instead of a stat per task.
-func taskLogPathsInVault(vaultPath string) map[string]string {
+//
+// A missing `logs/tasks` directory is "no task has a log file" (nil error). Any
+// other listing failure is returned: reading it as "no logs" would silently
+// fall back to the page for every task, the fail-open the readers refuse.
+func taskLogPathsInVault(vaultPath string) (map[string]string, error) {
 	out := map[string]string{}
 	dir := filepath.Join(vaultPath, "logs", "tasks")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return out
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return nil, err
 	}
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -111,14 +118,17 @@ func taskLogPathsInVault(vaultPath string) map[string]string {
 		}
 		out[pageName] = filepath.Join(dir, entry.Name())
 	}
-	return out
+	return out, nil
 }
 
-// applyTaskLogs sets every log-backed task's change signal from its log file:
+// ApplyTaskLogs sets every log-backed task's change signal from its log file:
 // the progress hash is the log's dated entry body and the change instant is the
 // log file's own mtime. A task with no log file keeps the page's values.
-func applyTaskLogs(vaultPath string, tasks []sweepgate.Task) error {
-	logs := taskLogPathsInVault(vaultPath)
+func ApplyTaskLogs(vaultPath string, tasks []sweepgate.Task) error {
+	logs, err := taskLogPathsInVault(vaultPath)
+	if err != nil {
+		return err
+	}
 	if len(logs) == 0 {
 		return nil
 	}

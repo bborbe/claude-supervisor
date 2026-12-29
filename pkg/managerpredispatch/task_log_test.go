@@ -118,6 +118,55 @@ func TestIdleStuckFollowsTaskLogFile(t *testing.T) {
 	}
 }
 
+type fakeListVaultAPI struct {
+	rows []pkg.VaultAPIRow
+}
+
+func (f fakeListVaultAPI) ListVault(
+	_ context.Context, _, _ string,
+) ([]pkg.VaultAPIRow, error) {
+	return f.rows, nil
+}
+
+func (f fakeListVaultAPI) Page(
+	_ context.Context, _, _, _ string,
+) (pkg.VaultAPIPage, error) {
+	return pkg.VaultAPIPage{}, nil
+}
+
+func TestSweepgateTaskSourceListTasksAppliesTaskLogFile(t *testing.T) {
+	vault := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	logPath := filepath.Join(vault, "logs", "tasks", "Alpha Log.md")
+	writeFile(t, logPath, testLogContent, old)
+
+	pageHash := "pagehash"
+	met := "0/1"
+	src := &sweepgateTaskSource{client: fakeListVaultAPI{rows: []pkg.VaultAPIRow{{
+		ID: "t1", Title: "Alpha", Path: "25 Tasks/Alpha.md",
+		Status: "in_progress", Phase: "execution",
+		ProgressHash: &pageHash, Met: &met,
+	}}}}
+
+	tasks, err := src.ListTasks(context.Background(), vault)
+	if err != nil {
+		t.Fatalf("ListTasks: %v", err)
+	}
+	if len(tasks) != 1 {
+		t.Fatalf("ListTasks returned %d tasks, want 1", len(tasks))
+	}
+	if tasks[0].ProgressHash != sweepgate.LogProgressHash(testLogContent) {
+		t.Fatalf("progress hash = %q, want the log entry hash", tasks[0].ProgressHash)
+	}
+	info, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatalf("stat log: %v", err)
+	}
+	if !tasks[0].Mtime.Equal(info.ModTime()) {
+		t.Fatalf("mtime = %v, want the log file mtime %v", tasks[0].Mtime, info.ModTime())
+	}
+}
+
 func TestApplyStuckBusyRuleFollowsTaskLog(t *testing.T) {
 	vault := t.TempDir()
 	old := time.Now().Add(-2 * time.Hour)
