@@ -50,6 +50,7 @@ const (
 	TokenAwaitingAnswer  = "awaiting-answer"
 	TokenIdleAgeUnknown  = "idle-age-unknown"
 	TokenAskFailed       = "ask-failed"
+	TokenTabAskedFirst   = "tab-asked-first"
 	tokenUnderFloor      = "under-floor"
 	tokenAskPending      = "ask-pending"
 	tokenNotInRegistry   = "not-in-registry"
@@ -299,6 +300,10 @@ func (f *FinishedCloser) RefuseTerminal(ctx context.Context, sessionID string) s
 	entry, ok := live[sessionID]
 	if !ok {
 		return tokenNotInRegistry
+	}
+	if entry.Entrypoint != headlessEntrypoint {
+		// That reaper cannot ask, and the daemon's own children include tabs.
+		return TokenTabAskedFirst
 	}
 	token, _ := KeepRefusal(ctx, f.Deps, live, entry)
 	return token

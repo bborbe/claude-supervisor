@@ -40,8 +40,9 @@ own close turn is still running. A prompt typed after the ask starts the 15 minu
 | `ask-failed` | the ask could not be typed, for example over a draft; retried next tick |
 | `idle-age-unknown`, `not-in-registry`, `registry-unreadable` | not enough evidence to close |
 
-The `terminal-task` reaper applies the hold, busy and worktree guards too, and the idle
-reaper leaves a finished session to this job.
+The `terminal-task` reaper applies the hold, busy and worktree guards too, and leaves a tab
+to this job (`tab-asked-first`), because it cannot ask. The idle reaper leaves every
+finished session to this job.
 
 ## The log
 

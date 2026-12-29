@@ -394,6 +394,12 @@ var _ = ginkgo.Describe("FinishedCloser", func() {
 		gomega.Expect(f.log()).To(gomega.ContainSubstring("action=failed"))
 	})
 
+	ginkgo.It("refuses the terminal-task reaper a tab, which must be asked first", func() {
+		f := newFinishedFixture("task", surfaceTab)
+		gomega.Expect(f.job.RefuseTerminal(context.Background(), finishedSID)).
+			To(gomega.Equal(managerfleet.TokenTabAskedFirst))
+	})
+
 	ginkgo.It("refuses the terminal-task reaper a session in the middle of a turn", func() {
 		f := newFinishedFixture("task", surfaceBg)
 		gomega.Expect(f.job.RefuseTerminal(context.Background(), finishedSID)).To(gomega.BeEmpty())
