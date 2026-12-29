@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`claude-wrapper permission-tier` rates `launchctl kickstart` of one of our other tools `manager` instead of `operator`, while a restart of `attention-controller` or `claude-wrapper` stays `operator`.** Operator decision of 2026-12-28: a dev deploy, a plugin update and an install or restart of one of our other tools go to the responsible manager; an install or restart of `attention-controller` or `claude-wrapper`, a production step, a deletion and a credential step go to the operator. `pkg/permissiontier/deploy.go` `isOtherOwnToolRestart` matches a `launchctl kickstart` whose target's last path component is a literal label under `com.github.bborbe.` or `com.bborbe.` other than `com.bborbe.attention-controller` and `com.github.bborbe.claude-wrapper` (`gui/$UID/…` is allowed in the domain); a label carrying an expansion or glob, a foreign label, a bare prefix and every other service verb (`stop`, `bootout`, `systemctl`, `brew services`, `kill`) keep `service-restart`. `pkg/permissiontier/restart_tier_test.go` pins one command per kind and its tier; `docs/permission-allowlist.md` form row updated. Task: 66f576eb-6c73-458d-adf7-703f3b10f430
+
 ## v0.611.0
 
 - fix: **the liveness readers read a task's log file when one exists.** A worker that logs to `logs/tasks/<page name> Log.md` no longer looks stalled or unchanged: the flagged-tick progress-stall clock, continuation/resume-churn, the worker-keepalive resume cap, the parked baseline, and the sweep-gate and manager-predispatch Go ports take the progress hash from the log's dated entries and the change instant from the log file's mtime, falling back to the page when no log exists. Task: 9b2b0617-8bfb-4d42-a19d-b3df6a6950d1
