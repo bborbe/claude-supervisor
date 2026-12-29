@@ -29,6 +29,10 @@ type TabInbox interface {
 	Enqueue(ctx context.Context, sessionID string, request InboxRequest) (InboxItem, bool, error)
 	// Inbox returns every item the session retains, oldest first.
 	Inbox(ctx context.Context, sessionID string) ([]InboxItem, error)
+	// Drain waits until the running deliveries have stopped, at most for the given
+	// time. They stop on their own once the daemon's context is done; ending the
+	// process earlier could leave a session's terminal at the wrong size.
+	Drain(limit time.Duration)
 	// Sweep settles what a deadline or an ended session decides and starts a
 	// delivery for every session that is owed one. It does not wait for them.
 	Sweep(ctx context.Context)
@@ -110,17 +114,22 @@ const tabEnterAttempts = 3
 // The reasons an item carries. None quotes the screen: it may show a person's
 // draft, and an item is readable by every caller.
 const (
-	tabReasonDraft      = "the input box holds text the daemon did not type"
-	tabReasonMenu       = "a menu or dialog is open in the session"
-	tabReasonTurn       = "a slash command waits until the running turn is over"
-	tabReasonNoBox      = "the screen shows no input box"
-	tabReasonNotLive    = "the input box is not drawn at the bottom of the screen"
-	tabReasonTakenBack  = "taken back from the queue into the input box by the person at the keyboard"
-	tabReasonNotDrawn   = "the text was typed but never showed in the input box; Enter was not pressed"
-	tabReasonNotAlone   = "the text was typed but the input box holds something else; Enter was not pressed and nothing was deleted"
-	tabReasonNoProof    = "Enter was pressed but the transcript never showed the message"
-	tabReasonNoOffset   = "typing had started, but the saved item does not say where in the transcript to look for it"
-	tabReasonPastExpiry = "the deadline passed after typing had started and the transcript never showed the message"
+	tabReasonDraft       = "the input box holds text the daemon did not type"
+	tabReasonMenu        = "a menu or dialog is open in the session"
+	tabReasonTurn        = "a slash command waits until the running turn is over"
+	tabReasonMenuTyping  = "a menu or dialog opened while the text was being typed"
+	tabReasonMaybeSent   = "the typed text is gone from the input box; waiting whether the transcript shows it"
+	tabReasonMaybeQueued = "Enter was pressed and the session is in a turn; the transcript may show the message when it is over"
+	tabReasonTwin        = "an identical message before this one is still in the session's queue"
+	tabReasonNoBox       = "the screen shows no input box"
+	tabReasonNotLive     = "the input box is not drawn at the bottom of the screen"
+	tabReasonTakenBack   = "taken back from the queue into the input box by the person at the keyboard"
+	tabReasonNotDrawn    = "the text was typed but never showed in the input box; Enter was not pressed"
+	tabReasonNotAlone    = "the text was typed but the input box holds something else; Enter was not pressed and nothing was deleted"
+	tabReasonNoProof     = "Enter was pressed but the transcript never showed the message"
+	tabReasonEnded       = "typing had started when the session ended, and the transcript never showed the message"
+	tabReasonNoOffset    = "typing had started, but the saved item does not say where in the transcript to look for it"
+	tabReasonPastExpiry  = "the deadline passed after typing had started and the transcript never showed the message"
 )
 
 // errTabItemMoved stops a delivery whose item was settled, or ran out of time,
@@ -253,6 +262,10 @@ func validateTabText(ctx context.Context, text string) error {
 			tabTextMaxRunes, tabTextMaxLines)
 	}
 	typed := strings.TrimSpace(text)
+	if strings.HasSuffix(typed, "\\") {
+		return errors.Wrapf(ctx, ErrInvalidInboxRequest,
+			"a message to a tab session must not end in a backslash, Enter would then add a line")
+	}
 	if strings.HasPrefix(typed, "!") {
 		return errors.Wrapf(ctx, ErrInvalidInboxRequest,
 			"a message to a tab session must not start with '!', the session would run it in a shell")
@@ -262,6 +275,19 @@ func validateTabText(ctx context.Context, text string) error {
 			"a slash command to a tab session must not start with a space")
 	}
 	return nil
+}
+
+func (t *tabInbox) Drain(limit time.Duration) {
+	stopped := make(chan struct{})
+	go func() {
+		t.background.Wait()
+		close(stopped)
+	}()
+	select {
+	case <-stopped:
+	case <-time.After(limit):
+		glog.Warningf("tab deliveries still running after %s", limit)
+	}
 }
 
 func (t *tabInbox) requireLiveTab(ctx context.Context, sessionID string) error {
@@ -275,19 +301,30 @@ func (t *tabInbox) requireLiveTab(ctx context.Context, sessionID string) error {
 	return nil
 }
 
-// inTurn reports whether the session is working on a turn. `shell` is a session at
-// its prompt with a background command running.
-func (t *tabInbox) inTurn(ctx context.Context, sessionID string) (bool, error) {
-	entries, err := t.registry.Live(ctx)
+// inTurn reports whether a session of this status is working on a turn. `shell` is a
+// session at its prompt with a background command running, and an empty status one
+// that is just starting.
+func inTurn(status string) bool {
+	return status != "idle" && status != "shell"
+}
+
+// status returns the session's registry status, read past the registry's cache: it
+// decides whether a key may be pressed.
+func (t *tabInbox) status(ctx context.Context, sessionID string) (string, error) {
+	read := t.registry.Live
+	if registry, ok := t.registry.(SessionRegistry); ok {
+		read = func(ctx context.Context) ([]RegistryEntry, error) { return LiveFresh(ctx, registry) }
+	}
+	entries, err := read(ctx)
 	if err != nil {
-		return false, errors.Wrap(ctx, err, "read session registry failed")
+		return "", errors.Wrap(ctx, err, "read session registry failed")
 	}
 	for _, entry := range entries {
 		if entry.SessionID == sessionID {
-			return entry.Status != "idle" && entry.Status != "shell", nil
+			return entry.Status, nil
 		}
 	}
-	return false, errors.Wrapf(ctx, ErrSessionNotFound, "session %q is not registered", sessionID)
+	return "", errors.Wrapf(ctx, ErrSessionNotFound, "session %q is not registered", sessionID)
 }
 
 func (t *tabInbox) liveTabs(ctx context.Context) (map[string]bool, error) {
@@ -388,6 +425,12 @@ func endInboxItems(items []InboxItem, now libtime.DateTime) bool {
 		item.Reason = ""
 		if item.State == DeliveredInboxItemState {
 			item.Reason = inboxReasonCloseUnobserved
+		}
+		if item.State == AcceptedInboxItemState && item.WriteStartedAt != nil {
+			// Keys were sent, so it may have arrived and must not be sent again.
+			item.State, item.Reason, item.ClosedAt = UnprovenInboxItemState, tabReasonEnded, now.Ptr()
+			changed = true
+			continue
 		}
 		item.State = SessionEndedInboxItemState
 		item.ClosedAt = now.Ptr()
@@ -504,12 +547,38 @@ func (t *tabInbox) work(ctx context.Context, queue *tabQueue) {
 			return
 		}
 		delivery := &tabDelivery{inbox: t, queue: queue, item: item}
+		if item.WriteStartedAt == nil && t.twinQueued(ctx, queue, item) {
+			// The transcript entry of the first would be taken for the second's.
+			delivery.wait(ctx, tabReasonTwin)
+			release()
+			return
+		}
 		settled := delivery.run(ctx)
 		release()
 		if !settled {
 			return
 		}
 	}
+}
+
+// twinQueued reports whether an earlier item with the same text was delivered but
+// not yet taken into a turn.
+func (t *tabInbox) twinQueued(ctx context.Context, queue *tabQueue, item InboxItem) bool {
+	items, err := t.items(ctx, queue)
+	if err != nil {
+		return true
+	}
+	twins := slices.DeleteFunc(items, func(other InboxItem) bool {
+		return other.ID == item.ID || other.State != DeliveredInboxItemState || !sameTabText(other.Text, item.Text)
+	})
+	if len(twins) == 0 {
+		return false
+	}
+	t.follow(ctx, queue)
+	return slices.ContainsFunc(twins, func(twin InboxItem) bool {
+		turn := queue.turns[twin.ID]
+		return !turn.Taken && !turn.TakenBack
+	})
 }
 
 // next returns the oldest item that waits for its delivery.

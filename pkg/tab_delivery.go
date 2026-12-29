@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	libtime "github.com/bborbe/time"
 	"github.com/golang/glog"
 )
 
@@ -35,11 +36,11 @@ func (d *tabDelivery) run(ctx context.Context) bool {
 	if d.item.SubmittedAt == nil && strings.HasPrefix(d.item.Text, "/") {
 		// The transcript shows a queued command only once it runs, so sent during a
 		// turn it could not be told from a lost one.
-		busy, err := d.inbox.inTurn(ctx, d.queue.sessionID)
+		status, err := d.inbox.status(ctx, d.queue.sessionID)
 		if err != nil {
 			return d.wait(ctx, "the session's status could not be read: "+err.Error())
 		}
-		if busy {
+		if inTurn(status) {
 			return d.wait(ctx, tabReasonTurn)
 		}
 	}
@@ -112,6 +113,10 @@ func (d *tabDelivery) resume(ctx context.Context, terminal TabTerminal, box comp
 	}
 	switch {
 	case box.State == composerEmpty:
+		if now := d.inbox.now.Now(); now.Sub(*d.item.WriteStartedAt) < libtime.Duration(d.inbox.timing.Proof) {
+			// The person may have pressed Enter, and the transcript is written late.
+			return d.wait(ctx, tabReasonMaybeSent)
+		}
 		return d.typeText(ctx, terminal)
 	case box.holds(d.item.Text):
 		return d.submit(ctx, terminal)
@@ -132,19 +137,18 @@ func (d *tabDelivery) typeText(ctx context.Context, terminal TabTerminal) bool {
 			return errTabItemMoved
 		}
 		item.WriteStartedAt = now.Ptr()
-		item.TranscriptOffset = &offset
+		if item.TranscriptOffset == nil {
+			// Typed again, the item keeps its first offset: a late entry of the first
+			// attempt proves it as well.
+			item.TranscriptOffset = &offset
+		}
 		item.Reason = ""
 		return nil
 	}) {
 		return false
 	}
-	for _, piece := range tabTextPieces(d.item.Text) {
-		if err := terminal.Type(ctx, piece); err != nil {
-			return d.wait(ctx, "typing the text failed: "+err.Error())
-		}
-		if !d.inbox.timing.pause(ctx, d.inbox.timing.Piece) {
-			return false
-		}
+	if !d.typePieces(ctx, terminal) {
+		return false
 	}
 	box, err := d.awaitText(ctx, terminal)
 	if ctx.Err() != nil {
@@ -164,6 +168,26 @@ func (d *tabDelivery) typeText(ctx context.Context, terminal TabTerminal) bool {
 		return d.prove(ctx, tabReasonNotDrawn)
 	}
 	return d.unproven(ctx, tabReasonNotAlone)
+}
+
+// typePieces types the text and reports whether all of it was typed.
+func (d *tabDelivery) typePieces(ctx context.Context, terminal TabTerminal) bool {
+	for index, piece := range tabTextPieces(d.item.Text) {
+		if index > 0 {
+			// A prompt that opened meanwhile would take the next piece, and a line of
+			// one digit would choose an option.
+			if status, err := d.inbox.status(ctx, d.queue.sessionID); err != nil || status == "waiting" {
+				return d.wait(ctx, tabReasonMenuTyping)
+			}
+		}
+		if err := terminal.Type(ctx, piece); err != nil {
+			return d.wait(ctx, "typing the text failed: "+err.Error())
+		}
+		if !d.inbox.timing.pause(ctx, d.inbox.timing.Piece) {
+			return false
+		}
+	}
+	return true
 }
 
 // submit presses Enter. The caller has just seen the text, and only the text, in
@@ -227,6 +251,11 @@ func (d *tabDelivery) prove(ctx context.Context, reason string) bool {
 		return false
 	case err != nil:
 		return d.wait(ctx, "the transcript could not be read: "+err.Error())
+	}
+	if status, err := d.inbox.status(ctx, d.queue.sessionID); err == nil && inTurn(status) {
+		// Claude Code sometimes queues a message without recording its text, and
+		// shows it only when the turn is over.
+		return d.wait(ctx, tabReasonMaybeQueued)
 	}
 	return d.unproven(ctx, reason)
 }
@@ -339,8 +368,11 @@ func (t TabInboxTiming) pause(ctx context.Context, duration time.Duration) bool 
 // poll calls done until it returns true or total has passed. It calls it at least
 // once.
 func (t TabInboxTiming) poll(ctx context.Context, total time.Duration, done func() bool) {
-	for waited := time.Duration(0); ctx.Err() == nil && !done(); waited += t.Poll {
-		if t.Poll <= 0 || waited >= total {
+	// Real time on purpose, and the time done itself takes counts: reading a screen
+	// may take longer than the pause.
+	deadline := time.Now().Add(total)
+	for ctx.Err() == nil && !done() {
+		if t.Poll <= 0 || !time.Now().Before(deadline) {
 			return
 		}
 		select {

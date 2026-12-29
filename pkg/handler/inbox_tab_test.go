@@ -7,6 +7,7 @@ package handler_test
 import (
 	"context"
 	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -356,6 +357,8 @@ func (f *fakeTabInbox) Inbox(context.Context, string) ([]pkg.InboxItem, error) {
 
 func (f *fakeTabInbox) Sweep(context.Context) {}
 
+func (f *fakeTabInbox) Drain(time.Duration) {}
+
 var _ = Describe("inbox routing", func() {
 	DescribeTable("asks the supervisor first",
 		func(supervisorErr error, tabErr error, asked int, post int, get int) {
@@ -377,6 +380,13 @@ var _ = Describe("inbox routing", func() {
 		rec := serveInbox(&fakeSupervisor{}, &fakeTabInbox{})(http.MethodGet, "abc", "")
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).To(ContainSubstring("tab-item"))
+	})
+
+	It("lists a child's items even when the tab side cannot be read", func() {
+		rec := serveInbox(&fakeSupervisor{inboxItems: []pkg.InboxItem{{ID: "child-item"}}},
+			&fakeTabInbox{err: stderrors.New("registry unreadable")})(http.MethodGet, "abc", "")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(ContainSubstring("child-item"))
 	})
 
 	It("answers 404 without a tab inbox", func() {

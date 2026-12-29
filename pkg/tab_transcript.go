@@ -76,7 +76,9 @@ func (t *tabTranscripts) Find(
 ) (*TabProof, int64, error) {
 	var proof *TabProof
 	next, err := t.scan(ctx, sessionID, offset, func(start int64, entry tabTranscriptEntry) bool {
-		if !entry.isTurn(text) && !entry.isQueued(text) {
+		// A queue entry sometimes comes without its text. The entry that takes the
+		// message out of the queue then is the first to show it.
+		if !entry.isTurn(text) && !entry.isQueued(text) && !entry.isTakenFromQueue(text) {
 			return true
 		}
 		proof = &TabProof{Offset: start, At: entry.at(ctx)}

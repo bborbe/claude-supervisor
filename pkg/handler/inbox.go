@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
@@ -70,10 +71,13 @@ func (s sessionInbox) items(ctx context.Context, id string) ([]pkg.InboxItem, er
 	switch {
 	case err != nil:
 		return tabItems, tabErr
-	case errors.Is(tabErr, pkg.ErrSessionNotFound):
-		return items, nil
 	case tabErr != nil:
-		return nil, tabErr
+		// The supervisor has answered. A tab side that cannot be read must not take
+		// that away from the caller of a headless session.
+		if !errors.Is(tabErr, pkg.ErrSessionNotFound) {
+			glog.Warningf("read tab inbox of %s failed: %v", id, tabErr)
+		}
+		return items, nil
 	}
 	// A child that was later resumed in a tab: its own items are the older ones.
 	return append(append([]pkg.InboxItem{}, items...), tabItems...), nil

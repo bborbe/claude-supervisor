@@ -120,6 +120,17 @@ var _ = ginkgo.Describe("TabTerminals", func() {
 		ginkgo.Entry("WezTerm is not running", stderrors.New("no mux")),
 	)
 
+	ginkgo.It("waits when panes cannot be listed and somebody looks at the dtach session", func() {
+		snapshot = DtachSnapshot{
+			{PID: 90, PPID: 1, TTY: "??", Args: server},
+			{PID: 100, PPID: 90, TTY: "ttys009", Args: "claude"},
+			{PID: 91, PPID: 50, TTY: "ttys001", Args: server},
+		}
+		log.panesErr = stderrors.New("no mux")
+		gomega.Expect(use()).NotTo(gomega.Succeed())
+		gomega.Expect(log.calls).To(gomega.BeEmpty())
+	})
+
 	ginkgo.DescribeTable("finds no terminal rather than a wrong one",
 		func(arrange func()) {
 			arrange()
@@ -184,6 +195,30 @@ while :; do sleep 0.02; done`, sizes)
 		gomega.Expect(screen).To(gomega.ContainSubstring("33 111"))
 		gomega.Expect(screen).To(gomega.HaveSuffix("done"))
 		gomega.Expect(cmd.ProcessState).NotTo(gomega.BeNil(), "the program must not outlive the capture")
+	})
+
+	ginkgo.It("tells a terminal without a size from one that cannot be asked", func() {
+		master, slave, err := openPTY(context.Background())
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		defer master.Close()
+		defer slave.Close()
+		rows, cols, ok := terminalSize(slave.Name())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect([]int{rows, cols}).To(gomega.Equal([]int{0, 0}))
+		gomega.Expect(setTerminalSize(context.Background(), master, 33, 111)).To(gomega.Succeed())
+		rows, cols, ok = terminalSize(slave.Name())
+		gomega.Expect(ok).To(gomega.BeTrue())
+		gomega.Expect([]int{rows, cols}).To(gomega.Equal([]int{33, 111}))
+		_, _, ok = terminalSize("ttys-none")
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("does not wait for quiet once a busy program has drawn enough", func() {
+		cmd := exec.Command("/bin/sh", "-c", "while :; do printf 'spin'; sleep 0.02; done")
+		started := time.Now()
+		_, err := captureScreen(context.Background(), cmd, 24, 80, 10*time.Second, 200*time.Millisecond, acceptAnyScreen)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(time.Since(started)).To(gomega.BeNumerically("<", 3*time.Second))
 	})
 
 	ginkgo.It("reports a program that draws nothing", func() {

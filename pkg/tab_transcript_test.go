@@ -135,7 +135,7 @@ var _ = ginkgo.Describe("TabTranscripts", func() {
 		ginkgo.Entry("two messages joined into one", userEntry("fix it\nand that"), "fix it", false),
 		ginkgo.Entry("a longer queued message", enqueueEntry("fix it now"), "fix it", false),
 		ginkgo.Entry("the queue letting the message go",
-			`{"type":"queue-operation","operation":"remove","content":"fix it"}`, "fix it", false),
+			`{"type":"queue-operation","operation":"remove","timestamp":"2026-12-29T10:00:01.500Z","content":"fix it"}`, "fix it", true),
 		ginkgo.Entry("a queue entry without its text",
 			`{"type":"queue-operation","operation":"enqueue"}`, "fix it", false),
 		ginkgo.Entry("a subagent's prompt",

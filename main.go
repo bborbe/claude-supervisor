@@ -546,6 +546,10 @@ func main() {
 	)
 
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
+	if tabInbox != nil {
+		// They were told to stop with ctx, so they usually ended during the drain.
+		tabInbox.Drain(tabInboxDrain)
+	}
 }
 
 // signalContext returns a context cancelled by SIGINT or SIGTERM, plus a stop
@@ -1127,6 +1131,10 @@ func runMCPStdio(logPath, wrapperURL, sessionID string, hold time.Duration) {
 		log.Fatalf("mcp server failed: %v", err)
 	}
 }
+
+// tabInboxDrain bounds the wait for tab deliveries at shutdown. A screen reading
+// that has to restore a terminal's size needs about 200 ms.
+const tabInboxDrain = 500 * time.Millisecond
 
 // newTabInbox builds the inbox of the interactive tab sessions, or nil when its
 // directory cannot be resolved: an item that cannot be stored must not be

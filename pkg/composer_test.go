@@ -5,6 +5,7 @@
 package pkg
 
 import (
+	"math/rand/v2"
 	"strings"
 
 	"github.com/onsi/ginkgo/v2"
@@ -113,12 +114,36 @@ var _ = ginkgo.Describe("observeComposer", func() {
 		ginkgo.Entry("a missing inner space", "❯ donotrun\n", "do not run", false),
 		ginkgo.Entry("another text", "❯ bye\n", "hello", false),
 		ginkgo.Entry("an empty box", "❯ \n", "hello", false),
+		ginkgo.Entry("a numbered list, which is no menu", "❯ 1. Rebase\n  2. Test\n", "1. Rebase\n2. Test", true),
+		// Drawn by Claude Code 2.1.358 for these drafts.
+		ginkgo.Entry("an emoji of two parts", "❯\u00a0\x1b[4G \x1b[3G\u26a0\ufe0f\r\x1b[6Gstop\x1b[11Gnow\r\r\n", "\u26a0\ufe0f stop now", true),
+		ginkgo.Entry("the same character as text", "❯\u00a0\u26a0\x1b[5Gstop\x1b[10Gnow\r\r\n", "\u26a0 stop now", true),
+		ginkgo.Entry("a wide emoji", "❯\u00a0\u2705\x1b[6Gstop\x1b[11Gnow\r\r\n", "\u2705 stop now", true),
+		ginkgo.Entry("a keycap", "❯\u00a0\x1b[4G \x1b[3G1\ufe0f\u20e3\r\x1b[5G a b\r\r\n", "1\ufe0f\u20e3 a b", true),
+		ginkgo.Entry("joined emoji", "❯\u00a0\x1b[4G \x1b[3G\U0001f468\u200d\U0001f469\u200d\U0001f467\r\x1b[5G a b\x1b[K\r\r\n",
+			"\U0001f468\u200d\U0001f469\u200d\U0001f467 a b", true),
+		ginkgo.Entry("a flag", "❯\u00a0\x1b[4G \x1b[3G\U0001f1e9\U0001f1ea\r\x1b[5G a\x1b[8Gb\r\r\n", "\U0001f1e9\U0001f1ea a b", true),
+		ginkgo.Entry("wide letters", "❯\u00a0\u65e5\u672c\x1b[8Ga\x1b[10Gb\r\r\n", "\u65e5\u672c a b", true),
+		ginkgo.Entry("text drawn over by a person's", "❯\u00a0hello\r\x1b[8G and mine\r\n", "hello", false),
 		ginkgo.Entry("several lines, one empty and one indented", "❯ one\n\n    two\n  three\n", "one\n\n  two\nthree", true),
 		ginkgo.Entry("a missing line", "❯ one\n  three\n", "one\ntwo\nthree", false),
 		ginkgo.Entry("a line more than the text", "❯ one\n  two\n  mine\n", "one\ntwo", false),
 		ginkgo.Entry("one line where the text has two", "❯ one two\n", "one\ntwo", false),
 		ginkgo.Entry("an empty line the text does not have", "❯ one\n\n  two\n", "one\ntwo", false),
 	)
+
+	ginkgo.It("reads any screen without failing", func() {
+		pieces := []string{"a", "❯", "\u00a0", "─", "\n", "\r", "\t", "\x1b", "\x1b[", "\x1b[3G", "\x1b[99999999G", "\x1b[9D",
+			"\x1b[5C", "\x1b[0G", "\x1b[2m", "\x1b[0m", "\ufe0f", "\u200d", "\u20e3", "\U0001f1e9", "\u65e5", "\xff", "1. ", "  "}
+		random := rand.New(rand.NewPCG(1, 2)) // #nosec G404 -- a repeatable test input
+		for range 20000 {
+			var screen strings.Builder
+			for range random.IntN(30) {
+				screen.WriteString(pieces[random.IntN(len(pieces))])
+			}
+			observeComposer(screen.String()).holds("a")
+		}
+	})
 
 	ginkgo.It("sees a menu the TUI draws under an input box that is still shown", func() {
 		// Captured from Claude Code 2.1.358. The box is empty and has its rule below

@@ -130,7 +130,9 @@ func observeComposer(screen string) composerObservation {
 	rows := composerRows(drafts, at)
 	live := composerIsLive(lines, at+len(rows))
 	// The footer is looked for below the draft's own rows: a draft may quote one.
-	if hasMenuFooter(lines, at+len(rows)) || isMenuSelection(rows[0], lines) ||
+	// A draft may itself be a numbered list. The box's rule right under it tells the
+	// two apart: a menu's options have none.
+	if hasMenuFooter(lines, at+len(rows)) || !live && isMenuSelection(rows[0], lines) ||
 		hasMenuBelow(lines, at+len(rows)) {
 		return composerObservation{State: composerDialog, Live: live}
 	}
@@ -259,10 +261,11 @@ func isMenuSelection(content string, lines []string) bool {
 // same rows without dim text. A terminal keeps its attributes over a line break,
 // so dim is tracked across rows.
 //
-// The TUI draws the spaces between words as horizontal cursor moves, so those are
-// turned back into spaces; dropping them would join the words.
+// Within a row the characters are placed by column, as a terminal does. The TUI draws
+// the spaces between words as cursor moves, and for an emoji it first clears the
+// second cell and then moves back.
 func splitScreen(screen string) ([]string, []string) {
-	split := &screenSplitter{}
+	split := &screenSplitter{last: -1}
 	position := 0
 	for _, escape := range ansiEscape.FindAllStringIndex(screen, -1) {
 		split.plain(screen[position:escape[0]])
@@ -274,27 +277,106 @@ func splitScreen(screen string) ([]string, []string) {
 	return split.lines, split.drafts
 }
 
+// screenCell is one cell of a row. The second cell of a wide character is written
+// but empty.
+type screenCell struct {
+	text    string
+	dim     bool
+	written bool
+}
+
 type screenSplitter struct {
 	lines, drafts []string
-	line, draft   strings.Builder
+	row           []screenCell
 	dim           bool
 	column        int
+	// last is where the character drawn last starts, -1 when a mark that belongs to
+	// it can no longer follow.
+	last int
+	// joins makes the next character part of the last one.
+	joins bool
 }
+
+const (
+	// emojiPresentation makes the character before it an emoji, which fills two cells
+	// even where the character alone fills one (`⚠` and `⚠️`).
+	emojiPresentation = '\ufe0f'
+	// zeroWidthJoiner makes one emoji of the characters on both sides.
+	zeroWidthJoiner = '\u200d'
+	// screenMaxColumns bounds a row against a cursor move that no terminal has room for.
+	screenMaxColumns = 4096
+)
 
 func (s *screenSplitter) endRow() {
-	s.lines = append(s.lines, s.line.String())
-	s.drafts = append(s.drafts, s.draft.String())
-	s.line.Reset()
-	s.draft.Reset()
-	s.column = 0
+	var line, draft strings.Builder
+	for column, cell := range s.row {
+		if !cell.written {
+			// A gap is part of what is drawn after it.
+			cell = screenCell{text: " ", dim: s.nextIsDim(column)}
+		}
+		line.WriteString(cell.text)
+		if !cell.dim {
+			draft.WriteString(cell.text)
+		}
+	}
+	s.lines = append(s.lines, line.String())
+	s.drafts = append(s.drafts, draft.String())
+	s.row = s.row[:0]
+	s.moveTo(0)
 }
 
-func (s *screenSplitter) write(text string) {
-	s.line.WriteString(text)
-	if !s.dim {
-		s.draft.WriteString(text)
+func (s *screenSplitter) nextIsDim(column int) bool {
+	for _, cell := range s.row[column:] {
+		if cell.written {
+			return cell.dim
+		}
+	}
+	return false
+}
+
+func (s *screenSplitter) moveTo(column int) {
+	s.column = min(max(column, 0), screenMaxColumns)
+	s.last, s.joins = -1, false
+}
+
+func (s *screenSplitter) put(column int, cell screenCell) {
+	for len(s.row) <= column {
+		s.row = append(s.row, screenCell{})
+	}
+	s.row[column] = cell
+}
+
+// draw places one character, or adds it to the one before when both make one.
+func (s *screenSplitter) draw(r rune) {
+	width := cellWidth(r)
+	if s.last >= 0 && (width == 0 || s.joins || s.completesFlag(r)) {
+		s.row[s.last].text += string(r)
+		s.joins = r == zeroWidthJoiner
+		if s.column == s.last+1 && (r == emojiPresentation || isRegionalIndicator(r)) {
+			s.put(s.column, screenCell{dim: s.dim, written: true})
+			s.column++
+		}
+		return
+	}
+	if s.column >= screenMaxColumns {
+		return
+	}
+	s.last = s.column
+	s.put(s.column, screenCell{text: string(r), dim: s.dim, written: true})
+	s.column++
+	if width == 2 {
+		s.put(s.column, screenCell{dim: s.dim, written: true})
+		s.column++
 	}
 }
+
+// completesFlag reports whether r is the second half of a flag.
+func (s *screenSplitter) completesFlag(r rune) bool {
+	before := []rune(s.row[s.last].text)
+	return isRegionalIndicator(r) && len(before) == 1 && isRegionalIndicator(before[0])
+}
+
+func isRegionalIndicator(r rune) bool { return r >= 0x1f1e6 && r <= 0x1f1ff }
 
 // plain adds text without known escape sequences. A two-byte escape the pattern
 // does not name (`ESC 7`, `ESC =`), which a raw capture carries, is skipped whole.
@@ -309,33 +391,29 @@ func (s *screenSplitter) plain(text string) {
 		case r == '\n':
 			s.endRow()
 		case r == '\r':
+			s.moveTo(0)
 		case r == '\t':
-			s.write("\t")
-			s.column = (s.column/8 + 1) * 8
+			s.moveTo((s.column/8 + 1) * 8)
+		case unicode.IsControl(r):
 		default:
-			s.write(string(r))
-			s.column += cellWidth(r)
+			s.draw(r)
 		}
 	}
 }
 
-// escape applies the three sequences that matter here: attributes, and the two
-// forward cursor moves. A move backwards writes nothing.
+// escape applies the sequences that matter within a row: attributes, and the cursor
+// moves to a column, forward and back.
 func (s *screenSplitter) escape(sequence string) {
-	target := s.column
 	switch {
 	case !strings.HasPrefix(sequence, "\x1b["):
-		return
 	case strings.HasSuffix(sequence, "m"):
 		s.dim = applySGR(sgrAttrs(sequence), s.dim)
 	case strings.HasSuffix(sequence, "G"):
-		target = csiCount(sequence) - 1
+		s.moveTo(csiCount(sequence) - 1)
 	case strings.HasSuffix(sequence, "C"):
-		target = s.column + csiCount(sequence)
-	}
-	if target > s.column {
-		s.write(strings.Repeat(" ", target-s.column))
-		s.column = target
+		s.moveTo(s.column + csiCount(sequence))
+	case strings.HasSuffix(sequence, "D"):
+		s.moveTo(s.column - csiCount(sequence))
 	}
 }
 

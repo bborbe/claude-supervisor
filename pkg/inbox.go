@@ -264,6 +264,12 @@ func acceptInboxItem(
 	return trimInboxItems(append(items, item)), item, false, nil
 }
 
+// provenInTab reports whether a tab's transcript showed the item. Only a tab's item
+// carries an offset.
+func (i InboxItem) provenInTab() bool {
+	return i.TranscriptOffset != nil && i.DeliveredAt != nil
+}
+
 // repeatedInboxItem returns the recorded item that the new one repeats.
 func repeatedInboxItem(items []InboxItem, item InboxItem) (InboxItem, bool) {
 	// A slash command is idempotent while it waits: two reloads queued behind one
@@ -282,14 +288,16 @@ func repeatedInboxItem(items []InboxItem, item InboxItem) (InboxItem, bool) {
 	// not two messages — the session must receive it once. An item that EXPIRED
 	// undelivered (or whose session ended before it settled) does not hold the
 	// answer id: the answer never reached the session, so a redelivery may land.
-	// An unproven one does hold it: it may have arrived.
+	// An unproven one does hold it: it may have arrived. So does one of a tab that
+	// ended after the transcript had shown the answer: a tab is resumed under the
+	// same id, and would get the answer a second time.
 	if item.AnswerID == "" {
 		return InboxItem{}, false
 	}
 	for _, existing := range items {
 		if existing.AnswerID != item.AnswerID ||
 			existing.State == ExpiredInboxItemState ||
-			existing.State == SessionEndedInboxItemState {
+			existing.State == SessionEndedInboxItemState && !existing.provenInTab() {
 			continue
 		}
 		return existing, true

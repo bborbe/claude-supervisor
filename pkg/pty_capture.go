@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+	"github.com/golang/glog"
 	"golang.org/x/sys/unix"
 )
 
@@ -62,9 +63,9 @@ func captureScreen(
 	if err := cmd.Start(); err != nil {
 		return "", errors.Wrap(ctx, err, "start screen capture failed")
 	}
-	screen := readUntilQuiet(ctx, master, total, quiet)
+	screen := readUntilQuiet(ctx, master, total, quiet, complete)
 	if !complete(screen) && rows > 1 {
-		if redrawn := forceRedraw(ctx, master, rows, cols, quiet); redrawn != "" {
+		if redrawn := forceRedraw(ctx, master, rows, cols, quiet, complete); redrawn != "" {
 			screen = redrawn
 		}
 	}
@@ -81,34 +82,52 @@ func captureScreen(
 
 // forceRedraw makes the terminal one row shorter, returns what the program draws
 // for that, and restores the size.
-func forceRedraw(ctx context.Context, master *os.File, rows int, cols int, quiet time.Duration) string {
+func forceRedraw(
+	ctx context.Context,
+	master *os.File,
+	rows int,
+	cols int,
+	quiet time.Duration,
+	complete func(screen string) bool,
+) string {
 	redrawn := ""
 	if err := setTerminalSize(ctx, master, rows-1, cols); err == nil {
-		redrawn = readUntilQuiet(ctx, master, redrawWait, quiet)
+		redrawn = readUntilQuiet(ctx, master, redrawWait, quiet, complete)
 	}
-	if err := setTerminalSize(ctx, master, rows, cols); err == nil {
-		// Ended at once, the client would not pass the size on. A busy session draws
-		// all the time, so this wait is short.
-		_ = readUntilQuiet(context.WithoutCancel(ctx), master, restoreWait, quiet)
+	if err := setTerminalSize(ctx, master, rows, cols); err != nil {
+		glog.Warningf("restore the size of a session's terminal failed: %v", err)
+		return redrawn
 	}
+	// Ended at once, the client would not pass the size on. A busy session draws
+	// all the time, so this wait is short.
+	_ = readUntilQuiet(context.WithoutCancel(ctx), master, restoreWait, quiet, nil)
 	return redrawn
 }
 
-// readUntilQuiet measures real time on purpose: it waits for another process, which
+// readUntilQuiet also stops once complete has accepted the screen for the length of
+// quiet: a busy session redraws its spinner all the time and never goes quiet, and
+// what was read first would be old by the time a key is pressed.
+//
+// It measures real time on purpose: it waits for another process, which
 // no injected clock moves.
 func readUntilQuiet(
 	ctx context.Context,
 	master *os.File,
 	total time.Duration,
 	quiet time.Duration,
+	complete func(screen string) bool,
 ) string {
 	fd := int(master.Fd())
 	deadline := time.Now().Add(total)
 	captured := make([]byte, 0, 64*1024)
 	chunk := make([]byte, 64*1024)
 	lastData := time.Now()
+	var accepted time.Time
 	for ctx.Err() == nil && time.Now().Before(deadline) && len(captured) < captureMaxBytes {
 		if len(captured) > 0 && time.Since(lastData) >= quiet {
+			break
+		}
+		if !accepted.IsZero() && time.Since(accepted) >= quiet {
 			break
 		}
 		//nolint:gosec // G115: a file descriptor fits an int32.
@@ -125,11 +144,15 @@ func readUntilQuiet(
 		}
 		captured = append(captured, chunk[:read]...)
 		lastData = time.Now()
+		if accepted.IsZero() && complete != nil && complete(string(captured)) {
+			accepted = lastData
+		}
 	}
 	return string(captured)
 }
 
-// terminalSize asks the terminal device tty for its size.
+// terminalSize asks the terminal device tty for its size. 0 rows and columns are an
+// answer: a session that was started detached has no size until a client attaches.
 func terminalSize(tty string) (rows int, cols int, ok bool) {
 	name := strings.TrimPrefix(tty, "/dev/")
 	if name == "" || name == "??" {
@@ -142,7 +165,7 @@ func terminalSize(tty string) (rows int, cols int, ok bool) {
 	}
 	defer file.Close()
 	size, err := unix.IoctlGetWinsize(int(file.Fd()), unix.TIOCGWINSZ)
-	if err != nil || size.Row == 0 || size.Col == 0 {
+	if err != nil {
 		return 0, 0, false
 	}
 	return int(size.Row), int(size.Col), true

@@ -73,6 +73,11 @@ func (t *tabTerminals) Resolve(ctx context.Context, sessionID string) (TabTermin
 	}
 	shown := located.view(snapshot, panes).panes
 	if located.socket != "" {
+		if panesErr != nil && len(snapshot.ClientTTYs(located.socket)) > 0 {
+			// Somebody is looking at it, perhaps in a pane that could not be listed.
+			// Reading the socket may resize the terminal, so wait for the list.
+			return nil, errors.Wrap(ctx, panesErr, "list panes failed")
+		}
 		terminal := &socketTerminal{socket: t.socket, path: located.socket, tty: located.claude.TTY}
 		if len(shown) > 0 {
 			// A pane is read rather than the socket: reading the socket attaches a
@@ -135,7 +140,7 @@ const (
 	dtachScreenTimeout = 3 * time.Second
 	// dtachScreenQuiet is the silence that ends a capture early.
 	dtachScreenQuiet = 200 * time.Millisecond
-	// The size used when the session's own terminal cannot be asked.
+	// The size given to a session that never had one.
 	dtachDefaultRows = 50
 	dtachDefaultCols = 200
 )
@@ -161,12 +166,17 @@ func (dtachTabSocket) Screen(ctx context.Context, socket string, tty string) (st
 	}
 	rows, cols, ok := terminalSize(tty)
 	if !ok {
+		// Attaching with a guessed size would resize the session for good.
+		return "", errors.Errorf(ctx, "size of terminal %s is unknown", tty)
+	}
+	if rows == 0 || cols == 0 {
 		rows, cols = dtachDefaultRows, dtachDefaultCols
 	}
 	// #nosec G204 G702 -- binary is the resolved dtach; socket comes from the session's own argv.
 	cmd := exec.Command(binary, "-a", socket, "-r", "ctrl_l", "-E")
 	return captureScreen(ctx, cmd, rows, cols, dtachScreenTimeout, dtachScreenQuiet, func(screen string) bool {
-		return observeComposer(screen).State != composerUnknown
+		box := observeComposer(screen)
+		return box.State == composerDialog || box.State != composerUnknown && box.Live
 	})
 }
 

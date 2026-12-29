@@ -76,11 +76,12 @@ has its own `result`.
 | `id` | random id, the handle for reading the item back |
 | `kind` | `message`, or `slash-command` when the text begins with `/` |
 | `text` | what is written to the child |
-| `state` | one of the five states below |
+| `state` | one of the five states below, or `unproven` for a tab |
 | `accepted_at` | when the item was recorded |
 | `delivered_at` | when it was written to the child's stdin |
 | `closed_at` | when it reached a terminal state |
 | `expires_at` | the deadline for staying `accepted` |
+| `write_started_at`, `submitted_at`, `transcript_offset` | tab sessions only: how far the delivery got, see § The delivery |
 | `reason` | free text, present when the state alone does not explain the item |
 
 A slash command must be on the same allowlist `run_slash_command` uses
@@ -249,6 +250,7 @@ is recorded:
 | more than 2000 characters or 15 lines | it scrolls inside the input box, so it cannot be compared before Enter and might hide what a person typed. A window too small to show a permitted message has the same effect: the item waits and ends `unproven` |
 | with a control character other than a line break | every character is a key press, and these are commands to the terminal |
 | starting with `!` | the input box runs the rest as a shell command |
+| ending in a backslash | Enter would then add a line instead of submitting |
 | a slash command behind a space | the input box ignores the space, so the command would run without having been checked against the allowlist |
 
 ### One writer
@@ -259,6 +261,9 @@ key is the id and not the pane, because one session can be reached both through 
 WezTerm pane and through its dtach socket. A held lock is not an error: the item
 stays `accepted` and the sweep tries again. Locks of other sessions are not
 affected.
+
+A message waits while an earlier one with the same text is still in the session's
+queue: the transcript entry of the first would be taken for the second's.
 
 Items are written in the order they were accepted. An item that cannot be written
 yet holds back the later ones of the same session, never those of another.
@@ -274,7 +279,8 @@ yet holds back the later ones of the same session, never those of another.
 4. Type the text in pieces of at most 150 characters, a line break as its own key.
    Claude Code takes a longer burst for a paste and shows `[Pasted text #1]`; a
    real paste would reach the session marked as text from somewhere else, and an
-   answer would not count as one.
+   answer would not count as one. Typing stops when a prompt opens between two
+   pieces.
 5. Read the screen until the input box holds exactly the text. If it holds
    anything else, stop: no Enter, nothing deleted.
 6. Save the item with `submitted_at`, then press Enter. Enter is sometimes
@@ -287,7 +293,7 @@ A save that fails stops the delivery before the key press it was meant to record
 | Wait | Length | When it is over |
 |---|---|---|
 | step 5, for the text to show | 3 seconds | the box holds something else: `unproven`. A menu or an unreadable screen: the next sweep continues with § After a restart |
-| step 7, for the transcript | 3 minutes | `unproven`. Claude Code writes its transcript late, a minute has been seen |
+| step 7, for the transcript | 3 minutes | `unproven`, or, while the session is in a turn, wait on: Claude Code sometimes queues a message without recording its text, and shows it when the turn is over |
 | for a session missing from the registry | 5 minutes | its items read `session-ended`. A session that is closed and resumed keeps them |
 
 ### What proves a delivery
@@ -299,6 +305,7 @@ never writes a transcript.
 |---|---|
 | `user` with exactly the text | the session took the message as a turn |
 | `queue-operation` / `enqueue` with exactly the text | the session was busy and queued it |
+| `queue-operation` / `remove`, or an attached `queued_command`, with exactly the text | a queued message was taken into the running turn |
 | `user`, or `system` / `local_command`, with `<command-name>` naming the command | a slash command ran |
 
 `delivered_at` is the timestamp of that entry. An input box that became empty
@@ -323,7 +330,8 @@ a headless item never reaches today:
 | `unproven` | keys were sent and the transcript never showed the message; `reason` says how far it got. Never sent again by the daemon |
 
 An `unproven` item keeps its `answer_id`: the answer may have arrived, so a
-repeated message returns the item instead of sending it again.
+repeated message returns the item instead of sending it again. The same holds for a
+`session-ended` item that was delivered before: the tab may be resumed.
 
 `ran` for a tab does not promise a turn of its own: Claude Code may take a queued
 message into the running turn.
@@ -336,7 +344,7 @@ every case; a match settles the item as `delivered`.
 | Saved | Input box | Action |
 |---|---|---|
 | nothing written yet | any | normal delivery |
-| `write_started_at` | empty, message not in the transcript | nothing was submitted: deliver again |
+| `write_started_at` | empty, message not in the transcript | a person may have pressed Enter, and the transcript is written late: wait 3 minutes from `write_started_at`, then deliver again |
 | `write_started_at` | exactly the text | press Enter, continue at step 7 |
 | `write_started_at` | anything else | `unproven` |
 | `submitted_at` | exactly the text | Enter did not land: press Enter once more, continue at step 7 |
@@ -357,7 +365,10 @@ it; the steps keep the time between the two as short as possible.
 A session in a WezTerm pane is read from the pane. A detached one is read through
 a second dtach client. Claude Code 2.1.358 draws nothing for a new client while
 the terminal keeps its size, so when no input box was drawn the reading makes the
-terminal one row shorter for a moment and restores it.
+terminal one row shorter for a moment and restores it. A daemon that is killed in
+that moment (not stopped: a stop waits for it) leaves the session one row shorter
+until a client attaches or its window is resized. While panes cannot be listed, a
+session that somebody has open is not read this way, and its items wait.
 
 ### Storage
 
