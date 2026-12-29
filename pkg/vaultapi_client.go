@@ -8,8 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -25,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 )
@@ -1566,10 +1566,26 @@ func (c HTTPVaultAPIClient) PageText(
 	ctx context.Context,
 	relPath string,
 ) (content string, found bool, err error) {
+	return c.PageTextInVault(ctx, "", relPath)
+}
+
+// PageTextInVault is PageText scoped to one vault: the `pages` route serves the
+// instance's primary vault by default, and a multi-vault deployment resolves a
+// colliding path to whichever vault the `?vault=` qualifier names. An empty
+// vault leaves the qualifier off, which is what a single-vault caller wants.
+func (c HTTPVaultAPIClient) PageTextInVault(
+	ctx context.Context,
+	vault string,
+	relPath string,
+) (content string, found bool, err error) {
 	var payload struct {
 		Content string `json:"content"`
 	}
-	ok, err := c.getOptional(ctx, "pages/"+escapePathKeepingSlashes(relPath), &payload)
+	path := "pages/" + escapePathKeepingSlashes(relPath)
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	ok, err := c.getOptional(ctx, path, &payload)
 	if err != nil {
 		return "", false, err
 	}
