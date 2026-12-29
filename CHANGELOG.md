@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.608.1
 
 - fix: **a finished page is no longer reopened, woken or carded.** A task, goal or topic at `status: completed` or `aborted` keeps its closed session closed: the topic keep-alive answers `leave` (`pkg/topic_keepalive.go`); every open the daemon asks for (keep-alive, event wake, flagged tick, reconcile nudge) is refused `page-finished` in the open executor, while `/supervisor:open` still opens a finished goal or topic; a restart that waited for a busy pane is dropped when its page finished meanwhile; the sweep gate no longer lists such a subject as armed; and `manager-liveness --state` reads it as `STOPPED`. The crashed-managers scan no longer cards a topic that is `completed`, `aborted` or on `hold`. Measured 2026-12-28/29: one completed topic's manager closed itself four times and was resumed four times.
 - fix: the sweep-gate wake reads the subject's state again. It called `manager-liveness --state <subject>` without `--subject`, which the runner refuses, so the wake guard never saw a `STOPPED` or `SLEEPING` subject and typed the round prompt anyway. An unreadable state is now logged, and the page is read from the subject's own vault. Since a sleeping manager's wake is now refused, the subject's own sleep is part of the gate's digest: its end counts as a change and wakes the manager once, also when a row changed during the sleep.
