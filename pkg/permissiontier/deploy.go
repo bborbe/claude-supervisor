@@ -35,6 +35,46 @@ var helmVerbs = map[string]bool{
 // attentionWatcherRestart is the one documented no-ask restart.
 const attentionWatcherRestart = "/com.bborbe.attention-watcher"
 
+// ownDaemonLabels are the launchd labels of this machine's own daemons — the
+// attention board and the wrapper. Restarting one is the operator's call, as
+// installing it is (ownDaemonCasks).
+var ownDaemonLabels = map[string]bool{
+	"com.bborbe.attention-controller":  true,
+	"com.github.bborbe.claude-wrapper": true,
+}
+
+// ownToolLabelPrefixes are the launchd label prefixes of this machine's own
+// tools.
+var ownToolLabelPrefixes = []string{"com.github.bborbe.", "com.bborbe."}
+
+// isOtherOwnToolRestart reports whether args (the arguments after launchctl)
+// are a kickstart of one of our own tools other than the two own daemons. The
+// label is the last path component of the target (`gui/501/<label>`, `$UID`
+// allowed in the domain); a label that carries an expansion or glob cannot be
+// resolved and stays the operator's.
+func isOtherOwnToolRestart(args []string) bool {
+	if len(args) < 2 || args[0] != "kickstart" {
+		return false
+	}
+	target := args[len(args)-1]
+	label := target
+	if slash := strings.LastIndex(target, "/"); slash >= 0 {
+		label = target[slash+1:]
+	}
+	if label == "" || strings.ContainsAny(label, "$`*?[\\") {
+		return false
+	}
+	if ownDaemonLabels[label] {
+		return false
+	}
+	for _, prefix := range ownToolLabelPrefixes {
+		if strings.HasPrefix(label, prefix) && len(label) > len(prefix) {
+			return true
+		}
+	}
+	return false
+}
+
 // TradeForm returns "live-trade" when the command names a live trading action, or "".
 func TradeForm(argv []string) string {
 	if tradePattern.MatchString(strings.Join(argv, " ")) {
@@ -89,10 +129,16 @@ func DeployForm(env map[string]string, argv []string) string {
 		if len(args) == 0 || !serviceVerbs[args[0]] {
 			return ""
 		}
-		if name == "launchctl" && args[0] == "kickstart" &&
-			strings.HasSuffix(args[len(args)-1], attentionWatcherRestart) {
-			// The one documented no-ask restart.
-			return ""
+		if name == "launchctl" && args[0] == "kickstart" {
+			if strings.HasSuffix(args[len(args)-1], attentionWatcherRestart) {
+				// The one documented no-ask restart.
+				return ""
+			}
+			if isOtherOwnToolRestart(args) {
+				// A restart of one of our other tools goes to the manager;
+				// the board and the wrapper stay the operator's.
+				return ""
+			}
 		}
 		return "service-restart"
 
