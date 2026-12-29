@@ -405,6 +405,29 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		gomega.Expect(stderr).To(gomega.ContainSubstring("digest DRIVE BLOCKED has 1 blocked row(s), hand-back blocked=2"))
 	})
 
+	ginkgo.DescribeTable("delimits the DRIVE BLOCKED block by its end marker, not by a blank line",
+		func(block string, wantCode int, wantStderr string) {
+			dir := ginkgo.GinkgoT().TempDir()
+			screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+			render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+			fleetScreenWrite(dir, "r.round", "round=r · digest=…\nrevived=0 · blocked=2 · reaped=0\n")
+			fleetScreenWrite(dir, "r.digest", "DIGEST 2026-12-29T00:00:00Z\n"+
+				"DRIVE BLOCKED (drive leg verdicts — not the feed gates)\n"+block)
+			_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+			gomega.Expect(code).To(gomega.Equal(wantCode), stderr)
+			gomega.Expect(stderr).To(gomega.ContainSubstring(wantStderr))
+		},
+		ginkgo.Entry("blank lines around and between the rows",
+			"\n  aaaa1111 · invented row one · blocked\n\n  bbbb2222 · invented row two · blocked\n\n<!-- drive-blocked:end -->\n",
+			0, ""),
+		ginkgo.Entry("no end marker, rows matching the count",
+			"  aaaa1111 · invented row one · blocked\n  bbbb2222 · invented row two · blocked\n",
+			1, "is not closed by"),
+		ginkgo.Entry("no end marker, a following section",
+			"  aaaa1111 · invented row one · blocked\n\nNEXT SECTION\n",
+			1, "is not closed by"),
+	)
+
 	ginkgo.It("fails the static contract when a doc drops the DRIVE BLOCKED block name", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		fleetScreenCopyDocs(root)

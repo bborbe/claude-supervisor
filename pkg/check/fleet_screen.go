@@ -359,9 +359,12 @@ func fleetScreenDigestBlock(renderPath, render string) []string {
 	if !ok {
 		return nil
 	}
-	rows, none, found := fleetScreenDriveBlockRows(string(digestData))
+	rows, none, found, closed := fleetScreenDriveBlockRows(string(digestData))
 	if !found {
 		return []string{fmt.Sprintf("digest has no %q block", fleetScreenDriveBlockHeading)}
+	}
+	if !closed {
+		return []string{fmt.Sprintf("digest DRIVE BLOCKED block is not closed by %q", fleetScreenDriveBlockEnd)}
 	}
 	problems := []string{}
 	if blocked == 0 && !none {
@@ -401,8 +404,10 @@ func fleetScreenDriveBlockedTally(render, roundText, driveText string) (int, boo
 
 // fleetScreenDriveBlockRows reads the DRIVE BLOCKED block's blocked rows, whether it prints
 // an explicit none, and whether the block exists at all. Lines starting with
-// "flagged-drive fallback:" are the fallback lines, not blocked rows.
-func fleetScreenDriveBlockRows(digest string) (rows []string, none bool, found bool) {
+// "flagged-drive fallback:" are the fallback lines, not blocked rows. Only the end marker
+// closes the block — blank lines inside it are skipped — so closed is false when the marker
+// is missing and the rows cannot be told from whatever follows.
+func fleetScreenDriveBlockRows(digest string) (rows []string, none, found, closed bool) {
 	lines := strings.Split(digest, "\n")
 	start := -1
 	for i, line := range lines {
@@ -412,14 +417,14 @@ func fleetScreenDriveBlockRows(digest string) (rows []string, none bool, found b
 		}
 	}
 	if start < 0 {
-		return nil, false, false
+		return nil, false, false, false
 	}
 	for _, raw := range lines[start+1:] {
 		line := strings.TrimSpace(raw)
-		if line == fleetScreenDriveBlockEnd || line == "" {
-			break
+		if line == fleetScreenDriveBlockEnd {
+			return rows, none, true, true
 		}
-		if strings.HasPrefix(line, "flagged-drive fallback:") {
+		if line == "" || strings.HasPrefix(line, "flagged-drive fallback:") {
 			continue
 		}
 		if line == "none" {
@@ -428,5 +433,5 @@ func fleetScreenDriveBlockRows(digest string) (rows []string, none bool, found b
 		}
 		rows = append(rows, line)
 	}
-	return rows, none, true
+	return rows, none, true, false
 }

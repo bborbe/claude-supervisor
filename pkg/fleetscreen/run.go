@@ -206,14 +206,15 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 		fmt.Fprintf(errOut, "fleet-screen: %v — screen written to %s\n", ErrOverflow, screenPath)
 		return ExitOverflow
 	}
-	added := 0
-	if renderExists {
-		added = wcLineCount(newRender) - wcLineCount(render)
-	} else {
-		added = wcLineCount(newScreen) - wcLineCount(screen)
+	if !renderExists {
+		// Nothing was written to the render, so the confirmation must not claim it.
+		fmt.Fprintf(out, "appended: %d verdict line(s) — %s (%d lines, %d bytes); no render for this round, %s not written\n",
+			wcLineCount(newScreen)-wcLineCount(screen),
+			screenPath, wcLineCount(newScreen), len(newScreen), renderPath)
+		return 0
 	}
 	fmt.Fprintf(out, "appended: %d verdict line(s) — %s (%d lines, %d bytes), %s (%d lines, %d bytes)\n",
-		added, renderPath, wcLineCount(newRender), len(newRender),
+		wcLineCount(newRender)-wcLineCount(render), renderPath, wcLineCount(newRender), len(newRender),
 		screenPath, wcLineCount(newScreen), len(newScreen))
 	return 0
 }

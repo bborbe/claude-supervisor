@@ -342,6 +342,26 @@ var _ = ginkgo.Describe("Run", func() {
 			screenPath, strings.Count(string(screen), "\n"), len(screen))))
 	})
 
+	ginkgo.It("confirms only the screen on --append-tail when the round has no render", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		renderPath := filepath.Join(dir, "r.render")
+		screenPath := filepath.Join(dir, "r.screen")
+		tailPath := filepath.Join(root, "tail.txt")
+		gomega.Expect(os.WriteFile(tailPath, []byte("ROUND OVER BUDGET — ran 10s\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		gomega.Expect(renderPath).NotTo(gomega.BeAnExistingFile())
+		screen, err := os.ReadFile(screenPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(out.String()).To(gomega.Equal(fmt.Sprintf(
+			"appended: 1 verdict line(s) — %s (%d lines, %d bytes); no render for this round, %s not written\n",
+			screenPath, strings.Count(string(screen), "\n"), len(screen), renderPath)))
+	})
+
 	ginkgo.It("prints both paths with line and byte counts as the confirmation on --append-lines", func() {
 		root := ginkgo.GinkgoT().TempDir()
 		dir := filepath.Join(root, "fleet-handback")
