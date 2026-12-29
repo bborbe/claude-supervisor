@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - fix: **the sweep frame carries a HELD self-check line, so a dropped `⏸️ HELD` overlay is named rather than silent.** `pkg/sweepgate/render.go` `HeldSelfCheck(table, prepared)` counts the HELD Status cells the rendered table text actually carries against the tracked rows whose `claude_session_id` the hold store holds, and `Frame` prints `HELD: <n> rendered · <m> held in store` — or `⚠️ HELD mismatch: …` when they differ — two spaces under the box. `docs/sweep-output.md` gains § *The HELD self-check line*; `docs/sweep-gate.md` § Divergences records the line; `agents/goal-sweep-reader.md` step 7 emits the same line from the classifier rows' `label` and the hold store. The `parity-topic` goldens and the hand-derived `Second Topic` frame carry the line. Tests: `pkg/sweepgate/held_selfcheck_test.go`. Task: 696d6e87-a91d-4996-91d7-9297f84f48ed
 
+## v0.608.0
+
+- fix: **`manager-coverage-gate` refuses an unrecognised delta token by name instead of failing open to every owner.** The gate accepted only `no-change` / `no change` / `unchanged` / `nochange` and `change` / `changed`, and anything else — including the sweep reader's `uncomputable` and an empty delta — dispatched EVERY tracked owner at exit 10, turning an unreadable delta into a full sweep. It now exits `3` (`ManagerCoverageUnrecognisedDelta`) with nothing on stdout and a stderr line naming the offending token and the accepted tokens; `commands/steps/goal-coverage.md` tells the caller exit `3` dispatches no coverage agent and reports the refusal. `pkg/managercoveragegate_test.go`'s `fails open on an unrecognised delta` case is inverted into a refusal regression and a second case pins the empty delta; the four parity-fixture cases that hit the branch are updated. Change set: `pkg/managercoveragegate.go`, `pkg/managercoveragegate_test.go`, `testdata/cmdhelpers/manager_coverage_gate.json`, `commands/steps/goal-coverage.md`, `CHANGELOG.md`. Task: e3c31aff-7694-43ef-9dd5-0dfafc84d4c2
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning
