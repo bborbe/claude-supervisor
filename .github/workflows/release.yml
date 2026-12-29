@@ -65,8 +65,16 @@ jobs:
         env:
           # Attaches archives to the already-published Release on this repo.
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Pushes the generated Homebrew cask to bborbe/homebrew-tap (cross-repo).
+
+      # GoReleaser's homebrew_casks has skip_upload: true — it always emits a
+      # `binary "<name>"` stanza, and that symlink is unlinked on every upgrade (the
+      # seconds-long gap this cask change removes). push-cask.sh drops the stanza and
+      # commits the cask to bborbe/homebrew-tap instead.
+      - name: Push the Homebrew cask to bborbe/homebrew-tap
+        if: github.event_name == 'release'
+        env:
           # SECURITY: fine-grained PAT scoped to ONLY the homebrew-tap repo with
           # Contents: Read and write (nothing else). This limits blast radius if the
           # secret leaks — a compromised token can only touch the tap, not this repo.
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: bash scripts/push-cask.sh dist/homebrew/Casks/claude-wrapper.rb "${GITHUB_REF_NAME}"

@@ -84,31 +84,28 @@ homebrew_casks:
   - name: claude-wrapper
     description: "Supervisor that spawns, drives and answers Claude Code sessions"
     homepage: "https://github.com/bborbe/claude-supervisor"
-    repository:
-      owner: bborbe
-      name: homebrew-tap
-      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
-    commit_author:
-      name: goreleaser-bot
-      email: goreleaser@benjamin-borbe.de
-    # Both binaries ship in the same cask and archive: the daemon and the PreToolUse
-    # hook every Claude session runs on every tool call. There is NO `binaries:`
-    # stanza, deliberately: a `binary` artifact is a symlink into the Caskroom version
-    # directory, and on every upgrade Homebrew UNLINKS it before installing the new
-    # version and links it again afterwards. That unlink→link window left
+    # The cask is generated here and pushed to bborbe/homebrew-tap by
+    # scripts/push-cask.sh in the release workflow — not by GoReleaser. GoReleaser's
+    # `homebrew_casks` ALWAYS emits a `binary "<name>"` stanza: `binaries` defaults to
+    # the cask name and an explicit empty list still falls back to it, and a `binary`
+    # artifact is a symlink into the Caskroom version directory that Homebrew UNLINKS
+    # on every upgrade before linking the new version. That unlink→link window left
     # /opt/homebrew/bin/claude-supervisor-hook missing for seconds, and the freshly
     # linked copy is ad-hoc signed and quarantined, so its first exec stalls at
     # `_dyld_start` past the hook's 10 s timeout — measured 2026-12-29 at
     # 14:53:41–14:53:52 (`No such file or directory` in three sessions, then hooks
     # ended without an exit code in four more) and again at 17:59.
-    #
-    # The live paths are installed by the local autosign instead: it signs the staged
-    # copy OUTSIDE Homebrew's sandbox and renames it onto /opt/homebrew/bin/<name> in
-    # one atomic rename, so the live path never disappears and never points at an
-    # unsigned binary. Inside the cask sandbox `codesign --force --sign` can never
-    # sign — HOME is a temp dir and `$HOME/Library/Keychains` is read-denied, so it
-    # prints `no identity found` (measured 2026-12-29 in a real cask sandbox: rc=1,
-    # and `local-autosign.log` shows the launchd job signing every upgrade's binaries).
+    # push-cask.sh drops the `binary` stanza before committing the cask to the tap.
+    skip_upload: true
+    # Both binaries ship in the same archive: the daemon and the PreToolUse hook every
+    # Claude session runs on every tool call. The live paths (/opt/homebrew/bin/<name>)
+    # are installed by the local autosign: it signs the staged copy OUTSIDE Homebrew's
+    # sandbox and renames it onto the live path in one atomic rename, so the live path
+    # never disappears and never points at an unsigned binary. Inside the cask sandbox
+    # `codesign --force --sign` can never sign — HOME is a temp dir and
+    # `$HOME/Library/Keychains` is read-denied, so it prints `no identity found`
+    # (measured 2026-12-29 in a real cask sandbox: rc=1, and `local-autosign.log`
+    # shows the launchd job signing every upgrade's binaries).
     #
     # install_steps:
     #   1. strip, then ASSERT the xattr is gone. The strip's own exit code cannot be

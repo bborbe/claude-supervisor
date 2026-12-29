@@ -19,15 +19,17 @@
 # Gatekeeper blocks the exec — the 10 s bound then SIGKILLs it (exit 137) and brew
 # reverts the upgrade. The static half asserts the probe stays gone.
 #
-# There is deliberately NO `codesign` step and NO `binaries:` stanza (removed
-# 2026-12-29): inside the cask sandbox HOME is a temp dir and `$HOME/Library/Keychains`
-# is read-denied, so `codesign --force --sign` printed `no identity found` and took
-# its "leave as shipped" branch (measured in a real cask sandbox: rc=1); and a
-# `binary` symlink is unlinked on every upgrade, leaving the hook binary missing for
-# seconds and the newly linked ad-hoc copy stalling at `_dyld_start` past the hook's
-# 10 s timeout. The launchd autosign signs the staged copy and renames it onto
-# /opt/homebrew/bin in one atomic rename; the cask creates the symlink only when the
-# live path is absent (fresh install).
+# There is deliberately NO `codesign` step and NO `binary` stanza in the pushed cask
+# (changed 2026-12-29): inside the cask sandbox HOME is a temp dir and
+# `$HOME/Library/Keychains` is read-denied, so `codesign --force --sign` printed
+# `no identity found` and took its "leave as shipped" branch (measured in a real
+# cask sandbox: rc=1); and a `binary` symlink is unlinked on every upgrade, leaving
+# the hook binary missing for seconds and the newly linked ad-hoc copy stalling at
+# `_dyld_start` past the hook's 10 s timeout. GoReleaser always emits a `binary`
+# stanza, so the release workflow pushes the cask through scripts/push-cask.sh,
+# which drops it (skip_upload: true in .goreleaser.yaml). The launchd autosign signs
+# the staged copy and renames it onto /opt/homebrew/bin in one atomic rename; the
+# cask creates the symlink only when the live path is absent (fresh install).
 #
 # Static half: every platform. Dynamic half: macOS only, skipped elsewhere.
 set -euo pipefail
@@ -50,10 +52,16 @@ if grep -v '^[[:space:]]*#' "$yaml" | grep -q 'codesign --force --sign'; then
   die "a codesign step is back in .goreleaser.yaml — inside the cask sandbox it always prints 'no identity found' and leaves the binary as shipped"
 fi
 # A `binary` stanza symlinks into the Caskroom version dir and is UNLINKED on every
-# upgrade — the seconds-long ENOENT window the atomic rename removes.
-if grep -qE '^[[:space:]]*binaries:' "$yaml"; then
-  die "a binaries: stanza is back in .goreleaser.yaml — Homebrew unlinks the symlink on every upgrade and the live path disappears"
-fi
+# upgrade — the seconds-long ENOENT window the atomic rename removes. GoReleaser
+# always emits one (`binaries` defaults to the cask name; an empty list still falls
+# back to it), so the cask must be pushed by scripts/push-cask.sh, which drops it.
+grep -q 'skip_upload: true' "$yaml" || die "homebrew_casks.skip_upload is gone — goreleaser would push a cask carrying a binary stanza"
+workflow="$root/.github/workflows/release.yml"
+[ -f "$workflow" ] || die "no release workflow at $workflow"
+grep -q 'scripts/push-cask.sh' "$workflow" || die "the release workflow no longer pushes the cask through scripts/push-cask.sh"
+pusher="$root/scripts/push-cask.sh"
+[ -f "$pusher" ] || die "no scripts/push-cask.sh at $pusher"
+grep -qF '/^[[:space:]]*binary' "$pusher" || die "scripts/push-cask.sh no longer strips the binary stanza"
 grep -q 'ln -s' "$yaml" || die "the fresh-install symlink step is gone"
 # The probe executes the staged binary before the sandboxed sign step can sign it,
 # so Gatekeeper refuses the exec and the bound kills it — brew then reverts the
