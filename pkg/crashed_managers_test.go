@@ -203,6 +203,25 @@ func TestCrashedTopicManagerIsCarded(t *testing.T) {
 	}
 }
 
+func TestCrashedFinishedOrHeldTopicIsNotCarded(t *testing.T) {
+	for status, card := range map[string]bool{
+		"completed": false, "aborted": false, "hold": false, "in_progress": true,
+	} {
+		t.Run(status, func(t *testing.T) {
+			vault := crashedVault(t)
+			crashedWrite(t, filepath.Join(vault, CrashedTopicsDir, "Some Topic.md"),
+				"---\nclaude_session_id: cccc3333-0000-0000-0000-000000000000\nstatus: "+status+"\n---\n")
+			row := crashedEval(t, vault, "topic", "some-topic", "STALE", "", "LIVE")
+			if row.Card != card {
+				t.Fatalf("status %s: card = %v, want %v (reason %q)", status, row.Card, card, row.Reason)
+			}
+			if !card && !strings.Contains(row.Reason, status) {
+				t.Fatalf("expected the reason to name %s, got %q", status, row.Reason)
+			}
+		})
+	}
+}
+
 func TestCrashedUndecidableSessionIsNotCarded(t *testing.T) {
 	vault := crashedVault(t)
 	crashedWrite(t, filepath.Join(vault, CrashedTopicsDir, "Undecidable.md"),

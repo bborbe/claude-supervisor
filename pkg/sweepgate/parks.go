@@ -200,7 +200,7 @@ func ParkedOnUnregisteredGate(
 	parkSeconds int,
 	registry map[string]RegistryRecord,
 ) bool {
-	if t.Status == "completed" || t.Status == "aborted" {
+	if finishedStatus(t.Status) {
 		return false
 	}
 	if t.Phase != "execution" {
@@ -372,4 +372,15 @@ func markerInFlight(path string, now time.Time) bool {
 // answers the same candidates from its one listing instead.
 func transcriptInFlight(cfg Config, sid string, now time.Time) bool {
 	return readTranscriptFact(cfg, sid).inFlight(now)
+}
+
+// finishedStatus reports whether a page's status means its work is over. `hold` is
+// not finished: it is a pause the operator ends.
+func finishedStatus(status string) bool {
+	switch strings.TrimSpace(status) {
+	case "completed", "aborted":
+		return true
+	default:
+		return false
+	}
 }

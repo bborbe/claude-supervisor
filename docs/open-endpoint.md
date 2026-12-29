@@ -90,7 +90,7 @@ and is not new — `spawn_agent`'s resume path already produced it.
 `manager-mode-headless`, `bg-session`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
 `liveness-unreadable`, `answer-path`,
 `role-map-key-missing`, `hold-window`, `goal-loop-unsupported`, `target-unsupported`, `in-flight`,
-`spawn-refused`, `vault-mismatch`, `start-failed`.
+`spawn-refused`, `vault-mismatch`, `start-failed`, `page-finished`.
 
 `daemon-unreadable` is the one token that is **not** a property of the row it answers: the daemon
 could not read its own vault (typically macOS Full-Disk-Access was revoked by a binary upgrade), so
@@ -174,6 +174,13 @@ The first match wins. Every refusal is decided before the first side effect.
 8. Write back a defaulted `role` or an absent/normalised `mode` on task rows, then spawn. Spawn
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
+
+**The daemon never starts a session for a finished page.** In tick mode a `resume` or `create`
+decision on a page whose `status` is `completed` or `aborted` is `refused` with reason
+`page-finished`, for a task, a goal and a topic alike. Every automatic open takes this path: the
+keep-alive procedures, the event wake, the flagged tick and the reconcile nudge. A request-mode
+open (`/supervisor:open`) is not refused by it, so a finished goal or topic can still be opened by
+name; a finished task keeps its own terminal-task guard in both modes.
 
 **The park gate reads `running`, then sleep, then defer.** `Park` evaluates in this order, first
 match wins:
