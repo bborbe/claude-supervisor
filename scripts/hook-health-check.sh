@@ -1,0 +1,87 @@
+#!/bin/bash
+#
+# hook-health-check — after a claude-wrapper install, does claude-supervisor-hook
+# answer?
+#
+# Started detached by ~/.local/bin/sign-local-binaries after it signs the binaries
+# (the cask's post-install cannot probe: inside Homebrew's sandbox the staged
+# binary is ad-hoc and Gatekeeper blocks the exec, which reverts the upgrade). It
+# runs outside every Claude session, so a hanging hook cannot block the check
+# itself.
+#
+# Probes every 30 s for 5 minutes (10 probes); two missing answers in a row is a
+# failure. On failure it samples a hung process, then posts an operator card
+# (attention-controller-approve-run) asking for a reinstall — it never reinstalls
+# by itself, and needs no Claude session to report.
+#
+# One check at a time (mkdir lock). Log: ~/.claude/state/hook-health/check.log
+set -u
+
+HOOK="${HOOK_HEALTH_BIN:-/opt/homebrew/bin/claude-supervisor-hook}"
+LOG_DIR="${HOOK_HEALTH_LOG_DIR:-$HOME/.claude/state/hook-health}"
+LOG="$LOG_DIR/check.log"
+LOCK="$LOG_DIR/lock"
+PROBES="${HOOK_HEALTH_PROBES:-10}"
+INTERVAL="${HOOK_HEALTH_INTERVAL:-30}"
+GTIMEOUT="${HOOK_HEALTH_TIMEOUT:-/opt/homebrew/bin/gtimeout}"
+CARD="${HOOK_HEALTH_CARD:-$HOME/.local/bin/attention-controller-approve-run}"
+PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/tmp","session_id":"hook-health-check"}'
+
+mkdir -p "$LOG_DIR" || exit 0
+if ! mkdir "$LOCK" 2>/dev/null; then
+  exit 0
+fi
+trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+
+probe() {
+  local out rc
+  out=$(printf '%s' "$PAYLOAD" | "$GTIMEOUT" -k 2 10 "$HOOK" 2>/dev/null)
+  rc=$?
+  [ "$rc" -eq 0 ] && [ -n "$out" ]
+}
+
+log "start: hook=$HOOK -> $(readlink "$HOOK" 2>/dev/null)"
+bad=0
+i=0
+while [ "$i" -lt "$PROBES" ]; do
+  i=$((i + 1))
+  if probe; then
+    bad=0
+    log "probe $i/$PROBES ok"
+  else
+    bad=$((bad + 1))
+    log "probe $i/$PROBES missing (consecutive=$bad)"
+  fi
+  if [ "$bad" -ge 2 ]; then
+    break
+  fi
+  if [ "$i" -lt "$PROBES" ]; then
+    sleep "$INTERVAL"
+  fi
+done
+
+if [ "$bad" -lt 2 ]; then
+  log "healthy: hook answered after the install"
+  exit 0
+fi
+
+# Failure: sample one hung process for 3 s first, then report through an operator
+# card. The card runs the reinstall only after the operator answers `run it`.
+log "failure: hook did not answer twice in a row; sampling a hung process"
+printf '%s' "$PAYLOAD" | "$HOOK" >/dev/null 2>&1 &
+pid=$!
+sleep 2
+/usr/bin/sample "$pid" 3 -file "$LOG_DIR/sample.txt" >/dev/null 2>&1
+log "sample: $(ps -o pid,stat,etime,comm -p "$pid" 2>/dev/null | tail -1)"
+disown "$pid" 2>/dev/null
+kill -9 "$pid" 2>/dev/null
+
+log "posting the reinstall card"
+"$CARD" \
+  --cmd 'brew reinstall --cask claude-wrapper' \
+  --reason "claude-supervisor-hook gave no answer within 10 s, twice in a row, after the claude-wrapper install. Until this is fixed every tool call of every Claude session on this Mac waits behind the hook. Sample: $LOG_DIR/sample.txt. Log: $LOG" \
+  --cwd "$LOG_DIR" --wait 60m >> "$LOG" 2>&1
+log "card done rc=$?"
+exit 1

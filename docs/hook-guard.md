@@ -37,6 +37,23 @@ Two bounds, and the inner one is the one that fails closed:
 `~/.claude/settings.json` is not versioned (it is gitignored in `bborbe/claude`), so
 this page is the source of the entry shape.
 
+## Post-install check
+
+`~/.local/bin/sign-local-binaries` (the launchd `com.github.bborbe.local-autosign`
+job, which signs the cask binaries after an install) starts the check detached:
+
+```sh
+( "$HOME/.local/bin/hook-health-check" >/dev/null 2>&1 & )
+```
+
+The script is `scripts/hook-health-check.sh` in this repo, installed to
+`~/.local/bin/hook-health-check`. It probes the installed hook every 30 s for
+5 minutes (10 probes; two missing answers in a row is a failure). On failure it
+samples a hung process, then posts an operator card asking for a reinstall
+(`attention-controller-approve-run` — it never reinstalls by itself, and needs no
+Claude session to report). One check at a time (mkdir lock); log
+`~/.claude/state/hook-health/check.log`.
+
 ## Why it lives here
 
 Every Claude session on this machine runs this binary on every tool call. It is the
