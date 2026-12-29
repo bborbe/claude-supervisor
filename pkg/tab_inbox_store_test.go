@@ -95,7 +95,7 @@ var _ = ginkgo.Describe("TabInboxStore", func() {
 	})
 
 	ginkgo.It("lives in the state directory", func() {
-		gomega.Expect(TabInboxDir(ctx, "/state")).To(gomega.Equal("/state/tab-inbox"))
+		gomega.Expect(TabInboxDir(ctx, "/state/sessions")).To(gomega.Equal("/state/tab-inbox"))
 		ginkgo.GinkgoT().Setenv(StateDirEnv, "/env")
 		gomega.Expect(TabInboxDir(ctx, "")).To(gomega.Equal("/env/tab-inbox"))
 		ginkgo.GinkgoT().Setenv(StateDirEnv, "")

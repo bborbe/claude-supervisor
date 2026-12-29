@@ -283,19 +283,25 @@ func repeatedInboxItem(items []InboxItem, item InboxItem) (InboxItem, bool) {
 			}
 		}
 	}
-	// ⚠️ An attention answer is idempotent by its answer id, whatever its text:
-	// a repeated message carrying the same answer generation is the same decision,
-	// not two messages — the session must receive it once. An item that EXPIRED
-	// undelivered (or whose session ended before it settled) does not hold the
-	// answer id: the answer never reached the session, so a redelivery may land.
-	// An unproven one does hold it: it may have arrived. So does one of a tab that
-	// ended after the transcript had shown the answer: a tab is resumed under the
-	// same id, and would get the answer a second time.
-	if item.AnswerID == "" {
+	return RepeatedInboxAnswer(items, item.AnswerID)
+}
+
+// RepeatedInboxAnswer returns the item that already carries the answer.
+//
+// ⚠️ An attention answer is idempotent by its answer id, whatever its text:
+// a repeated message carrying the same answer generation is the same decision,
+// not two messages — the session must receive it once. An item that EXPIRED
+// undelivered (or whose session ended before it settled) does not hold the
+// answer id: the answer never reached the session, so a redelivery may land.
+// An unproven one does hold it: it may have arrived. So does one of a tab that
+// ended after the transcript had shown the answer: a tab is resumed under the
+// same id, and would get the answer a second time.
+func RepeatedInboxAnswer(items []InboxItem, answerID string) (InboxItem, bool) {
+	if answerID == "" {
 		return InboxItem{}, false
 	}
 	for _, existing := range items {
-		if existing.AnswerID != item.AnswerID ||
+		if existing.AnswerID != answerID ||
 			existing.State == ExpiredInboxItemState ||
 			existing.State == SessionEndedInboxItemState && !existing.provenInTab() {
 			continue

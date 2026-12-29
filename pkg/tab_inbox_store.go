@@ -32,21 +32,14 @@ func NewTabInboxStore(dir string) TabInboxStore {
 	return &tabInboxStore{dir: dir}
 }
 
-// TabInboxDir resolves the directory from the --state-dir flag's value: the
-// flag, then the state directory's environment variable, then its default.
+// TabInboxDir resolves the directory from the --state-dir flag's value. It is beside
+// the sessions directory, whose entries are sessions.
 func TabInboxDir(ctx context.Context, stateDir string) (string, error) {
-	base := stateDir
-	if base == "" {
-		base = os.Getenv(StateDirEnv)
+	sessions, err := SessionRoot(ctx, stateDir, "", nil)
+	if err != nil {
+		return "", errors.Wrap(ctx, err, "resolve state directory failed")
 	}
-	if base == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", errors.Wrap(ctx, err, "resolve home dir failed")
-		}
-		base = filepath.Join(home, ".claude", "state", "claude-wrapper")
-	}
-	return filepath.Join(base, "tab-inbox"), nil
+	return filepath.Join(filepath.Dir(sessions), "tab-inbox"), nil
 }
 
 const tabInboxFileSuffix = ".json"

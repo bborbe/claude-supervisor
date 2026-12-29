@@ -132,7 +132,7 @@ type contractTab struct {
 }
 
 func (c *contractTab) Live(context.Context) ([]pkg.RegistryEntry, error) {
-	return []pkg.RegistryEntry{{PID: 1, SessionID: contractTabID, Entrypoint: "cli"}}, nil
+	return []pkg.RegistryEntry{{PID: 1, SessionID: contractTabID, Entrypoint: "cli", Status: "idle"}}, nil
 }
 
 func (c *contractTab) Resolve(context.Context, string) (pkg.TabTerminal, error) { return c, nil }
@@ -179,9 +179,12 @@ func newTabContractSession() *contractSession {
 	Expect(os.MkdirAll(filepath.Join(projects, "-work"), 0o700)).To(Succeed())
 	tab := &contractTab{transcript: filepath.Join(projects, "-work", contractTabID+".jsonl")}
 	ctx, cancel := context.WithCancel(context.Background())
+	// The transcript entries below carry fixed times, and settled items expire.
+	clock := libtime.NewCurrentDateTime()
+	clock.SetNow(libtime.DateTime(time.Date(2026, 12, 29, 10, 0, 0, 0, time.UTC)))
 	inbox := pkg.NewTabInbox(
 		ctx, pkg.NewTabInboxStore(filepath.Join(dir, "tab-inbox")), tab, tab,
-		pkg.NewTabTranscripts(projects), pkg.NewSessionLocks(), libtime.NewCurrentDateTime(),
+		pkg.NewTabTranscripts(projects), pkg.NewSessionLocks(), clock,
 		pkg.TabInboxTiming{Gone: time.Hour},
 	)
 	DeferCleanup(func() {
@@ -343,6 +346,7 @@ var _ = Describe("inbox contract", func() {
 type fakeTabInbox struct {
 	asked int
 	err   error
+	items []pkg.InboxItem
 }
 
 func (f *fakeTabInbox) Enqueue(_ context.Context, _ string, request pkg.InboxRequest) (pkg.InboxItem, bool, error) {
@@ -352,6 +356,9 @@ func (f *fakeTabInbox) Enqueue(_ context.Context, _ string, request pkg.InboxReq
 
 func (f *fakeTabInbox) Inbox(context.Context, string) ([]pkg.InboxItem, error) {
 	f.asked++
+	if f.items != nil {
+		return f.items, f.err
+	}
 	return []pkg.InboxItem{{ID: "tab-item"}}, f.err
 }
 
@@ -388,6 +395,27 @@ var _ = Describe("inbox routing", func() {
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Body.String()).To(ContainSubstring("child-item"))
 	})
+
+	DescribeTable("does not deliver an answer again when the session was resumed as the other kind",
+		func(child []pkg.InboxItem, tab []pkg.InboxItem, delivered int) {
+			supervisor := &fakeSupervisor{inboxItems: child}
+			rec := serveInbox(supervisor, &fakeTabInbox{items: tab})(
+				http.MethodPost, "abc", `{"text":"yes","answer_id":"a1"}`)
+			Expect(rec.Code).To(Equal(http.StatusAccepted))
+			item, repeated := contractItem(rec)
+			Expect(repeated).To(Equal(delivered == 0))
+			Expect(item["id"] == "old").To(Equal(delivered == 0))
+			Expect(supervisor.enqueued).To(HaveLen(delivered))
+		},
+		Entry("delivered to a child, now a tab",
+			[]pkg.InboxItem{{ID: "old", AnswerID: "a1", State: pkg.RanInboxItemState}}, nil, 0),
+		Entry("delivered to a tab, now a child",
+			nil, []pkg.InboxItem{{ID: "old", AnswerID: "a1", State: pkg.RanInboxItemState}}, 0),
+		Entry("never delivered",
+			nil, []pkg.InboxItem{{ID: "old", AnswerID: "a1", State: pkg.ExpiredInboxItemState}}, 1),
+		Entry("another answer",
+			nil, []pkg.InboxItem{{ID: "old", AnswerID: "a2", State: pkg.RanInboxItemState}}, 1),
+	)
 
 	It("answers 404 without a tab inbox", func() {
 		serve := serveInbox(&fakeSupervisor{inboxErr: pkg.ErrSessionNotFound}, nil)

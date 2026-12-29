@@ -47,6 +47,9 @@ func (s sessionInbox) enqueue(
 	id string,
 	request pkg.InboxRequest,
 ) (pkg.InboxItem, bool, error) {
+	if item, ok := s.repeated(ctx, id, request.AnswerID); ok {
+		return item, true, nil
+	}
 	item, deduplicated, err := s.supervisor.Enqueue(ctx, id, request)
 	switch {
 	case s.tabs == nil:
@@ -60,6 +63,22 @@ func (s sessionInbox) enqueue(
 		}
 	}
 	return item, deduplicated, err
+}
+
+// repeated looks for the answer on both sides. Each side finds its own repeats, but
+// a session that is resumed as the other kind would get an answer a second time.
+func (s sessionInbox) repeated(ctx context.Context, id string, answerID string) (pkg.InboxItem, bool) {
+	if s.tabs == nil || answerID == "" {
+		return pkg.InboxItem{}, false
+	}
+	items, err := s.items(ctx, id)
+	if err != nil {
+		if !errors.Is(err, pkg.ErrSessionNotFound) {
+			glog.Warningf("search the inbox of %s for a repeated answer failed: %v", id, err)
+		}
+		return pkg.InboxItem{}, false
+	}
+	return pkg.RepeatedInboxAnswer(items, answerID)
 }
 
 func (s sessionInbox) items(ctx context.Context, id string) ([]pkg.InboxItem, error) {

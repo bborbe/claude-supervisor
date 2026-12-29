@@ -30,7 +30,9 @@ It is the inbox's idempotency key — a repeated message carrying the same answe
 id returns the existing item (`deduplicated: true`) and is delivered once,
 across the accepted, delivered and ran states. An item that expired undelivered
 (or whose session ended before it settled) does not hold the answer id: the
-answer never reached the session, so a redelivery may land.
+answer never reached the session, so a redelivery may land. The id is looked up on
+both sides, so a session that is resumed as the other kind does not get the answer
+again.
 
 `202`:
 
@@ -375,7 +377,8 @@ session that somebody has open is not read this way, and its items wait.
 
 ### Storage
 
-Items of a tab session are stored in `<state-dir>/tab-inbox/<session-id>.json`,
+Items of a tab session are stored in `tab-inbox/<session-id>.json` beside the
+sessions directory (by default `~/.claude/state/claude-wrapper/tab-inbox/`),
 written to a temporary file and renamed. The key is the session id, so the queue
 survives a restart of the daemon and a resume of the session under a new process.
 A `202` is sent only after the item is on disk. A file whose items are all
