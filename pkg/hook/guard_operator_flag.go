@@ -44,8 +44,10 @@ type FlagProvenance struct {
 	SetAt time.Time
 }
 
-// FlagProvenanceReader reads the provenance of the page a vault-cli call names.
-type FlagProvenanceReader func(ctx context.Context, write FlagWrite) (FlagProvenance, error)
+// FlagProvenanceReader reads the provenance of the page a vault-cli call names,
+// resolving the vault the way the guarded command would run: from the tool call's
+// own cwd, not the hook process's.
+type FlagProvenanceReader func(ctx context.Context, write FlagWrite, cwd string) (FlagProvenance, error)
 
 // OperatorFlagGuard keeps a session from undoing the operator's flag on an old
 // answer, and from writing a flag in the operator's name without any word from
@@ -84,6 +86,16 @@ func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 	if len(writes) == 0 {
 		return Decision{}
 	}
+	// A direct provenance write or a write the command does not spell out is
+	// refused before reading anything: no word from the operator can allow it.
+	for _, write := range writes {
+		if write.DirectProvenance {
+			return DenyDecision(operatorFlagProvenance)
+		}
+		if write.Unresolved {
+			return DenyDecision(operatorFlagLiteral)
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), operatorFlagTranscriptTimeout)
 	defer cancel()
 	// A transcript that cannot be read in full (missing, unreadable, timed out)
@@ -93,7 +105,7 @@ func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 		spoke = OperatorInput{}
 	}
 	for _, write := range writes {
-		if decision := g.evaluateWrite(ctx, write, spoke); decision.Deny {
+		if decision := g.evaluateWrite(ctx, write, spoke, input.Cwd); decision.Deny {
 			return decision
 		}
 	}
@@ -101,14 +113,8 @@ func (g *OperatorFlagGuard) Evaluate(input Input) Decision {
 }
 
 func (g *OperatorFlagGuard) evaluateWrite(
-	ctx context.Context, write FlagWrite, spoke OperatorInput,
+	ctx context.Context, write FlagWrite, spoke OperatorInput, cwd string,
 ) Decision {
-	if write.DirectProvenance {
-		return DenyDecision(operatorFlagProvenance)
-	}
-	if write.Unresolved {
-		return DenyDecision(operatorFlagLiteral)
-	}
 	if write.AsOperator {
 		if !spoke.Present {
 			return DenyDecision(fmt.Sprintf(
@@ -120,7 +126,7 @@ func (g *OperatorFlagGuard) evaluateWrite(
 		}
 		return Decision{}
 	}
-	provenance, err := g.readProvenance(ctx, write)
+	provenance, err := g.readProvenance(ctx, write, cwd)
 	if err != nil {
 		return DenyDecision(fmt.Sprintf(
 			"Blocked: could not read who set the flag on %s %q, so a flag of the operator cannot "+
@@ -160,16 +166,18 @@ func isOperatorActor(actor string) bool {
 }
 
 // readFlagProvenance asks vault-cli, so the page is resolved exactly as the
-// guarded command would resolve it. It runs the installed vault-cli, never the
-// path the command names: the command is not approved yet, and running a program
-// it chose would execute that program unapproved.
-func readFlagProvenance(ctx context.Context, write FlagWrite) (FlagProvenance, error) {
+// guarded command would resolve it: from the cwd the tool call runs in, since a
+// call without --vault takes its vault from there. It runs the installed
+// vault-cli, never the path the command names: the command is not approved yet,
+// and running a program it chose would execute that program unapproved.
+func readFlagProvenance(ctx context.Context, write FlagWrite, cwd string) (FlagProvenance, error) {
 	ctx, cancel := context.WithTimeout(ctx, operatorFlagReadTimeout)
 	defer cancel()
 	get := func(key string) (string, error) {
 		args := append(append([]string{}, write.Globals...), write.Kind, "get", "--", write.Page, key)
 		var stderr bytes.Buffer
 		command := exec.CommandContext(ctx, vaultCLI, args...) //#nosec G204 -- fixed binary, arguments are parsed from the command
+		command.Dir = cwd
 		command.Stderr = &stderr
 		out, err := command.Output()
 		if err != nil {

@@ -153,6 +153,33 @@ func flagWrites(command string, depth int) []FlagWrite {
 				value = unknownWord
 			}
 			values[name] = value
+		case *syntax.DeclClause:
+			// `declare -n X=Y` (also local/typeset/nameref) makes X a nameref: a later
+			// assignment to X writes Y, so the parser cannot know what X holds.
+			if typed == nil || typed.Variant == nil {
+				return true
+			}
+			nameref := typed.Variant.Value == "nameref"
+			if !nameref {
+				switch typed.Variant.Value {
+				case "declare", "typeset", "local":
+					for _, arg := range typed.Args {
+						if arg != nil && arg.Value != nil &&
+							shortFlagWord(wordValue(arg.Value, values), 'n') {
+							nameref = true
+							break
+						}
+					}
+				}
+			}
+			if nameref {
+				poisonAll()
+				for _, arg := range typed.Args {
+					if arg != nil && arg.Name != nil {
+						values[arg.Name.Value] = unknownWord
+					}
+				}
+			}
 		case *syntax.WordIter:
 			if typed != nil && typed.Name != nil {
 				values[typed.Name.Value] = unknownWord
@@ -210,17 +237,45 @@ func flagWrites(command string, depth int) []FlagWrite {
 }
 
 // callPoisonsVariables reports a builtin that can set a variable to a value the
-// parser cannot see: unset, read, eval and source (or `.`).
+// parser cannot see: unset, read, eval and source (or `.`), mapfile and readarray,
+// getopts, `printf -v`, and a nameref declared with `declare -n`, `typeset -n` or
+// `local -n` (a later assignment writes through the reference).
 func callPoisonsVariables(words []string) bool {
 	u := unwrap(words)
 	if u.hasPayload || u.unknown || u.index < 0 || u.index >= len(words) {
 		return false
 	}
+	rest := words[u.index+1:]
 	switch path.Base(words[u.index]) {
-	case "unset", "read", "eval", "source", ".":
+	case "unset", "read", "eval", "source", ".", "mapfile", "readarray", "getopts":
 		return true
+	case "printf":
+		return shortFlagBeforeSeparator(rest, 'v')
+	case "declare", "typeset", "local":
+		return shortFlagBeforeSeparator(rest, 'n')
 	}
 	return false
+}
+
+// shortFlagBeforeSeparator reports a word before a `--` that carries a short
+// option letter, alone or in a cluster (`-v`, `-an`).
+func shortFlagBeforeSeparator(words []string, letter byte) bool {
+	for _, w := range words {
+		if w == "--" {
+			return false
+		}
+		if shortFlagWord(w, letter) {
+			return true
+		}
+	}
+	return false
+}
+
+// shortFlagWord reports a word that is a short option carrying letter, alone or
+// in a cluster (`-n`, `-rn`).
+func shortFlagWord(word string, letter byte) bool {
+	return len(word) > 1 && word[0] == '-' && !strings.HasPrefix(word, "--") &&
+		strings.IndexByte(word[1:], letter) >= 0
 }
 
 // callWords returns the words a call's arguments become after the shell expands
@@ -702,13 +757,19 @@ func unwrap(words []string) unwrapped {
 				return unwrapped{index: -1}
 			}
 			i = next
+		case "builtin":
+			// `builtin` runs the builtin it names: the same call, not a wrapper.
+			if i+1 >= len(words) {
+				return unwrapped{index: -1}
+			}
+			i++
 		case "env":
 			next, payload, hasPayload, unknown, trailing := skipEnv(words, i+1)
 			if unknown || (hasPayload && (trailing || payload == "-")) {
 				return unwrapped{unknown: true}
 			}
 			if hasPayload {
-				return unwrapped{payload: payload, hasPayload: true}
+				return unwrapped{payload: payload, hasPayload: true, viaXargs: viaXargs}
 			}
 			i = next
 		case "exec":
@@ -741,7 +802,11 @@ func unwrap(words []string) unwrapped {
 				if slices.Contains(words[next:], unknownWord) {
 					return unwrapped{unknown: true}
 				}
-				return unwrapped{payload: strings.Join(words[next:], " "), hasPayload: true}
+				return unwrapped{
+					payload:    strings.Join(words[next:], " "),
+					hasPayload: true,
+					viaXargs:   viaXargs,
+				}
 			}
 			i = next
 		case "time":
@@ -1303,6 +1368,11 @@ func callWrites(words []string, depth int) []FlagWrite {
 		if u.payload == unknownWord {
 			return []FlagWrite{{Unresolved: true}}
 		}
+		if u.viaXargs && hasXargsPlaceholder(words, u.payload) {
+			// xargs substitutes its input into the command string (env -S, sudo -s)
+			// before the shell runs it, so the string is not the command that runs.
+			return []FlagWrite{{Unresolved: true}}
+		}
 		return flagWrites(u.payload, depth+1)
 	}
 	if u.index < 0 || u.index >= len(words) {
@@ -1375,9 +1445,138 @@ func callWrites(words []string, depth int) []FlagWrite {
 		} else if commandRunners[base] && (mentionsRunnerCommand(rest[1:]) ||
 			slices.Contains(rest[1:], unknownWord)) {
 			return []FlagWrite{{Unresolved: true}}
+		} else if outOfProcessWrites(base, rest[1:]) {
+			return []FlagWrite{{Unresolved: true}}
 		}
 	}
 	return nil
+}
+
+// outOfProcessWrites reports a command that runs its command in another process
+// or machine — ssh's remote command, docker exec/run's container command, and an
+// osascript that can run a shell script — naming vault-cli or a shell, or computing
+// the command. An unknown host or image name alone is not a flag write.
+func outOfProcessWrites(base string, args []string) bool {
+	switch base {
+	case "ssh":
+		remote, ok := sshRemoteCommand(args)
+		if !ok {
+			return true
+		}
+		return len(remote) > 0 && (mentionsRunnerCommand(remote) || slices.Contains(remote, unknownWord))
+	case "docker":
+		cmd, ok := dockerCommand(args)
+		if !ok {
+			return true
+		}
+		return len(cmd) > 0 && (mentionsRunnerCommand(cmd) || slices.Contains(cmd, unknownWord))
+	case "osascript":
+		return mentionsRunnerCommand(args) || slices.Contains(args, unknownWord)
+	}
+	return false
+}
+
+// sshShortArgument lists ssh's short options that take an argument.
+const sshShortArgument = "BbcDEeFIiJLlmOopQRSWw"
+
+// sshRemoteCommand returns the remote command words of an ssh call: the words
+// after the destination. It reports false for an option it does not know.
+func sshRemoteCommand(args []string) ([]string, bool) {
+	i := 0
+	for i < len(args) {
+		w := args[i]
+		if w == "--" {
+			i++
+			break
+		}
+		if !strings.HasPrefix(w, "-") || w == "-" {
+			break
+		}
+		if strings.HasPrefix(w, "--") {
+			return nil, false
+		}
+		cluster := w[1:]
+		takesNext := false
+		for k := 0; k < len(cluster); k++ {
+			ch := cluster[k]
+			if strings.IndexByte(sshShortArgument, ch) >= 0 {
+				takesNext = k == len(cluster)-1
+				break
+			}
+			if strings.IndexByte("46AaCfGgKkMNnqsTtVvXxYy", ch) < 0 {
+				return nil, false
+			}
+		}
+		if takesNext {
+			i += 2
+		} else {
+			i++
+		}
+	}
+	if i >= len(args) {
+		return nil, true
+	}
+	i++ // the destination
+	if i >= len(args) {
+		return nil, true
+	}
+	return args[i:], true
+}
+
+// dockerCommand returns the command words of a docker call that runs a command
+// (exec, run, compose exec/run). It reports false for a global option it does
+// not know.
+func dockerCommand(args []string) ([]string, bool) {
+	i := 0
+	for i < len(args) {
+		w := args[i]
+		switch {
+		case w == "--":
+			i++
+		case w == "-H" || w == "-c" || w == "-l" || w == "--host" || w == "--context" ||
+			w == "--config" || w == "--log-level" || w == "--tlscacert" || w == "--tlscert" ||
+			w == "--tlskey":
+			i += 2
+			continue
+		case strings.HasPrefix(w, "-"):
+			if strings.HasPrefix(w, "--") {
+				name, _, hasValue := strings.Cut(strings.TrimPrefix(w, "--"), "=")
+				switch name {
+				case "host", "context", "config", "log-level", "tlscacert", "tlscert", "tlskey":
+					if hasValue {
+						i++
+					} else {
+						i += 2
+					}
+					continue
+				case "debug", "tls", "tlsverify", "version", "help":
+					i++
+					continue
+				}
+				return nil, false
+			}
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(args) {
+		return nil, true
+	}
+	sub := args[i]
+	rest := args[i+1:]
+	switch sub {
+	case "exec", "run":
+		return rest, true
+	case "compose":
+		for _, w := range rest {
+			if w == "exec" || w == "run" {
+				return rest, true
+			}
+		}
+		return nil, true
+	}
+	return nil, true
 }
 
 // isAliasCall reports a call that defines an alias, directly or through a wrapper

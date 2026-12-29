@@ -144,15 +144,20 @@ bash parser cannot read that names vault-cli or a flag field (zsh-only syntax); 
 unquoted pathname glob or brace expansion in a write's arguments, including one a
 variable expands to; an alias naming vault-cli or holding a
 computed value, also behind `command` or `builtin`; `xargs` running vault-cli (it appends
-its own arguments); `--config` on the write; and a write without `--vault` after a `cd`,
+its own arguments), or an `xargs` placeholder inside an `env -S` or `sudo -s` / `sudo -i`
+command string; `--config` on the write; and a write without `--vault` after a `cd`,
 `pushd` or `popd` (also through `command`, `builtin` or `eval`) or an `env -C` /
 `sudo -D` in the same command. A shell with a process-substitution
-script (`bash <(…)`, also `$SHELL <(…)`) is refused. `find -exec`, `source` and `.` are
-refused when their arguments name vault-cli or a shell, and `find -exec` and
-`source`/`.`/`su`/`watch` when an argument is computed. An unquoted variable is split the
+script (`bash <(…)`, also `$SHELL <(…)`) is refused. `find -exec`, `source`, `.`, `ssh`,
+`docker` and `osascript` are refused when their arguments name vault-cli or a shell, and
+`find -exec` and `source`/`.`/`su`/`watch`/`ssh`/`docker`/`osascript` when an argument is
+computed. An unquoted variable is split the
 way the shell splits it, so a command line held in one is seen; a variable a subshell,
-branch, loop, prefix or indexed assignment, `read`, `unset`, `eval`, `source` or a shell
-function can change is treated as unknown. An interpreter one-liner whose inline code
+branch, loop, prefix or indexed assignment, `read` (also `builtin read`), `unset`,
+`eval`, `source`, `mapfile`/`readarray`, `getopts`, `printf -v`, a nameref (`declare -n`,
+`local -n`, `typeset -n`) or a shell function can change is treated as unknown. The page
+is read through the installed vault-cli from the tool call's own cwd, so a write without
+`--vault` is checked in the vault it would target. An interpreter one-liner whose inline code
 (`python3 -c`, `perl -e`, `php -r`, `awk` program) names vault-cli is refused. A
 computed program is refused when it is a bare word, when its arguments look like a flag
 write or name vault-cli or a shell, or when it carries a shell's command option.

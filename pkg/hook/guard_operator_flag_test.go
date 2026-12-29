@@ -70,7 +70,7 @@ var _ = Describe("OperatorFlagGuard", func() {
 		input := bashInput(command)
 		input.TranscriptPath = transcript
 		guard := hook.NewOperatorFlagGuardWithReader(
-			func(_ context.Context, write hook.FlagWrite) (hook.FlagProvenance, error) {
+			func(_ context.Context, write hook.FlagWrite, _ string) (hook.FlagProvenance, error) {
 				reads = append(reads, write)
 				return page, nil
 			},
@@ -123,7 +123,7 @@ var _ = Describe("OperatorFlagGuard", func() {
 		input := bashInput(remove)
 		input.TranscriptPath = "/does/not/exist"
 		guard := hook.NewOperatorFlagGuardWithReader(
-			func(context.Context, hook.FlagWrite) (hook.FlagProvenance, error) { return page, nil },
+			func(context.Context, hook.FlagWrite, string) (hook.FlagProvenance, error) { return page, nil },
 		)
 		Expect(guard.Evaluate(input).Deny).To(BeTrue())
 	})
@@ -332,6 +332,22 @@ EOF`),
 		Entry("variable set by unset", `X=""; unset X; vault-cli task clear A $X`),
 		Entry("variable set by a shell function", `X=""; f() { X=flag; }; f; vault-cli task clear A $X`),
 		Entry("variable cleared in a command substitution", `X=flag; echo "$(X="")"; vault-cli task clear A $X`),
+		Entry("variable set by builtin read", `X=""; builtin read X; vault-cli task clear A $X`),
+		Entry("variable set by builtin unset", `X=""; builtin unset X; vault-cli task clear A $X`),
+		Entry("variable set by printf -v", `X=""; printf -v X '%s' flag; vault-cli task clear A $X`),
+		Entry("variable set by attached printf -v", `X=""; printf -vX '%s' flag; vault-cli task clear A $X`),
+		Entry("variable set by mapfile", `X=""; mapfile -t X < /tmp/x; vault-cli task clear A $X`),
+		Entry("variable set by readarray", `X=""; readarray -t X < /tmp/x; vault-cli task clear A $X`),
+		Entry("variable set by getopts", `X=""; getopts "a" X; vault-cli task clear A $X`),
+		Entry("variable read through a nameref", `declare -n X=Y; Y=flag; vault-cli task clear A $X`),
+		Entry("variable read through a clustered nameref", `local -rn X=Y; Y=flag; vault-cli task clear A $X`),
+		Entry("ssh runs vault-cli", `ssh host vault-cli task clear A flag`),
+		Entry("ssh runs a computed remote command", `ssh host "$CMD"`),
+		Entry("docker exec runs vault-cli", `docker exec c vault-cli task clear A flag`),
+		Entry("docker run runs vault-cli", `docker run --rm img vault-cli task clear A flag`),
+		Entry("docker compose run runs vault-cli", `docker compose run svc vault-cli task clear A flag`),
+		Entry("docker exec with a computed argument", `docker exec $C vault-cli task clear A flag`),
+		Entry("osascript runs vault-cli", `osascript -e 'do shell script "vault-cli task clear A flag"'`),
 		Entry("python one-liner naming vault-cli", `python3 -c 'import os; os.system("vault-cli task clear A flag")'`),
 		Entry("perl one-liner naming vault-cli", `perl -e 'system("vault-cli task clear A flag")'`),
 		Entry("awk system naming vault-cli", `awk 'BEGIN { system("vault-cli task clear A flag") }'`),
@@ -378,6 +394,10 @@ EOF`),
 		Entry("vault from the environment", `vault-cli --vault "$V" task clear A flag`),
 		Entry("field from the environment", `vault-cli task clear A "$k"; f flag`),
 		Entry("wrapper function", `v(){ vault-cli task "$@"; }; v set A flag false`),
+		Entry("xargs placeholder through env -S", `echo A | xargs -I{} env -S 'vault-cli task clear {} flag'`),
+		Entry("xargs custom placeholder through env -S", `echo A | xargs -I@ env -S 'vault-cli task clear @ flag'`),
+		Entry("xargs placeholder through sudo -s", `echo A | xargs -I{} sudo -s 'vault-cli task clear {} flag'`),
+		Entry("xargs placeholder through sudo -i", `echo A | xargs -I{} sudo -i 'vault-cli task clear {} flag'`),
 	)
 
 	DescribeTable("these pass without reading a page",
@@ -443,6 +463,16 @@ EOF`),
 		Entry("fish -n -c ls", `fish -n -c 'ls'`),
 		Entry("a quoted cd mention is not a cd", `echo "cd /tmp"`),
 		Entry("find -exec with a literal non-shell", `find . -name '*.md' -exec grep -l x {} +`),
+		Entry("printf without -v", `printf '%s\n' hi`),
+		Entry("printf -- then -v as the format", `printf -- -v hi`),
+		Entry("declare without -n", `declare -a arr=(a b)`),
+		Entry("export -n is not a nameref", `export -n X`),
+		Entry("env -S without xargs", `env -S 'echo hi'`),
+		Entry("ssh runs another command", `ssh host uptime`),
+		Entry("ssh with a computed host", `ssh -o ConnectTimeout=5 nuke-k3s-$h.hm.benjamin-borbe.de 'systemctl is-active k3s'`),
+		Entry("docker lists containers", `docker ps`),
+		Entry("docker manifest inspect with a computed tag", `docker manifest inspect "docker.io/bborbe/$img"`),
+		Entry("osascript runs a plain script", `osascript -e 'beep'`),
 	)
 
 	It("refuses a write whose vault the cwd moved away from", func() {
@@ -650,6 +680,24 @@ case "$*" in *flag_set_by) echo operator ;; *flag_set_at) echo "2026-12-27 13:53
 			decision := hook.NewOperatorFlagGuard().Evaluate(bashInput(foreign + ` task clear A flag`))
 			Expect(decision.Deny).To(BeTrue())
 			Expect(marker).NotTo(BeAnExistingFile())
+		})
+
+		It("reads the page from the cwd the tool call runs in", func() {
+			dir := GinkgoT().TempDir()
+			script := `#!/bin/sh
+case "$*" in
+*flag_set_by) [ "$(/bin/pwd)" = "` + dir + `" ] && echo operator || echo agent ;;
+*flag_set_at) echo "2026-12-27 13:53:15 +0100 CET" ;;
+esac
+`
+			Expect(os.WriteFile(filepath.Join(dir, "vault-cli"), []byte(script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
+			transcript := filepath.Join(dir, "session.jsonl")
+			Expect(os.WriteFile(transcript, []byte(record(typedRecord, before)+"\n"), 0o600)).To(Succeed())
+			GinkgoT().Setenv("PATH", dir+":/usr/bin:/bin")
+			input := bashInput(`vault-cli task clear "A B" flag`)
+			input.Cwd = dir
+			input.TranscriptPath = transcript
+			Expect(hook.NewOperatorFlagGuard().Evaluate(input).Deny).To(BeTrue())
 		})
 
 		It("refuses when the transcript cannot be read in full", func() {
