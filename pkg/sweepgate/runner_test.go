@@ -185,3 +185,63 @@ var _ = ginkgo.Describe("wake on a verdict change", func() {
 		gomega.Expect(collector.count("WAKE returned nothing")).To(gomega.Equal(1))
 	})
 })
+
+// A sleeping manager's wake is refused, and the tick has already stored the digest by
+// then — so without the sleep in the digest a change made during it is never delivered.
+var _ = ginkgo.Describe("a subject that sleeps", func() {
+	const taskPage = "25 Tasks/Next Task.md"
+
+	ginkgo.DescribeTable("is woken exactly once when its sleep ends, though no row changes then",
+		func(changeDuringSleep bool) {
+			ctx := context.Background()
+			vault := ginkgo.GinkgoT().TempDir()
+			gomega.Expect(os.CopyFS(vault, os.DirFS(fixtureVault()))).To(gomega.Succeed())
+
+			asleep := false
+			woken, refused := 0, 0
+			built := []*SharedReads{}
+			runner := sharedPassRunner([]string{"Parity Goal"}, &built)
+			runner.Configs[0].Vault = vault
+			runner.Configs[0].Asleep = func(_ context.Context, subject, branch, vaultPath string) bool {
+				gomega.Expect([]string{subject, branch, vaultPath}).
+					To(gomega.Equal([]string{"Parity Goal", "goal", vault}))
+				return asleep
+			}
+			runner.Configs[0].Wake = func(context.Context, string, string) string {
+				if asleep {
+					refused++
+					return "SKIP skip:sleeping"
+				}
+				woken++
+				return "WOKEN"
+			}
+			runner.tickOnce(ctx)
+			runner.tickOnce(ctx)
+			gomega.Expect(woken).To(gomega.Equal(1), "the first run has no stored digest")
+			woken = 0
+
+			asleep = true
+			runner.tickOnce(ctx)
+			if changeDuringSleep {
+				page := filepath.Join(vault, taskPage)
+				before, err := os.ReadFile(page)
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				after := strings.Replace(string(before), "status: next", "status: in_progress", 1)
+				gomega.Expect(after).NotTo(gomega.Equal(string(before)))
+				gomega.Expect(os.WriteFile(page, []byte(after), 0o600)).To(gomega.Succeed())
+				refusedBefore := refused
+				runner.tickOnce(ctx)
+				gomega.Expect(refused).To(gomega.Equal(refusedBefore + 1))
+			}
+			runner.tickOnce(ctx)
+			gomega.Expect(woken).To(gomega.BeZero(), "nothing wakes it while it sleeps")
+
+			asleep = false
+			runner.tickOnce(ctx)
+			runner.tickOnce(ctx)
+			gomega.Expect(woken).To(gomega.Equal(1))
+		},
+		ginkgo.Entry("a row changed while it slept", true),
+		ginkgo.Entry("nothing changed while it slept", false),
+	)
+})
