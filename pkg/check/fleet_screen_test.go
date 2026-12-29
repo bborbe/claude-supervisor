@@ -336,4 +336,85 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		gomega.Expect(code).To(gomega.Equal(1))
 		gomega.Expect(stderr).To(gomega.ContainSubstring("fleet round marker line"))
 	})
+
+	ginkgo.It("checks the digest's DRIVE BLOCKED block against the hand-back's blocked count", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		run := func() (string, int) {
+			_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+			return stderr, code
+		}
+		// No digest beside the render: the block check is skipped.
+		_, code := run()
+		gomega.Expect(code).To(gomega.Equal(0))
+		// Hand-back blocked=1 with one row in the block: pass.
+		fleetScreenWrite(dir, "r.round", "round=r · digest=…\nrevived=0 · blocked=1 · reaped=0\n")
+		fleetScreenWrite(dir, "r.digest", "DIGEST 2026-12-29T00:00:00Z\n"+
+			"DRIVE BLOCKED (drive leg verdicts — not the feed gates)\n"+
+			"  aaaa1111 · invented row · blocked\n"+
+			"<!-- drive-blocked:end -->\n")
+		stderr, code := run()
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		// Hand-back blocked=2 with one row: fail on the count.
+		fleetScreenWrite(dir, "r.round", "round=r · digest=…\nrevived=0 · blocked=2 · reaped=0\n")
+		stderr, code = run()
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("digest DRIVE BLOCKED has 1 blocked row(s), hand-back blocked=2"))
+		// Hand-back blocked=0 with an empty block: fail — an explicit none is required.
+		fleetScreenWrite(dir, "r.round", "round=r · digest=…\nrevived=0 · blocked=0 · reaped=0\n")
+		fleetScreenWrite(dir, "r.digest", "DIGEST 2026-12-29T00:00:00Z\n"+
+			"DRIVE BLOCKED (drive leg verdicts — not the feed gates)\n"+
+			"<!-- drive-blocked:end -->\n")
+		stderr, code = run()
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("no explicit none"))
+		// Hand-back blocked=0 with an explicit none: pass.
+		fleetScreenWrite(dir, "r.digest", "DIGEST 2026-12-29T00:00:00Z\n"+
+			"DRIVE BLOCKED (drive leg verdicts — not the feed gates)\n"+
+			"  none\n"+
+			"<!-- drive-blocked:end -->\n")
+		stderr, code = run()
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		// Block missing: fail.
+		fleetScreenWrite(dir, "r.round", "round=r · digest=…\nrevived=0 · blocked=1 · reaped=0\n")
+		fleetScreenWrite(dir, "r.digest", "DIGEST 2026-12-29T00:00:00Z\nBLOCKED (feed, raised — not verified open)\n")
+		stderr, code = run()
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("digest has no"))
+
+		// A minimal round file (no blocked= line): the tally comes from the render's
+		// Drive-leg header (the drive payload verbatim) — 2 blocked, 2 rows: pass.
+		screen2 := fleetScreenWrite(dir, "r2.screen", strings.Replace(fleetScreenTestScreen, "r.render", "r2.render", 1))
+		fleetScreenWrite(dir, "r2.round", "fleet round r — machine half summary\n")
+		render2 := fleetScreenWrite(dir, "r2.render", strings.Replace(fleetScreenTestRender, "## Drive leg\nSent: 2\n",
+			"## Drive leg\nfleet-drive — 3 candidates (0 retained from the ledger) · 0 finished (reaped) · 0 wrote-nothing · 0 revive (0 routine continue) · 0 stuck · 2 blocked · 0 closed · 0 unverifiable · headless=0 · channel=pane-free-close\nSent: 2\n", 1))
+		fleetScreenWrite(dir, "r2.digest", "DIGEST 2026-12-29T00:00:00Z\n"+
+			"DRIVE BLOCKED (drive leg verdicts — not the feed gates)\n"+
+			"  aaaa1111 · invented row one · blocked\n"+
+			"  bbbb2222 · invented row two · blocked\n"+
+			"<!-- drive-blocked:end -->\n")
+		_, stderr, code = b11RunArgs(runFleetScreen, "", []string{"--screen", screen2, "--render", render2})
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+		fleetScreenWrite(dir, "r2.digest", "DIGEST 2026-12-29T00:00:00Z\n"+
+			"DRIVE BLOCKED (drive leg verdicts — not the feed gates)\n"+
+			"  aaaa1111 · invented row one · blocked\n"+
+			"<!-- drive-blocked:end -->\n")
+		_, stderr, code = b11RunArgs(runFleetScreen, "", []string{"--screen", screen2, "--render", render2})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("digest DRIVE BLOCKED has 1 blocked row(s), hand-back blocked=2"))
+	})
+
+	ginkgo.It("fails the static contract when a doc drops the DRIVE BLOCKED block name", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		path := filepath.Join(root, "commands/steps/needs-input.md")
+		data, err := os.ReadFile(path)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(path, []byte(strings.ReplaceAll(string(data),
+			"DRIVE BLOCKED (drive leg verdicts — not the feed gates)", "the drive block")), 0o644)).To(gomega.Succeed())
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("does not name the digest's"))
+	})
 })

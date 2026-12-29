@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg/fleetscreen"
@@ -68,6 +69,29 @@ var fleetScreenManagerSteps = []string{
 // render, a read of the render file, and a read at the parks= path.
 var fleetScreenDirectRenderRe = regexp.MustCompile(
 	`(?is)one\s+line\s+per\s+row\s+to\s+the\s+render|read\s+from\s+the\s+render\s+file|read\s+at\s+the\s+` + "`parks=`" + `\s+path`)
+
+// fleetScreenDriveBlockHeading is the digest block the delegate writes with the drive leg's
+// blocked rows and the flagged-drive fallback lines — labelled apart from the attention
+// feed's "BLOCKED (feed, raised — not verified open)" section because they are different sets.
+const fleetScreenDriveBlockHeading = "DRIVE BLOCKED (drive leg verdicts — not the feed gates)"
+
+// fleetScreenDriveBlockEnd closes the block, matching the digest's other <!-- …:end --> markers.
+const fleetScreenDriveBlockEnd = "<!-- drive-blocked:end -->"
+
+// fleetScreenBlockedCountRe reads the hand-back's blocked=<n> from <round>.round.
+var fleetScreenBlockedCountRe = regexp.MustCompile(`(?m)^revived=\d+ · blocked=(\d+)`)
+
+// fleetScreenDriveBlockedRe reads the drive payload header's "· <n> blocked ·" tally.
+var fleetScreenDriveBlockedRe = regexp.MustCompile(`· (\d+) blocked ·`)
+
+// fleetScreenDriveBlockDocs are the docs that must name the digest's DRIVE BLOCKED block: the
+// delegate writes it, the manager reads it.
+var fleetScreenDriveBlockDocs = []string{
+	"commands/steps/output-shape.md",
+	"agents/fleet-round.md",
+	"commands/steps/needs-input.md",
+	"commands/steps/fleet-round-tail.md",
+}
 
 var fleetScreenChangedRe = regexp.MustCompile(`(?m)^changed: `)
 var fleetScreenDoneRe = regexp.MustCompile(`(?m)^done: `)
@@ -192,6 +216,15 @@ func fleetScreenStatic(root string, stdout, stderr io.Writer) int {
 			problems = append(problems, "commands/steps/needs-input.md: does not name the digest's NEEDS-INPUT ROUTED block")
 		}
 	}
+	for _, rel := range fleetScreenDriveBlockDocs {
+		data, err := os.ReadFile(filepath.Join(root, rel))
+		if err != nil {
+			continue
+		}
+		if !strings.Contains(string(data), fleetScreenDriveBlockHeading) {
+			problems = append(problems, fmt.Sprintf("%s: does not name the digest's %q block", rel, fleetScreenDriveBlockHeading))
+		}
+	}
 	if len(problems) > 0 {
 		fmt.Fprintln(stderr, "fleet-screen FAILED:")
 		for _, p := range problems {
@@ -291,6 +324,7 @@ func fleetScreenLive(screenPath, renderPath, boardURL string, stdout, stderr io.
 		problems = append(problems, fmt.Sprintf(
 			"seven-token count differs: render %d, screen %d", renderTokens, screenTokens))
 	}
+	problems = append(problems, fleetScreenDigestBlock(renderPath, render)...)
 	if len(problems) > 0 {
 		fmt.Fprintln(stderr, "fleet-screen FAILED:")
 		for _, p := range problems {
@@ -305,4 +339,94 @@ func fleetScreenLive(screenPath, renderPath, boardURL string, stdout, stderr io.
 
 func fleetScreenBoardIDs(base string) (map[string]bool, error) {
 	return fleetscreen.FetchBoardIDs(base)
+}
+
+// fleetScreenDigestBlock validates the digest's DRIVE BLOCKED block against the hand-back's
+// blocked=<n>: the block must exist, its blocked-row count must equal n, and a zero count
+// must print an explicit none. The tally is read from the render's Drive-leg header (the
+// drive payload verbatim, whose header carries "· <n> blocked ·" — the same count the
+// delegate's hand-back carries), falling back to <round>.round's blocked=<n> and
+// <round>.drive. A round without a digest is left to the other checks.
+func fleetScreenDigestBlock(renderPath, render string) []string {
+	base := strings.TrimSuffix(renderPath, ".render")
+	digestData, err := os.ReadFile(base + ".digest")
+	if err != nil {
+		return nil
+	}
+	roundData, _ := os.ReadFile(base + ".round")
+	driveData, _ := os.ReadFile(base + ".drive")
+	blocked, ok := fleetScreenDriveBlockedTally(render, string(roundData), string(driveData))
+	if !ok {
+		return nil
+	}
+	rows, none, found := fleetScreenDriveBlockRows(string(digestData))
+	if !found {
+		return []string{fmt.Sprintf("digest has no %q block", fleetScreenDriveBlockHeading)}
+	}
+	problems := []string{}
+	if blocked == 0 && !none {
+		problems = append(problems, "digest DRIVE BLOCKED block has no explicit none (hand-back blocked=0)")
+	}
+	if len(rows) != blocked {
+		problems = append(problems, fmt.Sprintf(
+			"digest DRIVE BLOCKED has %d blocked row(s), hand-back blocked=%d", len(rows), blocked))
+	}
+	return problems
+}
+
+// fleetScreenDriveBlockedTally reads the drive leg's blocked count from the render's
+// Drive-leg header (the drive payload verbatim), then <round>.round's blocked=<n>, then
+// <round>.drive's header.
+func fleetScreenDriveBlockedTally(render, roundText, driveText string) (int, bool) {
+	for _, text := range []string{render, driveText} {
+		for _, line := range strings.Split(text, "\n") {
+			t := strings.TrimSpace(line)
+			if !strings.HasPrefix(t, "fleet-drive — ") {
+				continue
+			}
+			if m := fleetScreenDriveBlockedRe.FindStringSubmatch(t); m != nil {
+				if n, err := strconv.Atoi(m[1]); err == nil {
+					return n, true
+				}
+			}
+		}
+	}
+	if m := fleetScreenBlockedCountRe.FindSubmatch([]byte(roundText)); m != nil {
+		if n, err := strconv.Atoi(string(m[1])); err == nil {
+			return n, true
+		}
+	}
+	return 0, false
+}
+
+// fleetScreenDriveBlockRows reads the DRIVE BLOCKED block's blocked rows, whether it prints
+// an explicit none, and whether the block exists at all. Lines starting with
+// "flagged-drive fallback:" are the fallback lines, not blocked rows.
+func fleetScreenDriveBlockRows(digest string) (rows []string, none bool, found bool) {
+	lines := strings.Split(digest, "\n")
+	start := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == fleetScreenDriveBlockHeading {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return nil, false, false
+	}
+	for _, raw := range lines[start+1:] {
+		line := strings.TrimSpace(raw)
+		if line == fleetScreenDriveBlockEnd || line == "" {
+			break
+		}
+		if strings.HasPrefix(line, "flagged-drive fallback:") {
+			continue
+		}
+		if line == "none" {
+			none = true
+			continue
+		}
+		rows = append(rows, line)
+	}
+	return rows, none, true
 }
