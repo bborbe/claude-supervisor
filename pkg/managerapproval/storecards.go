@@ -6,9 +6,9 @@ package managerapproval
 
 import (
 	"context"
+	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg/attentionanswer"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
@@ -78,13 +78,16 @@ func cardDedupKey(item map[string]any) string {
 	return key
 }
 
-// operatorAnswered reports whether the answer on this card is the operator's own: the
-// operator's arm, no manager resolution, and a client record with no automation flag. The
-// same rule for every answer kind — an operator dismissal is a decline, a manager
-// dismissal is not.
+// operatorAnswered reports whether the answer on this card is the operator's own. The
+// `answerer` field is self-asserted and never read. The answer must be a board answer —
+// `answered_by` the board's own `operator` value, no `resolved_by`, and a store-recorded
+// client that is a browser (its User-Agent) with no automation flag. A command-line answer
+// (`Go-http-client`), a manager arm's answer and an unattributed record all read as not the
+// operator's. The limit is the store's own: a process that posts the board's exact request
+// on the operator's machine is indistinguishable from the board.
 func operatorAnswered(item map[string]any) bool {
 	answeredBy, _ := item["answered_by"].(string)
-	if !attentionanswer.IsOperatorArm(answeredBy) {
+	if answeredBy != "operator" {
 		return false
 	}
 	// The store counts a set `resolved_by` as a manager resolution.
@@ -98,7 +101,8 @@ func operatorAnswered(item map[string]any) bool {
 	if automation, ok := client["automation"].(bool); ok && automation {
 		return false
 	}
-	return true
+	agent, _ := client["user_agent"].(string)
+	return strings.Contains(agent, "Mozilla/")
 }
 
 // cardDeadline is the card's expires_at, else created_at plus the store's default life.

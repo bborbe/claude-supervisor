@@ -254,6 +254,9 @@ type owner struct {
 	kind    string
 	page    Page
 	changed map[string]bool
+	// verified holds the confirmed hashes re-checked against the operator-answered cards;
+	// the page's criteria_confirmed_items alone is manager-writable and never trusted.
+	verified map[string]bool
 	// covered holds the items a started page was already approved for; nil until read.
 	covered map[string]bool
 }
@@ -561,6 +564,7 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 	for _, token := range d.confirmedItems(ctx, kind, name, subject) {
 		confirmed[token] = true
 	}
+	result.verified = confirmed
 	for _, item := range result.openItems() {
 		// A confirmation is by the item's text hash, never by a timestamp: the operator
 		// confirmed exactly this text, and any rewording gives it a new hash.
@@ -638,6 +642,18 @@ func (o *owner) confirmationRecord() string {
 	return strings.Join(o.confirmationTokens(), ",")
 }
 
+// verifiedTokens are the page's confirmed hashes that re-checked against an
+// operator-answered card.
+func (o *owner) verifiedTokens() []string {
+	tokens := []string{}
+	for _, token := range o.page.ConfirmedItems {
+		if o.verified[token] {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
 // confirmationTokens are the item hashes the operator will have confirmed once this list
 // is confirmed: the earlier confirmations still on the page plus the changed hashes,
 // sorted, so the same set always gives the same record and the same key.
@@ -648,7 +664,7 @@ func (o *owner) confirmationTokens() []string {
 	}
 	seen := map[string]bool{}
 	tokens := []string{}
-	for _, token := range append(append([]string{}, o.page.ConfirmedItems...), o.changedHashes()...) {
+	for _, token := range append(o.verifiedTokens(), o.changedHashes()...) {
 		if present[token] && !seen[token] {
 			seen[token] = true
 			tokens = append(tokens, token)
@@ -712,7 +728,8 @@ func (d Decider) trustedHashes(ctx context.Context, kind, name string, entry car
 
 // cardEntry is one stored confirmation card: the key of the item list it asked about, the
 // store item id, and the item hashes that list held. Stored on the subject page as
-// `<key>:<item id>:<hashes>` entries separated by `;`.
+// `<key>:<hashes>:<item id>` entries separated by `;` — the hashes come first so the
+// step's `append` value is everything up to the item id the post printed.
 type cardEntry struct {
 	key    string
 	id     string
@@ -729,20 +746,29 @@ func parseCardEntries(value string) []cardEntry {
 			continue
 		}
 		entries = append(entries, cardEntry{
-			key: parts[0], id: parts[1], hashes: strings.Split(parts[2], ","),
+			key: parts[0], id: parts[2], hashes: strings.Split(parts[1], ","),
 		})
 	}
 	return entries
 }
 
-// appendCardEntry is the stored value with a new entry appended, up to the item id.
-func appendCardEntry(existing, key string, hashes []string) string {
-	prefix := strings.TrimSuffix(strings.TrimSpace(existing), ";")
+// replaceCardEntry is the stored value with this key's entry replaced (any earlier entry
+// for the same key is dropped, so a re-posted card is the one the next round reads), up to
+// the item id.
+func replaceCardEntry(existing, key string, hashes []string) string {
+	kept := []string{}
+	for _, raw := range strings.Split(existing, ";") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || strings.HasPrefix(raw, key+":") {
+			continue
+		}
+		kept = append(kept, raw)
+	}
 	entry := key + ":" + strings.Join(hashes, ",") + ":"
-	if prefix == "" {
+	if len(kept) == 0 {
 		return entry
 	}
-	return prefix + ";" + entry
+	return strings.Join(kept, ";") + ";" + entry
 }
 
 // confirmation reports what the manager does about the subject's changed items: nothing
@@ -754,7 +780,11 @@ func (d Decider) confirmation(ctx context.Context, subject *owner) (Confirmation
 	if len(hashes) == 0 {
 		return Confirmation{}, false
 	}
-	key := confirmationKey(subject.kind, subject.name, hashes)
+	// The key hashes the hashes sorted, so the same list gives the same key whatever order
+	// the page lists the items in.
+	keyHashes := append([]string{}, hashes...)
+	sort.Strings(keyHashes)
+	key := confirmationKey(subject.kind, subject.name, keyHashes)
 	if subject.page.DeclinedKey == key {
 		return Confirmation{}, false
 	}
@@ -762,7 +792,7 @@ func (d Decider) confirmation(ctx context.Context, subject *owner) (Confirmation
 		Subject: subject.name, Kind: subject.kind, Items: subject.changedItems(), Hashes: hashes,
 		Key: key, DedupKey: "criteria-confirm:" + key, State: ConfirmPost,
 	}
-	entry.Append = appendCardEntry(subject.page.ConfirmCard, key, hashes)
+	entry.Append = replaceCardEntry(subject.page.ConfirmCard, key, hashes)
 	var stored *cardEntry
 	for _, candidate := range parseCardEntries(subject.page.ConfirmCard) {
 		if candidate.key == key {
@@ -789,10 +819,10 @@ func (d Decider) confirmation(ctx context.Context, subject *owner) (Confirmation
 	case card.ByManager || card.Expired:
 		// Not the operator's answer, or no answer can arrive any more: ask again.
 		entry.Card = ""
-	case card.Answered == ConfirmOption:
+	case card.Answered == ConfirmOption && card.DedupKey == entry.DedupKey:
 		entry.State = ConfirmConfirmed
 		entry.Record = subject.confirmationRecord()
-	case card.Declined || card.Answered != "":
+	case card.Answered != "" || card.Declined:
 		entry.State = ConfirmDeclined
 	default:
 		entry.State = ConfirmWaiting
