@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // encodePythonJSON renders a value exactly as Python's json.dump(..., indent=N)
@@ -365,12 +365,10 @@ func (e *gateEnv) snapshotTasks(tracked []*task, now time.Time) *jsonObject {
 		// ⚠️ The sweep gate classifier reads this snapshot too: it emits the
 		// `defer due` transition on a row crossing from deferred to due. A
 		// snapshot written without the bit would erase the crossing between two
-		// gate ticks, so the predispatch snapshot carries the same field.
-		deferred := false
-		if state, _, err := pkg.DeferState(e.ctx, item.DeferDate, now); err == nil && state == pkg.DeferDeferred {
-			deferred = true
-		}
-		entry.set("deferred", deferred)
+		// gate ticks, so the predispatch snapshot carries the same field. Use
+		// sweepgate.IsDeferred itself — the function the gate classifier reads —
+		// so the writer and reader agree on every defer_date shape.
+		entry.set("deferred", sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: item.DeferDate}))
 		tasks.set(item.Name, entry)
 	}
 	return tasks

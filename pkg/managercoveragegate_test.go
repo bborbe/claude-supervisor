@@ -106,10 +106,25 @@ var _ = ginkgo.Describe("manager-coverage-gate", func() {
 			gomega.Expect(exit).To(gomega.Equal(ManagerCoverageChange))
 		})
 
-		ginkgo.It("fails open on an unrecognised delta", func() {
-			rows, _, exit := run(owners, ManagerCoverageGateConfig{Delta: "uncomputable"})
-			gomega.Expect(rows).To(gomega.Equal(owners))
-			gomega.Expect(exit).To(gomega.Equal(ManagerCoverageChange))
+		// Regression: an unrecognised delta token is refused by name rather than failing
+		// open to every owner. It must not read as a no-change tick either — exit 0 would
+		// skip coverage silently, which is the unsafe direction.
+		ginkgo.It("refuses an unrecognised delta instead of failing open", func() {
+			rows, stderr, exit := run(owners, ManagerCoverageGateConfig{Delta: "uncomputable"})
+			gomega.Expect(rows).To(gomega.BeEmpty())
+			gomega.Expect(exit).To(gomega.Equal(ManagerCoverageUnrecognisedDelta))
+			gomega.Expect(exit).NotTo(gomega.Equal(ManagerCoverageChange))
+			gomega.Expect(stderr).To(gomega.ContainSubstring("unrecognised delta"))
+			gomega.Expect(stderr).To(gomega.ContainSubstring("uncomputable"))
+			gomega.Expect(stderr).To(gomega.ContainSubstring("no-change"))
+		})
+
+		ginkgo.It("refuses an empty delta", func() {
+			rows, stderr, exit := run(owners, ManagerCoverageGateConfig{Delta: ""})
+			gomega.Expect(rows).To(gomega.BeEmpty())
+			gomega.Expect(exit).To(gomega.Equal(ManagerCoverageUnrecognisedDelta))
+			gomega.Expect(stderr).To(gomega.ContainSubstring("unrecognised delta"))
+			gomega.Expect(stderr).To(gomega.ContainSubstring("''"))
 		})
 
 		ginkgo.It("fails open on a change with no names", func() {
