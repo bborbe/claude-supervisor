@@ -393,10 +393,12 @@ func couldBeBrewHead(head string) bool {
 	if strings.ContainsAny(base, "$`") || strings.Contains(base, "__SUBST__") {
 		return true
 	}
-	if idx := strings.IndexByte(base, '['); idx >= 0 {
-		// Any bracket pattern whose literal prefix is a prefix of `brew` could
-		// expand to brew (`[!x]rew`, `[[:alpha:]]rew`, `br[eo]w`); a jq/glob
-		// expression like `.jobs[]` cannot.
+	if strings.Contains(base, "[") {
+		// Any bracket pattern whose literal prefix before the first glob or
+		// bracket metacharacter is a prefix of `brew` could expand to brew
+		// (`[!x]rew`, `[[:alpha:]]rew`, `br[eo]w`, `?r[e]w`, `br*[w]`); a
+		// jq/glob expression like `.jobs[]` cannot.
+		idx := strings.IndexAny(base, "*?[")
 		return strings.HasPrefix("brew", base[:idx])
 	}
 	if !strings.ContainsAny(base, "*?") {
