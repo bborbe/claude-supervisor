@@ -13,6 +13,8 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 // newReaperJob builds the one ReaperJob that replaces IdleReaperJob: the four
@@ -25,6 +27,7 @@ func newReaperJob(
 	heartbeats pkg.HeartbeatReader,
 	vaults pkg.VaultLister,
 	now libtime.CurrentDateTimeGetter,
+	finished *managerfleet.FinishedCloser,
 ) (*pkg.ReaperJob, error) {
 	verdicts := pkg.NewKeepaliveVerdicts(registry, supervisor.List, heartbeats.Rows)
 	roleFor := func(ctx context.Context, sessionID string) (string, error) {
@@ -70,7 +73,11 @@ func newReaperJob(
 			"so there is nothing to scope a vault-api read to")
 	}
 
-	idle := &pkg.IdleReaperJob{Supervisor: supervisor, Now: func() time.Time { return now.Now().Time() }}
+	idle := &pkg.IdleReaperJob{
+		Supervisor: supervisor,
+		Keep:       finished.KeepReason,
+		Now:        func() time.Time { return now.Now().Time() },
+	}
 	reapers := []pkg.Reaper{
 		&pkg.IdleCloseReaper{Job: idle},
 		&pkg.TerminalTaskReaper{
@@ -78,6 +85,7 @@ func newReaperJob(
 			Resolver:       terminalResolver,
 			Vaults:         vaultNames,
 			ListVaultCalls: terminalClient.ListVaultCalls,
+			Refuse:         finished.RefuseTerminal,
 			Logf:           func(line string) { log.Printf("%s", line) },
 		},
 		newStoodDownReaper(supervisor, terminalClient, configured, verdicts),
@@ -88,6 +96,50 @@ func newReaperJob(
 		Reapers: reapers,
 		Logf:    func(line string) { log.Printf("%s", line) },
 	}, nil
+}
+
+// newFinishedCloser builds the job that ends a finished session which did not end
+// itself: headless or in a tab, on a task, goal or topic page.
+//
+// It closes through the Stop endpoint's Stopper and takes that Stopper's drive slot
+// for the ask. A family whose flagged tick is disabled is not served, so one switch
+// turns off everything that opens or closes that family's rows.
+func newFinishedCloser(
+	supervisor pkg.ChildLister,
+	heartbeats pkg.HeartbeatReader,
+	registry pkg.SessionRegistry,
+	tabs pkg.TabClient,
+	stopper *managerfleet.Stopper,
+	families []pkg.FamilyConfig,
+	attentionURL string,
+	now libtime.CurrentDateTimeGetter,
+) *managerfleet.FinishedCloser {
+	joiner := pkg.NewWeztermPaneJoiner("")
+	return &managerfleet.FinishedCloser{
+		Rows: pkg.VaultAPIFlaggedRowsSource{
+			Client:     pkg.VaultAPIClientFromEnv(*flaggedTickVaultAPIURL),
+			Supervisor: supervisor,
+			Heartbeats: heartbeats,
+			Registry:   registry,
+			Now:        now,
+		},
+		Registry:  registry,
+		Closer:    stopper,
+		Holds:     sessionholds.DefaultDeps(),
+		OpenCards: openCardsFromURL(attentionURL),
+		Deps:      managerfleet.NewEnvCloseDeps(*flaggedTickVaultAPIURL, joiner, tabs, now),
+		Pane:      managerfleet.NewPane(joiner, tabs, now),
+		Slot:      stopper.Driver,
+		Serves: func(ctx context.Context, vault string) bool {
+			for _, family := range families {
+				if family.Interval > 0 && pkg.RefuseForeignVault(ctx, family.Vault, vault, "") == nil {
+					return true
+				}
+			}
+			return false
+		},
+		Now: now,
+	}
 }
 
 // newStoodDownReaper builds the stood-down close, re-reading the marker store.
