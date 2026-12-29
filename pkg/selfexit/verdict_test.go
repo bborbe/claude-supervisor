@@ -108,7 +108,10 @@ var _ = Describe("a session no page records", func() {
 			typedClose("p1"), enqueued, dequeued, arrived, says("did that"), says(donePanel)),
 		Entry("a message queued before the close and delivered during it",
 			enqueued, typedClose("p1"), dequeued, arrived, says(donePanel)),
-		Entry("a removal record missing long ago", enqueued, prompt("p1", "hi"), typedClose("p2"), says(donePanel)),
+		Entry("a removal record missing two turns ago",
+			enqueued, prompt("p1", "hi"), prompt("p2", "and"), typedClose("p3"), says(donePanel)),
+		Entry("queued messages the operator took back",
+			enqueued, enqueued, `{"type":"queue-operation","operation":"popAll"}`, typedClose("p1"), says(donePanel)),
 	)
 
 	DescribeTable("never closes only because it is idle or says so", func(why string, records ...string) {
@@ -135,6 +138,10 @@ var _ = Describe("a session no page records", func() {
 		Entry("a clean closer taken back", "printed no clean closer", typedClose("p1"), says(donePanel), says(readyPanel)),
 		Entry("a message that arrived after the closer", "printed no clean closer",
 			typedClose("p1"), says(donePanel), enqueued, dequeued, arrived),
+		Entry("a message queued behind the close", "a message is waiting for it",
+			prompt("p1", "hi"), enqueued, enqueued, dequeued, typedClose("p2"), says(donePanel)),
+		Entry("a message queued before the close ran in the same turn", "a message is waiting for it",
+			prompt("p1", "hi"), enqueued, runsSkill("vault-cli:session-close"), says(donePanel)),
 		Entry("a message still waiting", "a message is waiting for it", typedClose("p1"), says(donePanel), enqueued),
 		Entry("DONE that still asks", "printed no clean closer", typedClose("p1"), says("⚪ DONE\n👤 You: pick — 1. close")),
 	)
@@ -193,7 +200,11 @@ var _ = Describe("a session no page records", func() {
 			f.holdPanes = errors.New("wezterm is gone")
 			f.expectStay("the pane list is unreadable")
 			f.write("HOLDS_DIR", "roles.json", `{"Hold":`)
-			f.expectStay("is malformed")
+			f.expectStay("roles.json is unreadable")
+			Expect(os.Remove(filepath.Join(f.env["HOLDS_DIR"], "roles.json"))).To(Succeed())
+			f.expectExit(reason)
+			Expect(os.Mkdir(filepath.Join(f.env["HOLDS_DIR"], "roles.json"), 0o750)).To(Succeed())
+			f.expectStay("roles.json is unreadable")
 		})
 	})
 

@@ -69,7 +69,7 @@ func (d Deps) closeVerdict(ctx context.Context, sid string) string {
 		switch {
 		case !turn.closeRan:
 			return fmt.Sprintf("/%s did not run in this turn", closeCommand)
-		case turn.waiting > 0:
+		case turn.queued+turn.carried > 0:
 			return "a message is waiting for it"
 		case turn.clean() && tail.NewestComplete:
 			// A newest record still being written may take the closer back.
@@ -95,15 +95,17 @@ type turn struct {
 	closeRan bool
 	done     bool   // the newest state line is `⚪ DONE`
 	you      string // the newest `👤 You:` value
-	waiting  int    // messages queued since the close started and not delivered yet
+
+	// Messages queued in this turn and in the one before it, not delivered yet. One
+	// removal record can deliver several messages, so about one session in ten keeps
+	// a leftover; counting further back would hold such a tab open for good.
+	queued, carried int
 }
 
 func (t turn) clean() bool { return t.closeRan && t.done && strings.HasPrefix(t.you, "nothing") }
 
-// startClose forgets what came before the turn's session-close. That includes the
-// queue: one session in eleven misses a removal record somewhere, and counting from
-// the start would keep it open for good. A message queued earlier still arrives.
-func (t *turn) startClose() { *t = turn{promptID: t.promptID, closeRan: true} }
+// startClose forgets what the turn printed before its session-close ran.
+func (t *turn) startClose() { t.closeRan, t.done, t.you = true, false, "" }
 
 type transcriptLine struct {
 	Type      string `json:"type"`
@@ -153,18 +155,22 @@ func (t *turn) read(line transcriptLine) {
 		// Every prompt has its own id, and the turn's tool results repeat it. A
 		// compaction summary keeps the old id but starts the conversation anew.
 		if line.Compacted || (line.PromptID != "" && line.PromptID != t.promptID) {
-			*t = turn{promptID: line.PromptID}
+			*t = turn{promptID: line.PromptID, carried: t.queued}
 		}
 		var text string
 		if json.Unmarshal(line.Message.Content, &text) == nil && typedClose.MatchString(text) {
 			t.startClose()
 		}
 	case "queue-operation":
-		// A removal can belong to a message queued before the close.
-		if line.Operation == "enqueue" {
-			t.waiting++
-		} else if t.waiting > 0 {
-			t.waiting--
+		switch {
+		case line.Operation == "enqueue":
+			t.queued++
+		case line.Operation == "popAll":
+			t.queued, t.carried = 0, 0
+		case t.carried > 0: // the oldest message goes first
+			t.carried--
+		case t.queued > 0:
+			t.queued--
 		}
 	case "attachment":
 		// A message that arrives mid-turn starts no turn of its own. A closer
@@ -212,8 +218,9 @@ func (d Deps) holdRefusal(ctx context.Context, sid string, panes []string) strin
 		return fmt.Sprintf("the hold store is unreadable (%v) — an operator hold cannot be ruled out", err)
 	}
 	// sessionholds reads a broken role map as "no Hold window".
-	if raw, err := os.ReadFile(d.Holds.RoleMapPath); err == nil && !json.Valid(raw) {
-		return fmt.Sprintf("the role map %s is malformed — an operator hold cannot be ruled out", d.Holds.RoleMapPath)
+	raw, err := os.ReadFile(d.Holds.RoleMapPath)
+	if (err != nil && !os.IsNotExist(err)) || (err == nil && !json.Valid(raw)) {
+		return fmt.Sprintf("the role map %s is unreadable — an operator hold cannot be ruled out", d.Holds.RoleMapPath)
 	}
 	snapshot := sessionholds.NewSnapshot(d.Holds)
 	for _, name := range append([]string{sid}, panes...) {
