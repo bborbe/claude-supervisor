@@ -309,10 +309,10 @@ Sweep the tracked set below in mode: snapshot. All inputs are supplied; do not p
 - topic member goals: none
 - declared-optional set: none
 
-Render the table and persist it with:
+Build the table rows from the Go classifier output (no typed task-name or bucket list in any tool call) and persist it per step 7:
+  claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-buckets   # first: produces classifier-rows.json
   claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-payload
-Then run the classifier-backed bucket write (no stdin):
-  claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-buckets
+  claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-buckets   # again after the payload
 EOF
 
 # Stage the tracked set the reader's step-4 `--blocked-verdicts` call reads
