@@ -212,8 +212,9 @@ type Card struct {
 	// Answered is the operator's chosen option label. Empty while the card is open, when
 	// the operator dismissed or hid it, and when a manager answered it.
 	Answered string
-	// ByManager is true when a manager, not the operator, gave the answer: it is never a
-	// confirmation.
+	// ByManager is true when the answer is not the operator's own: a manager answered the
+	// card, or the record carries no positive operator attribution. It is never a
+	// confirmation, and the card is asked again.
 	ByManager bool
 	// Declined is true when the operator dismissed the card or it was hidden.
 	Declined bool
@@ -657,7 +658,9 @@ func (d Decider) confirmation(ctx context.Context, subject *owner) (Confirmation
 		Key: key, DedupKey: "criteria-confirm:" + key, State: ConfirmPost,
 	}
 	storedKey, itemID, stored := strings.Cut(subject.page.ConfirmCard, ":")
-	if !stored || storedKey != key || d.Cards == nil {
+	if !stored || storedKey != key || d.Cards == nil || !isCardID(itemID) {
+		// A malformed stored id is no card: post again rather than wait on a read that
+		// can only fail.
 		return entry, true
 	}
 	card, found, err := d.Cards.Card(ctx, itemID)
@@ -670,17 +673,32 @@ func (d Decider) confirmation(ctx context.Context, subject *owner) (Confirmation
 	}
 	entry.Card = itemID
 	switch {
+	case card.ByManager || card.Expired:
+		// Not the operator's answer, or no answer can arrive any more: ask again.
+		entry.Card = ""
 	case card.Answered == ConfirmOption:
 		entry.State = ConfirmConfirmed
 		entry.Record = subject.confirmationRecord()
 	case card.Declined || card.Answered != "":
 		entry.State = ConfirmDeclined
-	case card.ByManager || card.Expired:
-		entry.Card = ""
 	default:
 		entry.State = ConfirmWaiting
 	}
 	return entry, true
+}
+
+// isCardID reports whether candidate has the shape the attention store mints for an item
+// id: 32 lowercase hex characters.
+func isCardID(candidate string) bool {
+	if len(candidate) != 32 {
+		return false
+	}
+	for _, char := range candidate {
+		if !strings.ContainsRune("0123456789abcdef", char) {
+			return false
+		}
+	}
+	return true
 }
 
 // confirmationKey names one subject's exact list of changed items. Kind and subject come

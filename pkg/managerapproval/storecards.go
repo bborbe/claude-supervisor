@@ -8,7 +8,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/answeredattribution"
+	"github.com/bborbe/claude-supervisor/pkg/attentionanswer"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
 
@@ -61,10 +62,27 @@ func cardFromItem(item map[string]any, now time.Time) Card {
 	}
 	value, _ := answer["value"].(string)
 	answerer, _ := answer["answerer"].(string)
-	if answerer == pkg.ManagerAnswerer {
-		return Card{ByManager: true}
+	// An option answer posted through `attention-answer` carries no `answerer`, so an
+	// absent one is never the operator's by default: it must be positively attributed —
+	// the operator's own arm, no manager resolution, and a client record with no
+	// automation flag. Everything else (a manager's answer, a scripted client) is not.
+	if answerer == "operator" || (answerer == "" && operatorAnswered(item)) {
+		return Card{Answered: value}
 	}
-	return Card{Answered: value}
+	return Card{ByManager: true}
+}
+
+// operatorAnswered reports whether an answer with no `answerer` field is the operator's own.
+func operatorAnswered(item map[string]any) bool {
+	answeredBy, _ := item["answered_by"].(string)
+	if !attentionanswer.IsOperatorArm(answeredBy) {
+		return false
+	}
+	// The store counts a set `resolved_by` as a manager resolution.
+	if resolvedBy, _ := item["resolved_by"].(string); resolvedBy != "" {
+		return false
+	}
+	return answeredattribution.OperatorAnswered(item)
 }
 
 // cardDeadline is the card's expires_at, else created_at plus the store's default life.

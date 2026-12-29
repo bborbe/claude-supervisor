@@ -1321,7 +1321,11 @@ hashed item list, so two subjects never share a card), a `dedup_key`, and a `sta
 card per subject lists every changed item. The decision reads the stored card itself —
 `attention-ask poll` is never used for it, because it prints `ANSWERED` for a manager's
 answer too. **Only an operator answer counts**: a card answered with `answerer: manager` is
-ignored and asked again. A card whose `expires_at` has passed, or that the store no longer
+ignored and asked again, and an option answer (which carries no `answerer`) counts only when
+it is positively the operator's — `answered_by` is the operator's own arm, `resolved_by` is
+empty, and a client record exists with no automation flag; any other arm (a manager, the gate
+answerer), a set `resolved_by`, a missing client record or an `automation: true` client is
+not a confirmation and the card is asked again. A card whose `expires_at` has passed, or that the store no longer
 holds, is asked again too; a dismissal or hidden card is a decline. `state` is `post` (post
 one card with `attention-ask post --dedup-key` and store its id in `criteria_confirm_card`
 on the subject, `<key>:<item id>`), `waiting` (the stored card is still open), `confirmed`
