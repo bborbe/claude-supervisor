@@ -734,3 +734,13 @@ var _ = ginkgo.Describe("VaultAPIRow.Topics", func() {
 		gomega.Expect(row.Topics).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("pageScalarStringList", func() {
+	ginkgo.It("reads a comma-joined string, a YAML list, and nothing else", func() {
+		gomega.Expect(pageScalarStringList("a, b ,c")).To(gomega.Equal([]string{"a", "b", "c"}))
+		gomega.Expect(pageScalarStringList([]any{"a", "b"})).To(gomega.Equal([]string{"a", "b"}))
+		gomega.Expect(pageScalarStringList("")).To(gomega.BeEmpty())
+		gomega.Expect(pageScalarStringList(nil)).To(gomega.BeEmpty())
+		gomega.Expect(pageScalarStringList(42)).To(gomega.BeEmpty())
+	})
+})

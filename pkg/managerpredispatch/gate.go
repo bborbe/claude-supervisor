@@ -45,14 +45,19 @@ type task struct {
 	Sessions     []string `json:"sessions"`
 	Goals        []string `json:"goals"`
 	ProgressHash string   `json:"progress_hash"`
-	BlockedBy    string   `json:"blocked_by"`
-	Met          string   `json:"met"`
-	Flag         string   `json:"flag"`
-	FlagSetBy    string   `json:"flag_set_by"`
-	ApprovedAt   string   `json:"approved_at"`
-	Assignee     string   `json:"assignee"`
-	Mtime        float64  `json:"mtime"`
-	Stopped      bool     `json:"stopped,omitempty"`
+	// HasLog is true when the task has a log file (logs/tasks/<name> Log.md):
+	// ProgressHash is then the log's dated-entry hash, and the shared snapshot
+	// carries a progress_changed_at clock for the row so attention-controller's
+	// log change clock survives this writer.
+	HasLog     bool    `json:"-"`
+	BlockedBy  string  `json:"blocked_by"`
+	Met        string  `json:"met"`
+	Flag       string  `json:"flag"`
+	FlagSetBy  string  `json:"flag_set_by"`
+	ApprovedAt string  `json:"approved_at"`
+	Assignee   string  `json:"assignee"`
+	Mtime      float64 `json:"mtime"`
+	Stopped    bool    `json:"stopped,omitempty"`
 
 	// Body is the page text when the row read already fetched it, and
 	// LastAutoResume the page's typed last_auto_resume stamp (vault-api's

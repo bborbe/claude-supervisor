@@ -81,6 +81,22 @@ var _ = ginkgo.Describe("RosterToolServer permission-tier guard on the answer pa
 			gomega.Expect(server.permissionTierRefusal(ctx, nil)).To(gomega.BeEmpty())
 		})
 
+		ginkgo.It("allows a manager-tier shell control block with a variable operand", func() {
+			gomega.Expect(server.permissionTierRefusal(ctx, &Question{
+				ToolName: "Bash",
+				Input:    map[string]any{"command": `if [ "$r" != "0" ]; then echo x; fi`},
+			})).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("refuses an own-daemon install inside a shell control block", func() {
+			gomega.Expect(server.permissionTierRefusal(ctx, &Question{
+				ToolName: "Bash",
+				Input: map[string]any{
+					"command": `if [ "$r" != "0" ]; then brew upgrade --cask claude-wrapper; fi`,
+				},
+			})).NotTo(gomega.BeEmpty())
+		})
+
 		// Every branch refuses: a guard that failed open would answer the very gate
 		// it exists to protect.
 		ginkgo.DescribeTable("refuses rather than allowing an unclassifiable park",

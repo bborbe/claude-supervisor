@@ -31,11 +31,18 @@ check-changelog-size: $(CHECK_BIN)
 # Gatekeeper BEFORE `main`, so the daemon holds a pid, never binds :18090, and the
 # fleet loses its supervisor while launchd still says `running` (measured 2026-12-14:
 # EXIT=124, 7 fds, no sockets). The strip used to be `must_succeed: false`, which is
-# how that install stayed silent. This fails if either step becomes optional again,
-# and on macOS it runs both steps against fixtures — clean, quarantined, unremovable
-# quarantine, working binary, hanging binary.
+# how that install stayed silent. This also fails if a codesign step or a binary
+# stanza returns (inside the cask sandbox codesign always prints "no identity found";
+# a binary symlink is unlinked on every upgrade), if homebrew_casks or the
+# push-cask.sh step is gone, and on macOS it runs the strip step against fixtures —
+# clean, quarantined, unremovable quarantine.
 check-cask-install-guard:
 	@bash scripts/check-cask-install-guard.sh
+
+# The post-install hook health check (scripts/hook-health-check.sh) — static and
+# behavioural gate against stand-ins only, never the live hook binary.
+check-hook-health-check:
+	@bash scripts/check-hook-health-check.sh
 
 # The changelog fold, caught BEFORE the push. The same script runs in CI as a
 # warning (`changelog-unreleased-fold-guard.yml`), but a blocking CI check must
@@ -331,9 +338,9 @@ test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 # a reader following the wrong directory gets no feedback that they did. `server/package.json`'s
 # own `start` script is `bun install --no-summary && node supervisor.mjs`, so `bun install`
 # inside `server/` works too.
-precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-budget check-py-count check-gate-class-order check-step-when check-round-split check-fleet-screen check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-loop-no-wakeup check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
+precommit: check-versions check-changelog check-changelog-size check-cask-install-guard check-hook-health-check check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-budget check-py-count check-gate-class-order check-step-when check-round-split check-fleet-screen check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-ledger-writes check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-loop-no-wakeup check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier test check-wrote-nothing
 
-.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-topic-goal-row-legend check-budget check-py-count update-py-baseline check-gate-class-order check-step-when check-round-split check-fleet-screen check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-loop-no-wakeup check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
+.PHONY: default hooks version-smoke check-versions check-changelog check-changelog-size check-cask-install-guard check-hook-health-check check-changelog-unreleased-fold changelog-archive check-spawn-mode check-spawn-keys check-spawn-target check-open-hand-run check-worker-target check-recording-step check-bucket-clause check-content-key-formula check-subject-write-scope check-provenance-sentence check-necessity-templates check-inflight-limb check-goal-row-clause check-goal-closure-no-abort check-topic-goal-row-legend check-budget check-py-count update-py-baseline check-gate-class-order check-step-when check-round-split check-fleet-screen check-manager-proposal-row check-checkbox-regex-drift check-handback-keys check-handback-size check-round-gate-exit-code check-round-overlap check-drive-audit-budget check-fleet-sweep-budget check-topic-sweep-budget check-topic-loop-no-wakeup check-topic-act-predicate-gate check-save-output check-drive-unverifiable-paste check-drive-nudges-sent check-freeable-tabs-acted check-headless-reap-close check-acting-legs check-own-parks-routing check-takeover-tier check-manager-allowlist check check-server-deps test precommit check-wrote-nothing install-close-worker
 
 # ── Go daemon (moved here 2026-12-08; provenance in CHANGELOG) ────────────
 #

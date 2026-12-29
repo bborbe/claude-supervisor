@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // This is the record-resume half of the worker keep-alive, ported to Go.
@@ -92,6 +94,17 @@ func workerProgressSection(text string) string {
 func workerProgressSignature(text string) (int, string) {
 	sum := sha256.Sum256([]byte(workerProgressSection(text)))
 	return workerOpenBoxes(text), hex.EncodeToString(sum[:])
+}
+
+// workerTaskProgressSignature is workerProgressSignature over a task that may
+// have a log file: the open-box tally still comes from the page, and the hash is
+// the log's dated entry body when a log exists, falling back to the page's
+// `# Progress` section when none does.
+func workerTaskProgressSignature(pageText, logContent string) (int, string) {
+	if sweepgate.LogEntryBody(logContent) != "" {
+		return workerOpenBoxes(pageText), sweepgate.LogProgressHash(logContent)
+	}
+	return workerProgressSignature(pageText)
 }
 
 // workerState is the resume ledger as the Python writes it.
@@ -208,7 +221,7 @@ func RecordWorkerResume(
 	state := loadWorkerState(workerResumeReadPath(vaultPath, task))
 	stamp := float64(now.UnixNano()) / float64(time.Second)
 
-	var text, repo string
+	var text, logText, repo string
 	found := false
 	if page != nil {
 		got, ok, pageErr := page(ctx)
@@ -218,7 +231,7 @@ func RecordWorkerResume(
 			return errors.Wrapf(ctx, pageErr, "worker record-resume %s could not read the task page", task)
 		}
 		if ok {
-			text, repo, found = got.Body, got.Row.Repo, true
+			text, logText, repo, found = got.Body, got.Log, got.Row.Repo, true
 		}
 	}
 	if !found {
@@ -230,7 +243,7 @@ func RecordWorkerResume(
 		return nil
 	}
 
-	openBoxes, progressHash := workerProgressSignature(text)
+	openBoxes, progressHash := workerTaskProgressSignature(text, logText)
 	head := workerRepoHead(repo)
 	if workerMadeProgress(state.Progress, openBoxes, progressHash, head) {
 		state.Resumes = []float64{stamp}

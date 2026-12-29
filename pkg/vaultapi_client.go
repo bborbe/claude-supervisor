@@ -8,8 +8,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/json/jsontext"
-	jsonv2 "encoding/json/v2"
 	stderrors "errors"
 	"fmt"
 	"io"
@@ -25,6 +23,8 @@ import (
 	"syscall"
 	"time"
 
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"github.com/bborbe/errors"
 	"github.com/golang/glog"
 )
@@ -420,6 +420,15 @@ type VaultAPIPage struct {
 	// what a manager approved it for. It is the typed read for the manager-approval decision, so that caller does not reach into
 	// the untyped Frontmatter map. A field the page does not carry is empty.
 	Approval VaultAPIApproval `json:"-"`
+	// ConfirmedItems are the record's `criteria_confirmed_items`: the 12-character item
+	// hashes the operator confirmed for this subject, read from a comma-joined string or a
+	// YAML list. ConfirmCard is `criteria_confirm_card` (`<key>:<item id>`), the card the
+	// last confirmation was posted on, and DeclinedKey is `criteria_declined_key`. They
+	// are the typed read for the manager-approval confirmation, so that caller does not
+	// reach into the untyped Frontmatter map.
+	ConfirmedItems []string `json:"-"`
+	ConfirmCard    string   `json:"-"`
+	DeclinedKey    string   `json:"-"`
 	// LastAutoResume is the record's `last_auto_resume:` frontmatter value — the
 	// stamp the crash-loop auto-resume cap reads. The record body carries no
 	// frontmatter, so the frozen-tree predicate's retry check reads this typed
@@ -1231,7 +1240,33 @@ func (c HTTPVaultAPIClient) Page(
 			For:     pageScalarString(payload.Fm["approved_for"]),
 			ForItem: pageScalarString(payload.Fm["approved_for_item"]),
 		},
+		ConfirmedItems: pageScalarStringList(payload.Fm["criteria_confirmed_items"]),
+		ConfirmCard:    pageScalarString(payload.Fm["criteria_confirm_card"]),
+		DeclinedKey:    pageScalarString(payload.Fm["criteria_declined_key"]),
 	}, nil
+}
+
+// pageScalarStringList reads a comma-joined string or a YAML list of strings.
+func pageScalarStringList(value any) []string {
+	switch typed := value.(type) {
+	case string:
+		var result []string
+		for _, entry := range strings.Split(typed, ",") {
+			if entry = strings.TrimSpace(entry); entry != "" {
+				result = append(result, entry)
+			}
+		}
+		return result
+	case []any:
+		var result []string
+		for _, entry := range typed {
+			if text := pageScalarString(entry); text != "" {
+				result = append(result, text)
+			}
+		}
+		return result
+	}
+	return nil
 }
 
 // TaskRecord reads ONE task's record — its `status` and `claude_session_id`
@@ -1531,10 +1566,26 @@ func (c HTTPVaultAPIClient) PageText(
 	ctx context.Context,
 	relPath string,
 ) (content string, found bool, err error) {
+	return c.PageTextInVault(ctx, "", relPath)
+}
+
+// PageTextInVault is PageText scoped to one vault: the `pages` route serves the
+// instance's primary vault by default, and a multi-vault deployment resolves a
+// colliding path to whichever vault the `?vault=` qualifier names. An empty
+// vault leaves the qualifier off, which is what a single-vault caller wants.
+func (c HTTPVaultAPIClient) PageTextInVault(
+	ctx context.Context,
+	vault string,
+	relPath string,
+) (content string, found bool, err error) {
 	var payload struct {
 		Content string `json:"content"`
 	}
-	ok, err := c.getOptional(ctx, "pages/"+escapePathKeepingSlashes(relPath), &payload)
+	path := "pages/" + escapePathKeepingSlashes(relPath)
+	if vault != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	ok, err := c.getOptional(ctx, path, &payload)
 	if err != nil {
 		return "", false, err
 	}
