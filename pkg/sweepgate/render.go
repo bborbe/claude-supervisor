@@ -238,8 +238,31 @@ func scalarString(value any) string {
 	return fmt.Sprintf("%v", value)
 }
 
-// Frame assembles the marker, the box two spaces under it and the action lines
-// two spaces under the box.
+// heldLabelPrefix is the prefix every HELD Status cell carries (HeldLabel).
+const heldLabelPrefix = "⏸️ HELD — "
+
+// HeldSelfCheck renders the HELD overlay self-check line for a rendered frame.
+//
+// rendered counts the HELD Status cells in the table text the frame actually
+// rendered, and held counts the tracked rows whose session the hold store holds.
+// When the two disagree the line names the discrepancy with a ⚠️ marker, so a
+// dropped overlay is never silent.
+func HeldSelfCheck(table string, prepared Prepared) string {
+	rendered := strings.Count(table, heldLabelPrefix)
+	held := 0
+	for _, task := range prepared.Tasks {
+		if _, ok := holdEntry(prepared.Holds, task.Session); ok {
+			held++
+		}
+	}
+	if rendered != held {
+		return fmt.Sprintf("⚠️ HELD mismatch: %d rendered · %d held in store", rendered, held)
+	}
+	return fmt.Sprintf("HELD: %d rendered · %d held in store", rendered, held)
+}
+
+// Frame assembles the marker, the box two spaces under it, the HELD self-check
+// line and the action lines two spaces under the box.
 func Frame(ctx context.Context, cfg Config, prepared Prepared, changed bool) (string, error) {
 	table, err := RenderTable(ctx, cfg, prepared, changed)
 	if err != nil {
@@ -249,9 +272,10 @@ func Frame(ctx context.Context, cfg Config, prepared Prepared, changed bool) (st
 	if err != nil {
 		return "", err
 	}
-	lines := make([]string, 0, len(actions)+2)
+	lines := make([]string, 0, len(actions)+3)
 	lines = append(lines, Marker(cfg, prepared, changed))
 	lines = append(lines, "  "+strings.ReplaceAll(table, "\n", "\n  "))
+	lines = append(lines, "  "+HeldSelfCheck(table, prepared))
 	for _, action := range actions {
 		lines = append(lines, "  "+action)
 	}

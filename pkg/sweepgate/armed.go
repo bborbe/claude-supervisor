@@ -51,9 +51,9 @@ var retiredVaults = map[string]string{
 //   - the registration's `vault` is this gate's vault. Both stores are global to
 //     the machine, so without this a manager armed in another vault would get a
 //     same-named page here ticked, and woken, as its own;
-//   - the subject's page does not say `running: false` (stoodDown) — a
-//     stand-down is a decision, never a lapse, and the page's `running` field
-//     is the only stand-down signal;
+//   - the subject's page is not finished and does not say `running: false`
+//     (stoodDown) — a stand-down is a decision, never a lapse, and on an
+//     unfinished page the `running` field is the only stand-down signal;
 //   - the subject resolves to a page of that same branch in cfg.Vault.
 //
 // ⚠️ A `.sleeping` marker is deliberately NOT a filter. The wake command's guard
@@ -386,9 +386,11 @@ func canonicalDir(ctx context.Context, dir string) (string, error) {
 	return resolved, nil
 }
 
-// stoodDown reports whether the subject's page says it is stood down.
+// stoodDown reports whether the subject's page says it is stood down or finished.
 //
-// The page's `running` field is the only stand-down signal: `running: false`
+// A `completed` or `aborted` page is down whatever its other fields say: the
+// complete verb removes `running`, so a finished page carries no stand-down of its
+// own. On an unfinished page `running` is the only stand-down signal: `running: false`
 // stands the subject down. An absent or unparseable `running` is never a
 // stand-down — the field was written by the cutover, so reading absence as
 // stopped would retire every pre-cutover subject on deploy. The legacy
@@ -407,6 +409,9 @@ func stoodDown(ctx context.Context, cfg Config, branch, subject string) (bool, e
 	}
 	if !found {
 		return false, nil
+	}
+	if finishedStatus(doc.Status) {
+		return true, nil
 	}
 	// A page with no `running` key is not a stand-down; only an explicit falsy
 	// value is, and the operator's flag keeps the subject running even then.

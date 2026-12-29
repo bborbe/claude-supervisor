@@ -28,11 +28,23 @@ Silence is ambiguous: a quiet loop and a dead loop look identical from the outsi
 
 ⚠️ **This is a render-only change and the classification is untouched.** A parked row stays in `ready-to-start` and stays in the tally — the overlay "changes the cell and the offer, never the classification" — so the annotation reports how many counted rows are parked; it moves nothing out of the bucket.
 
+⚠️ **The `<delta>` token is `no change` only when the sweep's `Delta:` line reads `no change`.** A row whose bucket moved since the prior snapshot is named in the Delta line (`<task>: <old> → <new>`) — including a move driven only by a liveness verdict change, with no task-file write — so a moved bucket is never rendered `no change` in the marker. The bucket half comes from `claude-wrapper manager-predispatch --bucket-delta --snapshot <prior-snapshot>` (`agents/goal-sweep-reader.md` step 9), never from a prose comparison of the task files.
+
 ## The frame
 
 - **Columns and widths:** Topic / Goal / Task 42 · Session 10 · Status 34 · Phase 9 · Met 17. ⚠️ **These are CONTENT widths, and this line is the normative width statement in this spec** — the renderer contract below quotes the same values so a caller need not scroll back; where the two ever disagree, **this line wins**. The renderer adds one space of padding each side, so the first column *draws* 44 cells wide and the second 12. A reader who measures the rendered frame and finds every column two wider has measured a different quantity, not caught this line stale.
 - **Header and cells are both left-aligned.**
 - Over-long cells truncate with `…`.
+
+### The HELD self-check line
+
+After the box, the frame prints one HELD self-check line:
+
+```
+  HELD: 1 rendered · 1 held in store
+```
+
+It reconciles the HELD Status cells the table text actually rendered against the tracked rows whose `claude_session_id` the hold store holds — the store and its path are the reader's own (`agents/goal-sweep-reader.md` step 4 *Held*). When the two differ the line reads `⚠️ HELD mismatch: <rendered> rendered · <held> held in store` instead — so a dropped overlay is a named discrepancy, never a silent plain `✅ done` cell. The count is derived from the rendered rows, not echoed from the store: a store echo would read the same whether or not the overlay rendered.
 
 ### The Status cell — the icon legend
 

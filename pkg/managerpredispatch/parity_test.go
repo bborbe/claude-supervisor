@@ -59,10 +59,20 @@ var (
 	parityRunbook   = regexp.MustCompile(`(?m)^(could not read the bucket declaration at .*): .*$`)
 	parityWriter    = regexp.MustCompile(`"writer": "[^"]*"`)
 	paritySince     = regexp.MustCompile(`"since": [-+0-9.eE]+`)
+	// parityDeferred drops the Go-only `deferred` snapshot line: the Python
+	// reference has no defer-date classification, so the captured goldens carry
+	// no such key. The shared fields still compare byte-for-byte.
+	parityDeferred = regexp.MustCompile(`,\n[ \t]*"deferred": (?:true|false)`)
 	parityStateErr  = regexp.MustCompile(`(state parse error) \(.*\)`)
 	parityStateRead = regexp.MustCompile(`(state unreadable) \(.*\)`)
 	parityTrackedUn = regexp.MustCompile(`(fail-open: tracked set unreadable) \(.*\)`)
 	parityBucketRd  = regexp.MustCompile(`(could not read bucket sets from [^:]*): .*`)
+	// parityBucket is the Go-only per-task `bucket` field the loop snapshot
+	// carries for the sweep reader's --bucket-delta verdict. The captured
+	// Python cases predate it and write no classifier rows, so the field is
+	// empty in every parity case and is scrubbed like the other Go-only
+	// differences; the delta itself is covered by bucket_delta_test.go.
+	parityBucket = regexp.MustCompile(`,\n\s*"bucket": ""`)
 )
 
 func scrubParity(text, root, realRoot string) string {
@@ -81,10 +91,12 @@ func scrubParity(text, root, realRoot string) string {
 	text = parityRunbook.ReplaceAllString(text, "$1: <ERR>")
 	text = parityWriter.ReplaceAllString(text, `"writer": "<WRITER>"`)
 	text = paritySince.ReplaceAllString(text, `"since": <NUM>`)
+	text = parityDeferred.ReplaceAllString(text, "")
 	text = parityStateErr.ReplaceAllString(text, "$1 (<ERR>)")
 	text = parityStateRead.ReplaceAllString(text, "$1 (<ERR>)")
 	text = parityTrackedUn.ReplaceAllString(text, "$1 (<ERR>)")
 	text = parityBucketRd.ReplaceAllString(text, "$1: <ERR>")
+	text = parityBucket.ReplaceAllString(text, "")
 	if strings.HasPrefix(text, "usage:") {
 		return "<USAGE>"
 	}
