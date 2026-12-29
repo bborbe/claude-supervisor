@@ -229,9 +229,41 @@ func (e *openExecutor) openRow(
 
 	facts := e.openRowFacts(ctx, *vault, row, mode)
 	decision := DecideOpen(facts)
+	if refusal := refuseFinishedTick(mode, facts.Page, decision); refusal != nil {
+		verdict := decision.Verdict
+		verdict.refuse(*refusal)
+		return e.finish(verdict)
+	}
 	return e.finish(
 		e.applyOpenDecision(ctx, sideCtx, *vault, row, facts.Page, decision, mode, callerSessionID),
 	)
+}
+
+// refuseFinishedTick refuses an open the DAEMON asked for when the page is
+// finished and the open would start a session, or nil.
+//
+// Every automatic open — the keep-alive procedures, the event wake, the flagged
+// tick and the reconcile nudge — goes through tick mode, so this is the one check
+// that covers a task, a goal and a topic alike. A request-mode open is a person or
+// a manager naming the page, and stays allowed.
+func refuseFinishedTick(
+	mode openCallerMode,
+	page OpenPage,
+	decision OpenDecision,
+) *OpenRefusal {
+	if mode != openModeTick {
+		return nil
+	}
+	if decision.Verdict.Branch != OpenBranchResume && decision.Verdict.Branch != OpenBranchCreate {
+		return nil
+	}
+	status := strings.TrimSpace(page.Fields["status"])
+	if !terminalTaskStatus(status) {
+		return nil
+	}
+	return newOpenRefusal(OpenReasonPageFinished, fmt.Sprintf(
+		"the page is %s, and the daemon never starts a session for finished work", status,
+	))
 }
 
 // openRowFacts reads the page, the live registry and (lazily) the panes.

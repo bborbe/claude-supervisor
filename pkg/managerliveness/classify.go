@@ -503,6 +503,25 @@ func pagePath(subject, vault, kind string) (string, bool) {
 	return "", false
 }
 
+// subjectPageFinished is the subject's own-tier page status when it is `completed`
+// or `aborted`, or "". A missing or unreadable page is not finished.
+func subjectPageFinished(subject, vault, kind string) string {
+	page, found := pagePath(subject, vault, kind)
+	if !found {
+		return ""
+	}
+	raw, err := os.ReadFile(page)
+	if err != nil {
+		return ""
+	}
+	switch status, _ := frontmatterValue(string(raw), "status"); status {
+	case "completed", "aborted":
+		return status
+	default:
+		return ""
+	}
+}
+
 // subjectPageRunningFalse reports whether the subject's own-tier page carries
 // `running: false` — the only stand-down signal. A missing page, an unreadable
 // page, or an absent/unparseable `running` is NOT a stand-down, and neither is
@@ -559,6 +578,24 @@ func subjectDeferDate(subject, vault, kind string) (*float64, string) {
 	return &epoch, ""
 }
 
+// classifySubject is classify for a subject whose page can be read. A finished
+// page answers STOPPED before anything else: its manager has nothing left to run,
+// and neither a passed `defer_date` nor a sleep marker can bring it back.
+func (r *Runner) classifySubject(
+	ctx context.Context,
+	s, subject, vault, branch string,
+	now float64,
+	deferEpoch *float64,
+) (string, string) {
+	if branch == "fleet" {
+		return r.classify(ctx, s, now, deferEpoch, false)
+	}
+	if status := subjectPageFinished(subject, vault, branch); status != "" {
+		return "STOPPED", "page is " + status
+	}
+	return r.classify(ctx, s, now, deferEpoch, subjectPageRunningFalse(subject, vault, branch))
+}
+
 // state is `--state`: print `<STATE>\t<slug>\t<detail>` and exit 0, or refuse
 // with ExitUnresolved.
 //
@@ -576,8 +613,7 @@ func (r *Runner) state(ctx context.Context, subject, branch, vault string, now f
 		fmt.Fprintf(r.Err, "manager-liveness: --state: %s — treating as no defer_date "+
 			"(a stand-down stays standing on a read error)\n", deferReason)
 	}
-	pageStopped := branch != "fleet" && subjectPageRunningFalse(subject, vault, branch)
-	st, detail := r.classify(ctx, s, now, deferEpoch, pageStopped)
+	st, detail := r.classifySubject(ctx, s, subject, vault, branch, now, deferEpoch)
 	if st == "UNARMED" && branch != "fleet" {
 		kinds := pageKinds(subject, vault)
 		var elsewhere []string
