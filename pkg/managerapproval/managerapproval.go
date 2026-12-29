@@ -822,6 +822,10 @@ func (d Decider) confirmation(ctx context.Context, subject *owner) (Confirmation
 	case card.Answered == ConfirmOption && card.DedupKey == entry.DedupKey:
 		entry.State = ConfirmConfirmed
 		entry.Record = subject.confirmationRecord()
+	case card.Answered == ConfirmOption:
+		// A confirm answer on a card whose dedup key names another list is not this
+		// list's confirmation, and never a decline: ask again.
+		entry.Card = ""
 	case card.Answered != "" || card.Declined:
 		entry.State = ConfirmDeclined
 	default:

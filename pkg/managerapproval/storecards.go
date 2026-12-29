@@ -80,14 +80,16 @@ func cardDedupKey(item map[string]any) string {
 
 // operatorAnswered reports whether the answer on this card is the operator's own. The
 // `answerer` field is self-asserted and never read. The answer must be a board answer —
-// `answered_by` the board's own `operator` value, no `resolved_by`, and a store-recorded
-// client that is a browser (its User-Agent) with no automation flag. A command-line answer
-// (`Go-http-client`), a manager arm's answer and an unattributed record all read as not the
-// operator's. The limit is the store's own: a process that posts the board's exact request
+// `answered_by` the board's own value (`operator` or `attention-board`), no `resolved_by`,
+// and a store-recorded client that is a browser (its User-Agent) with no automation flag. A
+// command-line answer (`Go-http-client`), a manager arm's answer, the attention-next relay
+// CLI and an unattributed record all read as not the operator's. The limit is the store's own: a process that posts the board's exact request
 // on the operator's machine is indistinguishable from the board.
 func operatorAnswered(item map[string]any) bool {
 	answeredBy, _ := item["answered_by"].(string)
-	if answeredBy != "operator" {
+	// The board answers as `operator` or `attention-board`; any other arm (a manager, the
+	// gate answerer, the attention-next relay CLI) is not the operator's own answer.
+	if answeredBy != "operator" && !strings.Contains(answeredBy, "attention-board") {
 		return false
 	}
 	// The store counts a set `resolved_by` as a manager resolution.

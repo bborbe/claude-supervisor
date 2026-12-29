@@ -1099,13 +1099,17 @@ var _ = ginkgo.Describe("manager approval", func() {
 			forgedKey := post.Confirm[0].Key
 
 			// the manager writes the new text's hash with a matching key, pointing at the
-			// operator-answered card of the earlier list: its dedup key does not match
+			// operator-answered card of the earlier list: its dedup key names another list,
+			// so the answer is neither a confirmation nor a decline — the card is asked again
 			v.write("24 Goals/Fast Board.md", approvedPage(
-				`criteria_confirm_card: "`+forgedKey+`:`+cardA+`:`+forged+`"`,
+				`criteria_confirm_card: "`+forgedKey+`:`+forged+`:`+cardA+`"`,
 				`criteria_confirmed_items: "`+forged+`"`)+bodyWith(rewordedAgain))
 			forgedDecision := asGoal(v, row(rewordedAgain))
 			expectRefused(forgedDecision, managerapproval.ReasonItemChanged)
 			gomega.Expect(forgedDecision.Approve).To(gomega.BeEmpty())
+			gomega.Expect(forgedDecision.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(forgedDecision.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmPost))
+			gomega.Expect(forgedDecision.Confirm[0].Record).To(gomega.BeEmpty())
 
 			// and a token the stored card never listed is not trusted either
 			v.write("24 Goals/Fast Board.md", approvedPage(
@@ -1193,6 +1197,9 @@ var _ = ginkgo.Describe("manager approval", func() {
 				answered("option", "confirm", "manager"), managerapproval.Card{ByManager: true}),
 			ginkgo.Entry("operator board option answer is the operator's",
 				answerWith("option", "confirm", board), managerapproval.Card{Answered: "confirm"}),
+			ginkgo.Entry("attention-board arm answer is the operator's",
+				answerWith("option", "confirm", `"answered_by":"attention-board","answered_client":{"automation":false,"user_agent":"Mozilla/5.0 (Macintosh) Chrome/159"}`),
+				managerapproval.Card{Answered: "confirm"}),
 			ginkgo.Entry("operator chooses another option", answerWith("option", "not now", board),
 				managerapproval.Card{Answered: "not now"}),
 			ginkgo.Entry("option answer from a manager arm is never a confirmation",

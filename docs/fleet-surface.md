@@ -1321,8 +1321,8 @@ hashed item list, so two subjects never share a card), a `dedup_key`, and a `sta
 card per subject lists every changed item. The decision reads the stored card itself —
 `attention-ask poll` is never used for it, because it prints `ANSWERED` for a manager's
 answer too. **Only an operator answer counts**: the self-asserted `answerer` field is never read; the
-answer must be the board's own — `answered_by: operator`, `resolved_by` empty, and a
-store-recorded browser client (its User-Agent) with no automation flag. A command-line
+answer must be the board's own — `answered_by` `operator` or `attention-board`, `resolved_by`
+empty, and a store-recorded browser client (its User-Agent) with no automation flag. A command-line
 answer, a manager or gate-answerer arm, the operator relay arm, a set `resolved_by`, a
 missing client record or an `automation: true` client is not a confirmation and the card is
 asked again. A card whose `expires_at` has passed, or that the store no longer
