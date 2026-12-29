@@ -28,6 +28,8 @@ import (
 	"time"
 
 	"github.com/bborbe/errors"
+
+	"github.com/bborbe/claude-supervisor/pkg"
 )
 
 // DefaultPerTopic is the most goal managers one topic may run at once.
@@ -66,8 +68,7 @@ const (
 	ReasonNoCapacity Reason = "cap-not-given"
 )
 
-// Reasons lists every refusal reason the decision can return, in the order the
-// checks run: a candidate is refused by the first reason that applies.
+// Reasons lists every refusal reason the decision can return.
 var Reasons = []Reason{
 	ReasonOtherTopic,
 	ReasonNoOpenItem,
@@ -237,7 +238,7 @@ func (d Decider) judge(
 	if page.Phase != "planning" && page.Phase != "execution" {
 		return ReasonNotApproved, ""
 	}
-	if page.Status == "hold" || deferred(page.DeferDate, now) {
+	if page.Status == "hold" || deferred(ctx, page.DeferDate, now) {
 		return ReasonParked, ""
 	}
 	if candidate.LiveManager {
@@ -267,33 +268,23 @@ func firstOpen(labels []string, open map[string]bool) string {
 	return ""
 }
 
-// deferred reports whether a goal's defer_date lies in the future. A date-only
-// value is read as local midnight, as everywhere else in the wrapper.
-func deferred(value string, now time.Time) bool {
-	value = strings.TrimSpace(value)
-	if value == "" {
+// deferred reports whether a goal's defer_date lies in the future. It reads the
+// date through the repo's canonical parser (pkg.ParseDeferDate) so every shape a
+// vault page may carry — date-only, RFC3339, a lowercase `t`, a space separator,
+// an hour-only value — is read the same way the wrapper reads it everywhere else.
+// An unparseable value cannot prove the goal open, so it fails closed as parked.
+func deferred(ctx context.Context, value string, now time.Time) bool {
+	if strings.TrimSpace(value) == "" {
 		return false
 	}
-	at, ok := parseInstant(value)
-	if !ok {
-		// An unreadable defer date cannot prove the goal open; treat it as parked.
+	at, ok, err := pkg.ParseDeferDate(ctx, value)
+	if err != nil {
 		return true
 	}
-	return at.After(now)
-}
-
-func parseInstant(value string) (time.Time, bool) {
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02T15:04:05Z0700",
-		"2006-01-02",
-	} {
-		if at, err := time.ParseInLocation(layout, value, time.Local); err == nil {
-			return at, true
-		}
+	if !ok {
+		return false
 	}
-	return time.Time{}, false
+	return at.After(now)
 }
 
 var (

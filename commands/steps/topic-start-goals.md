@@ -20,29 +20,17 @@ re-derive its verdict, and never open a goal it did not return in `start[]`.
 
 ⚠️ **A refusal is a table line, never a start.** The named reasons are `goal-of-another-topic`,
 `closes-no-open-item`, `not-approved`, `parked`, `live-manager`, `goal-terminal`,
-`duplicate-candidate`, `topic-cap`, `manager-cap` and `page-unreadable`. Print each as
-`<goal> — <reason>` in the round's table.
+`duplicate-candidate`, `topic-cap`, `manager-cap`, `page-unreadable` and `cap-not-given`. Print
+each as `<goal> — <reason>` in the round's table.
 
-⚠️ **Goal names are vault prose — read each into a shell variable through a QUOTED heredoc, and
-never interpolate one into a command line or a JSON string by hand.** A name may carry `'`, `"`,
-`$`, a backtick or `;`; a single-quoted argument or an unquoted heredoc ends the literal at the
-first quote and hands the rest to the shell, and a hand-written JSON string breaks on a quote.
-The quoted-heredoc form below is load-bearing:
-
-```bash
-TOPIC="$(cat <<'TOPIC'
-<the topic name, verbatim>
-TOPIC
-)"
-VAULT="$(cat <<'VAULT'
-<the vault name>
-VAULT
-)"
-GOAL="$(cat <<'GOAL'
-<the goal name, verbatim>
-GOAL
-)"
-```
+⚠️ **Every shell snippet below is self-contained — run it as ONE Bash call, and define its
+variables inside that same call.** Each Bash call is a fresh shell, so a variable set in one
+call is gone in the next; a snippet that references a variable it does not define exits 2 and
+starts nothing. ⚠️ **Goal names are vault prose** — read each through a QUOTED heredoc into a
+variable in the same call, never inline in a command line or a JSON string. A name may carry
+`'`, `"`, `$`, a backtick or `;`; a single-quoted argument or an unquoted heredoc ends the
+literal at the first quote and hands the rest to the shell, and a hand-written JSON string
+breaks on a quote.
 
 ## 1. Read the topic and its declared goals
 
@@ -52,10 +40,14 @@ goals, in the order the `## Goals` list gives them.
 
 ## 2. Read each goal's manager state
 
-For each declared goal, ask the ownership gate whether a live goal manager already owns it
-(`$GOAL` is the quoted-heredoc variable above, never an inline name):
+For each declared goal, one Bash call that defines `GOAL` and asks the ownership gate whether a
+live goal manager already owns it:
 
 ```bash
+GOAL="$(cat <<'GOAL'
+<the goal name, verbatim>
+GOAL
+)"
 claude-wrapper takeover-leg --vault "<vault root>" --tier topic --action nudge --goal "$GOAL"
 ```
 
@@ -82,13 +74,23 @@ Read the live manager census (`mcp__supervisor__manager_census`, no arguments) a
 is that count; the fleet's manager ceiling is resolved by the decision command from the
 supervisor config (`spawn.maxManagersSoft`).
 
-## 4. Decide
+## 4. Decide — one self-contained Bash call
 
-Build the payload with `python3` from the raw lines — never by pasting a goal name into JSON.
-Each row is `<true|false>\t<goal name>`, tab-separated, one per candidate, and the script's
-`json.dumps` escapes every name:
+Fill `TOPIC_LIVE` (step 2) and `FLEET_LIVE` (step 3) with the counts, and list one candidate per
+line in the heredoc as `<true|false>\t<goal name>` (tab-separated; `true` for a live manager).
+The script's `json.dumps` escapes every name — never paste a goal name into JSON by hand:
 
 ```bash
+TOPIC="$(cat <<'TOPIC'
+<the topic name, verbatim>
+TOPIC
+)"
+VAULT="$(cat <<'VAULT'
+<the vault name>
+VAULT
+)"
+TOPIC_LIVE=<the count from step 2>
+FLEET_LIVE=<the count from step 3>
 PAYLOAD="$(cat <<'ROWS' | python3 -c '
 import json, sys
 topic_live, fleet_live = int(sys.argv[1]), int(sys.argv[2])
@@ -110,16 +112,14 @@ ROWS
 printf '%s' "$PAYLOAD" | claude-wrapper topic-start decide --vault "$VAULT" --topic "$TOPIC"
 ```
 
-`topic_soft` is the per-topic bound (3, `topicstart.DefaultPerTopic`). Exit 2 means no decision:
-print the stderr line and start nothing this tick.
+`topic_soft` is the per-topic bound (3, `topicstart.DefaultPerTopic`; a higher value is clamped
+to 3). Exit 2 means no decision: print the stderr line and start nothing this tick.
 
 ## 5. Act on the answer
 
 - **`start[]`** — open each goal's manager through `/supervisor:open --goal "<goal>"` (never a
-  bare `spawn_agent`, never a hand-rolled tab), quoting the goal name through its quoted-heredoc
-  variable (`"/supervisor:open --goal \"$GOAL\""`). Report one table line per started goal
-  carrying the goal name, its `item` (the open closing item it was opened for) and the open
-  verdict.
+  bare `spawn_agent`, never a hand-rolled tab). Report one table line per started goal carrying
+  the goal name, its `item` (the open closing item it was opened for) and the open verdict.
 - **`refused[]`** — print `<name> — <reason>` in the round's table. Nothing is opened for a
   refused goal.
 
