@@ -299,7 +299,11 @@ func (t *tabInbox) Drain(limit time.Duration) {
 }
 
 func (t *tabInbox) requireLiveTab(ctx context.Context, sessionID string) error {
-	live, err := t.liveTabs(ctx)
+	return requireLiveTab(ctx, t.registry, sessionID)
+}
+
+func requireLiveTab(ctx context.Context, registry TabRegistry, sessionID string) error {
+	live, err := liveTabs(ctx, registry)
 	if err != nil {
 		return err
 	}
@@ -335,8 +339,8 @@ func (t *tabInbox) status(ctx context.Context, sessionID string) (string, error)
 	return "", errors.Wrapf(ctx, ErrSessionNotFound, "session %q is not registered", sessionID)
 }
 
-func (t *tabInbox) liveTabs(ctx context.Context) (map[string]bool, error) {
-	entries, err := t.registry.Live(ctx)
+func liveTabs(ctx context.Context, registry TabRegistry) (map[string]bool, error) {
+	entries, err := registry.Live(ctx)
 	if err != nil {
 		return nil, errors.Wrap(ctx, err, "read session registry failed")
 	}
@@ -360,7 +364,7 @@ func (t *tabInbox) Sweep(ctx context.Context) {
 	}
 	// A registry that cannot be read says nothing about any session, so nothing is
 	// ended on it. Deliveries still start and find out for themselves.
-	live, err := t.liveTabs(ctx)
+	live, err := liveTabs(ctx, t.registry)
 	if err != nil {
 		glog.Warningf("sweep tab inboxes without the registry: %v", err)
 	}

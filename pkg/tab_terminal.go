@@ -34,12 +34,14 @@ func NewTabTerminals(
 	panes TabPanes,
 	socket TabSocket,
 	readSnapshot func(ctx context.Context) (DtachSnapshot, error),
+	transcripts TabTranscripts,
 ) TabTerminals {
 	return &tabTerminals{
 		registry:     registry,
 		panes:        panes,
 		socket:       socket,
 		readSnapshot: readSnapshot,
+		transcripts:  transcripts,
 	}
 }
 
@@ -48,6 +50,7 @@ type tabTerminals struct {
 	panes        TabPanes
 	socket       TabSocket
 	readSnapshot func(ctx context.Context) (DtachSnapshot, error)
+	transcripts  TabTranscripts
 }
 
 // Resolve finds the session's process and its terminal, from fresh readings: a
@@ -71,6 +74,15 @@ func (t *tabTerminals) Resolve(ctx context.Context, sessionID string) (TabTermin
 	if located == nil {
 		return nil, errors.Errorf(ctx, "session %s has no running process", sessionID)
 	}
+	if located.entry.ParkedJobID != "" {
+		return nil, errors.Errorf(ctx, "session %s shows background job %s in its terminal, not itself",
+			sessionID, located.entry.ParkedJobID)
+	}
+	if located.entry.JobID != "" {
+		if located, err = t.front(ctx, entries, snapshot.byPID(), located.entry); err != nil {
+			return nil, err
+		}
+	}
 	shown := located.view(snapshot, panes).panes
 	if located.socket != "" {
 		if panesErr != nil && len(snapshot.ClientTTYs(located.socket)) > 0 {
@@ -93,6 +105,47 @@ func (t *tabTerminals) Resolve(ctx context.Context, sessionID string) (TabTermin
 		return nil, errors.Errorf(ctx, "session %s is shown by %d panes, not by one", sessionID, len(shown))
 	}
 	return &paneTerminal{panes: t.panes, id: shown[0]}, nil
+}
+
+// front finds the interactive session that shows a background job in its terminal.
+// The job's own terminal belongs to Claude Code's background daemon, and nobody
+// sees it.
+//
+// The registry alone is not enough: an entry left over from an earlier view would
+// send the message into another conversation. So the front session's transcript has
+// to end with its continuation in exactly this session.
+func (t *tabTerminals) front(
+	ctx context.Context,
+	entries []RegistryEntry,
+	running map[int]DtachProc,
+	job RegistryEntry,
+) (*locatedSession, error) {
+	var found *locatedSession
+	for _, entry := range entries {
+		if entry.ParkedJobID != job.JobID {
+			continue
+		}
+		located := locateSession(entries, running, entry.SessionID)
+		if located == nil || located.entry.PID != entry.PID {
+			continue
+		}
+		if found != nil {
+			return nil, errors.Errorf(ctx, "background session %s is shown by more than one session", job.SessionID)
+		}
+		found = located
+	}
+	if found == nil {
+		return nil, errors.Errorf(ctx, "background session %s is not shown in any terminal", job.SessionID)
+	}
+	next, err := t.transcripts.ContinuedAs(ctx, found.entry.SessionID)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "read the end of session %s failed", found.entry.SessionID)
+	}
+	if next != job.SessionID {
+		return nil, errors.Errorf(ctx, "session %s does not continue as background session %s",
+			found.entry.SessionID, job.SessionID)
+	}
+	return found, nil
 }
 
 // paneTerminal is a session that runs directly in a WezTerm pane.
