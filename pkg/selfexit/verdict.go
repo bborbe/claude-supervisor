@@ -58,7 +58,8 @@ func (d Deps) closeVerdict(ctx context.Context, sid string) string {
 	if len(paths) != 1 {
 		return fmt.Sprintf("its transcript is not readable (%d found)", len(paths))
 	}
-	deadline := time.Now().Add(d.VerdictWait)
+	waitCtx, cancel := context.WithTimeout(ctx, d.VerdictWait)
+	defer cancel()
 	for {
 		tail, err := reapcloser.TailLines(paths[0], reapcloser.ScanBytes)
 		if err != nil {
@@ -73,13 +74,11 @@ func (d Deps) closeVerdict(ctx context.Context, sid string) string {
 		case turn.clean() && tail.NewestComplete:
 			// A newest record still being written may take the closer back.
 			return ""
-		case !time.Now().Before(deadline):
-			return fmt.Sprintf("/%s printed no clean closer in this turn (print `⚪ DONE` with `%s nothing`,"+
-				" then run this command again)", closeCommand, youMarker)
 		}
 		select {
-		case <-ctx.Done():
-			return fmt.Sprintf("reading its transcript was interrupted (%v)", ctx.Err())
+		case <-waitCtx.Done():
+			return fmt.Sprintf("/%s printed no clean closer in this turn (print `⚪ DONE` with `%s nothing`,"+
+				" then run this command again)", closeCommand, youMarker)
 		case <-time.After(verdictPoll):
 		}
 	}
@@ -105,8 +104,6 @@ func (t turn) clean() bool { return t.closeRan && t.done && strings.HasPrefix(t.
 // queue: one session in eleven misses a removal record somewhere, and counting from
 // the start would keep it open for good. A message queued earlier still arrives.
 func (t *turn) startClose() { *t = turn{promptID: t.promptID, closeRan: true} }
-
-func (t *turn) forgetCloser() { t.done, t.you = false, "" }
 
 type transcriptLine struct {
 	Type      string `json:"type"`
@@ -145,41 +142,44 @@ func readTurn(newestFirst []string) turn {
 		if json.Unmarshal([]byte(raw), &line) != nil || line.Sidechain {
 			continue
 		}
-		switch line.Type {
-		case "user":
-			// Every prompt has its own id, and the turn's tool results repeat it. A
-			// compaction summary keeps the old id but starts the conversation anew.
-			if line.Compacted || (line.PromptID != "" && line.PromptID != current.promptID) {
-				current = turn{promptID: line.PromptID}
-			}
-			var text string
-			if json.Unmarshal(line.Message.Content, &text) == nil && typedClose.MatchString(text) {
-				current.startClose()
-			}
-		case "queue-operation":
-			// A removal can belong to a message queued before the close.
-			if line.Operation == "enqueue" {
-				current.waiting++
-			} else if current.waiting > 0 {
-				current.waiting--
-			}
-		case "attachment":
-			// A message that arrives mid-turn starts no turn of its own. A closer
-			// printed before it did not answer it.
-			if line.Attachment.Type == "queued_command" {
-				current.forgetCloser()
-			}
-		case "assistant":
-			var blocks []transcriptBlock
-			if json.Unmarshal(line.Message.Content, &blocks) != nil {
-				continue
-			}
+		current.read(line)
+	}
+	return current
+}
+
+func (t *turn) read(line transcriptLine) {
+	switch line.Type {
+	case "user":
+		// Every prompt has its own id, and the turn's tool results repeat it. A
+		// compaction summary keeps the old id but starts the conversation anew.
+		if line.Compacted || (line.PromptID != "" && line.PromptID != t.promptID) {
+			*t = turn{promptID: line.PromptID}
+		}
+		var text string
+		if json.Unmarshal(line.Message.Content, &text) == nil && typedClose.MatchString(text) {
+			t.startClose()
+		}
+	case "queue-operation":
+		// A removal can belong to a message queued before the close.
+		if line.Operation == "enqueue" {
+			t.waiting++
+		} else if t.waiting > 0 {
+			t.waiting--
+		}
+	case "attachment":
+		// A message that arrives mid-turn starts no turn of its own. A closer
+		// printed before it did not answer it.
+		if line.Attachment.Type == "queued_command" {
+			t.done, t.you = false, ""
+		}
+	case "assistant":
+		var blocks []transcriptBlock
+		if json.Unmarshal(line.Message.Content, &blocks) == nil {
 			for _, block := range blocks {
-				current.add(block)
+				t.add(block)
 			}
 		}
 	}
-	return current
 }
 
 func (t *turn) add(block transcriptBlock) {
