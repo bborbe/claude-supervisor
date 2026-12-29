@@ -4,13 +4,64 @@
 |---|---|
 | Package | `pkg/hook` |
 | Entry point | `cmd/hook` → `/opt/homebrew/bin/claude-supervisor-hook` (the `claude-wrapper` cask) |
-| Registered | `~/.claude/settings.json` → `PreToolUse` on `*`, as `claude-supervisor-hook \|\| exit 2` |
+| Registered | `~/.claude/settings.json` → `PreToolUse` on `*`, as the timeout-guarded entry below, `"timeout": 15` |
 | Fails | **closed** — a binary that cannot answer refuses every tool call |
 | Tests | `pkg/hook/*_test.go` (Ginkgo), `make precommit` |
 | Installed by | `brew install --cask claude-wrapper` (dev fallback: `make install-hook` → `~/.claude/hooks/hook`) |
 
 This page is the extension guide: what decides a command, how to teach the guard a
 new shape, and how to prove the change without regressing anything.
+
+## The settings entry — bounded and fail-closed
+
+`~/.claude/settings.json` registers the hook three times — `PreToolUse` (the guard),
+`PostToolUse` and `PostToolUseFailure` — each entry with this command and
+`"timeout": 15`:
+
+```sh
+/opt/homebrew/bin/gtimeout -k 2 10 /opt/homebrew/bin/claude-supervisor-hook || { rc=$?; if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "claude-supervisor-hook timed out after 10 s — refusing the tool call" >&2; fi; exit 2; }
+```
+
+Two bounds, and the inner one is the one that fails closed:
+
+- **The harness `timeout` (15 s)** caps a hook call that does not answer. It is not
+  fail-closed on its own: on a timeout the harness cancels the hook
+  (`hook_cancelled`, `timedOut: true`) and runs the tool call anyway — observed
+  2026-12-29, when a hung `/opt/homebrew/bin/claude-supervisor-hook || exit 2` entry
+  hit the harness default of 600 s 529 times and the tool calls still ran.
+- **The `gtimeout` wrapper (10 s)** ends the hook before the harness timeout and
+  turns a timeout into exit 2 with a message naming the hook. On the PreToolUse
+  entry exit 2 blocks the tool call; on the PostToolUse and PostToolUseFailure
+  entries the call has already run and exit 2 only surfaces the message. A guard
+  deny or a crash exits non-zero and still becomes exit 2 through the
+  `|| { ... exit 2; }` arm.
+
+`~/.claude/settings.json` is not versioned (it is gitignored in `bborbe/claude`), so
+this page is the source of the entry shape.
+
+## Post-install check
+
+`~/.local/bin/sign-local-binaries` (the launchd `com.github.bborbe.local-autosign`
+job, which signs the cask binaries after an install) starts the check in its own
+session, so launchd does not end it with the autosign job's process group:
+
+```sh
+/usr/bin/python3 -c 'import subprocess,sys; subprocess.Popen([sys.argv[1]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)' "$HOME/.local/bin/hook-health-check"
+```
+
+The script is `scripts/hook-health-check.sh` in this repo, installed to
+`~/.local/bin/hook-health-check`. The autosign job runs every 60 s, not only after
+an install, so the check exits at once unless the hook binary changed since the
+last completed check (resolved target + mtime + inode vs
+`~/.claude/state/hook-health/last-state`). It probes the installed hook every 30 s
+for 5 minutes (10 probes; two missing answers in a row is a failure). On failure it
+samples a hung process, then posts an operator card asking for a reinstall
+(`attention-controller-approve-run` — it never reinstalls by itself, and needs no
+Claude session to report). One check at a time (mkdir lock holding the pid; a lock
+whose owner is gone is stale and is taken over); log
+`~/.claude/state/hook-health/check.log`. `make check-hook-health-check` (in
+`make precommit`) runs the script against stand-ins only and proves the
+fingerprint, failure and lock cases.
 
 ## Why it lives here
 
