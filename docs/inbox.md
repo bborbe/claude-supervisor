@@ -367,9 +367,9 @@ A session in a WezTerm pane is read from the pane. A detached one is read throug
 a second dtach client. Claude Code 2.1.358 draws nothing for a new client while
 the terminal keeps its size, so when no input box was drawn the reading makes the
 terminal one row shorter for a moment, restores it, and waits up to 2 seconds until
-the session has its size back. A daemon that is killed in
-that moment (not stopped: a stop waits for it) leaves the session one row shorter
-until a client attaches or its window is resized. While panes cannot be listed, a
+the session has its size back. A daemon that is killed in that moment (not stopped:
+a stop waits for it) leaves the session one row shorter until a client attaches or
+its window is resized. While panes cannot be listed, a
 session that somebody has open is not read this way, and its items wait.
 
 ### Storage

@@ -174,8 +174,11 @@ type tabInbox struct {
 	now         libtime.CurrentDateTimeGetter
 	timing      TabInboxTiming
 
-	// background counts the running deliveries, so a spec can wait for them.
+	// background counts the running deliveries. stopping guards the count: none may
+	// be added once Drain waits for it to reach zero.
 	background sync.WaitGroup
+	stopping   sync.Mutex
+	stopped    bool
 
 	mutex  sync.Mutex
 	queues map[string]*tabQueue
@@ -280,13 +283,16 @@ func validateTabText(ctx context.Context, text string) error {
 }
 
 func (t *tabInbox) Drain(limit time.Duration) {
-	stopped := make(chan struct{})
+	t.stopping.Lock()
+	t.stopped = true
+	t.stopping.Unlock()
+	ended := make(chan struct{})
 	go func() {
 		t.background.Wait()
-		close(stopped)
+		close(ended)
 	}()
 	select {
-	case <-stopped:
+	case <-ended:
 	case <-time.After(limit):
 		glog.Warningf("tab deliveries still running after %s", limit)
 	}
@@ -500,8 +506,20 @@ func (t *tabInbox) update(
 	return nil
 }
 
+// begin counts one more delivery, or reports false once the daemon is stopping.
+func (t *tabInbox) begin() bool {
+	t.stopping.Lock()
+	defer t.stopping.Unlock()
+	if t.stopped {
+		return false
+	}
+	t.background.Add(1)
+	return true
+}
+
 // deliver starts the session's delivery unless one is running. Each session has
-// its own, so a slow one holds up nobody else.
+// its own, so a slow one holds up nobody else. While the daemon is stopping, the
+// items stay on disk for the next one.
 func (t *tabInbox) deliver(queue *tabQueue) {
 	queue.mutex.Lock()
 	defer queue.mutex.Unlock()
@@ -509,8 +527,10 @@ func (t *tabInbox) deliver(queue *tabQueue) {
 		queue.again = true
 		return
 	}
+	if !t.begin() {
+		return
+	}
 	queue.running = true
-	t.background.Add(1)
 	if err := run.NewBackgroundRunner(t.ctx).Run(func(ctx context.Context) error {
 		defer t.background.Done()
 		for {

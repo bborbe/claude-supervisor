@@ -1134,6 +1134,32 @@ var _ = ginkgo.Describe("TabInbox after the delivery", func() {
 		gomega.Expect(f.recorded("yes")).To(gomega.Equal(1))
 	})
 
+	ginkgo.It("starts no delivery once the daemon is stopping", func() {
+		f.inbox.Drain(time.Second)
+		item := f.enqueue("hello")
+		f.sweep()
+		gomega.Expect(f.tab.pressed()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(AcceptedInboxItemState))
+
+		f.restart()
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+	})
+
+	ginkgo.It("can be stopped while messages arrive", func() {
+		var senders sync.WaitGroup
+		for index := range 20 {
+			senders.Add(1)
+			go func() {
+				defer senders.Done()
+				_, _, _ = f.inbox.Enqueue(context.Background(), tabSessionID, InboxRequest{Text: fmt.Sprintf("message %d", index)})
+				f.inbox.Sweep(context.Background())
+			}()
+		}
+		f.inbox.Drain(10 * time.Second)
+		senders.Wait()
+	})
+
 	ginkgo.It("removes a session's file seven days after its last item settled", func() {
 		f.enqueue("hello")
 		appendEntries(f.tab.transcript, turnEndEntry)

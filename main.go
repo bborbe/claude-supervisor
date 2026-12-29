@@ -545,11 +545,9 @@ func main() {
 		families, sharedIndex,
 	)
 
+	tabsDrained := drainTabInbox(ctx, tabInbox)
 	serveUntilStopped(ctx, mux, *f.listen, supervisor, *f.drainBound, stop)
-	if tabInbox != nil {
-		// They were told to stop with ctx, so they usually ended during the drain.
-		tabInbox.Drain(tabInboxDrain)
-	}
+	<-tabsDrained
 }
 
 // signalContext returns a context cancelled by SIGINT or SIGTERM, plus a stop
@@ -1102,13 +1100,13 @@ func lifecycleJobs(
 // inside launchd's exit timeout — and a silent overrun turns a drain into a kill
 // that still looks like a restart.
 func warnIfDrainOverrunsExitTimeout(drainBound time.Duration) {
-	total := drainBound + shutdownGrace + tabInboxDrain
+	total := drainBound + shutdownGrace
 	if total < launchdExitTimeout {
 		return
 	}
 	log.Printf(
-		"WARNING: --drain-bound %s + %s shutdown grace + %s tab inbox drain = %s, at or over launchd's %s ExitTimeOut; a SIGTERM will be SIGKILLed mid-drain",
-		drainBound, shutdownGrace, tabInboxDrain, total, launchdExitTimeout,
+		"WARNING: --drain-bound %s + %s shutdown grace = %s, at or over launchd's %s ExitTimeOut; a SIGTERM will be SIGKILLed mid-drain",
+		drainBound, shutdownGrace, total, launchdExitTimeout,
 	)
 }
 
@@ -1133,8 +1131,23 @@ func runMCPStdio(logPath, wrapperURL, sessionID string, hold time.Duration) {
 }
 
 // tabInboxDrain bounds the wait for tab deliveries at shutdown. A screen reading
-// that has to restore a terminal's size needs about 200 ms.
-const tabInboxDrain = 300 * time.Millisecond
+// that is stopped still gets up to 2 s to restore a terminal's size.
+const tabInboxDrain = 2500 * time.Millisecond
+
+// drainTabInbox waits for the tab deliveries once ctx is cancelled, and closes the
+// returned channel after that. It runs beside the supervisor's drain, so it adds
+// nothing to the time launchd allows.
+func drainTabInbox(ctx context.Context, tabInbox pkg.TabInbox) <-chan struct{} {
+	drained := make(chan struct{})
+	go func() {
+		defer close(drained)
+		<-ctx.Done()
+		if tabInbox != nil {
+			tabInbox.Drain(tabInboxDrain)
+		}
+	}()
+	return drained
+}
 
 // newTabInbox builds the inbox of the interactive tab sessions, or nil when its
 // directory cannot be resolved: an item that cannot be stored must not be
