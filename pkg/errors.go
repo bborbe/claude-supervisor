@@ -81,6 +81,8 @@ var (
 	// child that is mid-turn, where the in-flight turn's close would be read as
 	// the first step's.
 	ErrSessionNotIdle = stderrors.New("session not idle")
+	// ErrTypingTurnTaken means another writer is typing into the session.
+	ErrTypingTurnTaken = stderrors.New("typing turn taken")
 	// ErrMissingSessionHeader is returned when a roster call arrives without the
 	// X-Claude-Code-Session-Id header.
 	//

@@ -86,6 +86,9 @@ type SessionExtras struct {
 	// TabInbox is the inbox of sessions the supervisor does not hold. Nil leaves
 	// the inbox route to the supervisor's children.
 	TabInbox pkg.TabInbox
+	// TypingTurns lends the lock of a tab session to a caller that presses keys in
+	// it. Nil answers 503.
+	TypingTurns pkg.TypingTurns
 }
 
 // firstGuard is the guard a caller wired, or the zero guard when it wired none.
@@ -120,6 +123,7 @@ func Routes(
 ) []Route {
 	routes := childRoutes(supervisor, sequencer, locks, firstGuard(guards))
 	routes = append(routes, inboxRoute(sessionInbox{supervisor: supervisor, tabs: extras.TabInbox}))
+	routes = append(routes, typingTurnRoute(extras.TypingTurns))
 	return append(routes, sessionReadRoutes(extras)...)
 }
 

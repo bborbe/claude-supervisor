@@ -1165,14 +1165,15 @@ func newTabInbox(
 		log.Printf("WARNING: tab inbox disabled: %v", err)
 		return nil
 	}
+	transcripts := pkg.NewTabTranscripts(pkg.DefaultProjectsDir())
 	return pkg.NewTabInbox(
 		ctx,
 		pkg.NewTabInboxStore(dir),
 		registry,
 		pkg.NewTabTerminals(
-			registry, pkg.NewWeztermPaneDriver(""), pkg.NewDtachTabSocket(), pkg.ReadDtachSnapshot,
+			registry, pkg.NewWeztermPaneDriver(""), pkg.NewDtachTabSocket(), pkg.ReadDtachSnapshot, transcripts,
 		),
-		pkg.NewTabTranscripts(pkg.DefaultProjectsDir()),
+		transcripts,
 		locks,
 		libtime.NewCurrentDateTime(),
 		pkg.DefaultTabInboxTiming(),
@@ -1229,6 +1230,8 @@ func newMux(
 		Ledger: pkg.NewLedgerLookup(attentionURL, nil, now),
 		// The inbox of the sessions the supervisor does not hold.
 		TabInbox: tabInbox,
+		// The same lock set as the inbox, for a caller that presses keys itself.
+		TypingTurns: pkg.NewTypingTurns(registry, locks),
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
 	// The batched activity read: the same definition of activity the per-session

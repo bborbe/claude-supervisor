@@ -52,6 +52,9 @@ type TabTranscripts interface {
 	Find(ctx context.Context, sessionID string, offset int64, text string) (*TabProof, int64, error)
 	// Follow continues turn, first made with the proof's offset.
 	Follow(ctx context.Context, sessionID string, turn TabTurn, text string) (TabTurn, error)
+	// ContinuedAs returns the session that sessionID went on as, "" when it did not
+	// or when it was used again since.
+	ContinuedAs(ctx context.Context, sessionID string) (string, error)
 }
 
 // NewTabTranscripts creates a TabTranscripts over Claude Code's projects directory.
@@ -115,6 +118,32 @@ func (t *tabTranscripts) Follow(
 	})
 	turn.Offset = next
 	return turn, err
+}
+
+// tabTranscriptTail is how much of a transcript's end ContinuedAs reads. Only a few
+// small entries follow the one it looks for.
+const tabTranscriptTail = 256 << 10
+
+func (t *tabTranscripts) ContinuedAs(ctx context.Context, sessionID string) (string, error) {
+	_, size, err := t.locate(ctx, sessionID)
+	if err != nil {
+		return "", err
+	}
+	next := ""
+	// The tail may begin inside an entry. That piece is no JSON and is skipped.
+	_, err = t.scan(ctx, sessionID, max(0, size-tabTranscriptTail), func(_ int64, entry tabTranscriptEntry) bool {
+		switch entry.Type {
+		case "continued-in":
+			next = entry.ContinuedInSessionID
+		case "user", "assistant":
+			next = ""
+		}
+		return true
+	})
+	if err != nil {
+		return "", err
+	}
+	return next, nil
 }
 
 // scan reads the complete entries from offset on until visit returns false, and
@@ -214,7 +243,9 @@ type tabTranscriptEntry struct {
 	IsMeta      bool            `json:"isMeta"`
 	IsSidechain bool            `json:"isSidechain"`
 	Content     json.RawMessage `json:"content"`
-	Message     struct {
+	// ContinuedInSessionID is set in a continued-in entry.
+	ContinuedInSessionID string `json:"continuedInSessionId"`
+	Message              struct {
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 	Attachment struct {
