@@ -71,7 +71,7 @@ cask "claude-wrapper" do
     on_macos do
       run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{staged_path}}/claude-wrapper"], must_succeed: true
       run "/bin/sh", args: ["-c", "/usr/bin/xattr -dr com.apple.quarantine \"$1\" 2>/dev/null; /usr/bin/xattr -p com.apple.quarantine \"$1\" >/dev/null 2>&1 && exit 1; exit 0", "sh", "{{staged_path}}/claude-supervisor-hook"], must_succeed: true
-      run "/bin/sh", args: ["-c", "for n in claude-wrapper claude-supervisor-hook; do p=\"/opt/homebrew/bin/$n\"; [ -e \"$p\" ] || [ -L \"$p\" ] || /bin/ln -s \"$1/$n\" \"$p\"; done", "sh", "{{staged_path}}"], must_succeed: true
+      run "/bin/sh", args: ["-c", "for n in claude-wrapper claude-supervisor-hook; do p=\"#{HOMEBREW_PREFIX}/bin/$n\"; [ -e \"$p\" ] || [ -L \"$p\" ] || /bin/ln -s \"$1/$n\" \"$p\"; done", "sh", "{{staged_path}}"], must_succeed: true
     end
   end
 
