@@ -83,6 +83,9 @@ type SessionExtras struct {
 	// TranscriptLister overrides the filesystem lister the resume evidence scan
 	// uses; nil means the filesystem.
 	TranscriptLister pkg.TranscriptLister
+	// TabInbox is the inbox of sessions the supervisor does not hold. Nil leaves
+	// the inbox route to the supervisor's children.
+	TabInbox pkg.TabInbox
 }
 
 // firstGuard is the guard a caller wired, or the zero guard when it wired none.
@@ -115,10 +118,9 @@ func Routes(
 	extras SessionExtras,
 	guards ...pkg.PermissionTierGuard,
 ) []Route {
-	return append(
-		childRoutes(supervisor, sequencer, locks, firstGuard(guards)),
-		sessionReadRoutes(extras)...,
-	)
+	routes := childRoutes(supervisor, sequencer, locks, firstGuard(guards))
+	routes = append(routes, inboxRoute(sessionInbox{supervisor: supervisor, tabs: extras.TabInbox}))
+	return append(routes, sessionReadRoutes(extras)...)
 }
 
 // childRoutes is the table of actions served against one child.
@@ -211,7 +213,6 @@ func childRoutes(
 			// turn, so the session lock serializes it and no macro runs.
 			SequencerFree: "control request, serialized by the session lock; runs no macro",
 		},
-		inboxRoute(supervisor),
 	}
 }
 
@@ -277,21 +278,21 @@ func sessionReadRoutes(extras SessionExtras) []Route {
 	}
 }
 
-// inboxRoute is the inbox row of the session action table. It is built here
-// rather than inline only because Routes sits at the linter's length ceiling.
-func inboxRoute(supervisor pkg.Supervisor) Route {
+// inboxRoute is the inbox row of the session action table. It stands apart from
+// childRoutes because it also serves sessions that are no child of the supervisor.
+func inboxRoute(inbox sessionInbox) Route {
 	return Route{
 		Action: "inbox",
 		Handle: func(
 			ctx context.Context, resp http.ResponseWriter, req *http.Request,
 			id string, _ string,
 		) {
-			handleInbox(ctx, resp, req, supervisor, id)
+			handleInbox(ctx, resp, req, inbox, id)
 		},
 		// The route never writes a turn itself, which is why it takes no lock
-		// here: the supervisor writes the item at a turn boundary and takes the
-		// session lock for that write.
-		SequencerFree: "records an item and lists them; the supervisor writes the turn " +
-			"itself at a turn boundary and respects the session lock there",
+		// here: the supervisor writes the item at a turn boundary, the tab inbox
+		// types it into a free input box, and both take the session lock for it.
+		SequencerFree: "records an item and lists them; the inbox delivers it " +
+			"later, on its own, and respects the session lock there",
 	}
 }

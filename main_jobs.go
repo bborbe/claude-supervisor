@@ -1022,6 +1022,7 @@ func startTabRecordWriter(
 func startDaemonJobs(
 	ctx context.Context,
 	supervisor pkg.Supervisor,
+	tabInbox pkg.TabInbox,
 	registry pkg.SessionRegistry,
 	heartbeats pkg.HeartbeatReader,
 	sweepGate sweepGateFlags,
@@ -1044,7 +1045,7 @@ func startDaemonJobs(
 	go startStartupSweeper(ctx, supervisor, pkg.StartupSweepInterval)
 	// The inbox's catch-all trigger: it delivers what a turn result did not, and
 	// it is the only thing that expires an item.
-	go startInboxSweeper(ctx, supervisor, pkg.InboxSweepInterval)
+	go startInboxSweeper(ctx, supervisor, tabInbox, pkg.InboxSweepInterval)
 	// The per-minute session census. One goroutine, every read bounded.
 	go startSessionCensus(
 		ctx, census, libtime.NewCurrentDateTime(), supervisor, registry, heartbeats, shared,
@@ -1671,9 +1672,13 @@ func canonicalPath(path string) string {
 // without one — an answered question, a sequence releasing the session lock, a
 // write that failed and is worth another attempt. It runs on the process
 // lifetime, like the startup sweeper beside it.
+//
+// The tab inbox shares the tick, and goes first: its sweep only starts deliveries,
+// while the supervisor's waits for its writes.
 func startInboxSweeper(
 	ctx context.Context,
 	supervisor pkg.Supervisor,
+	tabInbox pkg.TabInbox,
 	interval time.Duration,
 ) {
 	ticker := time.NewTicker(interval)
@@ -1683,6 +1688,9 @@ func startInboxSweeper(
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			if tabInbox != nil {
+				tabInbox.Sweep(ctx)
+			}
 			supervisor.SweepInbox(ctx)
 		}
 	}

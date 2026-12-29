@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the session inbox also takes messages for interactive tab sessions.** `POST /api/1.0/sessions/{id}/inbox` answered 404 for every session the daemon does not hold itself. It now accepts a live tab session with the same route, fields and states, types the message into the session's input box once that is empty and no menu is open, and presses Enter only when the box holds exactly that text. An item counts as `delivered` only when Claude Code's own transcript shows the message; when it never does, the item ends in the new state `unproven` and is not sent again. The items are kept in `<state-dir>/tab-inbox/`, so a restarted daemon continues a delivery without sending a message twice. Text with a line break, text starting with `!`, and a slash command behind a space are refused with 400 for a tab. Headless sessions behave as before (`docs/inbox.md` § Tab sessions)
+
 ## v0.609.0
 
 - feat: **a tab with no linked page closes itself once it says it is done.** `claude-wrapper self-exit` refused every session that no task, goal or topic page records, so finished side quests stayed open until the operator closed them. Such a session may now end when its current turn ran `/vault-cli:session-close` and then printed the clean closer (`⚪ DONE` with `👤 You: nothing`). It still stays open when it is only idle, has an open question, is held by the operator, is the only live session in a directory with uncommitted changes, has a message waiting, or is listed on an open page nobody owns; the refusal names the reason.

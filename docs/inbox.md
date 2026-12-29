@@ -44,8 +44,9 @@ answer never reached the session, so a redelivery may land.
 `state` is `accepted` when the child is busy and `delivered` when it was already
 idle and the turn was written at once. `400` for empty text, a negative expiry
 or a slash command off the allowlist; `404` for a session the daemon does not
-hold; `429` when the session already holds 100 unsettled items (see Expiry,
-retention and the pending bound).
+hold and that is no live tab session either; `429` when the session already holds
+100 unsettled items (see Expiry, retention and the pending bound). A tab session
+refuses a few more texts, see § What a tab refuses.
 
 ### GET /api/1.0/sessions/{id}/inbox
 
@@ -235,6 +236,21 @@ An id the supervisor does not hold is looked up in Claude Code's session registr
 session. Anything else stays `404`: an id nobody knows, a dead pid, or a headless
 session of another daemon, whose stdin this daemon does not own.
 
+### What a tab refuses
+
+Three texts a headless child accepts answer `400` for a tab, and nothing is
+recorded:
+
+| Text | Why |
+|---|---|
+| with a newline or another control character | every character is a key press. A newline may submit the first line early, and the others are commands to the terminal |
+| starting with `!` | the input box runs the rest as a shell command |
+| a slash command behind a space | the input box ignores the space, so the command would run without having been checked against the allowlist |
+
+Text of several lines is an open question, not a decision: it needs a way to type
+a line break that Claude Code never reads as Enter. `validateTabText` in
+`pkg/tab_inbox.go` is the one place to change.
+
 ### One writer
 
 Every write takes the session's lock in `SessionLocks`, keyed by session id, from
@@ -261,6 +277,12 @@ yet holds back the later ones of the same session, never those of another.
 7. Read the transcript from the saved size until it holds the message.
 
 A save that fails stops the delivery before the key press it was meant to record.
+
+| Wait | Length | When it is over |
+|---|---|---|
+| step 5, for the text to show | 3 seconds | the box holds something else: `unproven`. A menu or an unreadable screen: the next sweep continues with § After a restart |
+| step 7, for the transcript | 3 minutes | `unproven`. Claude Code writes its transcript late, a minute has been seen |
+| for a session missing from the registry | 5 minutes | its items read `session-ended`. A session that is closed and resumed keeps them |
 
 ### What proves a delivery
 
@@ -293,6 +315,9 @@ a headless item never reaches today:
 | `expired` | the deadline passed and nothing was ever typed |
 | `session-ended` | the session left before the item settled |
 | `unproven` | keys were sent and the transcript never showed the message; `reason` says how far it got. Never sent again by the daemon |
+
+An `unproven` item keeps its `answer_id`: the answer may have arrived, so a
+repeated message returns the item instead of sending it again.
 
 `ran` for a tab does not promise a turn of its own: Claude Code may take a queued
 message into the running turn.

@@ -31,17 +31,47 @@ type inboxRequest struct {
 // message about a sign the caller never sent.
 const maxInboxExpirySeconds = int64(1<<63-1) / int64(time.Second)
 
-// handleInbox records an item for a headless child (POST) and lists what the
-// child retains (GET).
+// sessionInbox is the inbox of any session: the supervisor's for a child it holds,
+// the tab inbox for an id it does not.
+//
+// The supervisor keeps refusing a tab session with ErrSessionNotFound. The fleet
+// verbs rely on that refusal to tell the two apart, so the choice is made here.
+type sessionInbox struct {
+	supervisor pkg.Supervisor
+	tabs       pkg.TabInbox
+}
+
+func (s sessionInbox) enqueue(
+	ctx context.Context,
+	id string,
+	request pkg.InboxRequest,
+) (pkg.InboxItem, bool, error) {
+	item, deduplicated, err := s.supervisor.Enqueue(ctx, id, request)
+	if s.tabs != nil && errors.Is(err, pkg.ErrSessionNotFound) {
+		return s.tabs.Enqueue(ctx, id, request)
+	}
+	return item, deduplicated, err
+}
+
+func (s sessionInbox) items(ctx context.Context, id string) ([]pkg.InboxItem, error) {
+	items, err := s.supervisor.Inbox(ctx, id)
+	if s.tabs != nil && errors.Is(err, pkg.ErrSessionNotFound) {
+		return s.tabs.Inbox(ctx, id)
+	}
+	return items, err
+}
+
+// handleInbox records an item for a session (POST) and lists what the session
+// retains (GET).
 //
 // POST answers 202 rather than 200 because recording is all it promises: the
-// item is written to the child at the next turn boundary, which may be now or
-// after a long turn, and the returned state says which.
+// item is written when the session can take it, which may be now or after a long
+// turn, and the returned state says which.
 func handleInbox(
 	ctx context.Context,
 	resp http.ResponseWriter,
 	req *http.Request,
-	supervisor pkg.Supervisor,
+	inbox sessionInbox,
 	id string,
 ) {
 	// Every session route clears the server's WriteTimeout before doing any work.
@@ -53,9 +83,9 @@ func handleInbox(
 	}
 	switch req.Method {
 	case http.MethodPost:
-		handleInboxPost(ctx, resp, req, supervisor, id)
+		handleInboxPost(ctx, resp, req, inbox, id)
 	case http.MethodGet:
-		items, err := supervisor.Inbox(ctx, id)
+		items, err := inbox.items(ctx, id)
 		if err != nil {
 			writeError(resp, statusFor(err), err)
 			return
@@ -76,7 +106,7 @@ func handleInboxPost(
 	ctx context.Context,
 	resp http.ResponseWriter,
 	req *http.Request,
-	supervisor pkg.Supervisor,
+	inbox sessionInbox,
 	id string,
 ) {
 	var body inboxRequest
@@ -95,7 +125,7 @@ func handleInboxPost(
 			errors.Errorf(ctx, "expires_in_seconds %d is out of range", body.ExpiresInSeconds))
 		return
 	}
-	item, deduplicated, err := supervisor.Enqueue(ctx, id, pkg.InboxRequest{
+	item, deduplicated, err := inbox.enqueue(ctx, id, pkg.InboxRequest{
 		Text:      body.Text,
 		ExpiresIn: time.Duration(body.ExpiresInSeconds) * time.Second,
 		AnswerID:  body.AnswerID,

@@ -516,8 +516,9 @@ func main() {
 
 	registry := pkg.NewSessionRegistry("")
 	heartbeats := pkg.NewHeartbeatClient(*f.attentionURL, nil)
+	tabInbox := newTabInbox(ctx, *f.stateDir, registry, locks)
 	mux := newMux(
-		supervisor, sequencer, locks,
+		supervisor, sequencer, locks, tabInbox,
 		registry, heartbeats,
 		sweepGateConfigFromFlags(f.sweepGate),
 		*f.listen, *f.mcpTurnTimeout,
@@ -540,7 +541,7 @@ func main() {
 	)
 
 	startDaemonJobs(
-		ctx, supervisor, registry, heartbeats, f.sweepGate, f.sessionCensus, f.sessionCensusDaily,
+		ctx, supervisor, tabInbox, registry, heartbeats, f.sweepGate, f.sessionCensus, f.sessionCensusDaily,
 		families, sharedIndex,
 	)
 
@@ -1125,11 +1126,42 @@ func runMCPStdio(logPath, wrapperURL, sessionID string, hold time.Duration) {
 	}
 }
 
+// newTabInbox builds the inbox of the interactive tab sessions, or nil when its
+// directory cannot be resolved: an item that cannot be stored must not be
+// accepted, so the inbox route then answers 404 for a tab, as it did before.
+//
+// locks is the daemon's one set, shared with every other writer of a session.
+func newTabInbox(
+	ctx context.Context,
+	stateDir string,
+	registry pkg.SessionRegistry,
+	locks *pkg.SessionLocks,
+) pkg.TabInbox {
+	dir, err := pkg.TabInboxDir(ctx, stateDir)
+	if err != nil {
+		log.Printf("WARNING: tab inbox disabled: %v", err)
+		return nil
+	}
+	return pkg.NewTabInbox(
+		ctx,
+		pkg.NewTabInboxStore(dir),
+		registry,
+		pkg.NewTabTerminals(
+			registry, pkg.NewWeztermPaneDriver(""), pkg.NewDtachTabSocket(), pkg.ReadDtachSnapshot,
+		),
+		pkg.NewTabTranscripts(pkg.DefaultProjectsDir()),
+		locks,
+		libtime.NewCurrentDateTime(),
+		pkg.DefaultTabInboxTiming(),
+	)
+}
+
 // newMux mounts every route the daemon serves.
 func newMux(
 	supervisor pkg.Supervisor,
 	sequencer pkg.Sequencer,
 	locks *pkg.SessionLocks,
+	tabInbox pkg.TabInbox,
 	registry pkg.SessionRegistry,
 	heartbeats pkg.HeartbeatReader,
 	sweepCfg sweepgate.Config,
@@ -1172,6 +1204,8 @@ func newMux(
 		// degrade to unknown on a read failure rather than to absent.
 		PS:     pkg.NewPsReader(pkg.OraclePsTimeout),
 		Ledger: pkg.NewLedgerLookup(attentionURL, nil, now),
+		// The inbox of the sessions the supervisor does not hold.
+		TabInbox: tabInbox,
 	}
 	mux.Handle("/api/1.0/sessions/", handler.Session(supervisor, sequencer, locks, sessionExtras, tierGuard))
 	// The batched activity read: the same definition of activity the per-session
