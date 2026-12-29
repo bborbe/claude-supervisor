@@ -4,13 +4,64 @@
 |---|---|
 | Package | `pkg/hook` |
 | Entry point | `cmd/hook` → `/opt/homebrew/bin/claude-supervisor-hook` (the `claude-wrapper` cask) |
-| Registered | `~/.claude/settings.json` → `PreToolUse` on `*`, as `claude-supervisor-hook \|\| exit 2` |
+| Registered | `~/.claude/settings.json` → `PreToolUse` on `*`, as the timeout-guarded entry below, `"timeout": 15` |
 | Fails | **closed** — a binary that cannot answer refuses every tool call |
 | Tests | `pkg/hook/*_test.go` (Ginkgo), `make precommit` |
 | Installed by | `brew install --cask claude-wrapper` (dev fallback: `make install-hook` → `~/.claude/hooks/hook`) |
 
 This page is the extension guide: what decides a command, how to teach the guard a
 new shape, and how to prove the change without regressing anything.
+
+## The settings entry — bounded and fail-closed
+
+`~/.claude/settings.json` registers the hook three times — `PreToolUse` (the guard),
+`PostToolUse` and `PostToolUseFailure` — each entry with this command and
+`"timeout": 15`:
+
+```sh
+/opt/homebrew/bin/gtimeout -k 2 10 /opt/homebrew/bin/claude-supervisor-hook || { rc=$?; if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then echo "claude-supervisor-hook timed out after 10 s — refusing the tool call" >&2; fi; exit 2; }
+```
+
+Two bounds, and the inner one is the one that fails closed:
+
+- **The harness `timeout` (15 s)** caps a hook call that does not answer. It is not
+  fail-closed on its own: on a timeout the harness cancels the hook
+  (`hook_cancelled`, `timedOut: true`) and runs the tool call anyway — observed
+  2026-12-29, when a hung `/opt/homebrew/bin/claude-supervisor-hook || exit 2` entry
+  hit the harness default of 600 s 529 times and the tool calls still ran.
+- **The `gtimeout` wrapper (10 s)** ends the hook before the harness timeout and
+  turns a timeout into exit 2 with a message naming the hook. On the PreToolUse
+  entry exit 2 blocks the tool call; on the PostToolUse and PostToolUseFailure
+  entries the call has already run and exit 2 only surfaces the message. A guard
+  deny or a crash exits non-zero and still becomes exit 2 through the
+  `|| { ... exit 2; }` arm.
+
+`~/.claude/settings.json` is not versioned (it is gitignored in `bborbe/claude`), so
+this page is the source of the entry shape.
+
+## Post-install check
+
+`~/.local/bin/sign-local-binaries` (the launchd `com.github.bborbe.local-autosign`
+job, which signs the cask binaries after an install) starts the check in its own
+session, so launchd does not end it with the autosign job's process group:
+
+```sh
+/usr/bin/python3 -c 'import subprocess,sys; subprocess.Popen([sys.argv[1]], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)' "$HOME/.local/bin/hook-health-check"
+```
+
+The script is `scripts/hook-health-check.sh` in this repo, installed to
+`~/.local/bin/hook-health-check`. The autosign job runs every 60 s, not only after
+an install, so the check exits at once unless the hook binary changed since the
+last completed check (resolved target + mtime + inode vs
+`~/.claude/state/hook-health/last-state`). It probes the installed hook every 30 s
+for 5 minutes (10 probes; two missing answers in a row is a failure). On failure it
+samples a hung process, then posts an operator card asking for a reinstall
+(`attention-controller-approve-run` — it never reinstalls by itself, and needs no
+Claude session to report). One check at a time (mkdir lock holding the pid; a lock
+whose owner is gone is stale and is taken over); log
+`~/.claude/state/hook-health/check.log`. `make check-hook-health-check` (in
+`make precommit`) runs the script against stand-ins only and proves the
+fingerprint, failure and lock cases.
 
 ## Why it lives here
 
@@ -120,6 +171,72 @@ Two rules that example earned:
   fixed. `if [ -f x ]; then ls; fi` did exactly that during this guard's first build;
   the unit table missed it because its `if` case returned early on a nested loop and
   never reached `Else`.
+
+## The operator's flag
+
+`OperatorFlagGuard` protects the flag the operator sets on a task, goal or topic. On
+2026-12-27 a headless worker removed one 14 seconds after it was set, because it still
+followed an answer from the day before.
+
+| `vault-cli task\|goal\|topic` call | Passes when |
+|---|---|
+| removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at`, and it has not run headless since |
+| sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
+| the same with a field, value or vault the shell computes, or a flag write on a page it computes | never: the command has to be written out |
+| another field (`status`, `phase`, …) with a page the shell computes in quotes | always: a literal non-flag field cannot change a flag |
+| an operator flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
+| a direct `flag_set_by` / `flag_set_at` write | never: the provenance is written only with the flag |
+
+`bash -c` and `eval` strings are read too, also behind wrappers such as `env`, `sudo`
+and `timeout`, and fish's `-C` / `--command`. Refused are: a page, field, value, vault or
+shell string the command computes; a write nested more than three shells deep; a shell
+fed on stdin (a heredoc, redirection or pipe, also on a compound command such as
+`{ bash; } <<EOF`, `-s`, or a `/dev/stdin` / `/dev/fd/N` script operand); a command the
+bash parser cannot read that names vault-cli or a flag field (zsh-only syntax); an
+unquoted pathname glob or brace expansion in a write's arguments, including one a
+variable expands to; an alias naming vault-cli or holding a
+computed value, also behind `command` or `builtin`; `xargs` running vault-cli (it appends
+its own arguments), or an `xargs` placeholder inside an `env -S` or `sudo -s` / `sudo -i`
+command string; `--config` on the write; and a write without `--vault` after a `cd`,
+`pushd` or `popd` (also through `command`, `builtin` or `eval`) or an `env -C` /
+`sudo -D` in the same command. A shell with a process-substitution
+script (`bash <(…)`, also `$SHELL <(…)`) is refused. `find -exec`, `source`, `.`, `ssh`,
+`docker` and `osascript` are refused when their arguments name vault-cli or a shell, and
+`find -exec` and `source`/`.`/`su`/`watch`/`ssh`/`docker`/`osascript` when an argument is
+computed. An ssh `-o ProxyCommand` or `-o LocalCommand` is read as the shell command it
+runs. An unquoted variable is split the
+way the shell splits it, so a command line held in one is seen; an empty expansion
+contributes nothing to its word (`fl${X}ag` with `X` empty is `flag`); a variable a
+subshell, branch, loop, prefix or indexed assignment, `read` (also `builtin read`),
+`unset`, `eval`, `source`, `mapfile`/`readarray`, `getopts`, `printf -v`, `let`,
+`((X=…))`/`X++`, a nameref (`declare -n`, `local -n`, `typeset -n`) or a shell function
+can change is treated as unknown. The page is read through the installed vault-cli: with
+`--vault` from that vault, and without it from every configured vault, because vault-cli
+runs a call without `--vault` over every configured vault; an operator flag in any of
+them counts. An interpreter one-liner whose inline code
+(`python3 -c`, `perl -e`, `php -r`, `awk` program) names vault-cli or is a computed
+value (`python3 -c "$CODE"`) is refused. A
+computed program is refused when it is a bare word, when its arguments look like a flag
+write or name vault-cli or a shell, when it carries a shell's command option (also fish's
+`-C`), or when an `eval` follows it.
+
+A flag that is not the operator's can be removed freely. The operator's board does not
+run this hook, and neither does a shell outside Claude Code; a command run inside any
+Claude Code session does. A refused session posts the command as an approval card with
+`attention-controller-approve-run`, which runs it outside the hook.
+
+**The proof is the transcript, never the caller.** `ReadOperatorInput` counts a written
+message (`origin.kind: human` with `promptSource` `typed`, `queued` or
+`suggestion_accepted`), one written while the session was busy (a `queued_command`
+attachment with a human origin) and an answered question. A slash command does not count
+although it is marked human, because the fleet starts its tabs with one. Nothing in a
+headless session (`entrypoint: sdk-cli`) counts. When Claude Code adds another
+`promptSource`, it does not count until it is added there.
+
+**What it does not see:** a direct edit of the page file, a script file that calls
+vault-cli, an HTTP call to vault-api, and a human record a session appends to its own
+transcript file by hand. In a tab, a newer message about something else counts too, and
+so does text the fleet types into the pane.
 
 ## Prove it
 

@@ -5,6 +5,7 @@
 package fleetscreen_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -315,5 +316,73 @@ var _ = ginkgo.Describe("Run", func() {
 		code = fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-lines", linesPath}, &out, &errOut, fixedNow)
 		gomega.Expect(code).To(gomega.Equal(fleetscreen.ExitFailed))
 		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("cannot write"))
+	})
+
+	ginkgo.It("prints both paths with line and byte counts as the confirmation on --append-tail", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		renderPath := filepath.Join(dir, "r.render")
+		screenPath := filepath.Join(dir, "r.screen")
+		gomega.Expect(os.WriteFile(renderPath, []byte("FLEET ROUND r — render\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(screenPath, []byte("Fleet round r · render: "+renderPath+"\nchanged: 1\n"), 0o600)).To(gomega.Succeed())
+		tailPath := filepath.Join(root, "tail.txt")
+		gomega.Expect(os.WriteFile(tailPath, []byte("ROUND OVER BUDGET — ran 10s\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		render, err := os.ReadFile(renderPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		screen, err := os.ReadFile(screenPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(fmt.Sprintf(
+			"appended: 1 verdict line(s) — %s (%d lines, %d bytes), %s (%d lines, %d bytes)",
+			renderPath, strings.Count(string(render), "\n"), len(render),
+			screenPath, strings.Count(string(screen), "\n"), len(screen))))
+	})
+
+	ginkgo.It("confirms only the screen on --append-tail when the round has no render", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		renderPath := filepath.Join(dir, "r.render")
+		screenPath := filepath.Join(dir, "r.screen")
+		tailPath := filepath.Join(root, "tail.txt")
+		gomega.Expect(os.WriteFile(tailPath, []byte("ROUND OVER BUDGET — ran 10s\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-tail", tailPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		gomega.Expect(renderPath).NotTo(gomega.BeAnExistingFile())
+		screen, err := os.ReadFile(screenPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(out.String()).To(gomega.Equal(fmt.Sprintf(
+			"appended: 1 verdict line(s) — %s (%d lines, %d bytes); no render for this round, %s not written\n",
+			screenPath, strings.Count(string(screen), "\n"), len(screen), renderPath)))
+	})
+
+	ginkgo.It("prints both paths with line and byte counts as the confirmation on --append-lines", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		dir := filepath.Join(root, "fleet-handback")
+		gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		renderPath := filepath.Join(dir, "r.render")
+		screenPath := filepath.Join(dir, "r.screen")
+		gomega.Expect(os.WriteFile(renderPath, []byte("FLEET ROUND r — render\n"), 0o600)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(screenPath, []byte("Fleet round r · render: "+renderPath+"\nchanged: 1\n"), 0o600)).To(gomega.Succeed())
+		linesPath := filepath.Join(root, "lines.txt")
+		gomega.Expect(os.WriteFile(linesPath, []byte("flagged drive: opened Row A\n"), 0o600)).To(gomega.Succeed())
+
+		var out, errOut strings.Builder
+		code := fleetscreen.Run([]string{"--round", "r", "--dir", dir, "--append-lines", linesPath}, &out, &errOut, fixedNow)
+		gomega.Expect(code).To(gomega.Equal(0), errOut.String())
+		render, err := os.ReadFile(renderPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		screen, err := os.ReadFile(screenPath)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(out.String()).To(gomega.ContainSubstring(fmt.Sprintf(
+			"appended: 1 line(s) — %s (%d lines, %d bytes), %s (%d lines, %d bytes)",
+			renderPath, strings.Count(string(render), "\n"), len(render),
+			screenPath, strings.Count(string(screen), "\n"), len(screen))))
 	})
 })

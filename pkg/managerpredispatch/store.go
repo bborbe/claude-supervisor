@@ -347,7 +347,12 @@ func (e *gateEnv) advanceRecordedAt(subject string, recordedAt *string) error {
 	return nil
 }
 
-func (e *gateEnv) snapshotTasks(tracked []*task, buckets map[string]string, now time.Time) *jsonObject {
+func (e *gateEnv) snapshotTasks(
+	tracked []*task,
+	buckets map[string]string,
+	now time.Time,
+	prev map[string]snapshotTaskPrevious,
+) *jsonObject {
 	tasks := newJSONObject()
 	for _, item := range tracked {
 		entry := newJSONObject()
@@ -361,6 +366,15 @@ func (e *gateEnv) snapshotTasks(tracked []*task, buckets map[string]string, now 
 		entry.set("liveness", liveness)
 		entry.set("stuck", item.Stuck)
 		entry.set("progress_hash", item.ProgressHash)
+		// attention-controller's sweep gate classifier reads this snapshot as
+		// its log change clock (`sweepGateApplyLogChangeClock`): it keeps
+		// progress_changed_at while the hash is unchanged and resets it to now
+		// when the hash moved. A snapshot written without the field resets the
+		// clock on every manager round, so a log-backed stuck session would
+		// never be reported stuck.
+		if item.HasLog {
+			entry.set("progress_changed_at", taskProgressChangedAt(prev[item.Name], item, now))
+		}
 		entry.set("met", item.Met)
 		// ⚠️ The sweep gate classifier reads this snapshot too: it emits the
 		// `defer due` transition on a row crossing from deferred to due. A
@@ -379,6 +393,76 @@ func (e *gateEnv) snapshotTasks(tracked []*task, buckets map[string]string, now 
 		tasks.set(item.Name, entry)
 	}
 	return tasks
+}
+
+// snapshotTaskPrevious is the prior snapshot entry the log change clock reads:
+// the progress hash it carried and the change instant it recorded.
+type snapshotTaskPrevious struct {
+	ProgressHash      string
+	ProgressChangedAt string
+}
+
+// taskProgressChangedAt is the log file's change clock as the shared snapshot
+// carries it, matching attention-controller's sweepGateApplyLogChangeClock:
+// the previous snapshot's value while the progress hash is unchanged, now when
+// it moved or on first sight. RFC3339Nano — libtime.DateTime.String()'s format,
+// which is what the controller writes and parses.
+func taskProgressChangedAt(previous snapshotTaskPrevious, item *task, now time.Time) string {
+	if previous.ProgressChangedAt != "" && previous.ProgressHash == item.ProgressHash {
+		if _, err := time.Parse(time.RFC3339Nano, previous.ProgressChangedAt); err == nil {
+			return previous.ProgressChangedAt
+		}
+	}
+	return now.Format(time.RFC3339Nano)
+}
+
+// readLoopSnapshotPrevious reads the shared snapshot's per-task entries before
+// the snapshot is overwritten. A missing or unreadable snapshot is empty: the
+// clock then starts at now, the same answer the controller gives on a first
+// sighting.
+func (e *gateEnv) readLoopSnapshotPrevious(path string) map[string]snapshotTaskPrevious {
+	out := map[string]snapshotTaskPrevious{}
+	data, err := readFileWithLegacy(path)
+	if err != nil {
+		return out
+	}
+	parsed, err := parseJSONValue(e.ctx, data)
+	if err != nil {
+		return out
+	}
+	root, ok := parsed.(*jsonObject)
+	if !ok {
+		return out
+	}
+	tasksValue, ok := root.get("tasks")
+	if !ok {
+		return out
+	}
+	tasks, ok := tasksValue.(*jsonObject)
+	if !ok {
+		return out
+	}
+	for _, name := range tasks.keys {
+		entryValue, _ := tasks.get(name)
+		entry, ok := entryValue.(*jsonObject)
+		if !ok {
+			continue
+		}
+		hashValue, _ := entry.get("progress_hash")
+		stampValue, _ := entry.get("progress_changed_at")
+		out[name] = snapshotTaskPrevious{
+			ProgressHash:      snapshotString(hashValue),
+			ProgressChangedAt: snapshotString(stampValue),
+		}
+	}
+	return out
+}
+
+// snapshotString reads a decoded JSON scalar as a string; anything that is not
+// a string reads as empty.
+func snapshotString(value any) string {
+	text, _ := value.(string)
+	return text
 }
 
 // classifierRowBuckets reads this tick's classifier rows and maps each task
@@ -411,6 +495,7 @@ func (e *gateEnv) saveLoopSnapshot(
 	recordedAt *string,
 ) (string, error) {
 	path := e.loopSnapshotPath(vault, subject)
+	prev := e.readLoopSnapshotPrevious(path)
 	payload := newJSONObject()
 	if recordedAt != nil {
 		payload.set("recorded_at", *recordedAt)
@@ -420,7 +505,7 @@ func (e *gateEnv) saveLoopSnapshot(
 	payload.set("writer", "claude-wrapper manager-predispatch")
 	payload.set("fail_open", nil)
 	payload.set("events", []any{})
-	payload.set("tasks", e.snapshotTasks(tracked, buckets, time.Now()))
+	payload.set("tasks", e.snapshotTasks(tracked, buckets, time.Now(), prev))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return path, err
 	}
