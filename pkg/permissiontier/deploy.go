@@ -270,6 +270,21 @@ var xargsValueFlags = map[string]bool{
 	"-L": true, "--max-lines": true, "-s": true, "--max-chars": true,
 	"-d": true, "--delimiter": true, "-E": true, "--eof": true,
 	"-a": true, "--arg-file": true, "-I": true, "--replace": true,
+	"-J": true, "--replace-str": true, "-R": true,
+}
+
+// ownDaemonUnsafeHeadForm fails closed when a command word is an expansion or
+// glob that could resolve to brew — `timeout -s KILL $CMD install
+// claude-wrapper` hides `$CMD` behind the wrapper's value flag — and the
+// remaining words read like an own-daemon install if the word were brew.
+func ownDaemonUnsafeHeadForm(argv []string) string {
+	if len(argv) == 0 || !unsafeBrewOperand(argv[0]) {
+		return ""
+	}
+	if ownDaemonInstallForm(append([]string{"brew"}, argv[1:]...)) != "" {
+		return "unverifiable"
+	}
+	return ""
 }
 
 // ownDaemonExpandedForm runs the own-daemon checks over the clean argv — the
@@ -283,6 +298,9 @@ func ownDaemonExpandedForm(argv []string, depth int) string {
 	if form := ownDaemonInstallForm(argv); form != "" {
 		return form
 	}
+	if form := ownDaemonUnsafeHeadForm(argv); form != "" {
+		return form
+	}
 	base := path.Base(argv[0])
 	if base == "xargs" {
 		if cmd, ok := xargsCommand(argv); ok {
@@ -290,6 +308,9 @@ func ownDaemonExpandedForm(argv []string, depth int) string {
 				return form
 			}
 			if form := ownDaemonXargsForm(cmd); form != "" {
+				return form
+			}
+			if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
 				return form
 			}
 		}
@@ -319,11 +340,17 @@ func ownDaemonExpandedForm(argv []string, depth int) string {
 			if form := ownDaemonInstallForm(argv[i:]); form != "" {
 				return form
 			}
+			if form := ownDaemonUnsafeHeadForm(argv[i:]); form != "" {
+				return form
+			}
 			if cmd, ok := xargsCommand(argv[i:]); ok {
 				if form := ownDaemonInstallForm(cmd); form != "" {
 					return form
 				}
 				if form := ownDaemonXargsForm(cmd); form != "" {
+					return form
+				}
+				if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
 					return form
 				}
 			}

@@ -241,12 +241,14 @@ func loopWords(loops []loopBinding, varName string) ([]string, bool) {
 // expandLoopVarSlices resolves every bound loop variable in argv, returning the
 // concrete word lists the segment can run. ok is false when argv names no bound
 // variable; at most 64 combinations are returned.
-func expandLoopVarSlices(argv []string, loops []loopBinding) ([][]string, bool) {
+func expandLoopVarSlices(argv []string, loops []loopBinding) ([][]string, bool, bool) {
 	results := make([][]string, 0, 4)
 	found := false
+	capped := false
 	var walk func(remaining, acc []string)
 	walk = func(remaining, acc []string) {
 		if len(results) >= 64 {
+			capped = true
 			return
 		}
 		if len(remaining) == 0 {
@@ -271,9 +273,9 @@ func expandLoopVarSlices(argv []string, loops []loopBinding) ([][]string, bool) 
 	}
 	walk(argv, nil)
 	if !found {
-		return nil, false
+		return nil, false, false
 	}
-	return results, len(results) > 0
+	return results, len(results) > 0, capped
 }
 
 // unquotedBraceExpansion reports a `{a,b}` that bash would brace-expand — i.e. one outside
@@ -386,6 +388,9 @@ func segmentForm(
 			if form := ownDaemonXargsForm(cmd); form != "" {
 				return form, nil
 			}
+			if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
+				return form, nil
+			}
 		}
 	}
 	raw, err := splitWords(seg)
@@ -419,11 +424,17 @@ func segmentForm(
 			if form := ownDaemonInstallForm(cleanRaw[i:]); form != "" {
 				return form, nil
 			}
+			if form := ownDaemonUnsafeHeadForm(cleanRaw[i:]); form != "" {
+				return form, nil
+			}
 			if cmd, ok := xargsCommand(cleanRaw[i:]); ok {
 				if form := ownDaemonInstallForm(cmd); form != "" {
 					return form, nil
 				}
 				if form := ownDaemonXargsForm(cmd); form != "" {
+					return form, nil
+				}
+				if form := ownDaemonUnsafeHeadForm(cmd); form != "" {
 					return form, nil
 				}
 			}
@@ -635,7 +646,10 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			}
 		}
 		if len(loops) > 0 {
-			if resolved, ok := expandLoopVarSlices(cleanArgv, loops); ok {
+			if resolved, ok, capped := expandLoopVarSlices(cleanArgv, loops); ok {
+				if capped {
+					return "", unverifiable("loop expansion exceeds 64 combinations")
+				}
 				for _, words := range resolved {
 					if form := ownDaemonExpandedForm(words, depth); form != "" {
 						return form, nil

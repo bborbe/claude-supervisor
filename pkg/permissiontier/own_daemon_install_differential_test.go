@@ -205,12 +205,15 @@ func loadBaseline() map[string]string {
 // (or a brew expansion that could resolve to one), so an unverifiable upward
 // move is attributable to the own-daemon form and not some other rule.
 func ownDaemonInstallShape(cmd string) bool {
-	if !strings.Contains(cmd, "brew") {
-		return false
+	hasVerb := strings.Contains(cmd, "install") || strings.Contains(cmd, "upgrade") ||
+		strings.Contains(cmd, "reinstall")
+	if strings.Contains(cmd, "brew") {
+		return hasVerb || strings.Contains(cmd, "$VERB") || strings.Contains(cmd, "$CASKS")
 	}
-	return strings.Contains(cmd, "install") || strings.Contains(cmd, "upgrade") ||
-		strings.Contains(cmd, "reinstall") || strings.Contains(cmd, "$VERB") ||
-		strings.Contains(cmd, "$CASKS")
+	hasCask := strings.Contains(cmd, "attention-controller") ||
+		strings.Contains(cmd, "claude-wrapper")
+	hasExpansion := strings.Contains(cmd, "$") || strings.Contains(cmd, "__SUBST__")
+	return hasExpansion && (hasVerb || hasCask)
 }
 
 var _ = ginkgo.Describe("differential against origin/master", func() {

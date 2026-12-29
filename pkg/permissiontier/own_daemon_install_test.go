@@ -35,7 +35,7 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("bare operand without --cask", "brew upgrade claude-wrapper"),
 	)
 
-	// SC2 controls: a read-only Homebrew command, a Homebrew install that names
+	// Controls: a read-only Homebrew command, a Homebrew install that names
 	// nothing of ours, and a harmless read-only command keep the tier they had
 	// before the form existed. The form must not widen the operator's board.
 	ginkgo.DescribeTable("the control commands keep the tier they have today",
@@ -77,6 +77,13 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 			`python3 -c "import os; os.system('brew upgrade --cask firefox')"`, "manager"),
 		ginkgo.Entry("heredoc names another cask",
 			"cat <<'EOF'\nbrew upgrade --cask firefox\nEOF", "manager"),
+		ginkgo.Entry("env -iS brew info", "env -iS 'brew info attention-controller'", "manager"),
+		ginkgo.Entry("timeout value flag with non-brew expansion",
+			"timeout -s KILL $CMD ls", "manager"),
+		ginkgo.Entry("empty appdir value with foreign cask",
+			`brew install --appdir "" firefox`, "manager"),
+		ginkgo.Entry("empty appdir value on foreign upgrade",
+			`brew upgrade --appdir "" firefox`, "manager"),
 		ginkgo.Entry("harmless read-only command", "ls -la", "allowlist"),
 	)
 
@@ -171,6 +178,28 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 			"for c in brew; do env -u FOO $c upgrade >/dev/null; done", "own-daemon-install"),
 		ginkgo.Entry("interpreter text", `python3 -c "import os; os.system('brew upgrade --cask claude-wrapper')"`, "own-daemon-install"),
 		ginkgo.Entry("heredoc text", "cat <<'EOF'\nbrew upgrade --cask claude-wrapper\nEOF", "own-daemon-install"),
+		ginkgo.Entry("xargs -J replstr value flag",
+			"echo claude-wrapper | xargs -J % brew install %", "unverifiable"),
+		ginkgo.Entry("xargs -R value flag",
+			"echo claude-wrapper | xargs -R % brew install", "unverifiable"),
+		ginkgo.Entry("wrapper value flag hides command expansion",
+			"timeout -s KILL $CMD install claude-wrapper", "unverifiable"),
+		ginkgo.Entry("wrapper value flag hides upgrade expansion",
+			"timeout -s KILL $CMD upgrade", "unverifiable"),
+		ginkgo.Entry("flock value flag hides command expansion",
+			"flock -w 5 $LOCK $CMD install claude-wrapper", "unverifiable"),
+		ginkgo.Entry("env clustered -iS install", "env -iS 'brew install claude-wrapper'", "own-daemon-install"),
+		ginkgo.Entry("env clustered -iS upgrade", "env -iS 'brew upgrade'", "own-daemon-install"),
+		ginkgo.Entry("env -S embedded stderr redirect", `env -S "brew upgrade 2>/dev/null"`, "own-daemon-install"),
+		ginkgo.Entry("env -S cask with embedded redirect",
+			`env -S "brew install --cask claude-wrapper 2>/dev/null"`, "own-daemon-install"),
+		ginkgo.Entry("empty appdir value with own cask",
+			`brew install --appdir "" attention-controller`, "own-daemon-install"),
+		ginkgo.Entry("empty appdir value on cask upgrade",
+			`brew upgrade --appdir "" claude-wrapper`, "own-daemon-install"),
+		ginkgo.Entry("loop expansion over 64 combinations fails closed",
+			"for a in 1 2 3 4 5 6 7 8 9; do for b in 1 2 3 4 5 6 7 8 9; do env -u FOO $CMD $a $b install claude-wrapper; done; done",
+			"unverifiable"),
 	)
 
 	ginkgo.It("does not panic on a redirect-only loop body", func() {

@@ -192,6 +192,14 @@ func cleanSegmentWords(toks []string) []string {
 // words before it. needTarget reports a redirect whose target is the next
 // token (`brew upgrade < /dev/null`, `brew upgrade >& /dev/null`).
 func cleanTokenWords(token string) ([]string, bool) {
+	if token == "" {
+		return []string{""}, false
+	}
+	if strings.ContainsAny(token, " \t\n") {
+		// splitWords only leaves whitespace inside a token when it was quoted,
+		// so a redirect-looking substring here is literal text, not a redirect.
+		return []string{token}, false
+	}
 	words := make([]string, 0, 1)
 	rest := token
 	for {
@@ -270,7 +278,7 @@ func expandEnvArgv(argv []string) ([]string, error) {
 		arg := args[i]
 		switch {
 		case arg == "--":
-			words = append(words, args[i+1:]...)
+			words = append(words, cleanWords(args[i+1:])...)
 			return words, nil
 		case arg == "-S" || arg == "--split-string":
 			if i+1 >= len(args) {
@@ -280,36 +288,79 @@ func expandEnvArgv(argv []string) ([]string, error) {
 			if err != nil {
 				return nil, err
 			}
-			words = append(words, split...)
+			words = append(words, cleanWords(split)...)
 			i += 2
 		case strings.HasPrefix(arg, "--split-string="):
 			split, err := splitWords(strings.TrimPrefix(arg, "--split-string="))
 			if err != nil {
 				return nil, err
 			}
-			words = append(words, split...)
-			i++
-		case strings.HasPrefix(arg, "-S") && len(arg) > 2:
-			split, err := splitWords(arg[2:])
-			if err != nil {
-				return nil, err
-			}
-			words = append(words, split...)
+			words = append(words, cleanWords(split)...)
 			i++
 		case envPattern.MatchString(arg):
 			i++
-		case strings.HasPrefix(arg, "-"):
-			if arg == "-u" || arg == "--unset" || arg == "-C" || arg == "--chdir" {
+		case strings.HasPrefix(arg, "--"):
+			if arg == "--unset" || arg == "--chdir" {
 				i += 2
 			} else {
 				i++
 			}
+		case strings.HasPrefix(arg, "-") && len(arg) > 1:
+			// Short flag cluster: -i, -u NAME, -C DIR, -S STRING, -iS STRING.
+			consumedNext := false
+			for j := 1; j < len(arg); j++ {
+				switch arg[j] {
+				case 'S':
+					val := arg[j+1:]
+					if val == "" {
+						if i+1 >= len(args) {
+							return nil, unverifiable("env -S with no string")
+						}
+						val = args[i+1]
+						consumedNext = true
+					}
+					split, err := splitWords(val)
+					if err != nil {
+						return nil, err
+					}
+					words = append(words, cleanWords(split)...)
+					j = len(arg)
+				case 'u', 'C', 'P':
+					if j+1 >= len(arg) && i+1 < len(args) {
+						consumedNext = true
+					}
+					j = len(arg)
+				}
+			}
+			if consumedNext {
+				i++
+			}
+			i++
 		default:
-			words = append(words, args[i:]...)
+			words = append(words, cleanWords(args[i:])...)
 			return words, nil
 		}
 	}
 	return words, nil
+}
+
+// cleanWords applies cleanTokenWords across a token list, dropping redirect
+// targets from an env -S split string (`env -S 'brew upgrade 2>/dev/null'`).
+func cleanWords(tokens []string) []string {
+	out := make([]string, 0, len(tokens))
+	skipNext := false
+	for _, token := range tokens {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		words, needTarget := cleanTokenWords(token)
+		out = append(out, words...)
+		if needTarget {
+			skipNext = true
+		}
+	}
+	return out
 }
 
 // stripRedirectTokens drops redirect operators and their targets from a raw
