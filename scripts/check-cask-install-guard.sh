@@ -71,6 +71,7 @@ if grep -qE '^homebrew_casks:' "$yaml"; then
 fi
 [ -f "$workflow" ] || die "no release workflow at $workflow"
 grep -q 'scripts/push-cask.sh' "$workflow" || die "the release workflow no longer pushes the cask through scripts/push-cask.sh"
+grep -q 'push-cask.sh dist/checksums.txt' "$workflow" || die "the release workflow no longer passes dist/checksums.txt to scripts/push-cask.sh"
 [ -f "$pusher" ] || die "no scripts/push-cask.sh at $pusher"
 grep -qF '[[:space:]]*binary "' "$pusher" || die "scripts/push-cask.sh no longer asserts the rendered cask has no binary stanza"
 grep -q 'claude-wrapper.cask.rb' "$pusher" || die "scripts/push-cask.sh no longer renders scripts/claude-wrapper.cask.rb"
