@@ -133,6 +133,16 @@ func (f *finishedFixture) transcript(m int, lines ...string) {
 	gomega.Expect(os.Chtimes(path, f.minute(m), f.minute(m))).To(gomega.Succeed())
 }
 
+// staleTranscript gives the session a second, older transcript, as a resume from
+// another directory leaves behind. Its directory sorts before the live one.
+func (f *finishedFixture) staleTranscript() {
+	path := filepath.Join(f.root, "projects", "a", finishedSID+".jsonl")
+	gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o755)).To(gomega.Succeed())
+	line := assistantLine(f.minute(-60), "👤 You: nothing") + "\n"
+	gomega.Expect(os.WriteFile(path, []byte(line), 0o600)).To(gomega.Succeed())
+	gomega.Expect(os.Chtimes(path, f.minute(-60), f.minute(-60))).To(gomega.Succeed())
+}
+
 func (f *finishedFixture) log() string { return strings.Join(f.lines, "\n") }
 
 // expectKept asserts the session stayed open, unasked, with the reason in the log.
@@ -263,6 +273,18 @@ var _ = ginkgo.Describe("FinishedCloser", func() {
 			gomega.Expect(f.pane.sent).To(gomega.HaveLen(2))
 		})
 
+		ginkgo.It("sees the prompt of a resumed session that left an older transcript behind", func() {
+			f := newFinishedFixture("topic", surfaceTab)
+			f.staleTranscript()
+			f.tickAt(15)
+			f.transcript(17,
+				transcriptLine("user", f.minute(16), "one more question"),
+				assistantLine(f.minute(17), "👤 You: nothing"))
+			f.tickAt(20)
+			f.tickAt(25)
+			gomega.Expect(f.closer.calls).To(gomega.BeEmpty())
+		})
+
 		ginkgo.It("does not take the ask itself or a tool result for a prompt", func() {
 			f := newFinishedFixture("topic", surfaceTab)
 			f.tickAt(15)
@@ -309,6 +331,16 @@ var _ = ginkgo.Describe("FinishedCloser", func() {
 			})
 
 			ginkgo.It("a session waiting for an answer", func() {
+				f.transcript(0, assistantLine(f.start, "👤 You: pick — 1. A · 2. B"))
+				f.tickAt(60)
+				gomega.Expect(f.closer.calls).To(gomega.BeEmpty())
+				gomega.Expect(f.pane.sent).To(gomega.BeEmpty())
+				gomega.Expect(f.log()).To(gomega.MatchRegexp(
+					"result=refused:(awaiting-answer|gate-held|gate-unanswerable)"))
+			})
+
+			ginkgo.It("a resumed session waiting for an answer", func() {
+				f.staleTranscript()
 				f.transcript(0, assistantLine(f.start, "👤 You: pick — 1. A · 2. B"))
 				f.tickAt(60)
 				gomega.Expect(f.closer.calls).To(gomega.BeEmpty())

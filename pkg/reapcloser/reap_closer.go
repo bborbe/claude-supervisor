@@ -199,7 +199,13 @@ func Classify(sessionID, projectsDir string) (string, string) {
 		return Unreadable, "closer: UNREADABLE (transcripts found: " +
 			strconv.Itoa(len(paths)) + ")"
 	}
-	timestamp, line, err, found := last(paths[0], ScanBytes)
+	return ClassifyTranscript(paths[0])
+}
+
+// ClassifyTranscript is Classify for a transcript the caller already resolved, for
+// callers that must judge a resumed session, whose id names more than one.
+func ClassifyTranscript(path string) (string, string) {
+	timestamp, line, err, found := last(path, ScanBytes)
 	if err != nil {
 		return Unreadable, "closer: UNREADABLE (" + errorKind(err) + ")"
 	}

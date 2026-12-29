@@ -175,19 +175,23 @@ func (f *FinishedCloser) handle(ctx context.Context, row pkg.FinishedRow) string
 	if row.OpenPage != "" {
 		return f.refuse(row, TokenUnfinishedPage, "the session also holds the unfinished "+row.OpenPage)
 	}
-	if token, detail := f.guard(ctx, live, entry); token != "" {
-		return f.refuse(row, token, detail)
-	}
 	idle, known := TranscriptAge(f.now(), row.SessionID, f.Deps.ProjectsDir)
 	if !known {
 		return f.refuse(row, TokenIdleAgeUnknown, "the session's transcript could not be read")
 	}
-	verdict, _ := reapcloser.Classify(row.SessionID, f.Deps.ProjectsDir)
+	ask, asked := f.asked[row.SessionID]
+	if !asked && idle < f.floor() {
+		return tokenUnderFloor
+	}
+	if token, detail := f.guard(ctx, live, entry); token != "" {
+		return f.refuse(row, token, detail)
+	}
+	transcript := resolveTranscriptPath(f.Deps.ProjectsDir, row.SessionID)
+	verdict, _ := reapcloser.ClassifyTranscript(transcript)
 	if verdict == reapcloser.Parked {
 		return f.refuse(row, TokenAwaitingAnswer, "the session's last closer waits for the operator")
 	}
-	ask, asked := f.asked[row.SessionID]
-	if asked && promptedSince(resolveTranscriptPath(f.Deps.ProjectsDir, row.SessionID), ask.at) {
+	if asked && promptedSince(transcript, ask.at) {
 		// Somebody is using the session again: the floor starts over.
 		delete(f.asked, row.SessionID)
 		asked = false

@@ -15,7 +15,8 @@ disabled is not served.
 ## The steps
 
 The job ticks every 5 minutes. A session must have been idle for 15 minutes, measured
-by its transcript's age.
+by its transcript's age. A resumed session has one transcript per directory it ran in;
+every check reads the newest.
 
 1. **Ask.** A tab gets `/vault-cli:session-close` typed into its pane, once, so notes and
    progress are saved. Skipped when the transcript shows the close already ran, when no

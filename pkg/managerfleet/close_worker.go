@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/stuckidle"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -622,16 +622,13 @@ func heldReason(store, sessionID string) (string, bool) {
 	return "held", true
 }
 
-// resolveTranscriptPath finds the session's transcript, or "" when absent.
+// resolveTranscriptPath finds the session's live transcript, or "" when absent. A
+// resumed session has one per directory it ran in; the live one is the newest.
 func resolveTranscriptPath(projectsDir, sessionID string) string {
 	if projectsDir == "" || sessionID == "" {
 		return ""
 	}
-	matches, err := filepath.Glob(filepath.Join(projectsDir, "*", sessionID+".jsonl"))
-	if err != nil || len(matches) == 0 {
-		return ""
-	}
-	return matches[0]
+	return stuckidle.ResolveTranscript(sessionID, projectsDir)
 }
 
 // toOccupantMap adapts the registry slice to OtherOccupants' map shape.
