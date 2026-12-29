@@ -420,3 +420,50 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		gomega.Expect(anchor.GateUncarded(ctx, "sid-1")).To(gomega.BeFalse())
 	})
 })
+
+var _ = ginkgo.Describe("log-file tail readers", func() {
+	ginkgo.It("takes the last entry line and skips the log frontmatter", func() {
+		logText := "---\npage_type: log\n---\n\n- 2026-12-23 — a\n- 2026-12-24 — later (on CI green): merge it\n"
+		gomega.Expect(managerfleet.LastLogLine(logText)).To(
+			gomega.Equal("- 2026-12-24 — later (on CI green): merge it"))
+		gomega.Expect(managerfleet.LastLogLine("---\npage_type: log\n---\n")).To(gomega.Equal(""))
+	})
+	ginkgo.It("reads the held-awaiting phrase from the log tail", func() {
+		gomega.Expect(managerfleet.GateDeclaredTail("# Tasks\n- [ ] x\n", "- 2026-12-24 — waiting on the operator")).
+			To(gomega.BeTrue())
+		gomega.Expect(managerfleet.GateDeclaredTail("# Tasks\n- [ ] x\n", "- 2026-12-24 — done")).To(gomega.BeFalse())
+	})
+	ginkgo.It("reads a card id from the log tail", func() {
+		gomega.Expect(managerfleet.CardRecordedTail("", "- 2026-12-24 — card 0123456789abcdef0123456789abcdef")).
+			To(gomega.BeTrue())
+		gomega.Expect(managerfleet.CardRecordedTail("", "- 2026-12-24 — none")).To(gomega.BeFalse())
+	})
+})
+
+// logVault is a fakeVault that serves a page's log file and records the names
+// WaitPageLog was asked for.
+type logVault struct {
+	fakeVault
+	names []string
+}
+
+func (v *logVault) WaitPageLog(_ context.Context, _, _, name string) (string, bool, error) {
+	v.names = append(v.names, name)
+	return "---\npage_type: log\n---\n\n- 2026-12-24 — waiting on the operator\n", true, nil
+}
+
+var _ = ginkgo.Describe("VaultAnchor log-file tail", func() {
+	ginkgo.It("reads the log file under the page title, not the row id", func() {
+		vault := &logVault{fakeVault: fakeVault{
+			rows: map[string][]pkg.VaultAPIRow{
+				"task": {{ID: "t1", Title: "A Task", SessionID: "sid-1", Status: "in_progress"}},
+			},
+			pages: map[string]pkg.VaultAPIPage{
+				"t1": {Body: "# Tasks\n\n- [ ] something\n"},
+			},
+		}}
+		anchor := &managerfleet.VaultAnchor{Client: vault}
+		gomega.Expect(anchor.GateUncarded(context.Background(), "sid-1")).To(gomega.BeTrue())
+		gomega.Expect(vault.names).To(gomega.Equal([]string{"A Task"}))
+	})
+})

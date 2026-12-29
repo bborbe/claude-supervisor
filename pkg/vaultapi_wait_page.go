@@ -29,6 +29,52 @@ type VaultWaitPage struct {
 	Flagged   bool
 	BlockedBy []string
 	Body      string
+	// Log is the page's log file content (logs/<kind>s/<name> Log.md), "" when
+	// the vault has no log file for the page. A reader takes the log's dated
+	// entries when it holds any, and falls back to the page's `# Progress`.
+	Log string
+}
+
+// logKindDir maps a page kind to its log folder name under logs/.
+func logKindDir(kind string) (string, bool) {
+	switch kind {
+	case "task":
+		return "tasks", true
+	case "goal":
+		return "goals", true
+	case "topic":
+		return "topics", true
+	}
+	return "", false
+}
+
+// WaitPageLog reads a page's log file content through the vault-api `pages`
+// route, scoped to the vault. found is false when the vault has no log file
+// for that page (a 404 is an answer, not an outage).
+func (c HTTPVaultAPIClient) WaitPageLog(
+	ctx context.Context,
+	vault, kind, name string,
+) (string, bool, error) {
+	dir, ok := logKindDir(kind)
+	if !ok {
+		return "", false, nil
+	}
+	var payload struct {
+		Content string `json:"content"`
+	}
+	relPath := "logs/" + dir + "/" + name + " Log.md"
+	path := "pages/" + escapePathKeepingSlashes(relPath)
+	if strings.TrimSpace(vault) != "" {
+		path += "?vault=" + url.QueryEscape(vault)
+	}
+	found, err := c.getOptional(ctx, path, &payload)
+	if err != nil {
+		return "", false, err
+	}
+	if !found {
+		return "", false, nil
+	}
+	return payload.Content, true, nil
 }
 
 // WaitPage reads one task, goal or topic page by title. The task route takes
@@ -78,6 +124,9 @@ func (c HTTPVaultAPIClient) WaitPage(
 	if err != nil {
 		return VaultWaitPage{}, false, errors.Wrapf(ctx, err, "blocked_by of %s %q", kind, name)
 	}
+	// A log file is optional: a read failure leaves the page's `# Progress`
+	// section as the fallback, never fails the page read.
+	logText, _, _ := c.WaitPageLog(ctx, vault, kind, name)
 	return VaultWaitPage{
 		Status:    status,
 		SessionID: recordScalarString(payload.Fields["claude_session_id"]),
@@ -89,6 +138,7 @@ func (c HTTPVaultAPIClient) WaitPage(
 		Flagged:   recordFlagSet(payload.Fields["flag"], kind),
 		BlockedBy: blockedBy,
 		Body:      *payload.Body,
+		Log:       logText,
 	}, true, nil
 }
 

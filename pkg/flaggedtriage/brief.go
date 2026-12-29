@@ -44,7 +44,7 @@ type Brief struct {
 // newBrief cuts the page to its limits. What still exceeds the total goes in the
 // order a reader misses it least: tasks, then gating boxes, then older entries.
 func newBrief(wait waitText, page pkg.VaultWaitPage) *Brief {
-	entries, order, omitted := briefProgress(progressEntries(page.Body))
+	entries, order, omitted := briefProgress(pageProgressEntries(page))
 	brief := &Brief{
 		WaitText:   clip(oneLine(wait.Text), briefWaitLimit),
 		WaitSource: wait.Source,

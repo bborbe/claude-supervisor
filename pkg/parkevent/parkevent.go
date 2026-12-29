@@ -251,9 +251,15 @@ func IsFuture(recheck string, now time.Time) bool {
 	return parsed.After(now)
 }
 
-// RecordLine is the park's own record, the line the fleet round greps for.
+// RecordText is the park's own record without the dated bullet prefix that
+// `vault-cli log append` adds — the text written to the page's log file.
+func RecordText(key string, action string) string {
+	return "later (on " + key + "): " + action
+}
+
+// RecordLine is the park's own record as a markdown bullet line.
 func RecordLine(key string, action string) string {
-	return "- later (on " + key + "): " + action
+	return "- " + RecordText(key, action)
 }
 
 // DefaultAction is what replaces the session's live watcher when the caller names

@@ -64,7 +64,7 @@ When a fragment is split out, the manager:
 
 1. Files the `role: human` row with Success Criteria naming the artifact it produces (e.g. *"TeamVault entry `discord-verify-bot` exists"*).
 2. Adds the new row to the agent row's `blocked_by`, and replaces the inline step in the agent row's `# Tasks` with a one-line pointer to it.
-3. Records the split as a dated `# Progress` entry on the agent row, naming both rows.
+3. Records the split as one entry in the agent row's log file with `vault-cli log append "<agent row>" --vault "<vault>" --text "split: <review row> — <why>"`, naming both rows — never into the page's `# Progress` section.
 4. Resumes the agent row when the human row reads `completed` — its round reads that status; nobody re-asks.
 
 ### A worker's own row
@@ -72,7 +72,7 @@ When a fragment is split out, the manager:
 A worker that finds task-sized operator work in the task it is anchored on does the split for itself — it does not wait for a manager round, and it does not post a card on top (the task is the ask; a card as well is one question on two channels):
 
 1. Files the review task: `/vault-cli:create-task "<what the operator does>"`, body shaped per vault-cli `docs/task-writing.md` § Human review task — the link, the numbered questions, the `Artifact:` line. The operator finds it on the board under the Human filter, so it must be finishable from its own page.
-2. Runs `vault-cli task add "<its task>" blocked_by "[[<review task>]]"`, replaces the inline step in `# Tasks` with a one-line pointer, and writes a dated `# Progress` entry naming both tasks.
+2. Runs `vault-cli task add "<its task>" blocked_by "[[<review task>]]"`, replaces the inline step in `# Tasks` with a one-line pointer, and writes one entry in the agent task's log file with `vault-cli log append "<task>" --vault "<vault>" --text "split: <review task> — <why>"`, naming both tasks — never into the page's `# Progress` section.
 3. Tells its manager by `SendMessage` — one line naming the review task.
 4. Drives every row that does not depend on the review. When none is left, the wait is event-bound on the review task reading `completed`, and the worker parks per `commands/worker-drive.md` § Park a clock-bound session, with `--event "review task <name> completed"`.
 

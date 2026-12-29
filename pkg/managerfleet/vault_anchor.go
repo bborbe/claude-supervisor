@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // anchorKinds are the three page kinds a session can be anchored to, in the same
@@ -55,6 +56,7 @@ var cardIDPattern = regexp.MustCompile(`\b[0-9a-f]{32}\b`)
 // date.
 type anchorRow struct {
 	id         string
+	title      string
 	kind       string
 	vault      string
 	status     string
@@ -83,9 +85,9 @@ type anchorRow struct {
 // anchorFieldsLegacyByKind and keeps working until the build is upgraded. Only
 // that refusal retries: any other error is a fault and stays a failed read.
 var anchorFieldsByKind = map[string][]string{
-	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
-	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
-	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"task":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"goal":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"topic": {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
 }
 
 // anchorFieldsLegacyByKind is the fallback projection for a vault-api that
@@ -98,9 +100,9 @@ var anchorFieldsByKind = map[string][]string{
 // projection carried those fields instead of refusing closes it previously
 // allowed.
 var anchorFieldsLegacyByKind = map[string][]string{
-	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "flag", "flag_set_by"},
-	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
-	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
+	"task":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "flag", "flag_set_by"},
+	"goal":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
+	"topic": {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
 }
 
 // VaultAnchor answers the close path's anchor questions from the vault API.
@@ -209,7 +211,8 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 	if err != nil {
 		return false
 	}
-	if !GateDeclared(page.Body) {
+	tail := a.lastLine(ctx, row, page.Body)
+	if !GateDeclaredTail(page.Body, tail) {
 		return false
 	}
 	cardID := row.cardID
@@ -218,7 +221,28 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 		// typed CardID is the same page frontmatter the row would have carried.
 		cardID = page.CardID
 	}
-	return !CardRecorded(cardID, page.Body)
+	return !CardRecordedTail(cardID, tail)
+}
+
+// waitPageLogReader is the optional vault-api read for a page's log file. A
+// client that does not serve it (an older client, a test fake) answers "no log
+// file" and the page's `# Progress` section stays the source.
+type waitPageLogReader interface {
+	WaitPageLog(ctx context.Context, vault, kind, name string) (string, bool, error)
+}
+
+// lastLine returns the tail a gate or card check reads: the last line of the
+// page's log file when the vault has one with entries, else the last line of
+// the page's `# Progress` section.
+func (a *VaultAnchor) lastLine(ctx context.Context, row anchorRow, body string) string {
+	if reader, ok := a.Client.(waitPageLogReader); ok {
+		if content, found, err := reader.WaitPageLog(ctx, row.vault, row.kind, row.title); err == nil && found {
+			if tail := LastLogLine(content); tail != "" {
+				return tail
+			}
+		}
+	}
+	return LastProgressLine(body)
 }
 
 // load reads the row index once.
@@ -258,6 +282,7 @@ func (a *VaultAnchor) load(ctx context.Context) {
 				}
 				a.rows[row.SessionID] = anchorRow{
 					id:              row.ID,
+					title:           row.Title,
 					kind:            kind,
 					vault:           row.Vault,
 					status:          row.Status,
@@ -314,16 +339,27 @@ var heldAwaitingPhrases = []string{
 	"waiting on the operator",
 }
 
+// LastLogLine returns the last non-empty line of a log file's content, skipping
+// the log frontmatter, or "" when the log holds no entry.
+func LastLogLine(logText string) string {
+	return sweepgate.LogProgressTail(logText)
+}
+
 // GateDeclared is `gate_declared()`: a task checkbox naming a production-touching
 // or operator-only step, or a last progress line carrying a held-awaiting phrase.
 func GateDeclared(body string) bool {
+	return GateDeclaredTail(body, LastProgressLine(body))
+}
+
+// GateDeclaredTail is GateDeclared with the tail line given by the caller — the
+// log file's last line when the page has a log, else LastProgressLine(body).
+func GateDeclaredTail(body, tail string) bool {
 	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "- [ ] ") && strings.Contains(trimmed, productionTouchingMarker) {
 			return true
 		}
 	}
-	tail := LastProgressLine(body)
 	if tail == "" {
 		return false
 	}
@@ -339,9 +375,13 @@ func GateDeclared(body string) bool {
 // CardRecorded is `card_recorded()`: a card id by either convention — the
 // typed `card_id` field, or a 32-hex token in the body's last progress line.
 func CardRecorded(cardID, body string) bool {
+	return CardRecordedTail(cardID, LastProgressLine(body))
+}
+
+// CardRecordedTail is CardRecorded with the tail line given by the caller.
+func CardRecordedTail(cardID, tail string) bool {
 	if strings.TrimSpace(cardID) != "" {
 		return true
 	}
-	tail := LastProgressLine(body)
 	return tail != "" && cardIDPattern.MatchString(tail)
 }

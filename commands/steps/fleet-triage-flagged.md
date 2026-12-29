@@ -89,7 +89,7 @@ claude-wrapper flagged-triage wake --check "$T.json" --readings "$T.readings" --
 ```
 
 Leave `--readings` out when no row was read; an older run's file is refused. The command re-checks the row, writes the reason to
-`# Progress`, clears a stale `defer_date` and `park_event`, and waits for the daemon's flagged tick
+the task's log file with `vault-cli log append` (never the page's `# Progress` section), clears a stale `defer_date` and `park_event`, and waits for the daemon's flagged tick
 to open the row. The tick keeps its own checks, so the worker cap and an agent-set flag still refuse.
 
 | Result | Then |
