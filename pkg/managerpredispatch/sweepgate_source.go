@@ -44,6 +44,9 @@ func (s *sweepgateTaskSource) ListTasks(
 
 // TaskByID returns one row's complete Task, reading the page for the two
 // body-derived fields.
+//
+// A task's log file, when one exists, is the change signal: the progress hash is
+// the log's dated entry body and the change instant is the log file's own mtime.
 func (s *sweepgateTaskSource) TaskByID(
 	ctx context.Context,
 	vaultPath string,
@@ -57,6 +60,16 @@ func (s *sweepgateTaskSource) TaskByID(
 	task.ProgressHash = sweepgate.ProgressHash(page.Body)
 	task.Met = sweepgate.CheckboxCount(page.Body, "")
 	task.BodyDerived = true
+	logContent, logMtime, hasLog, logErr := pkg.ReadTaskLogFile(vaultPath, shallow.Name)
+	if logErr != nil {
+		return sweepgate.Task{}, false, errors.Wrapf(ctx, logErr, "read log of task %s", shallow.Name)
+	}
+	if hasLog {
+		task.ProgressHash = sweepgate.LogProgressHash(logContent)
+		if !logMtime.IsZero() {
+			task.Mtime = logMtime
+		}
+	}
 	return task, true, nil
 }
 

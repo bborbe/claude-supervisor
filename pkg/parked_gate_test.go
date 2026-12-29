@@ -14,6 +14,8 @@ import (
 	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 const parkedGateSessionID = "123e4567-e89b-12d3-a456-426614174000"
@@ -260,6 +262,26 @@ var _ = ginkgo.Describe("parked gate", func() {
 			moved.ProgressHash = "progress-2"
 			_, held = gate.Hold(ctx, moved)
 			fmt.Printf("progress-moved held=%t\n", held)
+			gomega.Expect(held).To(gomega.BeFalse())
+		})
+
+		ginkgo.It("releases when a log-only append moves the task's progress hash", func() {
+			// A log-backed task's ProgressHash is the log's dated-entry hash (the
+			// flagged rows source reads it), so a log-only append moves it and
+			// releases the hold while the page itself is unchanged.
+			const logOne = "---\npage_type: log\n---\n\n- 2026-12-29 — log entry one\n"
+			first := row
+			first.ProgressHash = sweepgate.LogProgressHash(logOne)
+			_, held := gate.Hold(ctx, first)
+			gomega.Expect(held).To(gomega.BeTrue())
+
+			second := first
+			second.ProgressHash = sweepgate.LogProgressHash(
+				logOne + "- 2026-12-29 — log entry two\n",
+			)
+			gomega.Expect(second.ProgressHash).NotTo(gomega.Equal(first.ProgressHash))
+			_, held = gate.Hold(ctx, second)
+			fmt.Printf("log-moved held=%t\n", held)
 			gomega.Expect(held).To(gomega.BeFalse())
 		})
 

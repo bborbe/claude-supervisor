@@ -1,0 +1,154 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package managerpredispatch
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
+)
+
+const (
+	testPageBody   = "---\n---\n\n# Progress\n- 2026-12-29 — page entry\n"
+	testLogContent = "---\npage_type: log\n---\n\n- 2026-12-29 — log entry\n"
+)
+
+func writeFile(t *testing.T, path, content string, mtime time.Time) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", filepath.Dir(path), err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", path, err)
+	}
+	if !mtime.IsZero() {
+		if err := os.Chtimes(path, mtime, mtime); err != nil {
+			t.Fatalf("chtimes %s: %v", path, err)
+		}
+	}
+}
+
+func testRow() pkg.VaultAPIRow {
+	pageHash := "pagehash"
+	met := "0/1"
+	return pkg.VaultAPIRow{
+		ID: "t1", Title: "Alpha", Path: "25 Tasks/Alpha.md",
+		Status: "in_progress", Phase: "execution",
+		ProgressHash: &pageHash, Met: &met,
+	}
+}
+
+func TestTaskFromRowReadsTaskLogFile(t *testing.T) {
+	vault := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	writeFile(t, filepath.Join(vault, "25 Tasks", "Alpha.md"), testPageBody, old)
+	logPath := filepath.Join(vault, "logs", "tasks", "Alpha Log.md")
+	writeFile(t, logPath, testLogContent, old)
+
+	got, ok := taskFromRow(context.Background(), nil, vault, testRow())
+	if !ok {
+		t.Fatal("taskFromRow returned false")
+	}
+	if got.ProgressHash != sweepgate.LogProgressHash(testLogContent) {
+		t.Fatalf("progress hash = %q, want the log entry hash", got.ProgressHash)
+	}
+	info, err := os.Stat(logPath)
+	if err != nil {
+		t.Fatalf("stat log: %v", err)
+	}
+	if want := float64(info.ModTime().UnixNano()) / 1e9; got.Mtime != want {
+		t.Fatalf("mtime = %v, want the log file mtime %v", got.Mtime, want)
+	}
+}
+
+func TestTaskFromRowKeepsPageSignalWithoutLog(t *testing.T) {
+	vault := t.TempDir()
+	pagePath := filepath.Join(vault, "25 Tasks", "Alpha.md")
+	old := time.Now().Add(-2 * time.Hour)
+	writeFile(t, pagePath, testPageBody, old)
+
+	got, ok := taskFromRow(context.Background(), nil, vault, testRow())
+	if !ok {
+		t.Fatal("taskFromRow returned false")
+	}
+	if got.ProgressHash != "pagehash" {
+		t.Fatalf("progress hash = %q, want the page's hash", got.ProgressHash)
+	}
+	info, err := os.Stat(pagePath)
+	if err != nil {
+		t.Fatalf("stat page: %v", err)
+	}
+	if want := float64(info.ModTime().UnixNano()) / 1e9; got.Mtime != want {
+		t.Fatalf("mtime = %v, want the page mtime %v", got.Mtime, want)
+	}
+}
+
+func TestIdleStuckFollowsTaskLogFile(t *testing.T) {
+	vault := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	writeFile(t, filepath.Join(vault, "25 Tasks", "Alpha.md"), testPageBody, old)
+	logPath := filepath.Join(vault, "logs", "tasks", "Alpha Log.md")
+	writeFile(t, logPath, testLogContent, old)
+	env := &gateEnv{}
+	nowTS := float64(time.Now().UnixNano()) / 1e9
+
+	stale, ok := taskFromRow(context.Background(), nil, vault, testRow())
+	if !ok {
+		t.Fatal("taskFromRow returned false")
+	}
+	if !env.idleStuck(stale, nowTS) {
+		t.Fatal("a task whose log has not moved for 2h must be stuck")
+	}
+
+	// A log-only append: the page stays untouched, the log's mtime moves.
+	writeFile(t, logPath, testLogContent+"- 2026-12-29 — new log entry\n", time.Now())
+	fresh, ok := taskFromRow(context.Background(), nil, vault, testRow())
+	if !ok {
+		t.Fatal("taskFromRow returned false")
+	}
+	if env.idleStuck(fresh, nowTS) {
+		t.Fatal("a log-only append must clear the idle-stuck verdict")
+	}
+}
+
+func TestApplyStuckBusyRuleFollowsTaskLog(t *testing.T) {
+	vault := t.TempDir()
+	old := time.Now().Add(-2 * time.Hour)
+	writeFile(t, filepath.Join(vault, "25 Tasks", "Alpha.md"), testPageBody, old)
+	logPath := filepath.Join(vault, "logs", "tasks", "Alpha Log.md")
+	writeFile(t, logPath, testLogContent, old)
+	env := &gateEnv{}
+	registry := map[string]registryRecord{"s1": {Status: "busy"}}
+	nowTS := float64(time.Now().UnixNano()) / 1e9
+
+	row := testRow()
+	row.SessionID = "s1"
+	stale, ok := taskFromRow(context.Background(), nil, vault, row)
+	if !ok {
+		t.Fatal("taskFromRow returned false")
+	}
+	stale.Session = "s1"
+	prev := env.applyStuck([]*task{stale}, registry, nil, nowTS)
+
+	same, _ := taskFromRow(context.Background(), nil, vault, row)
+	same.Session = "s1"
+	env.applyStuck([]*task{same}, registry, prev, nowTS+stuckSeconds+1)
+	if !same.Stuck {
+		t.Fatal("a busy session whose log has not moved for 30m must be stuck")
+	}
+
+	writeFile(t, logPath, testLogContent+"- 2026-12-29 — new log entry\n", time.Now())
+	moved, _ := taskFromRow(context.Background(), nil, vault, row)
+	moved.Session = "s1"
+	env.applyStuck([]*task{moved}, registry, prev, nowTS+stuckSeconds+1)
+	if moved.Stuck {
+		t.Fatal("a log-only append must clear the busy stuck verdict")
+	}
+}

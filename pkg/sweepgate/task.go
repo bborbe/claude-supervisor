@@ -210,9 +210,15 @@ type Task struct {
 	BlockedBy    []string
 	DeferDate    string
 	DeclaredWait string
+	// ProgressHash is the task's change signal: the `# Progress` section's hash,
+	// or — when the task has a log file — the hash of the log's dated entries
+	// (LogProgressHash). The task source sets it, so every reader below sees the
+	// log-backed value without knowing a log exists.
 	ProgressHash string
 	Met          string
-	Mtime        time.Time
+	// Mtime is the task's change instant: the page's own mtime, or — when the
+	// task has a log file — the log file's own mtime. The task source sets it.
+	Mtime time.Time
 	// Liveness and Stuck are set by a later enrichment pass. They default to
 	// "none" and false, which is what the digest uses for a caller that has not
 	// enriched them (the fixture calls the digest before enrichment).

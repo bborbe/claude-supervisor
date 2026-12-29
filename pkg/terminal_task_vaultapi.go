@@ -203,8 +203,17 @@ func (r *vaultAPIAnchoredTaskResolver) resolveFrom(
 			// The same two readings the directory resolver computes from the
 			// file body, over the same input: Page returns the markdown after
 			// the frontmatter, which is what readPageBody returns from disk.
-			result.Progress = sweepgate.ProgressHash(page.Body) + "|" +
-				sweepgate.CheckboxCount(page.Body, "")
+			progressHash := sweepgate.ProgressHash(page.Body)
+			logContent, hasLog, logErr := readTaskLog(
+				ctx, r.client, read.vault, taskNameFromRow(row),
+			)
+			if logErr != nil {
+				continue
+			}
+			if hasLog {
+				progressHash = sweepgate.LogProgressHash(logContent)
+			}
+			result.Progress = progressHash + "|" + sweepgate.CheckboxCount(page.Body, "")
 		}
 	}
 	return result, nil

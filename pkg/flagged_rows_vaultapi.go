@@ -943,6 +943,17 @@ func (s VaultAPIFlaggedRowsSource) taskFields(
 		return taskFields{}, err
 	}
 	progressHash, progressTail, met := pageStallFields(page)
+	// A task's log file, when one exists, is the stall clock's change signal: a
+	// worker that logs to its log file no longer writes `# Progress` on the
+	// page, so hashing the page would read a working worker as stalled.
+	logContent, hasLog, logErr := readTaskLog(ctx, s.Client, item.Vault, taskNameFromRow(item))
+	if logErr != nil {
+		return taskFields{}, logErr
+	}
+	if hasLog {
+		progressHash = sweepgate.LogProgressHash(logContent)
+		progressTail = sweepgate.LogProgressTail(logContent)
+	}
 	return taskFields{
 		role:         item.Role,
 		mode:         item.Mode,
