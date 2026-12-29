@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // anchorKinds are the three page kinds a session can be anchored to, in the same
@@ -339,15 +340,7 @@ var heldAwaitingPhrases = []string{
 // LastLogLine returns the last non-empty line of a log file's content, skipping
 // the log frontmatter, or "" when the log holds no entry.
 func LastLogLine(logText string) string {
-	tail := ""
-	for _, line := range strings.Split(logText, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || trimmed == "---" || strings.HasPrefix(trimmed, "page_type:") {
-			continue
-		}
-		tail = trimmed
-	}
-	return tail
+	return sweepgate.LogProgressTail(logText)
 }
 
 // GateDeclared is `gate_declared()`: a task checkbox naming a production-touching
