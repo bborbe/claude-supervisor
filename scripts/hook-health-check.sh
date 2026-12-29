@@ -35,11 +35,14 @@ PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"comma
 mkdir -p "$LOG_DIR" || exit 0
 
 # Only check when the hook binary changed since the last completed check.
-# Absolute paths: a coreutils gnubin on PATH turns `stat -f` into filesystem mode.
-target=$(/usr/bin/readlink "$HOOK" 2>/dev/null || true)
+# `readlink -f` resolves a relative cask symlink; a plain readlink would leave a
+# relative target that stat cannot read (fp empty) and the state would lock the
+# check off after the first run. Absolute paths: a coreutils gnubin on PATH turns
+# `stat -f` into filesystem mode.
+target=$(/usr/bin/readlink -f "$HOOK" 2>/dev/null || true)
 [ -n "$target" ] || target="$HOOK"
-fp=$(/usr/bin/stat -f '%m %i' "$target" 2>/dev/null || echo missing)
-if [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fp" ]; then
+fp=$(/usr/bin/stat -f '%m %i' "$target" 2>/dev/null || true)
+if [ -n "$fp" ] && [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fp" ]; then
   exit 0
 fi
 
@@ -84,7 +87,9 @@ while [ "$i" -lt "$PROBES" ]; do
   fi
 done
 
-printf '%s' "$fp" > "$STATE"
+if [ -n "$fp" ]; then
+  printf '%s' "$fp" > "$STATE"
+fi
 if [ "$bad" -lt 2 ]; then
   log "healthy: hook answered after the install"
   exit 0
