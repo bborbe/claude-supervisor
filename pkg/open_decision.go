@@ -85,6 +85,9 @@ const (
 	OpenReasonNoCallerSession     = "no-caller-session"
 	OpenReasonParked              = "parked"
 	OpenReasonStartFailed         = "start-failed"
+	// OpenReasonPageFinished is the tick's refusal of a `completed` or `aborted`
+	// page. Only the daemon's own open is refused with it, never a caller's.
+	OpenReasonPageFinished = "page-finished"
 )
 
 // OpenWindowKeyHold is the role-map key no open may ever land in.
@@ -122,6 +125,7 @@ var openRemedies = map[string]string{
 	OpenReasonNoCallerSession:     "pass this session's id in the X-Claude-Code-Session-Id header, then re-run",
 	OpenReasonParked:              "wait for the park to clear, or re-run with force: true to open it anyway",
 	OpenReasonStartFailed:         "the tab is open but its first turn never ran — re-send the start command into that pane, or open the row again",
+	OpenReasonPageFinished:        "nothing to do: the page is finished; open it by hand with /supervisor:open, or set its status back to in_progress",
 }
 
 // openFlagTruthy is the supervisor's strict YAML-boolean predicate, mirrored

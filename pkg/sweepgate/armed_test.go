@@ -413,6 +413,25 @@ var _ = ginkgo.Describe("ArmedSubjects", func() {
 		gomega.Expect(withheld).To(gomega.BeEmpty())
 	})
 
+	// Completing a page removes `running`, so neither field below says "stopped".
+	ginkgo.DescribeTable("omits, silently, a subject whose page is finished",
+		func(frontmatter string) {
+			vault := fixture.goalPageIn(frontmatter)
+			fixture.register(armedLiveSession, "Parity Goal", "goal", vault)
+			fixture.arm("goal--parity-goal", armedLiveSession)
+
+			subjects, withheld := ArmedSubjects(ctx, fixture.cfg)
+
+			gomega.Expect(subjects).To(gomega.BeEmpty())
+			gomega.Expect(withheld).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("completed with no running field", "status: completed\n"),
+		ginkgo.Entry("aborted with no running field", "status: aborted\n"),
+		ginkgo.Entry("completed and flagged by the operator",
+			"status: completed\nflag: true\nflag_set_by: operator\n"),
+		ginkgo.Entry("completed with a leftover running: true", "status: completed\nrunning: true\n"),
+	)
+
 	ginkgo.It("keeps a sleeping subject, which the wake guard refuses on its own", func() {
 		fixture.register(armedLiveSession, "Parity Goal", "goal", "vault")
 		fixture.arm("goal--parity-goal", armedLiveSession)

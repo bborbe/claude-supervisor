@@ -217,6 +217,36 @@ var _ = ginkgo.Describe("TopicKeepaliveDecider", func() {
 		gomega.Expect(decision.Detail).To(gomega.ContainSubstring("attempt 1 of 3"))
 	})
 
+	// Every other fact says "act": the session is absent or its loop is stale, and the
+	// operator's flag is on. Only the page's status holds the keep-alive back.
+	ginkgo.DescribeTable("leaves a finished subject alone",
+		func(status, session, loop, sessionLine string) {
+			fx := topicPage(ginkgo.GinkgoT().TempDir(),
+				"---\nstatus: "+status+"\nflag: true\nflag_set_by: operator\n"+sessionLine+"---\n")
+
+			decision, err := topicDecider(fx, session, loop, "", nil).Decide(ctx)
+
+			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+			gomega.Expect(decision.Verdict).To(gomega.Equal("leave"))
+			gomega.Expect(decision.Detail).To(gomega.ContainSubstring("page is " + status))
+		},
+		ginkgo.Entry("completed, session absent", "completed", SessionVerdictAbsent, LoopStateOK, "claude_session_id: s1\n"),
+		ginkgo.Entry("aborted, session absent", "aborted", SessionVerdictAbsent, LoopStateOK, "claude_session_id: s1\n"),
+		ginkgo.Entry("completed, loop stale", "completed", SessionVerdictLive, LoopStateStale, "claude_session_id: s1\n"),
+		ginkgo.Entry("completed, no session recorded", "completed", SessionVerdictNone, LoopStateOK, ""),
+	)
+
+	ginkgo.It("still resumes an in_progress subject whose session is absent", func() {
+		fx := topicPage(ginkgo.GinkgoT().TempDir(),
+			"---\nstatus: in_progress\nclaude_session_id: s1\n---\n")
+
+		decision, err := topicDecider(fx, SessionVerdictAbsent, LoopStateOK, "", nil).Decide(ctx)
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(decision.Verdict).To(gomega.Equal("resume"))
+		gomega.Expect(decision.SessionID).To(gomega.Equal("s1"))
+	})
+
 	ginkgo.It("stops restarting a crash-looping subject", func() {
 		vault := topicPage(ginkgo.GinkgoT().TempDir(), "---\nclaude_session_id: s1\n---\n")
 		store := NewTopicKeepaliveStore(vault.vault, "My Topic", "topic")

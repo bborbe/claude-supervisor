@@ -172,6 +172,11 @@ type Config struct {
 	// injects the ported decision. Nil disables the wake: the tick then only logs the
 	// change, as before.
 	Wake func(ctx context.Context, subject, vault string) string
+	// Asleep reports whether the subject itself is date-gated asleep — its sleep marker
+	// or its own page's `defer_date` still names a future instant. It must be the read
+	// the wake's guard refuses `skip:sleeping` on, or the two disagree about the end of
+	// a sleep. Nil means no subject is ever asleep.
+	Asleep func(ctx context.Context, subject, branch, vault string) bool
 	// SnapshotQuarantined reports that the tick moved an unparseable fleet
 	// snapshot aside and rebuilt it — the daemon wires it to an attention card.
 	// It is called once per quarantine, by the one process whose rename

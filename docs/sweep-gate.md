@@ -61,7 +61,7 @@ The tick is a manager loop's only wake source, so a subject outside both sets ha
 a loop that never runs while its liveness record keeps reading healthy. Before the
 armed set existed that was every manager armed outside the configured list.
 
-The walk starts from the arm markers, and a subject is armed when all five hold.
+The walk starts from the arm markers, and a subject is armed when all six hold.
 Each is read from a store the arm itself writes (`claude-wrapper manager-liveness --arm` in
 `bborbe/claude-supervisor`):
 
@@ -70,7 +70,8 @@ Each is read from a store the arm itself writes (`claude-wrapper manager-livenes
 | an arm marker for branch `goal` or `topic` names a session with a running pid | `<StateDir>/<branch>--<slug>.session` + the session registry | the arm's own evidence; a subject a session merely resolved is not a loop |
 | that session's own registration names a subject with the same branch and slug | `<WorkerManagerDir>/<session>.json` | the marker carries a slug, not a name; a session that has since registered another subject no longer manages this one |
 | the registration's `vault` is the gate's vault | the same record, against `--sweep-gate-vault` | both stores are global to the machine, so another vault's manager would otherwise get a same-named page here ticked and woken as its own |
-| no stand-down marker stands | `<StateDir>/<branch>--<slug>.stopped`, or the legacy `<slug>.stopped` | a stand-down is a decision, never a lapse; a marker written before records carried their branch still counts |
+| the page does not say `running: false`, unless the operator's flag keeps it running | the page's `running` field, through the index | a stand-down is a decision, never a lapse; an absent field on an unfinished page is not one |
+| the page is not `completed` or `aborted`, flagged or not | the page's `status` field, through the index | a finished subject has no work left to wake for, and completing a page removes its `running` field, so the row above cannot say so |
 | it resolves to a page of that branch in `--sweep-gate-vault` | `ResolveSubject` | the tick fails open on anything else |
 
 The vault is compared by directory name, case-folded, with a path reduced to its
@@ -114,6 +115,18 @@ a machine with no managers. A marker whose session is gone
 and a stood-down subject are silent: neither is a finding.
 `GET /api/1.0/sweep/subjects` serves the same union through the same enumeration,
 and the configured list verbatim when the flag is off.
+
+**The wake checks the page again.** A configured subject, and the wake route
+`POST /api/1.0/sweep/wake`, do not go through the armed rules above. The wake guard
+therefore reads `claude-wrapper manager-liveness --state` before it types: a stood-down or
+finished subject reads `STOPPED` and is answered `SKIP skip:stopped`, a sleeping one
+`SKIP skip:sleeping`.
+
+**The end of a sleep is a change.** A refused wake is not retried: the tick stores its digest
+before it wakes. The subject's own sleep (its `.sleeping` marker, or a future `defer_date` on
+its own page) is therefore part of the digest, read through the same function the guard uses
+(`WakeSubjectAsleep`). When the instant passes, the digest moves and the manager is woken once,
+whether or not a task row changed meanwhile.
 
 The tick never opens or resumes a session. An armed subject whose manager dies
 drops out at the next pass; reopening it stays with the flagged tick.
