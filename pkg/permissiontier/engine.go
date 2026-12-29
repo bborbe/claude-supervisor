@@ -397,6 +397,10 @@ func segmentForm(
 	if err != nil {
 		return "", err
 	}
+	rawClean, err := splitWordsClean(seg)
+	if err != nil {
+		return "", err
+	}
 	firstHead := ""
 	for _, token := range raw {
 		if envPattern.MatchString(token) {
@@ -408,7 +412,7 @@ func segmentForm(
 	// The own-daemon view scans wrapper suffixes on its own clean words, so a
 	// leading redirect or wrapper option value cannot hide `brew install …` from
 	// it while every other rule keeps the master argv above.
-	cleanRaw := stripRedirectTokens(raw)
+	cleanRaw := stripRedirectTokens(rawClean)
 	cleanFirstHead := ""
 	for _, token := range cleanRaw {
 		if envPattern.MatchString(token) {
@@ -445,7 +449,11 @@ func segmentForm(
 	// same shape.
 	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
-			form, err := checkArgv(env, raw[i:], stripRedirectTokens(raw[i:]))
+			cleanSuffix := raw[i:]
+			if i < len(rawClean) {
+				cleanSuffix = rawClean[i:]
+			}
+			form, err := checkArgv(env, raw[i:], stripRedirectTokens(cleanSuffix))
 			if err != nil {
 				return "", err
 			}

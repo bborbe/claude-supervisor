@@ -158,7 +158,38 @@ func ownDaemonInstallForm(argv []string) string {
 	if bad {
 		return "unverifiable"
 	}
-	if verbIndex < 0 || !brewInstallVerbs[args[verbIndex]] {
+	if verbIndex < 0 {
+		return ""
+	}
+	if args[verbIndex] == "bundle" {
+		// `brew bundle` / `brew bundle install` installs whatever the Brewfile
+		// lists, which can include our casks; `brew bundle exec` runs a command.
+		// Neither the Brewfile nor the command is visible here, so fail closed.
+		sub := ""
+		skipNext := false
+		for _, arg := range args[verbIndex+1:] {
+			if skipNext {
+				skipNext = false
+				continue
+			}
+			if arg == "-f" || arg == "--file" {
+				skipNext = true
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+			sub = arg
+			break
+		}
+		switch sub {
+		case "dump", "cleanup", "list", "check", "add", "remove":
+			return ""
+		default:
+			return "unverifiable"
+		}
+	}
+	if !brewInstallVerbs[args[verbIndex]] {
 		return ""
 	}
 	formulaOnly := false

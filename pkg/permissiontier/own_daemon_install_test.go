@@ -84,6 +84,11 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 			`brew install --appdir "" firefox`, "manager"),
 		ginkgo.Entry("empty appdir value on foreign upgrade",
 			`brew upgrade --appdir "" firefox`, "manager"),
+		ginkgo.Entry("brew bundle dump", "brew bundle dump", "manager"),
+		ginkgo.Entry("brew bundle cleanup", "brew bundle cleanup", "manager"),
+		ginkgo.Entry("brew bundle list", "brew bundle list", "manager"),
+		ginkgo.Entry("quoted redirect with foreign cask", `brew install ">" firefox`, "manager"),
+		ginkgo.Entry("brew info quoted redirect", `brew info ">" attention-controller`, "manager"),
 		ginkgo.Entry("harmless read-only command", "ls -la", "allowlist"),
 	)
 
@@ -200,6 +205,22 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("loop expansion over 64 combinations fails closed",
 			"for a in 1 2 3 4 5 6 7 8 9; do for b in 1 2 3 4 5 6 7 8 9; do env -u FOO $CMD $a $b install claude-wrapper; done; done",
 			"unverifiable"),
+		ginkgo.Entry("env -S passthrough timeout value flag",
+			"env -S 'timeout -s KILL brew upgrade'", "own-daemon-install"),
+		ginkgo.Entry("env -S passthrough nice value flag",
+			"env -S 'nice -n 5 brew upgrade'", "own-daemon-install"),
+		ginkgo.Entry("brew bundle", "brew bundle", "unverifiable"),
+		ginkgo.Entry("brew bundle install", "brew bundle install", "unverifiable"),
+		ginkgo.Entry("brew bundle with file", "brew bundle --file=/tmp/Brewfile", "unverifiable"),
+		ginkgo.Entry("brew bundle exec", "brew bundle exec brew upgrade", "unverifiable"),
+		ginkgo.Entry("quoted redirect word before own cask",
+			`brew install ">" attention-controller`, "own-daemon-install"),
+		ginkgo.Entry("escaped redirect word before own cask",
+			`brew install \> claude-wrapper`, "own-daemon-install"),
+		ginkgo.Entry("quoted cask with attached redirect",
+			`brew install "claude-wrapper">/dev/null`, "own-daemon-install"),
+		ginkgo.Entry("quoted less-than word before own cask",
+			`brew install "<" attention-controller`, "own-daemon-install"),
 	)
 
 	ginkgo.It("does not panic on a redirect-only loop body", func() {

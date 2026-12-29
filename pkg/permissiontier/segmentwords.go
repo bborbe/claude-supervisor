@@ -27,6 +27,16 @@ var passthroughWords = map[string]bool{
 	"nice": true, "caffeinate": true, "timeout": true,
 }
 
+// passthroughValueFlags are the passthrough wrappers' options whose next
+// argument is a value, not the wrapped command (`timeout -s KILL brew …`).
+var passthroughValueFlags = map[string]map[string]bool{
+	"timeout":    {"-s": true, "--signal": true, "-k": true, "--kill-after": true},
+	"nice":       {"-n": true, "--adjustment": true},
+	"time":       {"-o": true, "--output": true, "-f": true, "--format": true},
+	"caffeinate": {"-t": true, "-w": true},
+	"exec":       {"-a": true},
+}
+
 // keywordWords are shell keywords a segment may open with.
 var keywordWords = map[string]bool{
 	"if": true, "then": true, "elif": true, "else": true, "do": true,
@@ -66,14 +76,21 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	cleanToks, err := splitWordsClean(segment)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	kept := make([]string, 0, len(toks))
 	cleanKept := make([]string, 0, len(toks))
 	tail := make([]string, 0, 2)
 	writes := make([]string, 0, 2)
 	nextIsWrite := false
 	skipCleanNext := false
-	for _, token := range toks {
-		origToken := token
+	for tokenIndex, token := range toks {
+		cleanToken := token
+		if tokenIndex < len(cleanToks) {
+			cleanToken = cleanToks[tokenIndex]
+		}
 		dropClean := skipCleanNext
 		skipCleanNext = false
 		if nextIsWrite {
@@ -81,34 +98,34 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 			// A leading redirect must not become argv[0].
 			tail = append(tail, token)
 			writes = append(writes, token)
-			continue
-		}
-		// `x>~/f` is one shlex word: `x` plus a redirect.
-		if idx := strings.IndexByte(token, '>'); idx >= 0 && !redirectPattern.MatchString(token) {
-			kept = append(kept, token[:idx])
-			token = token[idx:]
-		}
-		match := redirectPattern.FindStringSubmatch(token)
-		if match == nil {
-			kept = append(kept, token)
 		} else {
-			op := match[1]
-			target := strings.TrimLeft(match[2], "&")
-			isOutput := op != "<"
-			if target == "" {
-				nextIsWrite = isOutput
-			} else if !fdOrDash.MatchString(target) {
-				// Kept as an operand for the path checks, but at the END: a redirect written before the
-				// command word (`> /dev/null git push --force …`) would otherwise become argv[0] and the
-				// real command would never be classified.
-				tail = append(tail, target)
-				if isOutput {
-					writes = append(writes, target)
+			// `x>~/f` is one shlex word: `x` plus a redirect.
+			if idx := strings.IndexByte(token, '>'); idx >= 0 && !redirectPattern.MatchString(token) {
+				kept = append(kept, token[:idx])
+				token = token[idx:]
+			}
+			match := redirectPattern.FindStringSubmatch(token)
+			if match == nil {
+				kept = append(kept, token)
+			} else {
+				op := match[1]
+				target := strings.TrimLeft(match[2], "&")
+				isOutput := op != "<"
+				if target == "" {
+					nextIsWrite = isOutput
+				} else if !fdOrDash.MatchString(target) {
+					// Kept as an operand for the path checks, but at the END: a redirect written before the
+					// command word (`> /dev/null git push --force …`) would otherwise become argv[0] and the
+					// real command would never be classified.
+					tail = append(tail, target)
+					if isOutput {
+						writes = append(writes, target)
+					}
 				}
 			}
 		}
 		if !dropClean {
-			words, needTarget := cleanTokenWords(origToken)
+			words, needTarget := cleanTokenWords(cleanToken)
 			cleanKept = append(cleanKept, words...)
 			if needTarget {
 				skipCleanNext = true
@@ -116,7 +133,7 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 		}
 	}
 	env, argv := stripSegmentWords(append(append([]string{}, kept...), tail...))
-	cleanArgv := cleanSegmentWords(append([]string{}, cleanKept...))
+	cleanArgv := restoreWords(cleanSegmentWords(append([]string{}, cleanKept...)))
 	return env, argv, cleanArgv, writes, nil
 }
 
@@ -168,9 +185,18 @@ func cleanSegmentWords(toks []string) []string {
 			toks = toks[1:]
 		}
 		for len(toks) > 0 && passthroughWords[toks[0]] {
+			wrapper := toks[0]
 			toks = toks[1:]
-			for len(toks) > 0 && (strings.HasPrefix(toks[0], "-") || durationPattern.MatchString(toks[0])) {
-				toks = toks[1:]
+			for len(toks) > 0 {
+				if passthroughValueFlags[wrapper][toks[0]] && len(toks) > 1 {
+					toks = toks[2:]
+					continue
+				}
+				if strings.HasPrefix(toks[0], "-") || durationPattern.MatchString(toks[0]) {
+					toks = toks[1:]
+					continue
+				}
+				break
 			}
 		}
 		if len(toks) > 1 && path.Base(toks[0]) == "env" {
@@ -279,19 +305,19 @@ func expandEnvArgv(argv []string) ([]string, error) {
 		switch {
 		case arg == "--":
 			words = append(words, cleanWords(args[i+1:])...)
-			return words, nil
+			return restoreWords(words), nil
 		case arg == "-S" || arg == "--split-string":
 			if i+1 >= len(args) {
 				return nil, unverifiable("env %s with no string", arg)
 			}
-			split, err := splitWords(args[i+1])
+			split, err := splitWordsClean(restoreQuoted(args[i+1]))
 			if err != nil {
 				return nil, err
 			}
 			words = append(words, cleanWords(split)...)
 			i += 2
 		case strings.HasPrefix(arg, "--split-string="):
-			split, err := splitWords(strings.TrimPrefix(arg, "--split-string="))
+			split, err := splitWordsClean(restoreQuoted(strings.TrimPrefix(arg, "--split-string=")))
 			if err != nil {
 				return nil, err
 			}
@@ -319,7 +345,7 @@ func expandEnvArgv(argv []string) ([]string, error) {
 						val = args[i+1]
 						consumedNext = true
 					}
-					split, err := splitWords(val)
+					split, err := splitWordsClean(restoreQuoted(val))
 					if err != nil {
 						return nil, err
 					}
@@ -338,10 +364,10 @@ func expandEnvArgv(argv []string) ([]string, error) {
 			i++
 		default:
 			words = append(words, cleanWords(args[i:])...)
-			return words, nil
+			return restoreWords(words), nil
 		}
 	}
-	return words, nil
+	return restoreWords(words), nil
 }
 
 // cleanWords applies cleanTokenWords across a token list, dropping redirect
@@ -380,5 +406,5 @@ func stripRedirectTokens(tokens []string) []string {
 			skipNext = true
 		}
 	}
-	return out
+	return restoreWords(out)
 }

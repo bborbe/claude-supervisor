@@ -207,13 +207,23 @@ func loadBaseline() map[string]string {
 func ownDaemonInstallShape(cmd string) bool {
 	hasVerb := strings.Contains(cmd, "install") || strings.Contains(cmd, "upgrade") ||
 		strings.Contains(cmd, "reinstall")
-	if strings.Contains(cmd, "brew") {
-		return hasVerb || strings.Contains(cmd, "$VERB") || strings.Contains(cmd, "$CASKS")
-	}
-	hasCask := strings.Contains(cmd, "attention-controller") ||
+	hasOwnCask := strings.Contains(cmd, "attention-controller") ||
 		strings.Contains(cmd, "claude-wrapper")
 	hasExpansion := strings.Contains(cmd, "$") || strings.Contains(cmd, "__SUBST__")
-	return hasExpansion && (hasVerb || hasCask)
+	hasGlob := strings.ContainsAny(cmd, "*?[")
+	if strings.Contains(cmd, "brew") {
+		if strings.Contains(cmd, "brew bundle") {
+			return true
+		}
+		if hasVerb && (hasOwnCask || hasExpansion || hasGlob) {
+			return true
+		}
+		if strings.Contains(cmd, "xargs") && hasVerb {
+			return true
+		}
+		return strings.Contains(cmd, "$VERB") || strings.Contains(cmd, "$CASKS")
+	}
+	return hasExpansion && (hasVerb || hasOwnCask)
 }
 
 var _ = ginkgo.Describe("differential against origin/master", func() {
