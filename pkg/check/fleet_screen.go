@@ -82,6 +82,10 @@ const fleetScreenDriveBlockEnd = "<!-- drive-blocked:end -->"
 // count may be not-run on its own, so revived= is matched by position, not by value.
 var fleetScreenBlockedCountRe = regexp.MustCompile(`(?m)^revived=\S+ · blocked=(\S+)`)
 
+// fleetScreenHandbackCounts is the tail of the hand-back command in agents/fleet-round.md: the
+// counts line fleetScreenBlockedCountRe reads, without which no <round>.round carries a tally.
+const fleetScreenHandbackCounts = "machine half summary\nrevived=<n> · blocked=<n> · reaped=<n>\""
+
 // fleetScreenDriveBlockedRe reads the drive payload header's "· <n> blocked ·" tally.
 var fleetScreenDriveBlockedRe = regexp.MustCompile(`· (\d+) blocked ·`)
 
@@ -228,6 +232,9 @@ func fleetScreenStatic(root string, stdout, stderr io.Writer) int {
 		}
 		if !strings.Contains(string(data), fleetScreenDriveBlockHeading) {
 			problems = append(problems, fmt.Sprintf("%s: does not name the digest's %q block", rel, fleetScreenDriveBlockHeading))
+		}
+		if rel == "agents/fleet-round.md" && !strings.Contains(string(data), fleetScreenHandbackCounts) {
+			problems = append(problems, fmt.Sprintf("%s: the hand-back command does not write the counts line %q reads", rel, "check fleet-screen"))
 		}
 	}
 	if len(problems) > 0 {

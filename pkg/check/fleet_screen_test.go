@@ -468,6 +468,19 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		ginkgo.Entry("none beside a row", "revived=0 · blocked=1 · reaped=0", "", "", "  none\n"+oneRow, 1, "prints none beside"),
 	)
 
+	ginkgo.It("fails the static contract when the delegate's hand-back command drops the counts line", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		path := filepath.Join(root, "agents/fleet-round.md")
+		data, err := os.ReadFile(path)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(path, []byte(strings.Replace(string(data),
+			"machine half summary\nrevived=<n> · blocked=<n> · reaped=<n>\"", "machine half summary\"", 1)), 0o644)).To(gomega.Succeed())
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("the hand-back command does not write the counts line"))
+	})
+
 	ginkgo.It("fails on a digest it cannot read", func() {
 		dir := ginkgo.GinkgoT().TempDir()
 		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)

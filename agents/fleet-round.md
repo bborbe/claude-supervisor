@@ -201,8 +201,12 @@ to the payload paths the step files name. You hand back **only** the verdict sum
 ```bash
 claude-wrapper manager-receipt --handback --subject "Fleet Manager" --branch fleet \
   --round "<the round id from <inputs>>" \
-  --text "fleet round <round id> — machine half summary"
+  --text "fleet round <round id> — machine half summary
+revived=<n> · blocked=<n> · reaped=<n>"
 ```
+
+⚠️ **The second line is the hand-back's own counts line, same values** (`not-run` where the
+count is) — `check fleet-screen` compares `blocked=` with the digest's `DRIVE BLOCKED` rows.
 
 ⚠️ **`--round` is the NUMERIC id you were DISPATCHED with — the receipt's
 `round_started_at`, e.g. `1795010135.451426` — never the current receipt's, and never a
