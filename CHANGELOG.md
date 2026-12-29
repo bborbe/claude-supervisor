@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.613.1
 
 - fix: **a PreToolUse guard refuses an oversized `SubagentHandback` from the agents whose definition states the ≤ 1 KB hand-back cap.** `HandbackCapGuard` (`pkg/hook/guard_handback_cap.go`) applies to `SubagentHandback` only, for the nine capped agents (`supervisor:fleet-round` and the bare name both match); the refusal names the size, the 1024-byte cap and what to do — verdict lines only, artifact paths stay in the payload file. At most two refusals per agent run, then the call is allowed and logged; a missing or unknown agent type, an unreadable input or any guard error allows the call. Measured 2026-12-29: one Fleet Manager round hand-back was 1149 B (an `Artifacts:` list of six paths on top of the 567 B verdict), failing the `check handback-size` probe; 2 of 75 stored fleet-round hand-backs were over. The hook is already registered in `~/.claude/settings.json` for `PreToolUse` on `*`; whether Claude Code fires that hook for `SubagentHandback` with `agent_type` is the first point of the live check after install. Task: dd71f4bc-76f1-4a53-a3fc-c88e8104a8f1
 ## v0.613.0
