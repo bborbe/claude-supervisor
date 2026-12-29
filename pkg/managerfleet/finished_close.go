@@ -150,7 +150,7 @@ func (f *FinishedCloser) settleAsks(rows []pkg.FinishedRow, live map[string]pkg.
 	}
 	for id, ask := range f.asked {
 		if _, running := live[id]; !running {
-			f.report(ask.row, FinishedStepAsked, StopClosed, "the session closed itself")
+			f.report(ask.row, FinishedStepAsked, StopClosed, "the session ended after the ask")
 			delete(f.asked, id)
 			continue
 		}
@@ -396,10 +396,24 @@ func isPrompt(content json.RawMessage) bool {
 		}
 	}
 	text = strings.TrimSpace(text)
-	if text == "" || strings.Contains(text, strings.TrimPrefix(SessionCloseCommand, "/")) {
+	if text == "" || text == SessionCloseCommand {
 		return false
 	}
-	return !strings.HasPrefix(text, "<local-command") && !strings.HasPrefix(text, "<task-notification")
+	for _, prefix := range notPromptPrefixes {
+		if strings.HasPrefix(text, prefix) {
+			return false
+		}
+	}
+	return true
+}
+
+// notPromptPrefixes start the user records nobody typed as a prompt: command output, a
+// task notification, and the ask, which the harness records in either tag order.
+var notPromptPrefixes = []string{
+	"<local-command",
+	"<task-notification",
+	"<command-name>" + SessionCloseCommand + "<",
+	"<command-message>" + strings.TrimPrefix(SessionCloseCommand, "/") + "<",
 }
 
 // refuse logs a kept session once per reason, not once per tick.

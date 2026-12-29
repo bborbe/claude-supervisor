@@ -285,11 +285,24 @@ var _ = ginkgo.Describe("FinishedCloser", func() {
 			gomega.Expect(f.closer.calls).To(gomega.BeEmpty())
 		})
 
+		ginkgo.It("takes a question about the close command for a prompt", func() {
+			f := newFinishedFixture("topic", surfaceTab)
+			f.tickAt(15)
+			f.transcript(17,
+				transcriptLine("user", f.minute(16), "why did you run /vault-cli:session-close?"),
+				assistantLine(f.minute(17), "👤 You: nothing"))
+			f.tickAt(20)
+			gomega.Expect(f.closer.calls).To(gomega.BeEmpty())
+		})
+
 		ginkgo.It("does not take the ask itself or a tool result for a prompt", func() {
 			f := newFinishedFixture("topic", surfaceTab)
 			f.tickAt(15)
 			f.transcript(17,
 				transcriptLine("user", f.minute(16), "<command-name>/vault-cli:session-close</command-name>"),
+				transcriptLine("user", f.minute(16), "<command-message>vault-cli:session-close</command-message>\n"+
+					"<command-name>/vault-cli:session-close</command-name>"),
+				transcriptLine("user", f.minute(16), managerfleet.SessionCloseCommand),
 				fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"type":"tool_result","content":"ok"}]}}`,
 					f.minute(16).UTC().Format(time.RFC3339Nano)),
 				assistantLine(f.minute(17), "👤 You: nothing"))
