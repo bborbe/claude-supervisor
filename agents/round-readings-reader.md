@@ -48,9 +48,9 @@ step 2 of the goal round and of the topic round alike; nothing here is tier-spec
       per line.
    2. **`subject`** — the round's subject name, for the output slug and the receipt.
    3. **`vault`** — the vault **root path**.
-   4. **`interval`** — the round's **clamped** tick interval in seconds. It is the frozen-file
-      threshold (1×); a value the caller did not clamp is a caller bug, and you report it
-      rather than clamping it yourself.
+   4. **`interval`** — the round's **clamped** tick interval in seconds. The frozen-file
+      threshold is 2× it (the round's park threshold); a value the caller did not clamp is a
+      caller bug, and you report it rather than clamping it yourself.
    5. **`timestamp`** — the round's wall-clock string, for your report only. **You must not
       read the clock yourself.**
 

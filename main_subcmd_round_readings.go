@@ -56,7 +56,7 @@ func runRoundReadings(argv []string, out, errOut io.Writer) int {
 		"check an existing readings file and print the refusal; PATH defaults to --out")
 	vault := flags.String("vault", "", "vault root, for resolving a name to its task file")
 	interval := flags.Int("interval", 900,
-		"the clamped tick interval in seconds (the frozen threshold is 1x)")
+		"the clamped tick interval in seconds (the frozen threshold is 2x)")
 	outPath := flags.String("out", "", "override the output path")
 	endpoint := flags.String("endpoint", "", "attention-store base URL override")
 	registryDir := flags.String("registry-dir", "", "override the identity registry path")
