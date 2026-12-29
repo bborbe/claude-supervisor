@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **manager rounds write one entry to the subject's log file and never append to the page.** `commands/steps/round-tail.md` `noop: false` now says to write one entry with `vault-cli log append "<subject>" --text "..."` and reconcile only the page's current state, and `noop: true` writes no page and no log entry; `commands/steps/goal-closure.md` records the unevidenced-closure notice in the page's log file. `scripts/budget-baseline.json` raised `commands/steps/round-tail.md` 13305 → 13562. Task: 8158299d-9d9a-4d64-9977-f7b5ee3e2b01
+
 ## v0.608.0
 
 - fix: **the sweep reader's delta names a bucket move that happens with no task-file change.** The loop snapshot (`pkg/managerpredispatch/store.go` `snapshotTasks`) now records each task's `bucket` key from the classifier's own rows, and `manager-predispatch --bucket-delta --snapshot <path>` prints `bucket-delta: no change`, `bucket-delta: <task>: <old> → <new>`, or `bucket-delta: uncomputable` by comparing the prior snapshot's per-task bucket with this tick's classifier rows (`BucketMoves` / `RenderBucketDelta`). `agents/goal-sweep-reader.md` step 9 now takes the Delta line from that verdict and reads `no change` only when the bucket delta reads `no change`, so a liveness-only bucket move (`⚠️ ORPHANED` → `🔄 progressing`) can no longer sit beside a bare `no change`. `--save` rewrites the snapshot when the bucket sets moved as well as when the digest did. Tests: `pkg/managerpredispatch/bucket_delta_test.go`. Task: 5b56a026-ed77-48b3-9435-bd51f5f775bf
