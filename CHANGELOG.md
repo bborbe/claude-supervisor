@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **a tab with no linked page closes itself once it says it is done.** `claude-wrapper self-exit` refused every session that no task, goal or topic page records, so finished side quests stayed open until the operator closed them. Such a session may now end when its current turn ran `/vault-cli:session-close` and then printed the clean closer (`⚪ DONE` with `👤 You: nothing`). It still stays open when it is only idle, has an open question, is held by the operator, is the only live session in a directory with uncommitted changes, has a message waiting, or is listed on an open page nobody owns; the refusal names the reason.
 
+## v0.608.3
+
+- **fix** — 615da2b the predispatch loop snapshot carries the deferred bit the gate classifier reads, 2944ef1 changelog bullet names sweepgate.IsDeferred, the function the code calls
+
 ## v0.608.2
 
 - fix: **the manager-predispatch loop snapshot carries the `deferred` bit the sweep gate classifier reads, so a predispatch round no longer erases a deferred→due crossing.** `pkg/managerpredispatch/store.go` `snapshotTasks(tracked, buckets, now)` sets `deferred` from `sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: item.DeferDate})` — the same function the gate classifier reads — and `saveLoopSnapshot` passes the current instant. The gate classifier's `defer due` transition reads the same `sweep-gate-loop/<vault>/<slug>.snapshot.json` the predispatch writer overwrites; a snapshot written without the bit made the event unreachable between two gate ticks. The parity test drops the Go-only `deferred` line before comparing against the Python goldens (`parityDeferred`). Tests: `pkg/managerpredispatch/loop_snapshot_deferred_test.go`. Task: 950a0c7c-252e-4ed2-8dcf-39433b873f35
