@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.609.0
 
 - feat: **a tab with no linked page closes itself once it says it is done.** `claude-wrapper self-exit` refused every session that no task, goal or topic page records, so finished side quests stayed open until the operator closed them. Such a session may now end when its current turn ran `/vault-cli:session-close` and then printed the clean closer (`⚪ DONE` with `👤 You: nothing`). It still stays open when it is only idle, has an open question, is held by the operator, is the only live session in a directory with uncommitted changes, has a message waiting, or is listed on an open page nobody owns; the refusal names the reason.
 
