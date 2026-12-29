@@ -156,11 +156,25 @@ func (v vault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error
 		}
 		return ""
 	}
-	return pkg.VaultAPIPage{Body: body, Members: members(body), Frontmatter: front,
+	return pkg.VaultAPIPage{Body: body, Members: members(body),
+		ConfirmedItems: tokens(word("criteria_confirmed_items")),
+		ConfirmCard:    word("criteria_confirm_card"),
+		DeclinedKey:    word("criteria_declined_key"),
 		Approval: pkg.VaultAPIApproval{
 			At: word("approved_at"), By: word("approved_by"),
 			For: word("approved_for"), ForItem: word("approved_for_item"),
 		}}, nil
+}
+
+// tokens splits a comma-joined list the way vault-api serves it.
+func tokens(value string) []string {
+	var result []string
+	for _, token := range strings.Split(value, ",") {
+		if token = strings.TrimSpace(token); token != "" {
+			result = append(result, token)
+		}
+	}
+	return result
 }
 
 func (v vault) record(path string) (map[string]any, string) {
