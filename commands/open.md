@@ -323,7 +323,6 @@ verdict and pass them on; the decision order, the exact meaning and the remedy w
 | `target-unsupported` | the row's `target:` is not absent/`local`, which the endpoint does not port |
 | `in-flight` | a create for this row is already in flight in this daemon |
 | `spawn-refused` | a cap, the start rate, the terminal-task guard or a launcher/ceiling script refused — the `message` is that component's own |
-| `page-finished` | the daemon's own tick only: the page is `completed` or `aborted`, so no session is started for it. `/supervisor:open` never returns it |
 
 ⚠️ **Never re-spell a refusal into another open.** A refusal is a verdict; the remedy is the
 operator's or the manager's move, not a second call with the reason worked around.
