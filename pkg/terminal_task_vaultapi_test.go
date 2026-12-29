@@ -30,6 +30,20 @@ type fakeTaskLister struct {
 	listVault  string
 	fieldsAsks [][]string
 	pageIDArgs []string
+	// pageTexts serves the page-text read by vault-relative path (a task's log
+	// file); a path not in the map is a 404, which is "no log file".
+	pageTexts map[string]string
+}
+
+// PageTextInVault serves the log-file read by vault-relative path.
+func (f *fakeTaskLister) PageTextInVault(
+	_ context.Context, _, relPath string,
+) (string, bool, error) {
+	content, ok := f.pageTexts[relPath]
+	if !ok {
+		return "", false, nil
+	}
+	return content, true, nil
 }
 
 func (f *fakeTaskLister) ListVault(
@@ -132,6 +146,38 @@ var _ = ginkgo.Describe("vaultAPIAnchoredTaskResolver", func() {
 		gomega.Expect(resolved.Status).To(gomega.Equal("in_progress"))
 		gomega.Expect(resolved.DeferDate).To(gomega.Equal("2026-12-20"))
 		gomega.Expect(resolved.Progress).ToNot(gomega.BeEmpty())
+	})
+
+	ginkgo.It("reads the progress fingerprint from the log file when one exists", func() {
+		lister.rows = []VaultAPIRow{{
+			ID: "abc", Title: "Anchored", Path: "25 Tasks/Anchored.md", SessionID: sessionID,
+		}}
+		lister.pages["abc"] = VaultAPIPage{Body: "\n# Progress\n\n- 2026-12-29 — page entry\n"}
+		lister.pageTexts = map[string]string{
+			sweepgate.TaskLogPath("Anchored"): "---\npage_type: log\n---\n\n- 2026-12-29 — log entry\n",
+		}
+
+		resolved, err := NewVaultAPIAnchoredTaskResolver(lister, []string{"private-personal"}).
+			Resolve(ctx, sessionID)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(resolved.Progress).To(gomega.HavePrefix(
+			sweepgate.LogProgressHash(lister.pageTexts[sweepgate.TaskLogPath("Anchored")]) + "|",
+		))
+	})
+
+	ginkgo.It("keeps the page's progress fingerprint when the task has no log file", func() {
+		lister.rows = []VaultAPIRow{{
+			ID: "abc", Title: "Anchored", Path: "25 Tasks/Anchored.md", SessionID: sessionID,
+		}}
+		lister.pages["abc"] = VaultAPIPage{Body: "\n# Progress\n\n- 2026-12-29 — page entry\n"}
+
+		resolved, err := NewVaultAPIAnchoredTaskResolver(lister, []string{"private-personal"}).
+			Resolve(ctx, sessionID)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(resolved.Progress).To(gomega.Equal(
+			sweepgate.ProgressHash(lister.pages["abc"].Body) + "|" +
+				sweepgate.CheckboxCount(lister.pages["abc"].Body, ""),
+		))
 	})
 
 	ginkgo.It("scopes the list to the named vault and the task kind", func() {

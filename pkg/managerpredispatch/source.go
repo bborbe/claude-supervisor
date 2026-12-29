@@ -14,6 +14,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/goalsdeclaration"
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // VaultAPI is the vault-api read seam the page readers use.
@@ -144,9 +145,23 @@ func taskFromRow(
 		return nil, false
 	}
 	mtime := float64(info.ModTime().UnixNano()) / 1e9
+	// A task's log file, when one exists, is the change signal: the progress hash
+	// is the log's dated entry body and the change instant is the log file's own
+	// mtime, so a worker that logs to its log file no longer looks unchanged.
+	name := taskNameFromRow(row)
+	logContent, logMtime, hasLog, logErr := pkg.ReadTaskLogFile(vault, name)
+	if logErr != nil {
+		return nil, false
+	}
+	if hasLog {
+		hash = sweepgate.LogProgressHash(logContent)
+		if !logMtime.IsZero() {
+			mtime = float64(logMtime.UnixNano()) / 1e9
+		}
+	}
 	return &task{
 		ID:             row.ID,
-		Name:           taskNameFromRow(row),
+		Name:           name,
 		Status:         row.Status,
 		Phase:          row.Phase,
 		DeferDate:      row.DeferDate,
@@ -154,6 +169,7 @@ func taskFromRow(
 		Sessions:       sessionIDSetFromRow(row),
 		Goals:          goalsdeclaration.GoalNamesFromEntries(row.Goals),
 		ProgressHash:   hash,
+		HasLog:         hasLog,
 		BlockedBy:      blockedByText(row.BlockedBy),
 		Met:            met,
 		Flag:           flagText(row.Flag),
