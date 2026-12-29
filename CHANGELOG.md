@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.606.0
+
+- **feat** — 211d6d1 **the sweep's bucket record is written by the Go classifier instead of a model-typed list.** `manager-predispatch --write-buckets` no longer accepts a reader-supplied classification on stdin: it class
+- **fix** — 4dfe6e0 inject the clock into the classifier bucket writer and subject source, 4c21ab4 strip one .md suffix from the subject page id and make the fixture check runnable
+
 ## v0.605.0
 
 - **feat** — 34e8a56 a manager may approve a task whose one-way steps are all marked
