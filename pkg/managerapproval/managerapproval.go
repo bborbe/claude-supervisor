@@ -262,12 +262,8 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 	}
 	for _, candidate := range request.Candidates {
 		subject, item, reason := d.judge(ctx, request, candidate, owners)
-		if (reason == ReasonItemChanged || reason == ReasonNoApproval) && subject != nil &&
-			!confirm[subject.kind+"/"+subject.name] {
-			confirm[subject.kind+"/"+subject.name] = true
-			if entry, ok := d.confirmation(ctx, subject); ok {
-				decision.Confirm = append(decision.Confirm, entry)
-			}
+		if entry, ok := d.confirmEntry(ctx, subject, reason, confirm); ok {
+			decision.Confirm = append(decision.Confirm, entry)
 		}
 		if reason == "" && approved[candidate.Kind+"/"+candidate.Name] {
 			reason = ReasonNotTodo // approved above, so it has left the inbox
@@ -291,6 +287,22 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 		})
 	}
 	return decision
+}
+
+// confirmEntry returns the subject's confirmation once per round, for a refusal that means
+// the item's text is not the approved text.
+func (d Decider) confirmEntry(
+	ctx context.Context, subject *owner, reason string, seen map[string]bool,
+) (Confirmation, bool) {
+	if subject == nil || (reason != ReasonItemChanged && reason != ReasonNoApproval) {
+		return Confirmation{}, false
+	}
+	key := subject.kind + "/" + subject.name
+	if seen[key] {
+		return Confirmation{}, false
+	}
+	seen[key] = true
+	return d.confirmation(ctx, subject)
 }
 
 // inboxStatus are the statuses a row can wait for approval in. A held, aborted, completed
@@ -330,22 +342,9 @@ func (d Decider) judge(
 	if reason != "" {
 		return nil, box{}, reason
 	}
-	named := candidate.Item
-	if match := boxLine.FindStringSubmatch(strings.TrimSpace(strings.ReplaceAll(named, "\n", " "))); match != nil {
-		named = match[2] // copied with its checkbox
-	}
-	key := normalise(named)
-	if key == "" {
-		return subject, box{}, ReasonNoItem
-	}
-	var item box
-	for _, open := range subject.openItems() {
-		if open.key == key {
-			item = open
-		}
-	}
-	if item.key == "" {
-		return subject, box{}, ReasonItemNotOpen
+	item, reason := subject.matchItem(candidate.Item)
+	if reason != "" {
+		return subject, item, reason
 	}
 	if candidate.CoveredBy == nil {
 		return subject, item, ReasonCoverageUnknown
@@ -353,13 +352,8 @@ func (d Decider) judge(
 	if strings.TrimSpace(*candidate.CoveredBy) != "" {
 		return subject, item, ReasonCovered
 	}
-	if subject.changed[item.key] {
-		// An item the operator confirmed is not changed (loadOwner leaves it out), so it
-		// passes even when the subject has no approval baseline at all.
-		if _, recorded := subject.page.baseline(); !recorded {
-			return subject, item, ReasonNoApproval
-		}
-		return subject, item, ReasonItemChanged
+	if reason := subject.changedReason(item); reason != "" {
+		return subject, item, reason
 	}
 	covered, err := d.coveredItems(ctx, subject)
 	if err != nil {
@@ -575,6 +569,37 @@ func (o *owner) openItems() []box {
 		}
 	}
 	return open
+}
+
+// matchItem finds the subject's open closing item whose text the candidate names. An item
+// copied with its checkbox still matches; a missing or closed item is refused.
+func (o *owner) matchItem(named string) (box, string) {
+	if match := boxLine.FindStringSubmatch(strings.TrimSpace(strings.ReplaceAll(named, "\n", " "))); match != nil {
+		named = match[2] // copied with its checkbox
+	}
+	key := normalise(named)
+	if key == "" {
+		return box{}, ReasonNoItem
+	}
+	for _, open := range o.openItems() {
+		if open.key == key {
+			return open, ""
+		}
+	}
+	return box{}, ReasonItemNotOpen
+}
+
+// changedReason is the refusal for an item whose text is not the approved text. An item
+// the operator confirmed is not changed (loadOwner leaves it out), so it passes even when
+// the subject has no approval baseline at all.
+func (o *owner) changedReason(item box) string {
+	if !o.changed[item.key] {
+		return ""
+	}
+	if _, recorded := o.page.baseline(); !recorded {
+		return ReasonNoApproval
+	}
+	return ReasonItemChanged
 }
 
 func (o *owner) changedItems() []string {
