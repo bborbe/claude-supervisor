@@ -7,6 +7,7 @@ package pkg
 import (
 	"math/rand/v2"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -123,6 +124,8 @@ var _ = ginkgo.Describe("observeComposer", func() {
 		ginkgo.Entry("joined emoji", "❯\u00a0\x1b[4G \x1b[3G\U0001f468\u200d\U0001f469\u200d\U0001f467\r\x1b[5G a b\x1b[K\r\r\n",
 			"\U0001f468\u200d\U0001f469\u200d\U0001f467 a b", true),
 		ginkgo.Entry("a flag", "❯\u00a0\x1b[4G \x1b[3G\U0001f1e9\U0001f1ea\r\x1b[5G a\x1b[8Gb\r\r\n", "\U0001f1e9\U0001f1ea a b", true),
+		ginkgo.Entry("an emoji with a skin tone", "❯\u00a0\x1b[4G \x1b[3G\U0001f44d\U0001f3fd\r\x1b[5G stop\x1b[11Gnow\r\r\n",
+			"\U0001f44d\U0001f3fd stop now", true),
 		ginkgo.Entry("wide letters", "❯\u00a0\u65e5\u672c\x1b[8Ga\x1b[10Gb\r\r\n", "\u65e5\u672c a b", true),
 		ginkgo.Entry("text drawn over by a person's", "❯\u00a0hello\r\x1b[8G and mine\r\n", "hello", false),
 		ginkgo.Entry("several lines, one empty and one indented", "❯ one\n\n    two\n  three\n", "one\n\n  two\nthree", true),
@@ -131,6 +134,12 @@ var _ = ginkgo.Describe("observeComposer", func() {
 		ginkgo.Entry("one line where the text has two", "❯ one two\n", "one\ntwo", false),
 		ginkgo.Entry("an empty line the text does not have", "❯ one\n\n  two\n", "one\ntwo", false),
 	)
+
+	ginkgo.It("reads rows with wide gaps quickly", func() {
+		started := time.Now()
+		observeComposer(strings.Repeat("\x1b[4096Gx\n", 5000))
+		gomega.Expect(time.Since(started)).To(gomega.BeNumerically("<", 5*time.Second))
+	})
 
 	ginkgo.It("reads any screen without failing", func() {
 		pieces := []string{"a", "❯", "\u00a0", "─", "\n", "\r", "\t", "\x1b", "\x1b[", "\x1b[3G", "\x1b[99999999G", "\x1b[9D",

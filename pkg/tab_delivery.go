@@ -55,10 +55,14 @@ func (d *tabDelivery) run(ctx context.Context) bool {
 	box := observeComposer(screen)
 	switch {
 	case d.item.SubmittedAt != nil:
-		if box.Live && box.holds(d.item.Text) {
+		if !box.Live || !box.holds(d.item.Text) {
+			return d.prove(ctx, tabReasonNoProof)
+		}
+		if d.inbox.now.Now().Sub(*d.item.SubmittedAt) < libtime.Duration(d.inbox.timing.Proof) {
 			return d.submit(ctx, terminal)
 		}
-		return d.prove(ctx, tabReasonNoProof)
+		// By now the person may have taken it back from the queue on purpose.
+		return d.unproven(ctx, tabReasonStillInBox)
 	case d.item.WriteStartedAt != nil:
 		return d.resume(ctx, terminal, box)
 	}
@@ -113,8 +117,12 @@ func (d *tabDelivery) resume(ctx context.Context, terminal TabTerminal, box comp
 	}
 	switch {
 	case box.State == composerEmpty:
+		// The person may have pressed Enter. The transcript is written late, and
+		// during a turn a queued message may be recorded without its text.
 		if now := d.inbox.now.Now(); now.Sub(*d.item.WriteStartedAt) < libtime.Duration(d.inbox.timing.Proof) {
-			// The person may have pressed Enter, and the transcript is written late.
+			return d.wait(ctx, tabReasonMaybeSent)
+		}
+		if status, err := d.inbox.status(ctx, d.queue.sessionID); err != nil || inTurn(status) {
 			return d.wait(ctx, tabReasonMaybeSent)
 		}
 		return d.typeText(ctx, terminal)
@@ -176,7 +184,11 @@ func (d *tabDelivery) typePieces(ctx context.Context, terminal TabTerminal) bool
 		if index > 0 {
 			// A prompt that opened meanwhile would take the next piece, and a line of
 			// one digit would choose an option.
-			if status, err := d.inbox.status(ctx, d.queue.sessionID); err != nil || status == "waiting" {
+			status, err := d.awaitStatus(ctx)
+			if err != nil {
+				return d.wait(ctx, tabReasonStatusTyping)
+			}
+			if status == "waiting" {
 				return d.wait(ctx, tabReasonMenuTyping)
 			}
 		}
@@ -188,6 +200,19 @@ func (d *tabDelivery) typePieces(ctx context.Context, terminal TabTerminal) bool
 		}
 	}
 	return true
+}
+
+// awaitStatus reads the session's status and tries again for a moment when it
+// cannot: Claude Code may be writing the file, and stopping would leave half a
+// message in the box.
+func (d *tabDelivery) awaitStatus(ctx context.Context) (string, error) {
+	var status string
+	var err error
+	d.inbox.timing.poll(ctx, d.inbox.timing.Draw, func() bool {
+		status, err = d.inbox.status(ctx, d.queue.sessionID)
+		return err == nil
+	})
+	return status, err
 }
 
 // submit presses Enter. The caller has just seen the text, and only the text, in
@@ -255,6 +280,9 @@ func (d *tabDelivery) prove(ctx context.Context, reason string) bool {
 	if status, err := d.inbox.status(ctx, d.queue.sessionID); err == nil && inTurn(status) {
 		// Claude Code sometimes queues a message without recording its text, and
 		// shows it only when the turn is over.
+		if d.item.SubmittedAt == nil {
+			return d.wait(ctx, tabReasonMaybeSent)
+		}
 		return d.wait(ctx, tabReasonMaybeQueued)
 	}
 	return d.unproven(ctx, reason)

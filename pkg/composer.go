@@ -308,12 +308,16 @@ const (
 )
 
 func (s *screenSplitter) endRow() {
-	var line, draft strings.Builder
-	for column, cell := range s.row {
-		if !cell.written {
-			// A gap is part of what is drawn after it.
-			cell = screenCell{text: " ", dim: s.nextIsDim(column)}
+	// A gap is part of what is drawn after it.
+	dim := false
+	for column := len(s.row) - 1; column >= 0; column-- {
+		if !s.row[column].written {
+			s.row[column] = screenCell{text: " ", dim: dim}
 		}
+		dim = s.row[column].dim
+	}
+	var line, draft strings.Builder
+	for _, cell := range s.row {
 		line.WriteString(cell.text)
 		if !cell.dim {
 			draft.WriteString(cell.text)
@@ -323,15 +327,6 @@ func (s *screenSplitter) endRow() {
 	s.drafts = append(s.drafts, draft.String())
 	s.row = s.row[:0]
 	s.moveTo(0)
-}
-
-func (s *screenSplitter) nextIsDim(column int) bool {
-	for _, cell := range s.row[column:] {
-		if cell.written {
-			return cell.dim
-		}
-	}
-	return false
 }
 
 func (s *screenSplitter) moveTo(column int) {
@@ -429,9 +424,10 @@ func csiCount(sequence string) int {
 	return count
 }
 
-// cellWidth is how many terminal cells a rune fills.
+// cellWidth is how many terminal cells a rune fills. A skin tone belongs to the
+// emoji before it.
 func cellWidth(r rune) int {
-	if unicode.IsControl(r) || unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf) {
+	if unicode.IsControl(r) || (r >= 0x1f3fb && r <= 0x1f3ff) || unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf) {
 		return 0
 	}
 	switch width.LookupRune(r).Kind() {

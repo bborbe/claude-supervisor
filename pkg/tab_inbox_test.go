@@ -27,6 +27,9 @@ const (
 // fakeTab behaves like a Claude Code tab as far as the inbox can tell: an input
 // box drawn on a screen, and a transcript it writes itself. It knows nothing of
 // the inbox, so a spec sees what a wrong key would really do.
+// textlessEnqueueEntry is what Claude Code mostly writes for a queued message.
+const textlessEnqueueEntry = `{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-29T10:00:01Z"}`
+
 type fakeTab struct {
 	mutex      sync.Mutex
 	transcript string
@@ -137,11 +140,23 @@ type fakeTabRegistry struct {
 	mutex   sync.Mutex
 	entries []RegistryEntry
 	err     error
+	// failures is how many of the next readings miss every session.
+	failures int
+}
+
+func (f *fakeTabRegistry) failNext(readings int) {
+	f.mutex.Lock()
+	defer f.mutex.Unlock()
+	f.failures = readings
 }
 
 func (f *fakeTabRegistry) Live(context.Context) ([]RegistryEntry, error) {
 	f.mutex.Lock()
 	defer f.mutex.Unlock()
+	if f.failures > 0 {
+		f.failures--
+		return nil, nil
+	}
 	return slices.Clone(f.entries), f.err
 }
 
@@ -613,6 +628,66 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello"}))
 	})
 
+	ginkgo.It("does not send a message again that a person submitted during a long turn", func() {
+		busy := RegistryEntry{PID: 1, SessionID: tabSessionID, Entrypoint: "cli", Status: "busy"}
+		f.registry.set(nil, busy)
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) {
+				tab.box = ""
+				appendEntries(tab.transcript, textlessEnqueueEntry)
+			}
+		})
+		item := f.enqueue("hello")
+		gomega.Expect(f.item(item.ID).Reason).To(gomega.Equal(tabReasonMaybeSent))
+		f.advance(4 * time.Minute)
+		f.sweep()
+		f.registry.set(stderrors.New("unreadable"))
+		f.sweep()
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello"}))
+
+		f.registry.set(nil, busy)
+		appendEntries(f.tab.transcript, dequeueEntry, userEntry("hello"))
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello"}))
+	})
+
+	ginkgo.It("does not press Enter on a message the person took back from the queue", func() {
+		f.registry.set(nil, RegistryEntry{PID: 1, SessionID: tabSessionID, Entrypoint: "cli", Status: "busy"})
+		f.tab.set(func(tab *fakeTab) { tab.recordsAs = func(string) []string { return []string{textlessEnqueueEntry} } })
+		item := f.enqueue("hello")
+		gomega.Expect(f.item(item.ID).Reason).To(gomega.Equal(tabReasonMaybeQueued))
+		f.advance(4 * time.Minute)
+		f.tab.set(func(tab *fakeTab) { tab.box = "hello" })
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.item(item.ID).Reason).To(gomega.Equal(tabReasonStillInBox))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello", enterKey}))
+	})
+
+	ginkgo.It("finishes the text when the status is unreadable for a moment", func() {
+		f.inbox.timing.Poll, f.inbox.timing.Draw = time.Millisecond, 10*time.Second
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) {
+				tab.afterText = nil
+				f.registry.failNext(3)
+			}
+		})
+		item := f.enqueue("first line\nsecond line")
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.recorded("first line\nsecond line")).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("says so when the status stays unreadable between two pieces", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(*fakeTab) { f.registry.set(stderrors.New("unreadable")) }
+		})
+		item := f.enqueue("first line\nsecond line")
+		gomega.Expect(f.saved()[0].Reason).To(gomega.Equal(tabReasonStatusTyping))
+		gomega.Expect(f.saved()[0].ID).To(gomega.Equal(item.ID))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"first line"}))
+	})
+
 	ginkgo.It("stops typing when a prompt opens between two pieces", func() {
 		f.tab.set(func(tab *fakeTab) {
 			tab.afterText = func(tab *fakeTab) {
@@ -628,9 +703,7 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 	ginkgo.It("waits for the end of the turn when a queued message is not recorded", func() {
 		f.registry.set(nil, RegistryEntry{PID: 1, SessionID: tabSessionID, Entrypoint: "cli", Status: "busy"})
 		f.tab.set(func(tab *fakeTab) {
-			tab.recordsAs = func(string) []string {
-				return []string{`{"type":"queue-operation","operation":"enqueue","timestamp":"2026-12-29T10:00:01Z"}`}
-			}
+			tab.recordsAs = func(string) []string { return []string{textlessEnqueueEntry} }
 		})
 		item := f.enqueue("hello")
 		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(AcceptedInboxItemState))
@@ -871,6 +944,9 @@ var _ = ginkgo.Describe("TabInbox after a restart", func() {
 			f.tab.set(func(tab *fakeTab) { tab.box = box })
 
 			f.restart()
+			if submitted {
+				f.inbox.timing.Proof = time.Minute
+			}
 			f.sweep()
 
 			gomega.Expect(f.tab.pressed()).To(gomega.Equal(keys))

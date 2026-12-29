@@ -168,6 +168,8 @@ func (f *fakeTabTerminalRegistry) Entries(context.Context) ([]RegistryEntry, err
 	return f.entries, f.err
 }
 
+func sizeIsBack() bool { return true }
+
 func acceptAnyScreen(string) bool { return true }
 
 var _ = ginkgo.Describe("captureScreen", func() {
@@ -180,7 +182,11 @@ trap 'set -- $(stty size); echo $1 >> "$0"; [ $1 -lt $last ] && printf "redrawn"
 printf 'cleared'
 while :; do sleep 0.02; done`, sizes)
 		screen, err := captureScreen(context.Background(), cmd, 33, 111, 5*time.Second, 200*time.Millisecond,
-			func(screen string) bool { return strings.Contains(screen, "redrawn") })
+			func(screen string) bool { return strings.Contains(screen, "redrawn") },
+			func() bool {
+				seen, err := os.ReadFile(sizes)
+				return err == nil && strings.HasSuffix(string(seen), "33\n")
+			})
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(screen).To(gomega.Equal("redrawn"))
 		seen, err := os.ReadFile(sizes)
@@ -188,9 +194,22 @@ while :; do sleep 0.02; done`, sizes)
 		gomega.Expect(strings.Fields(string(seen))).To(gomega.Equal([]string{"32", "33"}))
 	})
 
+	ginkgo.It("waits for a slow client to pass the restored size on", func() {
+		asked := 0
+		cmd := exec.Command("/bin/sh", "-c", "printf 'cleared'; sleep 30")
+		_, err := captureScreen(context.Background(), cmd, 33, 111, 300*time.Millisecond, 50*time.Millisecond,
+			func(string) bool { return false },
+			func() bool {
+				asked++
+				return asked == 3
+			})
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(asked).To(gomega.Equal(3))
+	})
+
 	ginkgo.It("returns what a program draws on a terminal of the given size", func() {
 		cmd := exec.Command("/bin/sh", "-c", "stty size; printf 'done'; sleep 30")
-		screen, err := captureScreen(context.Background(), cmd, 33, 111, 5*time.Second, 200*time.Millisecond, acceptAnyScreen)
+		screen, err := captureScreen(context.Background(), cmd, 33, 111, 5*time.Second, 200*time.Millisecond, acceptAnyScreen, sizeIsBack)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(screen).To(gomega.ContainSubstring("33 111"))
 		gomega.Expect(screen).To(gomega.HaveSuffix("done"))
@@ -216,14 +235,14 @@ while :; do sleep 0.02; done`, sizes)
 	ginkgo.It("does not wait for quiet once a busy program has drawn enough", func() {
 		cmd := exec.Command("/bin/sh", "-c", "while :; do printf 'spin'; sleep 0.02; done")
 		started := time.Now()
-		_, err := captureScreen(context.Background(), cmd, 24, 80, 10*time.Second, 200*time.Millisecond, acceptAnyScreen)
+		_, err := captureScreen(context.Background(), cmd, 24, 80, 10*time.Second, 200*time.Millisecond, acceptAnyScreen, sizeIsBack)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(time.Since(started)).To(gomega.BeNumerically("<", 3*time.Second))
 	})
 
 	ginkgo.It("reports a program that draws nothing", func() {
 		_, err := captureScreen(context.Background(), exec.Command("/usr/bin/true"), 24, 80,
-			300*time.Millisecond, 50*time.Millisecond, acceptAnyScreen)
+			300*time.Millisecond, 50*time.Millisecond, acceptAnyScreen, sizeIsBack)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })

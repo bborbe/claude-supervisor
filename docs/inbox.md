@@ -344,10 +344,11 @@ every case; a match settles the item as `delivered`.
 | Saved | Input box | Action |
 |---|---|---|
 | nothing written yet | any | normal delivery |
-| `write_started_at` | empty, message not in the transcript | a person may have pressed Enter, and the transcript is written late: wait 3 minutes from `write_started_at`, then deliver again |
+| `write_started_at` | empty, message not in the transcript | a person may have pressed Enter, and the transcript is written late: wait 3 minutes from `write_started_at`, and on while the session is in a turn or its status cannot be read, then deliver again |
 | `write_started_at` | exactly the text | press Enter, continue at step 7 |
 | `write_started_at` | anything else | `unproven` |
-| `submitted_at` | exactly the text | Enter did not land: press Enter once more, continue at step 7 |
+| `submitted_at` less than 3 minutes ago | exactly the text | Enter did not land: press Enter once more, continue at step 7 |
+| `submitted_at` longer ago | exactly the text | the person may have taken it back from the queue: `unproven`, Enter is not pressed |
 | `submitted_at` | anything else, message not in the transcript after the wait | `unproven` |
 
 ### A person at the keyboard
@@ -365,7 +366,8 @@ it; the steps keep the time between the two as short as possible.
 A session in a WezTerm pane is read from the pane. A detached one is read through
 a second dtach client. Claude Code 2.1.358 draws nothing for a new client while
 the terminal keeps its size, so when no input box was drawn the reading makes the
-terminal one row shorter for a moment and restores it. A daemon that is killed in
+terminal one row shorter for a moment, restores it, and waits up to 2 seconds until
+the session has its size back. A daemon that is killed in
 that moment (not stopped: a stop waits for it) leaves the session one row shorter
 until a client attaches or its window is resized. While panes cannot be listed, a
 session that somebody has open is not read this way, and its items wait.

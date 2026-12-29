@@ -1102,13 +1102,13 @@ func lifecycleJobs(
 // inside launchd's exit timeout — and a silent overrun turns a drain into a kill
 // that still looks like a restart.
 func warnIfDrainOverrunsExitTimeout(drainBound time.Duration) {
-	total := drainBound + shutdownGrace
+	total := drainBound + shutdownGrace + tabInboxDrain
 	if total < launchdExitTimeout {
 		return
 	}
 	log.Printf(
-		"WARNING: --drain-bound %s + %s shutdown grace = %s, at or over launchd's %s ExitTimeOut; a SIGTERM will be SIGKILLed mid-drain",
-		drainBound, shutdownGrace, total, launchdExitTimeout,
+		"WARNING: --drain-bound %s + %s shutdown grace + %s tab inbox drain = %s, at or over launchd's %s ExitTimeOut; a SIGTERM will be SIGKILLed mid-drain",
+		drainBound, shutdownGrace, tabInboxDrain, total, launchdExitTimeout,
 	)
 }
 
@@ -1134,7 +1134,7 @@ func runMCPStdio(logPath, wrapperURL, sessionID string, hold time.Duration) {
 
 // tabInboxDrain bounds the wait for tab deliveries at shutdown. A screen reading
 // that has to restore a terminal's size needs about 200 ms.
-const tabInboxDrain = 500 * time.Millisecond
+const tabInboxDrain = 300 * time.Millisecond
 
 // newTabInbox builds the inbox of the interactive tab sessions, or nil when its
 // directory cannot be resolved: an item that cannot be stored must not be

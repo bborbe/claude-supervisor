@@ -28,8 +28,12 @@ const capturePollMillis = 50
 // changed size.
 const redrawWait = time.Second
 
-// restoreWait is how long the client gets to pass the restored size on.
-const restoreWait = 150 * time.Millisecond
+const (
+	// restoreWait is how long the client at least gets to pass the restored size on.
+	restoreWait = 150 * time.Millisecond
+	// restoreLimit is how long it gets on a busy machine, where that is not enough.
+	restoreLimit = 2 * time.Second
+)
 
 // captureScreen runs cmd on a terminal of its own and returns what it draws, until
 // it was quiet for the given time or total has passed. cmd is always ended.
@@ -48,6 +52,7 @@ func captureScreen(
 	total time.Duration,
 	quiet time.Duration,
 	complete func(screen string) bool,
+	restored func() bool,
 ) (string, error) {
 	master, slave, err := openPTY(ctx)
 	if err != nil {
@@ -65,7 +70,7 @@ func captureScreen(
 	}
 	screen := readUntilQuiet(ctx, master, total, quiet, complete)
 	if !complete(screen) && rows > 1 {
-		if redrawn := forceRedraw(ctx, master, rows, cols, quiet, complete); redrawn != "" {
+		if redrawn := forceRedraw(ctx, master, rows, cols, quiet, complete, restored); redrawn != "" {
 			screen = redrawn
 		}
 	}
@@ -89,6 +94,7 @@ func forceRedraw(
 	cols int,
 	quiet time.Duration,
 	complete func(screen string) bool,
+	restored func() bool,
 ) string {
 	redrawn := ""
 	if err := setTerminalSize(ctx, master, rows-1, cols); err == nil {
@@ -99,9 +105,18 @@ func forceRedraw(
 		return redrawn
 	}
 	// Ended at once, the client would not pass the size on. A busy session draws
-	// all the time, so this wait is short.
-	_ = readUntilQuiet(context.WithoutCancel(ctx), master, restoreWait, quiet, nil)
-	return redrawn
+	// all the time, so this does not wait for quiet.
+	limit := time.Now().Add(restoreLimit)
+	for {
+		_ = readUntilQuiet(context.WithoutCancel(ctx), master, restoreWait, quiet, nil)
+		if restored() {
+			return redrawn
+		}
+		if time.Now().After(limit) {
+			glog.Warningf("a session's terminal did not get its size of %d rows back", rows)
+			return redrawn
+		}
+	}
 }
 
 // readUntilQuiet also stops once complete has accepted the screen for the length of

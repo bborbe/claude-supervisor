@@ -177,6 +177,10 @@ func (dtachTabSocket) Screen(ctx context.Context, socket string, tty string) (st
 	return captureScreen(ctx, cmd, rows, cols, dtachScreenTimeout, dtachScreenQuiet, func(screen string) bool {
 		box := observeComposer(screen)
 		return box.State == composerDialog || box.State != composerUnknown && box.Live
+	}, func() bool {
+		// A session that has ended has no size to restore.
+		now, _, ok := terminalSize(tty)
+		return !ok || now == rows
 	})
 }
 
