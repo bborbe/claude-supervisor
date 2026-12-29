@@ -252,6 +252,30 @@ func Answered(ctx context.Context, cfg Config, itemID string) (bool, error) {
 	return answeredattribution.Classify(item).Verdict != answeredattribution.Nothing, nil
 }
 
+// Fetch reads one store item and returns its decoded record. found is false when the store
+// does not hold it (a 404): the store removes an unanswered card whose expires_at has
+// passed, so a missing item is an expired one.
+func Fetch(ctx context.Context, cfg Config, itemID string) (map[string]any, bool, error) {
+	if !isStoreItemID(itemID) {
+		return nil, false, bberrors.Errorf(ctx, "%s is not a store item id", pyRepr(itemID))
+	}
+	status, body, err := newPoller(cfg).get(ctx, "/api/1.0/attention/"+itemID)
+	if err != nil {
+		return nil, false, bberrors.Wrapf(ctx, err, "read %s", itemID)
+	}
+	if status == http.StatusNotFound {
+		return nil, false, nil
+	}
+	if status < 200 || status >= 300 {
+		return nil, false, bberrors.Errorf(ctx, "store returned %d for %s", status, itemID)
+	}
+	var item map[string]any
+	if err := json.Unmarshal(body, &item); err != nil {
+		return nil, false, bberrors.Wrapf(ctx, err, "store returned an unparseable item for %s", itemID)
+	}
+	return item, true, nil
+}
+
 // isStoreItemID reports whether candidate has the shape the store mints for an item id.
 func isStoreItemID(candidate string) bool {
 	if utf8.RuneCountInString(candidate) != storeItemIDLen {

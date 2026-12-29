@@ -328,3 +328,51 @@ var _ = Describe("attention-ask poll", func() {
 		Expect(<-seen).To(Equal("Bearer tok"))
 	})
 })
+
+var _ = Describe("attention-ask fetch", func() {
+	It("returns the item the store holds", func() {
+		server := newStore(map[string]map[string]any{testItemID: {"state": "open"}}, nil)
+		defer server.Close()
+		cfg := attentionaskpoll.Config{StoreURL: server.URL, Timeout: 5 * time.Second, Client: server.Client()}
+		item, found, err := attentionaskpoll.Fetch(context.Background(), cfg, testItemID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeTrue())
+		Expect(item).To(HaveKeyWithValue("state", "open"))
+	})
+
+	It("reports a missing item as not found, not an error", func() {
+		server := newStore(map[string]map[string]any{}, nil)
+		defer server.Close()
+		cfg := attentionaskpoll.Config{StoreURL: server.URL, Timeout: 5 * time.Second, Client: server.Client()}
+		_, found, err := attentionaskpoll.Fetch(context.Background(), cfg, testItemID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeFalse())
+	})
+
+	It("refuses an id that is not a store item id", func() {
+		cfg := attentionaskpoll.Config{StoreURL: "http://127.0.0.1:1", Timeout: time.Second}
+		_, found, err := attentionaskpoll.Fetch(context.Background(), cfg, "not-a-card-id")
+		Expect(err).To(HaveOccurred())
+		Expect(found).To(BeFalse())
+	})
+
+	It("returns an error on a store failure and on an unparseable item", func() {
+		status := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		defer status.Close()
+		cfg := attentionaskpoll.Config{StoreURL: status.URL, Timeout: 5 * time.Second, Client: status.Client()}
+		_, found, err := attentionaskpoll.Fetch(context.Background(), cfg, testItemID)
+		Expect(err).To(HaveOccurred())
+		Expect(found).To(BeFalse())
+
+		garbled := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("not json"))
+		}))
+		defer garbled.Close()
+		cfg = attentionaskpoll.Config{StoreURL: garbled.URL, Timeout: 5 * time.Second, Client: garbled.Client()}
+		_, found, err = attentionaskpoll.Fetch(context.Background(), cfg, testItemID)
+		Expect(err).To(HaveOccurred())
+		Expect(found).To(BeFalse())
+	})
+})
