@@ -347,7 +347,7 @@ func (e *gateEnv) advanceRecordedAt(subject string, recordedAt *string) error {
 	return nil
 }
 
-func (e *gateEnv) snapshotTasks(tracked []*task, now time.Time) *jsonObject {
+func (e *gateEnv) snapshotTasks(tracked []*task, buckets map[string]string, now time.Time) *jsonObject {
 	tasks := newJSONObject()
 	for _, item := range tracked {
 		entry := newJSONObject()
@@ -369,13 +369,47 @@ func (e *gateEnv) snapshotTasks(tracked []*task, now time.Time) *jsonObject {
 		// sweepgate.IsDeferred itself — the function the gate classifier reads —
 		// so the writer and reader agree on every defer_date shape.
 		entry.set("deferred", sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: item.DeferDate}))
+		// bucket is the bucket KEY this row held at snapshot time, read from
+		// this tick's classifier rows. The sweep reader's delta compares it
+		// with the next tick's rows so a bucket move driven by a liveness
+		// change alone (no task-file write) is named instead of reading
+		// `no change`. An empty value means the classifier rows were not
+		// available this tick; the delta reports that as uncomputable.
+		entry.set("bucket", buckets[item.Name])
 		tasks.set(item.Name, entry)
 	}
 	return tasks
 }
 
+// classifierRowBuckets reads this tick's classifier rows and maps each task
+// name to its bucket key. A missing or unreadable rows file yields an empty
+// map: the snapshot then records no bucket for any row, which the delta reads
+// as uncomputable rather than as unchanged.
+func (e *gateEnv) classifierRowBuckets(subject string) map[string]string {
+	out := map[string]string{}
+	raw, err := readFileWithLegacy(classifierRowsPath(subject))
+	if err != nil {
+		return out
+	}
+	var artifact classifierRowsArtifact
+	if err := json.Unmarshal(raw, &artifact); err != nil {
+		return out
+	}
+	for _, row := range artifact.Rows {
+		if row.Name != "" {
+			out[row.Name] = row.Bucket
+		}
+	}
+	return out
+}
+
 // saveLoopSnapshot mirrors Python `save_loop_snapshot`.
-func (e *gateEnv) saveLoopSnapshot(vault, subject string, tracked []*task, recordedAt *string) (string, error) {
+func (e *gateEnv) saveLoopSnapshot(
+	vault, subject string,
+	tracked []*task,
+	buckets map[string]string,
+	recordedAt *string,
+) (string, error) {
 	path := e.loopSnapshotPath(vault, subject)
 	payload := newJSONObject()
 	if recordedAt != nil {
@@ -386,7 +420,7 @@ func (e *gateEnv) saveLoopSnapshot(vault, subject string, tracked []*task, recor
 	payload.set("writer", "claude-wrapper manager-predispatch")
 	payload.set("fail_open", nil)
 	payload.set("events", []any{})
-	payload.set("tasks", e.snapshotTasks(tracked, time.Now()))
+	payload.set("tasks", e.snapshotTasks(tracked, buckets, time.Now()))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return path, err
 	}
