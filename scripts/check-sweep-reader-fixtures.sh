@@ -311,7 +311,7 @@ Sweep the tracked set below in mode: snapshot. All inputs are supplied; do not p
 - external-wait verdicts (input 13): Orphaned Row → none · External Wait Row → external · Human Wait Row → none · Document the Record in docs-record.md → none
 - park threshold (input 14): none
 - readings file (input 16): $RECEIPTS/sweep-reader-fixtures.readings — subject "$SUBJECT", interval 900
-- topic member goals: none
+- topic member goals: Sweep Reader Fixtures
 - declared-optional set: none
 
 Build the table rows from the Go classifier output (no typed task-name or bucket list in any tool call) and persist it per step 7:
