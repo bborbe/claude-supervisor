@@ -203,7 +203,7 @@ func Compute(ctx context.Context, in ComputeInput) Document {
 		RecordedAt:           in.Now,
 		RecordedAtISO:        time.Unix(int64(in.Now), 0).Format("2006-01-02T15:04:05-07:00"),
 		RoundStartedAt:       in.RoundStartedAt,
-		ParkThresholdSeconds: 2 * in.Interval,
+		ParkThresholdSeconds: FrozenThreshold(in.Interval),
 		FeedState:            feedState,
 		FeedCounts:           countFeeds(rows),
 		Resolution:           resolve(in, unresolved, unrecorded),
