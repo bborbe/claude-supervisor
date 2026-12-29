@@ -8,7 +8,10 @@ import (
 	"context"
 	stderrors "errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -154,10 +157,29 @@ func (f *fakeTabTerminalRegistry) Entries(context.Context) ([]RegistryEntry, err
 	return f.entries, f.err
 }
 
+func acceptAnyScreen(string) bool { return true }
+
 var _ = ginkgo.Describe("captureScreen", func() {
+	ginkgo.It("makes a program redraw that drew nothing useful, and restores its size", func() {
+		// Draws only when its terminal shrinks, like Claude Code 2.1.358.
+		sizes := filepath.Join(ginkgo.GinkgoT().TempDir(), "sizes")
+		cmd := exec.Command("/bin/sh", "-c", `
+last=33
+trap 'set -- $(stty size); echo $1 >> "$0"; [ $1 -lt $last ] && printf "redrawn"; last=$1' WINCH
+printf 'cleared'
+while :; do sleep 0.02; done`, sizes)
+		screen, err := captureScreen(context.Background(), cmd, 33, 111, 5*time.Second, 200*time.Millisecond,
+			func(screen string) bool { return strings.Contains(screen, "redrawn") })
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(screen).To(gomega.Equal("redrawn"))
+		seen, err := os.ReadFile(sizes)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(strings.Fields(string(seen))).To(gomega.Equal([]string{"32", "33"}))
+	})
+
 	ginkgo.It("returns what a program draws on a terminal of the given size", func() {
 		cmd := exec.Command("/bin/sh", "-c", "stty size; printf 'done'; sleep 30")
-		screen, err := captureScreen(context.Background(), cmd, 33, 111, 5*time.Second, 200*time.Millisecond)
+		screen, err := captureScreen(context.Background(), cmd, 33, 111, 5*time.Second, 200*time.Millisecond, acceptAnyScreen)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
 		gomega.Expect(screen).To(gomega.ContainSubstring("33 111"))
 		gomega.Expect(screen).To(gomega.HaveSuffix("done"))
@@ -166,7 +188,7 @@ var _ = ginkgo.Describe("captureScreen", func() {
 
 	ginkgo.It("reports a program that draws nothing", func() {
 		_, err := captureScreen(context.Background(), exec.Command("/usr/bin/true"), 24, 80,
-			300*time.Millisecond, 50*time.Millisecond)
+			300*time.Millisecond, 50*time.Millisecond, acceptAnyScreen)
 		gomega.Expect(err).To(gomega.HaveOccurred())
 	})
 })

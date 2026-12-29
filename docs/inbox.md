@@ -236,20 +236,20 @@ An id the supervisor does not hold is looked up in Claude Code's session registr
 session. Anything else stays `404`: an id nobody knows, a dead pid, or a headless
 session of another daemon, whose stdin this daemon does not own.
 
+A child that exited and was resumed in a tab is a tab session. `GET` lists the
+items of both, and still answers for a tab that is gone while its items are kept.
+
 ### What a tab refuses
 
-Three texts a headless child accepts answer `400` for a tab, and nothing is
-recorded:
+These texts, which a headless child accepts, answer `400` for a tab, and nothing
+is recorded:
 
 | Text | Why |
 |---|---|
-| with a newline or another control character | every character is a key press. A newline may submit the first line early, and the others are commands to the terminal |
+| more than 2000 characters or 15 lines | it scrolls inside the input box, so it cannot be compared before Enter and might hide what a person typed. A window too small to show a permitted message has the same effect: the item waits and ends `unproven` |
+| with a control character other than a line break | every character is a key press, and these are commands to the terminal |
 | starting with `!` | the input box runs the rest as a shell command |
 | a slash command behind a space | the input box ignores the space, so the command would run without having been checked against the allowlist |
-
-Text of several lines is an open question, not a decision: it needs a way to type
-a line break that Claude Code never reads as Enter. `validateTabText` in
-`pkg/tab_inbox.go` is the one place to change.
 
 ### One writer
 
@@ -267,13 +267,19 @@ yet holds back the later ones of the same session, never those of another.
 
 1. Resolve the session's process again and find its dtach socket or pane. A pane
    id is never stored: WezTerm reuses them.
-2. Read the screen. Continue only when the input box is empty (a dim suggestion
+2. A slash command waits here until the session is not in a turn: Claude Code
+   records a queued command only once it runs. Read the screen. Continue only when the input box is empty (a dim suggestion
    counts as empty) and no menu or dialog is open.
 3. Save the item with `write_started_at` and the transcript's current size.
-4. Type the text.
+4. Type the text in pieces of at most 150 characters, a line break as its own key.
+   Claude Code takes a longer burst for a paste and shows `[Pasted text #1]`; a
+   real paste would reach the session marked as text from somewhere else, and an
+   answer would not count as one.
 5. Read the screen until the input box holds exactly the text. If it holds
    anything else, stop: no Enter, nothing deleted.
-6. Save the item with `submitted_at`, then press Enter.
+6. Save the item with `submitted_at`, then press Enter. Enter is sometimes
+   swallowed: when the box still holds exactly the text 3 seconds later, and the
+   transcript does not show it, press it again, three times at most.
 7. Read the transcript from the saved size until it holds the message.
 
 A save that fails stops the delivery before the key press it was meant to record.
@@ -293,7 +299,7 @@ never writes a transcript.
 |---|---|
 | `user` with exactly the text | the session took the message as a turn |
 | `queue-operation` / `enqueue` with exactly the text | the session was busy and queued it |
-| `user` with `<command-name>` naming the command | a slash command ran |
+| `user`, or `system` / `local_command`, with `<command-name>` naming the command | a slash command ran |
 
 `delivered_at` is the timestamp of that entry. An input box that became empty
 proves nothing: a swallowed message looks the same.
@@ -311,7 +317,7 @@ a headless item never reaches today:
 |---|---|
 | `accepted` | recorded, not yet proven |
 | `delivered` | the transcript holds the message |
-| `ran` | a turn that contains the message ended (`system` / `turn_duration` after it) |
+| `ran` | a turn that contains the message ended (`system` / `turn_duration` after it), or a command without a turn ran |
 | `expired` | the deadline passed and nothing was ever typed |
 | `session-ended` | the session left before the item settled |
 | `unproven` | keys were sent and the transcript never showed the message; `reason` says how far it got. Never sent again by the daemon |
@@ -346,6 +352,13 @@ One gap remains. A key pressed between the last read in step 5 and the Enter in
 step 6 goes in with the message. The keyboard is shared, so no check can close
 it; the steps keep the time between the two as short as possible.
 
+### Reading a detached screen
+
+A session in a WezTerm pane is read from the pane. A detached one is read through
+a second dtach client. Claude Code 2.1.358 draws nothing for a new client while
+the terminal keeps its size, so when no input box was drawn the reading makes the
+terminal one row shorter for a moment and restores it.
+
 ### Storage
 
 Items of a tab session are stored in `<state-dir>/tab-inbox/<session-id>.json`,
@@ -366,5 +379,7 @@ terminal is removed after seven days.
 
 Headless children the daemon holds and live tab sessions on the same machine.
 Answers to an open menu are key presses, not messages, and do not go through the
-inbox; they take the same session lock. `POST …/message` is unchanged: headless
+inbox. Programs that type through `/api/1.0/panes/{id}/text` or `/api/1.0/dtach`
+do not take the session lock; they have to move to the inbox to be kept apart
+from it. `POST …/message` is unchanged: headless
 only, and written immediately.

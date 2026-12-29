@@ -31,6 +31,12 @@ func commandEntry(name string, args string) string {
 		"</command-message>\n            <command-args>" + args + "</command-args>")
 }
 
+func localCommandEntry(name string, args string) string {
+	return fmt.Sprintf(`{"type":"system","subtype":"local_command","timestamp":"2026-12-29T10:00:01.500Z","content":%q}`,
+		"<command-name>"+name+"</command-name>\n            <command-message>"+name[1:]+
+			"</command-message>\n            <command-args>"+args+"</command-args>")
+}
+
 const (
 	turnEndEntry = `{"type":"system","subtype":"turn_duration","timestamp":"2026-12-29T10:05:00Z"}`
 	dequeueEntry = `{"type":"queue-operation","operation":"dequeue","timestamp":"2026-12-29T10:00:02Z"}`
@@ -121,6 +127,8 @@ var _ = ginkgo.Describe("TabTranscripts", func() {
 		ginkgo.Entry("a command entry without an arguments tag",
 			userEntry("<command-message>compact</command-message>\n<command-name>/compact</command-name>"), "/compact", true),
 		ginkgo.Entry("the same command with other arguments", commandEntry("/model", "haiku"), "/model opus", false),
+		ginkgo.Entry("a command that never reaches the model", localCommandEntry("/color", "green"), "/color green", true),
+		ginkgo.Entry("such a command with other arguments", localCommandEntry("/color", "red"), "/color green", false),
 		ginkgo.Entry("another command", commandEntry("/compact", ""), "/reload-plugins", false),
 		ginkgo.Entry("a longer text", userEntry("fix it now"), "fix it", false),
 		ginkgo.Entry("a text in another case", userEntry("Fix it"), "fix it", false),
@@ -213,6 +221,14 @@ var _ = ginkgo.Describe("TabTranscripts", func() {
 		ginkgo.Entry("the queue pulled back after the message left it", true, false, true,
 			enqueueEntry("fix it"), userEntry("fix it"), popAllEntry, turnEndEntry),
 	)
+
+	ginkgo.It("ends a command that never reaches the model with its own entry", func() {
+		appendEntries(path, localCommandEntry("/color", "green"))
+		turn, err := transcripts.Follow(ctx, tabSessionID, TabTurn{}, "/color green")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(turn.Taken).To(gomega.BeTrue())
+		gomega.Expect(turn.Ended).To(gomega.BeTrue())
+	})
 
 	ginkgo.It("continues following where the last reading stopped", func() {
 		appendEntries(path, userEntry("fix it"))

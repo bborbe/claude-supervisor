@@ -43,6 +43,8 @@ type fakeTab struct {
 	typeError     error
 	// afterText runs once the text is in the box, before anybody can read it.
 	afterText func(tab *fakeTab)
+	// afterEnter runs once an Enter was handled.
+	afterEnter func(tab *fakeTab)
 	// gate, when set, holds every reading of the screen until it is closed.
 	gate chan struct{}
 }
@@ -63,7 +65,7 @@ func (f *fakeTab) Screen(ctx context.Context) (string, error) {
 	if f.menu {
 		return "Do you want to proceed?\n❯ 1. Yes\n  2. No\n", nil
 	}
-	return "output\n❯" + composerNBSP + f.box + "\n" + composerPanel, nil
+	return "output\n❯" + composerNBSP + strings.ReplaceAll(f.box, "\n", "\n  ") + "\n" + composerPanel, nil
 }
 
 func (f *fakeTab) Type(_ context.Context, text string) error {
@@ -81,6 +83,9 @@ func (f *fakeTab) Type(_ context.Context, text string) error {
 			f.afterText(f)
 		}
 		return nil
+	}
+	if f.afterEnter != nil {
+		defer f.afterEnter(f)
 	}
 	if f.swallowsEnter || f.box == "" {
 		return nil
@@ -196,8 +201,8 @@ func newTabFixture() *tabFixture {
 		clock:    clock,
 	}
 	f.registry.set(nil,
-		RegistryEntry{PID: 1, SessionID: tabSessionID, Entrypoint: "cli"},
-		RegistryEntry{PID: 2, SessionID: otherTabSessionID, Entrypoint: "cli"},
+		RegistryEntry{PID: 1, SessionID: tabSessionID, Entrypoint: "cli", Status: "idle"},
+		RegistryEntry{PID: 2, SessionID: otherTabSessionID, Entrypoint: "cli", Status: "idle"},
 		RegistryEntry{PID: 3, SessionID: "33333333-2222-4333-8444-555555555555", Entrypoint: "sdk-cli"},
 	)
 	f.restart()
@@ -345,8 +350,8 @@ var _ = ginkgo.Describe("TabInbox accepting", func() {
 			gomega.Expect(f.tab.pressed()).To(gomega.BeEmpty())
 		},
 		ginkgo.Entry("no text", " ", ErrInvalidInboxRequest),
-		ginkgo.Entry("two lines", "one\ntwo", ErrInvalidInboxRequest),
-		ginkgo.Entry("a trailing newline", "one\n", ErrInvalidInboxRequest),
+		ginkgo.Entry("too many characters", strings.Repeat("ä", 2001), ErrInvalidInboxRequest),
+		ginkgo.Entry("too many lines", strings.Repeat("a\n", 15)+"a", ErrInvalidInboxRequest),
 		ginkgo.Entry("a carriage return", "one\rtwo", ErrInvalidInboxRequest),
 		ginkgo.Entry("an escape sequence", "one\x1b[A", ErrInvalidInboxRequest),
 		ginkgo.Entry("a tab", "one\ttwo", ErrInvalidInboxRequest),
@@ -527,11 +532,65 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 			[]string{"hello", enterKey}, "Enter"),
 		ginkgo.Entry("Enter had no effect",
 			func(tab *fakeTab) { tab.swallowsEnter = true },
-			[]string{"hello", enterKey}, "Enter"),
+			[]string{"hello", enterKey, enterKey, enterKey}, "Enter"),
 		ginkgo.Entry("the text never showed in the box",
 			func(tab *fakeTab) { tab.losesText = true },
 			[]string{"hello"}, "never showed"),
 	)
+
+	ginkgo.It("types a long message of several lines in pieces and submits it as one", func() {
+		text := "first line\n\n  indented " + strings.Repeat("ä", 400) + "\nlast"
+		item := f.enqueue(text)
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.recorded(text)).To(gomega.Equal(1))
+		keys := f.tab.pressed()
+		gomega.Expect(strings.Join(keys[:len(keys)-1], "")).To(gomega.Equal(text))
+		gomega.Expect(keys[len(keys)-1]).To(gomega.Equal(enterKey))
+		for _, key := range keys {
+			gomega.Expect(len([]rune(key))).To(gomega.BeNumerically("<=", tabPieceRunes))
+			gomega.Expect(key == "\n" || !strings.Contains(key, "\n")).To(gomega.BeTrue(), "a line break is its own key")
+		}
+	})
+
+	ginkgo.It("presses Enter again when one was swallowed, and submits the message once", func() {
+		swallowed := false
+		f.tab.set(func(tab *fakeTab) { tab.swallowsEnter = true })
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterEnter = func(tab *fakeTab) { swallowed, tab.swallowsEnter = true, false }
+		})
+		item := f.enqueue("hello")
+		gomega.Expect(swallowed).To(gomega.BeTrue())
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello", enterKey, enterKey}))
+		gomega.Expect(f.recorded("hello")).To(gomega.Equal(1))
+	})
+
+	ginkgo.It("does not press Enter again when a person added to the swallowed text", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.swallowsEnter = true
+			tab.afterEnter = func(tab *fakeTab) { tab.box += " and mine" }
+		})
+		item := f.enqueue("hello")
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello", enterKey}))
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("hello and mine"))
+	})
+
+	ginkgo.It("holds a slash command until the turn is over, but not a message", func() {
+		status := func(status string) {
+			f.registry.set(nil, RegistryEntry{PID: 1, SessionID: tabSessionID, Entrypoint: "cli", Status: status})
+		}
+		status("busy")
+		message := f.enqueue("hello")
+		command := f.enqueue("/compact")
+		gomega.Expect(f.item(message.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.item(command.ID).State).To(gomega.Equal(AcceptedInboxItemState))
+		gomega.Expect(f.item(command.ID).Reason).To(gomega.Equal(tabReasonTurn))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello", enterKey}))
+		status("shell")
+		f.sweep()
+		gomega.Expect(f.item(command.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+	})
 
 	ginkgo.It("does not take an older identical message for this one", func() {
 		appendEntries(f.tab.transcript, userEntry("hello"))
@@ -915,6 +974,7 @@ var _ = ginkgo.Describe("TabInbox after the delivery", func() {
 		gomega.Expect(saved[0].Reason).To(gomega.Equal(inboxReasonCloseUnobserved))
 		gomega.Expect(saved[1].State).To(gomega.Equal(SessionEndedInboxItemState))
 		gomega.Expect(saved[1].Reason).To(gomega.BeEmpty())
+		gomega.Expect(f.items(tabSessionID)).To(gomega.Equal(saved), "a caller can still read what became of them")
 	})
 
 	ginkgo.It("removes a session's file seven days after its last item settled", func() {

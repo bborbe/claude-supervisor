@@ -23,8 +23,22 @@ const captureMaxBytes = 4 * 1024 * 1024
 // looked at again.
 const capturePollMillis = 50
 
+// redrawWait is how long a program may take to start drawing after its terminal
+// changed size.
+const redrawWait = time.Second
+
+// restoreWait is how long the client gets to pass the restored size on.
+const restoreWait = 150 * time.Millisecond
+
 // captureScreen runs cmd on a terminal of its own and returns what it draws, until
 // it was quiet for the given time or total has passed. cmd is always ended.
+//
+// A program that is asked to redraw may see nothing to do and draw nothing: Claude
+// Code 2.1.358 ignores both of dtach's redraw methods while the size is the same.
+// When complete does not accept what was drawn, the terminal is made one row
+// shorter, which does make it redraw. Growing it back draws nothing, so what was
+// drawn at the smaller size is the result. The size is always restored, or the
+// session would keep the wrong one.
 func captureScreen(
 	ctx context.Context,
 	cmd *exec.Cmd,
@@ -32,6 +46,7 @@ func captureScreen(
 	cols int,
 	total time.Duration,
 	quiet time.Duration,
+	complete func(screen string) bool,
 ) (string, error) {
 	master, slave, err := openPTY(ctx)
 	if err != nil {
@@ -48,6 +63,11 @@ func captureScreen(
 		return "", errors.Wrap(ctx, err, "start screen capture failed")
 	}
 	screen := readUntilQuiet(ctx, master, total, quiet)
+	if !complete(screen) && rows > 1 {
+		if redrawn := forceRedraw(ctx, master, rows, cols, quiet); redrawn != "" {
+			screen = redrawn
+		}
+	}
 	_ = cmd.Process.Kill()
 	_ = cmd.Wait()
 	if ctx.Err() != nil {
@@ -57,6 +77,21 @@ func captureScreen(
 		return "", errors.New(ctx, "the session drew no screen")
 	}
 	return screen, nil
+}
+
+// forceRedraw makes the terminal one row shorter, returns what the program draws
+// for that, and restores the size.
+func forceRedraw(ctx context.Context, master *os.File, rows int, cols int, quiet time.Duration) string {
+	redrawn := ""
+	if err := setTerminalSize(ctx, master, rows-1, cols); err == nil {
+		redrawn = readUntilQuiet(ctx, master, redrawWait, quiet)
+	}
+	if err := setTerminalSize(ctx, master, rows, cols); err == nil {
+		// Ended at once, the client would not pass the size on. A busy session draws
+		// all the time, so this wait is short.
+		_ = readUntilQuiet(context.WithoutCancel(ctx), master, restoreWait, quiet)
+	}
+	return redrawn
 }
 
 // readUntilQuiet measures real time on purpose: it waits for another process, which

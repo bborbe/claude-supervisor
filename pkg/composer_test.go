@@ -113,5 +113,36 @@ var _ = ginkgo.Describe("observeComposer", func() {
 		ginkgo.Entry("a missing inner space", "❯ donotrun\n", "do not run", false),
 		ginkgo.Entry("another text", "❯ bye\n", "hello", false),
 		ginkgo.Entry("an empty box", "❯ \n", "hello", false),
+		ginkgo.Entry("several lines, one empty and one indented", "❯ one\n\n    two\n  three\n", "one\n\n  two\nthree", true),
+		ginkgo.Entry("a missing line", "❯ one\n  three\n", "one\ntwo\nthree", false),
+		ginkgo.Entry("a line more than the text", "❯ one\n  two\n  mine\n", "one\ntwo", false),
+		ginkgo.Entry("one line where the text has two", "❯ one two\n", "one\ntwo", false),
+		ginkgo.Entry("an empty line the text does not have", "❯ one\n\n  two\n", "one\ntwo", false),
 	)
+
+	ginkgo.It("sees a menu the TUI draws under an input box that is still shown", func() {
+		// Captured from Claude Code 2.1.358. The box is empty and has its rule below
+		// it, so without the menu's own signs a message would be typed into the menu.
+		screen := strings.Join([]string{
+			"⏺ OK",
+			"",
+			strings.Repeat("─", 80),
+			"❯\u00a0",
+			strings.Repeat("─", 80),
+			"  ⏵⏵ auto mode on (shift+tab to cycle)",
+			strings.Repeat("─", 80),
+			"  Teach auto mode about your environment?",
+			"",
+			"  Auto mode works better when it knows your environment. Takes about a minute.",
+			"",
+			"  ❯ 1. Yes",
+			"    2. Not now",
+			"    3. Don't show again",
+			"",
+			"  enter to confirm · esc to cancel",
+		}, "\n")
+		gomega.Expect(observeComposer(screen).State).To(gomega.Equal(composerDialog))
+		withoutFooter := strings.Join(strings.Split(screen, "\n")[:14], "\n")
+		gomega.Expect(observeComposer(withoutFooter).State).To(gomega.Equal(composerDialog))
+	})
 })

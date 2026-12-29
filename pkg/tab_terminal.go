@@ -163,9 +163,11 @@ func (dtachTabSocket) Screen(ctx context.Context, socket string, tty string) (st
 	if !ok {
 		rows, cols = dtachDefaultRows, dtachDefaultCols
 	}
-	// #nosec G204 -- binary is the resolved dtach; socket comes from the session's own argv.
+	// #nosec G204 G702 -- binary is the resolved dtach; socket comes from the session's own argv.
 	cmd := exec.Command(binary, "-a", socket, "-r", "ctrl_l", "-E")
-	return captureScreen(ctx, cmd, rows, cols, dtachScreenTimeout, dtachScreenQuiet)
+	return captureScreen(ctx, cmd, rows, cols, dtachScreenTimeout, dtachScreenQuiet, func(screen string) bool {
+		return observeComposer(screen).State != composerUnknown
+	})
 }
 
 func (dtachTabSocket) Type(ctx context.Context, socket string, text string) error {

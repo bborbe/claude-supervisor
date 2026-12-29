@@ -47,18 +47,36 @@ func (s sessionInbox) enqueue(
 	request pkg.InboxRequest,
 ) (pkg.InboxItem, bool, error) {
 	item, deduplicated, err := s.supervisor.Enqueue(ctx, id, request)
-	if s.tabs != nil && errors.Is(err, pkg.ErrSessionNotFound) {
+	switch {
+	case s.tabs == nil:
+	case errors.Is(err, pkg.ErrSessionNotFound):
 		return s.tabs.Enqueue(ctx, id, request)
+	case errors.Is(err, pkg.ErrSessionExited):
+		// The child ended, but the same session may have been resumed in a tab.
+		tabItem, repeated, tabErr := s.tabs.Enqueue(ctx, id, request)
+		if !errors.Is(tabErr, pkg.ErrSessionNotFound) {
+			return tabItem, repeated, tabErr
+		}
 	}
 	return item, deduplicated, err
 }
 
 func (s sessionInbox) items(ctx context.Context, id string) ([]pkg.InboxItem, error) {
 	items, err := s.supervisor.Inbox(ctx, id)
-	if s.tabs != nil && errors.Is(err, pkg.ErrSessionNotFound) {
-		return s.tabs.Inbox(ctx, id)
+	if s.tabs == nil || (err != nil && !errors.Is(err, pkg.ErrSessionNotFound)) {
+		return items, err
 	}
-	return items, err
+	tabItems, tabErr := s.tabs.Inbox(ctx, id)
+	switch {
+	case err != nil:
+		return tabItems, tabErr
+	case errors.Is(tabErr, pkg.ErrSessionNotFound):
+		return items, nil
+	case tabErr != nil:
+		return nil, tabErr
+	}
+	// A child that was later resumed in a tab: its own items are the older ones.
+	return append(append([]pkg.InboxItem{}, items...), tabItems...), nil
 }
 
 // handleInbox records an item for a session (POST) and lists what the session

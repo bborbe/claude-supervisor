@@ -100,6 +100,11 @@ func (t *tabTranscripts) Follow(
 			}
 		case entry.isTurn(text), entry.isTakenFromQueue(text):
 			turn.Taken = true
+			if entry.Type == "system" {
+				// A command that never reaches the model has no turn that could end.
+				turn.Ended = true
+				turn.EndedAt = entry.at(ctx)
+			}
 		case entry.Type == "queue-operation" && entry.Operation == "popAll":
 			turn.TakenBack = true
 		}
@@ -129,7 +134,7 @@ func (t *tabTranscripts) scan(
 	if size == offset {
 		return offset, nil
 	}
-	file, err := os.Open(path) // #nosec G304 -- found in the projects directory under a session id from the registry
+	file, err := os.Open(path) // #nosec G304 G703 -- found in the projects directory under a session id from the registry
 	if err != nil {
 		return offset, errors.Wrapf(ctx, err, "open transcript %s failed", path)
 	}
@@ -180,6 +185,7 @@ func (t *tabTranscripts) locate(ctx context.Context, sessionID string) (string, 
 	var newest os.FileInfo
 	for _, project := range projects {
 		candidate := filepath.Join(t.projectsDir, project.Name(), sessionID+".jsonl")
+		// #nosec G703 -- a file name under the projects directory; the id is a registered session's.
 		info, err := os.Stat(candidate)
 		if os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR) {
 			continue
@@ -224,7 +230,14 @@ func (e tabTranscriptEntry) at(ctx context.Context) *libtime.DateTime {
 }
 
 // isTurn reports whether the session took text as a turn, or ran it as a command.
+//
+// A command that never reaches the model (`/color`, `/rename`) is recorded as a
+// system entry and not as the user's.
 func (e tabTranscriptEntry) isTurn(text string) bool {
+	if e.Type == "system" && e.Subtype == "local_command" {
+		command, ok := tabEntryText(e.Content)
+		return ok && !e.IsSidechain && sameTabText(tabCommandLine(command), text)
+	}
 	if e.Type != "user" || e.IsMeta || e.IsSidechain {
 		return false
 	}

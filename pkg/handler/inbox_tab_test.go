@@ -234,6 +234,8 @@ var _ = Describe("inbox contract", func() {
 		items        int
 	}{
 		{name: "a message", bodies: []string{`{"text":"hello"}`}, status: 202, kind: "message", items: 1},
+		{name: "a message of several lines", bodies: []string{`{"text":"one\n\n  two"}`},
+			status: 202, kind: "message", items: 1},
 		{name: "a slash command", bodies: []string{`{"text":"/compact"}`}, status: 202, kind: "slash-command", items: 1},
 		{name: "the same message twice", bodies: []string{`{"text":"hello"}`, `{"text":"hello"}`},
 			status: 202, kind: "message", items: 2},
@@ -328,11 +330,11 @@ var _ = Describe("inbox contract", func() {
 		})
 	}
 
-	It("refuses a text of two lines for a tab with a message that says why", func() {
+	It("refuses a control character for a tab with a message that says why", func() {
 		session := newTabContractSession()
-		rec := session.serve(http.MethodPost, session.id, `{"text":"one\ntwo"}`)
+		rec := session.serve(http.MethodPost, session.id, `{"text":"one\u001btwo"}`)
 		Expect(rec.Code).To(Equal(http.StatusBadRequest))
-		Expect(rec.Body.String()).To(ContainSubstring("must be one line"))
+		Expect(rec.Body.String()).To(ContainSubstring("control characters"))
 	})
 })
 
@@ -355,7 +357,7 @@ func (f *fakeTabInbox) Inbox(context.Context, string) ([]pkg.InboxItem, error) {
 func (f *fakeTabInbox) Sweep(context.Context) {}
 
 var _ = Describe("inbox routing", func() {
-	DescribeTable("asks the supervisor first and the tab inbox only for an id it does not hold",
+	DescribeTable("asks the supervisor first",
 		func(supervisorErr error, tabErr error, asked int, post int, get int) {
 			tabs := &fakeTabInbox{err: tabErr}
 			serve := serveInbox(&fakeSupervisor{inboxErr: supervisorErr}, tabs)
@@ -363,12 +365,19 @@ var _ = Describe("inbox routing", func() {
 			Expect(serve(http.MethodGet, "abc", "").Code).To(Equal(get))
 			Expect(tabs.asked).To(Equal(asked))
 		},
-		Entry("held by the supervisor", nil, nil, 0, 202, 200),
-		Entry("held by the supervisor, but exited", pkg.ErrSessionExited, nil, 0, 410, 410),
+		Entry("held by the supervisor", nil, pkg.ErrSessionNotFound, 1, 202, 200),
+		Entry("exited", pkg.ErrSessionExited, pkg.ErrSessionNotFound, 1, 410, 410),
+		Entry("exited and resumed in a tab", pkg.ErrSessionExited, nil, 1, 202, 410),
 		Entry("held by the supervisor, but full", pkg.ErrInboxFull, nil, 0, 429, 429),
 		Entry("a tab session", pkg.ErrSessionNotFound, nil, 2, 202, 200),
 		Entry("neither", pkg.ErrSessionNotFound, pkg.ErrSessionNotFound, 2, 404, 404),
 	)
+
+	It("lists the items of a child and of the tab it was resumed in", func() {
+		rec := serveInbox(&fakeSupervisor{}, &fakeTabInbox{})(http.MethodGet, "abc", "")
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(ContainSubstring("tab-item"))
+	})
 
 	It("answers 404 without a tab inbox", func() {
 		serve := serveInbox(&fakeSupervisor{inboxErr: pkg.ErrSessionNotFound}, nil)

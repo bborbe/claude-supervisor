@@ -54,6 +54,9 @@ var composerPlaceholders = []string{
 	`Try "edit <filepath> to…"`,
 }
 
+// menuFooterHints are the key hints that end a menu, in lower case.
+var menuFooterHints = []string{"enter to select", "enter to confirm", "space to toggle"}
+
 // composerMenuRow matches one numbered option. RE2's `\s` is ASCII only, so the
 // non-breaking space is named.
 var composerMenuRow = regexp.MustCompile(`^\d+\.[\s\x{00a0}]`)
@@ -73,7 +76,7 @@ type composerObservation struct {
 //
 // The comparison is per row and byte-exact. Two things are not visible on a
 // screen and are allowed for: the one space a terminal drops where it wraps, and
-// spaces at the end of the text. Ignoring all white space instead would make
+// white space at either end of a line. Ignoring all white space instead would make
 // `donotrun` equal to `do not run`.
 func (o composerObservation) holds(text string) bool {
 	if o.State != composerText {
@@ -81,15 +84,24 @@ func (o composerObservation) holds(text string) bool {
 	}
 	rest := text
 	for index, row := range o.Rows {
-		if index > 0 && !strings.HasPrefix(rest, row) {
+		next, newLine := strings.CutPrefix(strings.TrimLeft(rest, " "), "\n")
+		switch {
+		case index > 0 && newLine:
+			rest = next
+			if row != "" {
+				rest = strings.TrimLeft(rest, " ")
+			}
+		case index > 0 && !strings.HasPrefix(rest, row):
 			rest = strings.TrimPrefix(rest, " ")
 		}
-		if row == "" || !strings.HasPrefix(rest, row) {
+		// A terminal does not wrap to or from an empty row, only a line break does.
+		empty := row == "" || index > 0 && o.Rows[index-1] == ""
+		if empty && !newLine || !strings.HasPrefix(rest, row) {
 			return false
 		}
 		rest = rest[len(row):]
 	}
-	return strings.TrimRight(rest, " ") == ""
+	return strings.TrimRight(rest, " \n") == ""
 }
 
 // observeComposer classifies the input box on a captured screen. The capture must
@@ -118,7 +130,8 @@ func observeComposer(screen string) composerObservation {
 	rows := composerRows(drafts, at)
 	live := composerIsLive(lines, at+len(rows))
 	// The footer is looked for below the draft's own rows: a draft may quote one.
-	if hasMenuFooter(lines, at+len(rows)) || isMenuSelection(rows[0], lines) {
+	if hasMenuFooter(lines, at+len(rows)) || isMenuSelection(rows[0], lines) ||
+		hasMenuBelow(lines, at+len(rows)) {
 		return composerObservation{State: composerDialog, Live: live}
 	}
 	content := strings.Join(rows, "")
@@ -141,7 +154,8 @@ func composerContent(line string) string {
 // composerRows returns the draft's rows, the glyph's row first.
 //
 // Only indented rows continue a draft. A suggestion, a footer and a status row
-// start at column 0.
+// start at column 0. An empty row belongs to it when another row of the draft
+// follows, and is dropped at the end.
 func composerRows(lines []string, at int) []string {
 	first := composerContent(lines[at])
 	// Never trimmed down to nothing: a draft of one space is a draft.
@@ -152,11 +166,14 @@ func composerRows(lines []string, at int) []string {
 	for _, line := range lines[at+1:] {
 		row := strings.TrimRight(line, composerPadding)
 		content := strings.TrimLeft(row, " \t")
-		if content == "" || content == row || isComposerRule(content) ||
-			strings.HasPrefix(content, composerHintPrefix) {
+		if row != "" && (content == row || isComposerRule(content) ||
+			strings.HasPrefix(content, composerHintPrefix)) {
 			break
 		}
 		rows = append(rows, content)
+	}
+	for len(rows) > 1 && rows[len(rows)-1] == "" {
+		rows = rows[:len(rows)-1]
 	}
 	return rows
 }
@@ -200,7 +217,22 @@ func isComposerPlaceholder(content string) bool {
 func hasMenuFooter(lines []string, from int) bool {
 	for i := from; i < len(lines) && i <= from+composerMenuLines; i++ {
 		row := strings.ToLower(lines[i])
-		if strings.Contains(row, "enter to select") || strings.Contains(row, "space to toggle") {
+		for _, hint := range menuFooterHints {
+			if strings.Contains(row, hint) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasMenuBelow looks for a menu drawn under an input box that is still shown: a
+// selected, numbered option. The next key belongs to that menu, however empty the
+// box above it is.
+func hasMenuBelow(lines []string, from int) bool {
+	for _, line := range lines[min(from, len(lines)):] {
+		option, selected := strings.CutPrefix(strings.TrimLeft(line, composerPadding), promptGlyph)
+		if selected && composerMenuRow.MatchString(strings.TrimLeft(option, composerPadding)) {
 			return true
 		}
 	}

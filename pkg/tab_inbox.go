@@ -7,10 +7,12 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/bborbe/errors"
 	"github.com/bborbe/run"
@@ -56,6 +58,10 @@ type TabInboxTiming struct {
 	Poll time.Duration
 	// Draw is how long typed text may take to show in the input box.
 	Draw time.Duration
+	// Piece is the pause after each piece of typed text.
+	Piece time.Duration
+	// Enter is how long a pressed Enter may take before the box is looked at again.
+	Enter time.Duration
 	// Proof is how long the transcript may take to show a submitted message.
 	Proof time.Duration
 	// Gone is how long a session may be missing from the registry before its
@@ -66,8 +72,10 @@ type TabInboxTiming struct {
 // DefaultTabInboxTiming returns the waits the daemon uses.
 func DefaultTabInboxTiming() TabInboxTiming {
 	return TabInboxTiming{
-		Poll: 250 * time.Millisecond,
-		Draw: 3 * time.Second,
+		Poll:  250 * time.Millisecond,
+		Draw:  3 * time.Second,
+		Piece: 30 * time.Millisecond,
+		Enter: 3 * time.Second,
 		// Claude Code writes its transcript late: attention-controller saw a turn
 		// that was still missing 69 s after it had started. Giving up early would
 		// call a delivered message unproven.
@@ -84,11 +92,27 @@ const tabInboxRetention = 7 * 24 * time.Hour
 // with the text the TUI swallows it.
 const enterKeyPress = "\r"
 
+// tabPieceRunes is how much text is typed at once. Claude Code 2.1.358 took bursts
+// of 64, 150 and 400 characters as typing and the 1911 of a whole message as a paste.
+const tabPieceRunes = 150
+
+// A message has to fit into the visible input box: text that scrolled out of it
+// cannot be compared before Enter, and might hide what a person typed.
+const (
+	tabTextMaxRunes = 2000
+	tabTextMaxLines = 15
+)
+
+// tabEnterAttempts bounds how often Enter is pressed for one item in one run. The
+// TUI sometimes swallows it.
+const tabEnterAttempts = 3
+
 // The reasons an item carries. None quotes the screen: it may show a person's
 // draft, and an item is readable by every caller.
 const (
 	tabReasonDraft      = "the input box holds text the daemon did not type"
 	tabReasonMenu       = "a menu or dialog is open in the session"
+	tabReasonTurn       = "a slash command waits until the running turn is over"
 	tabReasonNoBox      = "the screen shows no input box"
 	tabReasonNotLive    = "the input box is not drawn at the bottom of the screen"
 	tabReasonTakenBack  = "taken back from the queue into the input box by the person at the keyboard"
@@ -195,25 +219,38 @@ func (t *tabInbox) Enqueue(
 	return stored, deduplicated, nil
 }
 
+// Inbox also answers for a tab that is gone but still has items, so a caller can
+// read what became of them.
 func (t *tabInbox) Inbox(ctx context.Context, sessionID string) ([]InboxItem, error) {
-	if err := t.requireLiveTab(ctx, sessionID); err != nil {
-		return nil, err
+	notFound := t.requireLiveTab(ctx, sessionID)
+	if notFound != nil {
+		known, err := t.store.Sessions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(known, sessionID) {
+			return nil, notFound
+		}
 	}
 	return t.items(ctx, t.queue(sessionID))
 }
 
 // validateTabText refuses text that key presses would not deliver as this one
-// message. It is the one place to change once a line break can be typed safely:
-// today a newline may submit the first line early, and any other control character
-// is a command to the terminal.
+// message. A line break has its own key, see tabTextPieces. Any other control
+// character is a command to the terminal.
 //
 // The other two are the input box's own prefixes. It ignores leading spaces, so
 // ` /exit` would run a command that newInboxItem took for a message and never
 // checked against the allowlist, and `!` runs the rest as a shell command.
 func validateTabText(ctx context.Context, text string) error {
-	if strings.ContainsFunc(text, unicode.IsControl) {
+	if strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) {
 		return errors.Wrapf(ctx, ErrInvalidInboxRequest,
-			"a message to a tab session must be one line without control characters")
+			"a message to a tab session must not contain control characters other than line breaks")
+	}
+	if utf8.RuneCountInString(text) > tabTextMaxRunes || strings.Count(text, "\n") >= tabTextMaxLines {
+		return errors.Wrapf(ctx, ErrInvalidInboxRequest,
+			"a message to a tab session must have at most %d characters and %d lines",
+			tabTextMaxRunes, tabTextMaxLines)
 	}
 	typed := strings.TrimSpace(text)
 	if strings.HasPrefix(typed, "!") {
@@ -236,6 +273,21 @@ func (t *tabInbox) requireLiveTab(ctx context.Context, sessionID string) error {
 		return errors.Wrapf(ctx, ErrSessionNotFound, "session %q is no live tab session", sessionID)
 	}
 	return nil
+}
+
+// inTurn reports whether the session is working on a turn. `shell` is a session at
+// its prompt with a background command running.
+func (t *tabInbox) inTurn(ctx context.Context, sessionID string) (bool, error) {
+	entries, err := t.registry.Live(ctx)
+	if err != nil {
+		return false, errors.Wrap(ctx, err, "read session registry failed")
+	}
+	for _, entry := range entries {
+		if entry.SessionID == sessionID {
+			return entry.Status != "idle" && entry.Status != "shell", nil
+		}
+	}
+	return false, errors.Wrapf(ctx, ErrSessionNotFound, "session %q is not registered", sessionID)
 }
 
 func (t *tabInbox) liveTabs(ctx context.Context) (map[string]bool, error) {

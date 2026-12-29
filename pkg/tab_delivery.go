@@ -7,6 +7,7 @@ package pkg
 import (
 	"context"
 	stderrors "errors"
+	"strings"
 	"time"
 
 	"github.com/golang/glog"
@@ -29,6 +30,17 @@ func (d *tabDelivery) run(ctx context.Context) bool {
 	if d.item.WriteStartedAt != nil {
 		if settled, done := d.lookUp(ctx); done {
 			return settled
+		}
+	}
+	if d.item.SubmittedAt == nil && strings.HasPrefix(d.item.Text, "/") {
+		// The transcript shows a queued command only once it runs, so sent during a
+		// turn it could not be told from a lost one.
+		busy, err := d.inbox.inTurn(ctx, d.queue.sessionID)
+		if err != nil {
+			return d.wait(ctx, "the session's status could not be read: "+err.Error())
+		}
+		if busy {
+			return d.wait(ctx, tabReasonTurn)
 		}
 	}
 	terminal, err := d.inbox.terminals.Resolve(ctx, d.queue.sessionID)
@@ -126,8 +138,13 @@ func (d *tabDelivery) typeText(ctx context.Context, terminal TabTerminal) bool {
 	}) {
 		return false
 	}
-	if err := terminal.Type(ctx, d.item.Text); err != nil {
-		return d.wait(ctx, "typing the text failed: "+err.Error())
+	for _, piece := range tabTextPieces(d.item.Text) {
+		if err := terminal.Type(ctx, piece); err != nil {
+			return d.wait(ctx, "typing the text failed: "+err.Error())
+		}
+		if !d.inbox.timing.pause(ctx, d.inbox.timing.Piece) {
+			return false
+		}
 	}
 	box, err := d.awaitText(ctx, terminal)
 	if ctx.Err() != nil {
@@ -161,10 +178,36 @@ func (d *tabDelivery) submit(ctx context.Context, terminal TabTerminal) bool {
 	}) {
 		return false
 	}
-	if err := terminal.Type(ctx, enterKeyPress); err != nil {
-		return d.wait(ctx, "pressing Enter failed: "+err.Error())
+	for attempt := 1; ; attempt++ {
+		if err := terminal.Type(ctx, enterKeyPress); err != nil {
+			return d.wait(ctx, "pressing Enter failed: "+err.Error())
+		}
+		if attempt >= tabEnterAttempts || !d.swallowed(ctx, terminal) {
+			return d.prove(ctx, tabReasonNoProof)
+		}
 	}
-	return d.prove(ctx, tabReasonNoProof)
+}
+
+// swallowed reports whether an Enter had no effect: some time later the box still
+// holds the text, all of it and nothing else, and the transcript does not show it.
+// An accepted Enter empties the box at once.
+func (d *tabDelivery) swallowed(ctx context.Context, terminal TabTerminal) bool {
+	offset := *d.item.TranscriptOffset
+	found := false
+	d.inbox.timing.poll(ctx, d.inbox.timing.Enter, func() bool {
+		proof, next, err := d.find(ctx, offset)
+		offset, found = next, proof != nil || err != nil
+		return found
+	})
+	if found || ctx.Err() != nil {
+		return false
+	}
+	screen, err := terminal.Screen(ctx)
+	if err != nil {
+		return false
+	}
+	box := observeComposer(screen)
+	return box.Live && box.holds(d.item.Text)
 }
 
 // prove waits for the transcript to show the message. Without it the item ends
@@ -256,6 +299,40 @@ func (d *tabDelivery) save(ctx context.Context, change func(item *InboxItem) err
 		return false
 	}
 	d.item = item
+	return ctx.Err() == nil
+}
+
+// tabTextPieces splits text into the parts that are typed one by one.
+//
+// The TUI takes a long burst of characters for a paste and shows `[Pasted text #1]`
+// in its place, which cannot be compared with the text. A real paste is no way out:
+// the session is then told that the text came from somewhere else, and an answer
+// would not count as one. A line break is typed on its own: that is the key for a
+// new line, while the same character inside a burst is part of a paste.
+func tabTextPieces(text string) []string {
+	var pieces []string
+	for index, line := range strings.Split(text, "\n") {
+		if index > 0 {
+			pieces = append(pieces, "\n")
+		}
+		runes := []rune(line)
+		for len(runes) > 0 {
+			size := min(len(runes), tabPieceRunes)
+			pieces = append(pieces, string(runes[:size]))
+			runes = runes[size:]
+		}
+	}
+	return pieces
+}
+
+// pause waits for the given time and reports whether it may go on.
+func (t TabInboxTiming) pause(ctx context.Context, duration time.Duration) bool {
+	if duration > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(duration):
+		}
+	}
 	return ctx.Err() == nil
 }
 

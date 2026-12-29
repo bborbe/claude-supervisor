@@ -88,7 +88,7 @@ func (s *tabInboxStore) Load(ctx context.Context, sessionID string) ([]InboxItem
 	if err != nil {
 		return nil, err
 	}
-	content, err := os.ReadFile(path) // #nosec G304 -- the name is a validated UUID
+	content, err := os.ReadFile(path) // #nosec G304 G703 -- the name is a validated UUID
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
@@ -113,6 +113,7 @@ func (s *tabInboxStore) Save(ctx context.Context, sessionID string, items []Inbo
 	if err != nil {
 		return errors.Wrapf(ctx, err, "encode tab inbox of %s failed", sessionID)
 	}
+	// #nosec G703 -- the directory is the daemon's own state directory.
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return errors.Wrap(ctx, err, "create tab inbox directory failed")
 	}
@@ -131,6 +132,7 @@ func (s *tabInboxStore) Save(ctx context.Context, sessionID string, items []Inbo
 	if err != nil {
 		return errors.Wrapf(ctx, err, "write tab inbox of %s failed", sessionID)
 	}
+	// #nosec G703 -- both are in the state directory, the name is a validated UUID.
 	if err := os.Rename(temp.Name(), path); err != nil {
 		return errors.Wrapf(ctx, err, "replace tab inbox of %s failed", sessionID)
 	}
@@ -142,6 +144,7 @@ func (s *tabInboxStore) Remove(ctx context.Context, sessionID string) error {
 	if err != nil {
 		return err
 	}
+	// #nosec G703 -- the name is a validated UUID.
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return errors.Wrapf(ctx, err, "remove tab inbox of %s failed", sessionID)
 	}
