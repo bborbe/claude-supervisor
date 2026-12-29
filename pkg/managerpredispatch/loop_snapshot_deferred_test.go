@@ -21,7 +21,7 @@ func TestSnapshotTasksCarriesDeferredBit(t *testing.T) {
 		{Name: "Past", Status: "next", DeferDate: "2020-01-01"},
 		{Name: "None", Status: "next"},
 	}
-	got := env.snapshotTasks(tracked, nil, now)
+	got := env.snapshotTasks(tracked, nil, now, nil)
 	want := map[string]bool{"Future": true, "Past": false, "None": false}
 	for name, expect := range want {
 		entry, ok := got.get(name)

@@ -8,10 +8,14 @@ import (
 	"context"
 	"encoding/json"
 	stderrors "errors"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 type nativeSupervisor struct {
@@ -34,6 +38,23 @@ type fakeVaultAPI struct {
 	// which fails every page and so cannot prove per-row isolation.
 	pageErr map[string]error
 	err     error
+	// pageTexts serves the page-text read by vault-relative path (a task's log
+	// file); a path not in the map is a 404, which is "no log file".
+	pageTexts map[string]string
+}
+
+// PageTextInVault serves the log-file read by vault-relative path.
+func (f fakeVaultAPI) PageTextInVault(
+	_ context.Context, _, relPath string,
+) (string, bool, error) {
+	if f.err != nil {
+		return "", false, f.err
+	}
+	content, ok := f.pageTexts[relPath]
+	if !ok {
+		return "", false, nil
+	}
+	return content, true, nil
 }
 
 func (f fakeVaultAPI) List(_ context.Context, kind string) ([]VaultAPIRow, error) {
@@ -936,5 +957,93 @@ var _ = ginkgo.Describe("VaultAPIRow decodes the wire shape vault-api serves", f
 		gomega.Expect(row.ReapprovedAt).To(gomega.Equal("2026-11-07T00:00:00Z"))
 		gomega.Expect(row.CompletedDate).To(gomega.Equal("2026-11-06T00:00:00Z"))
 		gomega.Expect(row.BlockedBy).To(gomega.Equal([]string{"[[Dep Done]]"}))
+	})
+})
+
+var _ = ginkgo.Describe("VaultAPIFlaggedRowsSource task log file", func() {
+	var ctx context.Context
+
+	ginkgo.BeforeEach(func() { ctx = context.Background() })
+
+	source := func(client VaultAPIClient) VaultAPIFlaggedRowsSource {
+		return VaultAPIFlaggedRowsSource{
+			Client:     client,
+			Supervisor: nativeSupervisor{},
+		}
+	}
+
+	const (
+		pageBody = "---\n---\n\n# Progress\n- 2026-12-29 — page entry\n"
+		logOne   = "---\npage_type: log\n---\n\n- 2026-12-29 — log entry one\n"
+		logTwo   = logOne + "- 2026-12-29 — log entry two\n"
+	)
+
+	ginkgo.It("reads the progress hash and tail from the log, so a log-only append moves them", func() {
+		client := fakeVaultAPI{
+			eligible:  map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
+			pages:     map[string]VaultAPIPage{"t1": {Body: pageBody}},
+			pageTexts: map[string]string{sweepgate.TaskLogPath("Alpha"): logOne},
+		}
+		before, err := source(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(before).To(gomega.HaveLen(1))
+		gomega.Expect(before[0].ProgressHash).To(gomega.Equal(sweepgate.LogProgressHash(logOne)))
+		gomega.Expect(before[0].ProgressHash).NotTo(gomega.Equal(sweepgate.ProgressHash(pageBody)))
+		gomega.Expect(before[0].ProgressTail).To(gomega.Equal("- 2026-12-29 — log entry one"))
+
+		client.pageTexts[sweepgate.TaskLogPath("Alpha")] = logTwo
+		after, err := source(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(after[0].ProgressHash).NotTo(gomega.Equal(before[0].ProgressHash),
+			"a log-only append must move the stall clock's signal")
+		gomega.Expect(after[0].ProgressTail).To(gomega.Equal("- 2026-12-29 — log entry two"))
+	})
+
+	ginkgo.It("keeps the page's progress hash when the task has no log file", func() {
+		client := fakeVaultAPI{
+			eligible: map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
+			pages:    map[string]VaultAPIPage{"t1": {Body: pageBody}},
+		}
+		rows, err := source(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		gomega.Expect(rows[0].ProgressHash).To(gomega.Equal(sweepgate.ProgressHash(pageBody)))
+	})
+
+	ginkgo.It("stalls a log-backed row with no new log entry for 30 minutes, and a log-only append clears it", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		root := filepath.Join(dir, "sessions")
+		gomega.Expect(os.MkdirAll(root, 0o700)).To(gomega.Succeed())
+		tick := &FlaggedTick{CacheDir: dir, Sessions: NewSessionStore(root)}
+		now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+		client := fakeVaultAPI{
+			eligible:  map[string][]VaultAPIRow{"task": {taskRow("t1", "Alpha")}},
+			pages:     map[string]VaultAPIPage{"t1": {Body: pageBody}},
+			pageTexts: map[string]string{sweepgate.TaskLogPath("Alpha"): logOne},
+		}
+		rows, err := source(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(rows).To(gomega.HaveLen(1))
+		row := rows[0]
+		row.Phase = "execution"
+		row.Met = "1/3"
+
+		// The clock was first seen 40 minutes ago on this log hash: stalled now.
+		tick.progressStallFor(ctx).Stalled(row.Key(), row.ProgressHash+"|"+row.Met, now.Add(-40*time.Minute))
+		reason, held := tick.progressStalledHold(ctx, row, now, false, map[string]struct{}{})
+		gomega.Expect(held).To(gomega.BeTrue(), "no new log entry for 30m must report progress-stalled")
+		gomega.Expect(reason).To(gomega.Equal(reasonProgressStalled))
+
+		// A log-only append moves the ProgressHash; the row is no longer stalled.
+		client.pageTexts[sweepgate.TaskLogPath("Alpha")] = logTwo
+		rows, err = source(client).Rows(ctx)
+		gomega.Expect(err).To(gomega.BeNil())
+		moved := rows[0]
+		moved.Phase = "execution"
+		moved.Met = "1/3"
+		gomega.Expect(moved.ProgressHash).NotTo(gomega.Equal(row.ProgressHash))
+		_, held = tick.progressStalledHold(ctx, moved, now, false, map[string]struct{}{})
+		gomega.Expect(held).To(gomega.BeFalse(), "a log-only append must clear the stall verdict")
 	})
 })

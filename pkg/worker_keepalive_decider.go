@@ -119,9 +119,16 @@ type WorkerKeepaliveDecision struct {
 
 // WorkerKeepalivePage is one task page as vault-api serves it: the typed row
 // plus the page body the open-box tally and the `# Progress` hash are read from.
+//
+// Log is the task's log file content when one exists and holds dated entries.
+// The open-box tally still comes from the page body, but the progress hash is
+// read from the log's entries — a worker that logs to its log file no longer
+// writes `# Progress` on the page, so the page hash would read a working worker
+// as making no progress.
 type WorkerKeepalivePage struct {
 	Row  VaultAPIRow
 	Body string
+	Log  string
 }
 
 // WorkerKeepalivePageProbe reads one task page from vault-api.
@@ -239,7 +246,11 @@ func workerPageFromRows(
 		if pageErr != nil {
 			return WorkerKeepalivePage{}, false, pageErr
 		}
-		return WorkerKeepalivePage{Row: row, Body: page.Body}, true, nil
+		logContent, _, logErr := readTaskLog(ctx, client, vaultName, taskNameFromRow(row))
+		if logErr != nil {
+			return WorkerKeepalivePage{}, false, logErr
+		}
+		return WorkerKeepalivePage{Row: row, Body: page.Body, Log: logContent}, true, nil
 	}
 	return WorkerKeepalivePage{}, false, nil
 }
@@ -382,7 +393,7 @@ func (d *WorkerKeepaliveDecider) Decide(ctx context.Context) (WorkerKeepaliveDec
 
 	// ABSENT — the only verdict that licenses a resume. The count is close→resume
 	// cycles since the last progress, NOT resumes inside a time window.
-	spent := d.spent(text, row)
+	spent := d.spent(page)
 	if spent >= WorkerResumeCap {
 		return workerDecision("crash-loop", fmt.Sprintf(
 			"⚠️ WORKER CRASH-LOOP: %s — %d resumes with no progress; stop resuming",
@@ -474,14 +485,14 @@ func (d *WorkerKeepaliveDecider) subjectOwnership(kind, name string) Ownership {
 // spent is how many resumes the cap counts for this task: 0 when the task made
 // progress since the last record, the whole count otherwise, and the retired
 // 30-minute window for a legacy ledger that carries no progress marker.
-func (d *WorkerKeepaliveDecider) spent(text string, row VaultAPIRow) int {
+func (d *WorkerKeepaliveDecider) spent(page WorkerKeepalivePage) int {
 	state := loadWorkerState(workerResumeReadPath(d.VaultPath, d.Task))
 	if state.Progress == nil {
 		now := float64(d.now().UnixNano()) / float64(time.Second)
 		return len(recentStamps(state.Resumes, now))
 	}
-	openBoxes, progressHash := workerProgressSignature(text)
-	if workerMadeProgress(state.Progress, openBoxes, progressHash, workerRepoHead(row.Repo)) {
+	openBoxes, progressHash := workerTaskProgressSignature(page.Body, page.Log)
+	if workerMadeProgress(state.Progress, openBoxes, progressHash, workerRepoHead(page.Row.Repo)) {
 		return 0
 	}
 	return len(state.Resumes)

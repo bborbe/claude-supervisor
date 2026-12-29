@@ -20,7 +20,10 @@ package managerapproval
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -115,10 +118,53 @@ type Refusal struct {
 	Card string `json:"card,omitempty"`
 }
 
+// Confirmation states: what the manager does with one confirmation entry.
+const (
+	// ConfirmPost means no live card names this list: post one and store its id.
+	ConfirmPost = "post"
+	// ConfirmWaiting means the stored card is still open: write nothing.
+	ConfirmWaiting = "waiting"
+	// ConfirmConfirmed means the operator chose `confirm`: write Record.
+	ConfirmConfirmed = "confirmed"
+	// ConfirmDeclined means the operator chose another option, dismissed or hid the
+	// card: write Key to criteria_declined_key.
+	ConfirmDeclined = "declined"
+)
+
+// ConfirmOption is the card option that confirms the listed items; any other answer is
+// not a confirmation.
+const ConfirmOption = "confirm"
+
+// Confirmation is the one card a subject with changed items needs. Hashes is parallel to
+// Items: the token the operator's confirmation records for each item.
+type Confirmation struct {
+	Subject string   `json:"subject"`
+	Kind    string   `json:"kind"`
+	Items   []string `json:"items"`
+	Hashes  []string `json:"hashes"`
+	// Key names this kind, subject and exact list of items: the card is posted and found
+	// again under it.
+	Key string `json:"key"`
+	// DedupKey is what `attention-ask post` takes for this card.
+	DedupKey string `json:"dedup_key"`
+	// State is what to do next: post, waiting, confirmed or declined.
+	State string `json:"state"`
+	// Card is the store item id of the card this state was read from, when there is one.
+	Card string `json:"card,omitempty"`
+	// Append is the value to give `criteria_confirm_card` on `post`, before the new card's
+	// item id: the earlier entries kept, then `<key>:<hashes>:`. Append the ITEM_ID the
+	// post printed and write the whole value.
+	Append string `json:"append,omitempty"`
+	// Record is the complete criteria_confirmed_items value to write once the operator
+	// confirmed: the earlier confirmations that still match an item, plus Hashes.
+	Record string `json:"record,omitempty"`
+}
+
 // Decision is the answer for one round.
 type Decision struct {
-	Approve []Approval `json:"approve"`
-	Refused []Refusal  `json:"refused"`
+	Approve []Approval     `json:"approve"`
+	Refused []Refusal      `json:"refused"`
+	Confirm []Confirmation `json:"confirm"`
 }
 
 // Page is one vault page as the decision needs it.
@@ -137,7 +183,15 @@ type Page struct {
 	ApprovedBy      string
 	ApprovedFor     string
 	ApprovedForItem string
-	Body            string
+	// ConfirmedItems are the item hashes the operator confirmed for this subject. A
+	// confirmed item stays approved until its text changes, which changes its hash.
+	ConfirmedItems []string
+	// ConfirmCard is `<key>:<item id>` of the last confirmation card posted for this
+	// subject, so an answer given between two rounds is read in the next one.
+	ConfirmCard string
+	// DeclinedKey is the key of a confirmation list the operator turned down.
+	DeclinedKey string
+	Body        string
 }
 
 // Pages reads a page by kind and title. found is false when there is no such page.
@@ -158,11 +212,40 @@ type Answers interface {
 	OperatorAnswered(ctx context.Context, row string) (card string, err error)
 }
 
+// Card is what the store says about one confirmation card.
+type Card struct {
+	// Answered is the operator's chosen option label. Empty while the card is open, when
+	// the operator dismissed or hid it, and when a manager answered it.
+	Answered string
+	// ByManager is true when the answer is not the operator's own: a manager answered the
+	// card, or the record carries no positive operator attribution. It is never a
+	// confirmation, and the card is asked again.
+	ByManager bool
+	// Declined is true when the operator dismissed the card or it was hidden.
+	Declined bool
+	// Expired is true when the card ended without an operator answer: its deadline
+	// passed, or it was closed with no answer. It is asked again.
+	Expired bool
+	// DedupKey is the card's dedup key as the store holds it (`criteria-confirm:<key>`).
+	// It binds an answer to the exact item list the card asked about, so a confirmed
+	// list can be checked against the card the operator actually answered.
+	DedupKey string
+}
+
+// Cards reads the confirmation card a subject stored.
+type Cards interface {
+	// Card reads the card by its store item id. found is false when the store no longer
+	// holds it, which for an unanswered card means it expired.
+	Card(ctx context.Context, itemID string) (card Card, found bool, err error)
+}
+
 // Decider answers approval requests for one vault.
 type Decider struct {
 	Pages   Pages
 	History History
 	Answers Answers
+	// Cards reads the confirmation card a subject stored. Nil reads as no card stored.
+	Cards Cards
 }
 
 // owner is a subject whose closing items can carry an approval.
@@ -171,6 +254,9 @@ type owner struct {
 	kind    string
 	page    Page
 	changed map[string]bool
+	// verified holds the confirmed hashes re-checked against the operator-answered cards;
+	// the page's criteria_confirmed_items alone is manager-writable and never trusted.
+	verified map[string]bool
 	// covered holds the items a started page was already approved for; nil until read.
 	covered map[string]bool
 }
@@ -178,16 +264,20 @@ type owner struct {
 // Decide answers one request. Candidates are judged in the given order, and an item
 // approved for one row counts as covered for the next.
 func (d Decider) Decide(ctx context.Context, request Request) Decision {
-	decision := Decision{Approve: []Approval{}, Refused: []Refusal{}}
+	decision := Decision{Approve: []Approval{}, Refused: []Refusal{}, Confirm: []Confirmation{}}
 	owners := map[string]*owner{}
 	taken := map[string]bool{}
 	approved := map[string]bool{}
+	confirm := map[string]bool{}
 	room := 0
 	if request.Capacity.Live != nil && request.Capacity.Soft != nil {
 		room = *request.Capacity.Soft - *request.Capacity.Live
 	}
 	for _, candidate := range request.Candidates {
 		subject, item, reason := d.judge(ctx, request, candidate, owners)
+		if entry, ok := d.confirmEntry(ctx, subject, reason, confirm); ok {
+			decision.Confirm = append(decision.Confirm, entry)
+		}
 		if reason == "" && approved[candidate.Kind+"/"+candidate.Name] {
 			reason = ReasonNotTodo // approved above, so it has left the inbox
 		}
@@ -210,6 +300,22 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 		})
 	}
 	return decision
+}
+
+// confirmEntry returns the subject's confirmation once per round, for a refusal that means
+// the item's text is not the approved text.
+func (d Decider) confirmEntry(
+	ctx context.Context, subject *owner, reason string, seen map[string]bool,
+) (Confirmation, bool) {
+	if subject == nil || (reason != ReasonItemChanged && reason != ReasonNoApproval) {
+		return Confirmation{}, false
+	}
+	key := subject.kind + "/" + subject.name
+	if seen[key] {
+		return Confirmation{}, false
+	}
+	seen[key] = true
+	return d.confirmation(ctx, subject)
 }
 
 // inboxStatus are the statuses a row can wait for approval in. A held, aborted, completed
@@ -249,22 +355,9 @@ func (d Decider) judge(
 	if reason != "" {
 		return nil, box{}, reason
 	}
-	named := candidate.Item
-	if match := boxLine.FindStringSubmatch(strings.TrimSpace(strings.ReplaceAll(named, "\n", " "))); match != nil {
-		named = match[2] // copied with its checkbox
-	}
-	key := normalise(named)
-	if key == "" {
-		return subject, box{}, ReasonNoItem
-	}
-	var item box
-	for _, open := range subject.openItems() {
-		if open.key == key {
-			item = open
-		}
-	}
-	if item.key == "" {
-		return subject, box{}, ReasonItemNotOpen
+	item, reason := subject.matchItem(candidate.Item)
+	if reason != "" {
+		return subject, item, reason
 	}
 	if candidate.CoveredBy == nil {
 		return subject, item, ReasonCoverageUnknown
@@ -272,11 +365,8 @@ func (d Decider) judge(
 	if strings.TrimSpace(*candidate.CoveredBy) != "" {
 		return subject, item, ReasonCovered
 	}
-	if _, recorded := subject.page.baseline(); !recorded {
-		return subject, item, ReasonNoApproval
-	}
-	if subject.changed[item.key] {
-		return subject, item, ReasonItemChanged
+	if reason := subject.changedReason(item); reason != "" {
+		return subject, item, reason
 	}
 	covered, err := d.coveredItems(ctx, subject)
 	if err != nil {
@@ -470,8 +560,15 @@ func (d Decider) loadOwner(ctx context.Context, kind, name string) *owner {
 			}
 		}
 	}
+	confirmed := map[string]bool{}
+	for _, token := range d.confirmedItems(ctx, kind, name, subject) {
+		confirmed[token] = true
+	}
+	result.verified = confirmed
 	for _, item := range result.openItems() {
-		if !approved[item.key] {
+		// A confirmation is by the item's text hash, never by a timestamp: the operator
+		// confirmed exactly this text, and any rewording gives it a new hash.
+		if !approved[item.key] && !confirmed[item.hash] {
 			result.changed[item.key] = true
 		}
 	}
@@ -486,6 +583,284 @@ func (o *owner) openItems() []box {
 		}
 	}
 	return open
+}
+
+// matchItem finds the subject's open closing item whose text the candidate names. An item
+// copied with its checkbox still matches; a missing or closed item is refused.
+func (o *owner) matchItem(named string) (box, string) {
+	if match := boxLine.FindStringSubmatch(strings.TrimSpace(strings.ReplaceAll(named, "\n", " "))); match != nil {
+		named = match[2] // copied with its checkbox
+	}
+	key := normalise(named)
+	if key == "" {
+		return box{}, ReasonNoItem
+	}
+	for _, open := range o.openItems() {
+		if open.key == key {
+			return open, ""
+		}
+	}
+	return box{}, ReasonItemNotOpen
+}
+
+// changedReason is the refusal for an item whose text is not the approved text. An item
+// the operator confirmed is not changed (loadOwner leaves it out), so it passes even when
+// the subject has no approval baseline at all.
+func (o *owner) changedReason(item box) string {
+	if !o.changed[item.key] {
+		return ""
+	}
+	if _, recorded := o.page.baseline(); !recorded {
+		return ReasonNoApproval
+	}
+	return ReasonItemChanged
+}
+
+func (o *owner) changedItems() []string {
+	items := []string{}
+	for _, item := range o.openItems() {
+		if o.changed[item.key] {
+			items = append(items, item.text)
+		}
+	}
+	return items
+}
+
+func (o *owner) changedHashes() []string {
+	hashes := []string{}
+	for _, item := range o.openItems() {
+		if o.changed[item.key] {
+			hashes = append(hashes, item.hash)
+		}
+	}
+	return hashes
+}
+
+// confirmationRecord keeps the earlier confirmations of items still on the page, so
+// confirming one change never revokes another.
+func (o *owner) confirmationRecord() string {
+	return strings.Join(o.confirmationTokens(), ",")
+}
+
+// verifiedTokens are the page's confirmed hashes that re-checked against an
+// operator-answered card.
+func (o *owner) verifiedTokens() []string {
+	tokens := []string{}
+	for _, token := range o.page.ConfirmedItems {
+		if o.verified[token] {
+			tokens = append(tokens, token)
+		}
+	}
+	return tokens
+}
+
+// confirmationTokens are the item hashes the operator will have confirmed once this list
+// is confirmed: the earlier confirmations still on the page plus the changed hashes,
+// sorted, so the same set always gives the same record and the same key.
+func (o *owner) confirmationTokens() []string {
+	present := map[string]bool{}
+	for _, item := range boxes(o.kind, o.page.Body) {
+		present[item.hash] = true
+	}
+	seen := map[string]bool{}
+	tokens := []string{}
+	for _, token := range append(o.verifiedTokens(), o.changedHashes()...) {
+		if present[token] && !seen[token] {
+			seen[token] = true
+			tokens = append(tokens, token)
+		}
+	}
+	sort.Strings(tokens)
+	return tokens
+}
+
+// confirmedItems returns the item hashes the operator confirmed for this subject, after
+// re-verifying them against the card the operator actually answered. The page's
+// `criteria_confirmed_items` is manager-writable, so it is never trusted on its own: the
+// tokens must hash to the stored key, and the stored card's dedup key must name that same
+// key with an operator `confirm` answer on it. Anything else confirms nothing.
+func (d Decider) confirmedItems(ctx context.Context, kind, name string, page Page) []string {
+	if len(page.ConfirmedItems) == 0 || d.Cards == nil {
+		return nil
+	}
+	wanted := map[string]bool{}
+	for _, token := range page.ConfirmedItems {
+		wanted[token] = true
+	}
+	trusted := map[string]bool{}
+	for _, entry := range parseCardEntries(page.ConfirmCard) {
+		for _, hash := range d.trustedHashes(ctx, kind, name, entry) {
+			if wanted[hash] {
+				trusted[hash] = true
+			}
+		}
+	}
+	result := []string{}
+	for _, token := range page.ConfirmedItems {
+		if trusted[token] {
+			result = append(result, token)
+		}
+	}
+	return result
+}
+
+// trustedHashes returns the hashes one stored entry confirms: the entry's hashes when its
+// key hashes exactly them and the store says the operator answered that card `confirm`,
+// with the card's dedup key naming the same key. Anything else confirms nothing.
+func (d Decider) trustedHashes(ctx context.Context, kind, name string, entry cardEntry) []string {
+	if !isCardID(entry.id) {
+		return nil
+	}
+	hashes := append([]string{}, entry.hashes...)
+	sort.Strings(hashes)
+	if entry.key != confirmationKey(kind, name, hashes) {
+		return nil
+	}
+	card, found, err := d.Cards.Card(ctx, entry.id)
+	if err != nil || !found || card.ByManager || card.Expired || card.Answered != ConfirmOption {
+		return nil
+	}
+	if card.DedupKey != "criteria-confirm:"+entry.key {
+		return nil
+	}
+	return entry.hashes
+}
+
+// cardEntry is one stored confirmation card: the key of the item list it asked about, the
+// store item id, and the item hashes that list held. Stored on the subject page as
+// `<key>:<hashes>:<item id>` entries separated by `;` — the hashes come first so the
+// step's `append` value is everything up to the item id the post printed.
+type cardEntry struct {
+	key    string
+	id     string
+	hashes []string
+}
+
+// parseCardEntries reads the stored entries. An entry that does not have all three parts
+// is skipped: it confirms nothing.
+func parseCardEntries(value string) []cardEntry {
+	var entries []cardEntry
+	for _, raw := range strings.Split(value, ";") {
+		parts := strings.Split(strings.TrimSpace(raw), ":")
+		if len(parts) != 3 || parts[0] == "" || parts[1] == "" || parts[2] == "" {
+			continue
+		}
+		entries = append(entries, cardEntry{
+			key: parts[0], id: parts[2], hashes: strings.Split(parts[1], ","),
+		})
+	}
+	return entries
+}
+
+// replaceCardEntry is the stored value with this key's entry replaced (any earlier entry
+// for the same key is dropped, so a re-posted card is the one the next round reads), up to
+// the item id.
+func replaceCardEntry(existing, key string, hashes []string) string {
+	kept := []string{}
+	for _, raw := range strings.Split(existing, ";") {
+		raw = strings.TrimSpace(raw)
+		if raw == "" || strings.HasPrefix(raw, key+":") {
+			continue
+		}
+		kept = append(kept, raw)
+	}
+	entry := key + ":" + strings.Join(hashes, ",") + ":"
+	if len(kept) == 0 {
+		return entry
+	}
+	return strings.Join(kept, ";") + ";" + entry
+}
+
+// confirmation reports what the manager does about the subject's changed items: nothing
+// when the operator declined exactly this list, else the one card the subject needs. The
+// stored card is read here, not polled by the caller: only an operator answer counts, and
+// a card that expired or was answered by a manager is asked again.
+func (d Decider) confirmation(ctx context.Context, subject *owner) (Confirmation, bool) {
+	hashes := subject.changedHashes()
+	if len(hashes) == 0 {
+		return Confirmation{}, false
+	}
+	// The key hashes the hashes sorted, so the same list gives the same key whatever order
+	// the page lists the items in.
+	keyHashes := append([]string{}, hashes...)
+	sort.Strings(keyHashes)
+	key := confirmationKey(subject.kind, subject.name, keyHashes)
+	if subject.page.DeclinedKey == key {
+		return Confirmation{}, false
+	}
+	entry := Confirmation{
+		Subject: subject.name, Kind: subject.kind, Items: subject.changedItems(), Hashes: hashes,
+		Key: key, DedupKey: "criteria-confirm:" + key, State: ConfirmPost,
+	}
+	entry.Append = replaceCardEntry(subject.page.ConfirmCard, key, hashes)
+	var stored *cardEntry
+	for _, candidate := range parseCardEntries(subject.page.ConfirmCard) {
+		if candidate.key == key {
+			stored = &candidate
+			break
+		}
+	}
+	if stored == nil || d.Cards == nil || !isCardID(stored.id) {
+		// No card for this list yet, or a malformed stored id: post again rather than
+		// wait on a read that can only fail.
+		return entry, true
+	}
+	entry.Card = stored.id
+	card, found, err := d.Cards.Card(ctx, stored.id)
+	if err != nil {
+		entry.State = ConfirmWaiting
+		return entry, true
+	}
+	if !found {
+		entry.Card = ""
+		return entry, true // the store no longer holds it: it expired, ask again
+	}
+	switch {
+	case card.ByManager || card.Expired:
+		// Not the operator's answer, or no answer can arrive any more: ask again.
+		entry.Card = ""
+	case card.Answered == ConfirmOption && card.DedupKey == entry.DedupKey:
+		entry.State = ConfirmConfirmed
+		entry.Record = subject.confirmationRecord()
+	case card.Answered == ConfirmOption:
+		// A confirm answer on a card whose dedup key names another list is not this
+		// list's confirmation, and never a decline: ask again.
+		entry.Card = ""
+	case card.Answered != "" || card.Declined:
+		entry.State = ConfirmDeclined
+	default:
+		entry.State = ConfirmWaiting
+	}
+	return entry, true
+}
+
+// isCardID reports whether candidate has the shape the attention store mints for an item
+// id: 32 lowercase hex characters.
+func isCardID(candidate string) bool {
+	if len(candidate) != 32 {
+		return false
+	}
+	for _, char := range candidate {
+		if !strings.ContainsRune("0123456789abcdef", char) {
+			return false
+		}
+	}
+	return true
+}
+
+// confirmationKey names one subject's exact list of changed items. Kind and subject come
+// first, so two subjects with the same item text never share a card.
+func confirmationKey(kind, subject string, hashes []string) string {
+	return itemHash(kind + "\x00" + subject + "\x00" + strings.Join(hashes, ","))
+}
+
+// itemHash is the token an operator confirmation records for one item: the first 12 hex
+// characters of the SHA-256 of its normalised text. Content, not a timestamp: a commit
+// that batches other edits cannot bless an item the operator never saw, and any wording
+// change produces a new hash that needs a new confirmation.
+func itemHash(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])[:12]
 }
 
 // readPage reads one page. An unreadable page and a missing one are the same answer here:
@@ -505,6 +880,8 @@ type box struct {
 	dropped bool
 	text    string
 	key     string
+	// hash is the confirmation token of the item's normalised text.
+	hash string
 	// card is the answered approval card a refusal names.
 	card string
 }
@@ -599,6 +976,7 @@ func boxes(kind, body string) []box {
 	}
 	for index := range result {
 		result[index].key = normalise(result[index].text)
+		result[index].hash = itemHash(result[index].key)
 	}
 	return result
 }

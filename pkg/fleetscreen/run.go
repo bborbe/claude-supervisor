@@ -206,7 +206,16 @@ func runAppendTail(opts options, screenPath, renderPath string, out, errOut io.W
 		fmt.Fprintf(errOut, "fleet-screen: %v — screen written to %s\n", ErrOverflow, screenPath)
 		return ExitOverflow
 	}
-	fmt.Fprintln(out, screenPath)
+	if !renderExists {
+		// Nothing was written to the render, so the confirmation must not claim it.
+		fmt.Fprintf(out, "appended: %d verdict line(s) — %s (%d lines, %d bytes); no render for this round, %s not written\n",
+			wcLineCount(newScreen)-wcLineCount(screen),
+			screenPath, wcLineCount(newScreen), len(newScreen), renderPath)
+		return 0
+	}
+	fmt.Fprintf(out, "appended: %d verdict line(s) — %s (%d lines, %d bytes), %s (%d lines, %d bytes)\n",
+		wcLineCount(newRender)-wcLineCount(render), renderPath, wcLineCount(newRender), len(newRender),
+		screenPath, wcLineCount(newScreen), len(newScreen))
 	return 0
 }
 
@@ -250,6 +259,7 @@ func runAppendLines(opts options, screenPath, renderPath string, out, errOut io.
 		return ExitFailed
 	}
 	newScreen, newRender := screen, render
+	appendedCount := 0
 	for _, line := range lines {
 		changed := false
 		if !hasLine(newRender, line) {
@@ -261,6 +271,7 @@ func runAppendLines(opts options, screenPath, renderPath string, out, errOut io.
 			changed = true
 		}
 		if changed {
+			appendedCount++
 			fmt.Fprintf(out, "appended: %s — %s, %s\n", line, renderPath, screenPath)
 		} else {
 			fmt.Fprintf(out, "already present: %s — %s, %s\n", line, renderPath, screenPath)
@@ -282,7 +293,23 @@ func runAppendLines(opts options, screenPath, renderPath string, out, errOut io.
 		fmt.Fprintf(errOut, "fleet-screen: %v — screen written to %s\n", ErrOverflow, screenPath)
 		return ExitOverflow
 	}
+	fmt.Fprintf(out, "appended: %d line(s) — %s (%d lines, %d bytes), %s (%d lines, %d bytes)\n",
+		appendedCount, renderPath, wcLineCount(newRender), len(newRender),
+		screenPath, wcLineCount(newScreen), len(newScreen))
 	return 0
+}
+
+// wcLineCount counts lines the way `wc -l` does: newline count, plus a final unterminated
+// line.
+func wcLineCount(text string) int {
+	if text == "" {
+		return 0
+	}
+	n := strings.Count(text, "\n")
+	if !strings.HasSuffix(text, "\n") {
+		n++
+	}
+	return n
 }
 
 // loadLedger reads the manager's open-items ledger: an explicit --ledger path, else the
