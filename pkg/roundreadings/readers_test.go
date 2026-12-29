@@ -1192,6 +1192,58 @@ var _ = ginkgo.Describe("round-readings", func() {
 			gomega.Expect([]string{verdict, reason}).To(gomega.Equal(test.Expect), test.Name)
 		}
 	})
+	// The frozen verdict fires at the round's park threshold (2 x the interval), not
+	// at the bare interval: a live row working inside the park window must not read
+	// `stuck: frozen`, and a row past the park threshold must. Measured 2026-11-02,
+	// round 18: a row classified `stuck` at 22 min against a 30-min park threshold.
+	ginkgo.DescribeTable("fires the frozen verdict at the park threshold (2 x the interval)",
+		func(interval, taskFileAge, transcriptAge float64, expectVerdict, expectReason string) {
+			now := 100000.0
+			directory := ginkgo.GinkgoT().TempDir()
+			verdict, reason := StuckVerdict(StuckInput{
+				Row:          map[string]interface{}{"mtime": now - taskFileAge},
+				SessionIDs:   []string{"55555555-5555-4555-8555-555555555555"},
+				Live:         LivenessLive,
+				Feed:         VerdictClear,
+				Interval:     interval,
+				Now:          now,
+				AttentionDir: directory,
+				ProjectsDir:  directory,
+				TranscriptAge: func(string) float64 {
+					return transcriptAge
+				},
+			})
+			gomega.Expect(verdict).To(gomega.Equal(expectVerdict))
+			gomega.Expect(reason).To(gomega.Equal(expectReason))
+		},
+		ginkgo.Entry("20 min old at a 900 s interval is under the 30 min park threshold",
+			900.0, 1200.0, 1200.0, StuckNone, ""),
+		ginkgo.Entry("30 min old at a 900 s interval is the park threshold",
+			900.0, 1800.0, 1800.0, StuckFrozen, "task file frozen 30m (>= 30m) while live"),
+		ginkgo.Entry("31 min old at a 900 s interval is past the park threshold",
+			900.0, 1860.0, 1860.0, StuckFrozen, "task file frozen 31m (>= 30m) while live"),
+		ginkgo.Entry("60 min old at a 3600 s interval is under the 120 min park threshold",
+			3600.0, 3600.0, 3600.0, StuckNone, ""),
+		ginkgo.Entry("7201 s old at a 3600 s interval is past the 120 min park threshold",
+			3600.0, 7201.0, 7201.0, StuckFrozen, "task file frozen 120m (>= 120m) while live"),
+	)
+	ginkgo.It("records the frozen threshold as the document's park_threshold_seconds", func() {
+		doc := Compute(context.Background(), ComputeInput{
+			Subject:      "subject",
+			Members:      []string{"Task A"},
+			Tracked:      []TrackedRow{{Name: "Task A", Sessions: []string{"s1"}}},
+			AttentionDir: ginkgo.GinkgoT().TempDir(),
+			ProjectsDir:  ginkgo.GinkgoT().TempDir(),
+			Interval:     900,
+			Now:          100000,
+			Liveness:     func([]string, string) string { return LivenessUnknown },
+			TranscriptAge: func(string) float64 {
+				return math.Inf(1)
+			},
+		})
+		gomega.Expect(doc.ParkThresholdSeconds).To(gomega.Equal(FrozenThreshold(900)))
+		gomega.Expect(doc.ParkThresholdSeconds).To(gomega.Equal(1800.0))
+	})
 	ginkgo.It("assembles the readings document like the Python did", func() {
 		for _, test := range loadComputeCases() {
 			registry := map[string]map[string]interface{}{}
