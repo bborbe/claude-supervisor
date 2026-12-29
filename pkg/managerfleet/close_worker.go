@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -19,6 +18,7 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/roundreadings"
 	"github.com/bborbe/claude-supervisor/pkg/sessionidentity"
+	"github.com/bborbe/claude-supervisor/pkg/stuckidle"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -125,6 +125,11 @@ type CloseDeps struct {
 	// task guards — a caller that has not wired it must not be told a session is
 	// unanchored on no evidence.
 	Anchor AnchorReader
+	// NewAnchor builds a fresh Anchor for one close. The anchor reads the page index
+	// once and keeps it, so a process that closes sessions for days must not reuse
+	// one: it would judge every page by its status at the first close. Nil keeps
+	// Anchor.
+	NewAnchor func() AnchorReader
 	// Lister counts the session's live spawned workers. Nil skips the liveness
 	// guards, for the same reason.
 	Lister LiveWorkerLister
@@ -317,6 +322,15 @@ func RunClose(
 		unanchored = unanchoredSession
 	}
 
+	// The checks above take several reads, and a turn may have started meanwhile.
+	if !dryRun && !selfClose {
+		if status := currentStatus(ctx, deps.RegistryDir, sessionID); status != "idle" {
+			return CloseVerdict{Token: TokenBusyTarget,
+				Detail:   fmt.Sprintf("session %s became %s while the close was checked", sessionID, orUnknown(status)),
+				ExitCode: 1}
+		}
+	}
+
 	// ⚠️ A `--self` close kills THIS process, so its marker must be written BEFORE
 	// the signal — nothing after it runs. It goes here, after every guard has passed,
 	// so a refusal returns before a false stand-down is recorded.
@@ -474,6 +488,14 @@ func deliberateEndMarker(ctx context.Context, deps CloseDeps, sessionID string) 
 	return lines
 }
 
+// withFreshAnchor returns the deps with a page reader built for this close.
+func (d CloseDeps) withFreshAnchor() CloseDeps {
+	if d.NewAnchor != nil {
+		d.Anchor = d.NewAnchor()
+	}
+	return d
+}
+
 // inProcessCloser runs the Go close path in-process.
 type inProcessCloser struct {
 	deps CloseDeps
@@ -505,7 +527,7 @@ func NewInProcessStopCloser(deps CloseDeps) SessionCloser {
 
 // Close runs the guard sequence and reports the refusal, if any.
 func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, string, error) {
-	verdict := RunClose(ctx, c.deps, sessionID, false, false)
+	verdict := RunClose(ctx, c.deps.withFreshAnchor(), sessionID, false, false)
 	if verdict.ExitCode == 0 {
 		return "", "", nil
 	}
@@ -609,16 +631,26 @@ func heldReason(store, sessionID string) (string, bool) {
 	return "held", true
 }
 
-// resolveTranscriptPath finds the session's transcript, or "" when absent.
+// currentStatus reads a session's registry status again, "" when it cannot be read.
+func currentStatus(ctx context.Context, registryDir, sessionID string) string {
+	entries, err := pkg.NewSessionRegistry(registryDir).Entries(ctx)
+	if err != nil {
+		return ""
+	}
+	entry, refusal := pkg.ResolveRestartTarget(sessionID, entries)
+	if refusal != "" {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(entry.Status))
+}
+
+// resolveTranscriptPath finds the session's live transcript, or "" when absent. A
+// resumed session has one per directory it ran in; the live one is the newest.
 func resolveTranscriptPath(projectsDir, sessionID string) string {
 	if projectsDir == "" || sessionID == "" {
 		return ""
 	}
-	matches, err := filepath.Glob(filepath.Join(projectsDir, "*", sessionID+".jsonl"))
-	if err != nil || len(matches) == 0 {
-		return ""
-	}
-	return matches[0]
+	return stuckidle.ResolveTranscript(sessionID, projectsDir)
 }
 
 // toOccupantMap adapts the registry slice to OtherOccupants' map shape.
