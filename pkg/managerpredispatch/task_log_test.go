@@ -167,6 +167,100 @@ func TestSweepgateTaskSourceListTasksAppliesTaskLogFile(t *testing.T) {
 	}
 }
 
+func snapshotEntry(t *testing.T, tasks *jsonObject, name string) *jsonObject {
+	t.Helper()
+	value, ok := tasks.get(name)
+	if !ok {
+		t.Fatalf("task %q missing from snapshot", name)
+	}
+	entry, ok := value.(*jsonObject)
+	if !ok {
+		t.Fatalf("task %q entry is not an object", name)
+	}
+	return entry
+}
+
+func TestSnapshotTasksCarriesLogChangeClock(t *testing.T) {
+	env := &gateEnv{ctx: context.Background()}
+	now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+	earlier := time.Date(2026, 12, 29, 11, 30, 0, 0, time.UTC)
+	tracked := []*task{
+		{Name: "LogBacked", HasLog: true, ProgressHash: "log-hash"},
+		{Name: "PageOnly", ProgressHash: "page-hash"},
+	}
+
+	// First sighting: the clock starts at now.
+	first := env.snapshotTasks(tracked, nil, now, nil)
+	entry := snapshotEntry(t, first, "LogBacked")
+	stamp, ok := entry.get("progress_changed_at")
+	if !ok {
+		t.Fatal("a log-backed task must carry progress_changed_at")
+	}
+	if stamp != now.Format(time.RFC3339Nano) {
+		t.Fatalf("progress_changed_at = %v, want now %s", stamp, now.Format(time.RFC3339Nano))
+	}
+	if _, ok := snapshotEntry(t, first, "PageOnly").get("progress_changed_at"); ok {
+		t.Fatal("a task with no log file must not carry progress_changed_at")
+	}
+
+	// Same hash: the previous clock is kept.
+	prev := map[string]snapshotTaskPrevious{
+		"LogBacked": {ProgressHash: "log-hash", ProgressChangedAt: earlier.Format(time.RFC3339Nano)},
+	}
+	same := env.snapshotTasks(tracked, nil, now, prev)
+	if got, _ := snapshotEntry(t, same, "LogBacked").get("progress_changed_at"); got != earlier.Format(time.RFC3339Nano) {
+		t.Fatalf("unchanged hash: progress_changed_at = %v, want the kept clock %s", got, earlier.Format(time.RFC3339Nano))
+	}
+
+	// Moved hash: the clock resets to now.
+	moved := map[string]snapshotTaskPrevious{
+		"LogBacked": {ProgressHash: "other-hash", ProgressChangedAt: earlier.Format(time.RFC3339Nano)},
+	}
+	after := env.snapshotTasks(tracked, nil, now, moved)
+	if got, _ := snapshotEntry(t, after, "LogBacked").get("progress_changed_at"); got != now.Format(time.RFC3339Nano) {
+		t.Fatalf("moved hash: progress_changed_at = %v, want now %s", got, now.Format(time.RFC3339Nano))
+	}
+}
+
+func TestSaveLoopSnapshotKeepsLogChangeClockAcrossRounds(t *testing.T) {
+	env := &gateEnv{ctx: context.Background(), loopBaseDir: t.TempDir()}
+	vault := "private-personal"
+	subject := "Goal One"
+	tracked := []*task{{Name: "LogBacked", HasLog: true, ProgressHash: "log-hash"}}
+
+	path, err := env.saveLoopSnapshot(vault, subject, tracked, nil, nil)
+	if err != nil {
+		t.Fatalf("first saveLoopSnapshot: %v", err)
+	}
+	prev := env.readLoopSnapshotPrevious(path)
+	if prev["LogBacked"].ProgressChangedAt == "" {
+		t.Fatal("the saved snapshot carries no progress_changed_at")
+	}
+
+	// Same hash on the next round: the clock must survive the rewrite.
+	clock := prev["LogBacked"].ProgressChangedAt
+	if _, err := env.saveLoopSnapshot(vault, subject, tracked, nil, nil); err != nil {
+		t.Fatalf("second saveLoopSnapshot: %v", err)
+	}
+	after := env.readLoopSnapshotPrevious(path)
+	if after["LogBacked"].ProgressChangedAt != clock {
+		t.Fatalf("unchanged hash: progress_changed_at moved %q -> %q", clock, after["LogBacked"].ProgressChangedAt)
+	}
+
+	// A moved hash resets the clock.
+	moved := []*task{{Name: "LogBacked", HasLog: true, ProgressHash: "log-hash-2"}}
+	if _, err := env.saveLoopSnapshot(vault, subject, moved, nil, nil); err != nil {
+		t.Fatalf("third saveLoopSnapshot: %v", err)
+	}
+	final := env.readLoopSnapshotPrevious(path)
+	if final["LogBacked"].ProgressChangedAt == clock {
+		t.Fatal("a moved progress hash must reset progress_changed_at")
+	}
+	if _, err := time.Parse(time.RFC3339Nano, final["LogBacked"].ProgressChangedAt); err != nil {
+		t.Fatalf("progress_changed_at is not RFC3339Nano: %v", err)
+	}
+}
+
 func TestApplyStuckBusyRuleFollowsTaskLog(t *testing.T) {
 	vault := t.TempDir()
 	old := time.Now().Add(-2 * time.Hour)

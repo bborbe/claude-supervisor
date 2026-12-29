@@ -169,6 +169,7 @@ func taskFromRow(
 		Sessions:       sessionIDSetFromRow(row),
 		Goals:          goalsdeclaration.GoalNamesFromEntries(row.Goals),
 		ProgressHash:   hash,
+		HasLog:         hasLog,
 		BlockedBy:      blockedByText(row.BlockedBy),
 		Met:            met,
 		Flag:           flagText(row.Flag),

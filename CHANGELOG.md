@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - fix: **the liveness readers read a task's log file when one exists.** A worker that logs to `logs/tasks/<page name> Log.md` no longer looks stalled or unchanged: the flagged-tick progress-stall clock, continuation/resume-churn, the worker-keepalive resume cap, the parked baseline, and the sweep-gate and manager-predispatch Go ports take the progress hash from the log's dated entries and the change instant from the log file's mtime, falling back to the page when no log exists. Task: 9b2b0617-8bfb-4d42-a19d-b3df6a6950d1
+- fix: **`manager-predispatch --save` keeps the shared snapshot's `progress_changed_at` clock.** attention-controller's sweep gate classifier (`sweepGateApplyLogChangeClock`) keeps a log-backed task's last change time in the shared sweep-gate-loop snapshot while its `progress_hash` is unchanged and resets it when the hash moved; the wrapper's snapshot writer omitted the field, so the clock restarted on every manager round and a stuck log-backed session could never be reported stuck. The writer now carries `progress_changed_at` (RFC3339Nano, kept while the hash is unchanged, now when it moved or on first sight) for every log-backed task. Task: 9b2b0617-8bfb-4d42-a19d-b3df6a6950d1
 
 ## v0.609.0
 

@@ -44,7 +44,12 @@ type task struct {
 	Session      string   `json:"session"`
 	Sessions     []string `json:"sessions"`
 	Goals        []string `json:"goals"`
-	ProgressHash string   `json:"progress_hash"`
+	ProgressHash string `json:"progress_hash"`
+	// HasLog is true when the task has a log file (logs/tasks/<name> Log.md):
+	// ProgressHash is then the log's dated-entry hash, and the shared snapshot
+	// carries a progress_changed_at clock for the row so attention-controller's
+	// log change clock survives this writer.
+	HasLog bool `json:"-"`
 	BlockedBy    string   `json:"blocked_by"`
 	Met          string   `json:"met"`
 	Flag         string   `json:"flag"`
