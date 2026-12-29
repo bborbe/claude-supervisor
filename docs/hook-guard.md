@@ -152,13 +152,17 @@ command string; `--config` on the write; and a write without `--vault` after a `
 script (`bash <(…)`, also `$SHELL <(…)`) is refused. `find -exec`, `source`, `.`, `ssh`,
 `docker` and `osascript` are refused when their arguments name vault-cli or a shell, and
 `find -exec` and `source`/`.`/`su`/`watch`/`ssh`/`docker`/`osascript` when an argument is
-computed. An unquoted variable is split the
-way the shell splits it, so a command line held in one is seen; a variable a subshell,
-branch, loop, prefix or indexed assignment, `read` (also `builtin read`), `unset`,
-`eval`, `source`, `mapfile`/`readarray`, `getopts`, `printf -v`, a nameref (`declare -n`,
-`local -n`, `typeset -n`) or a shell function can change is treated as unknown. The page
-is read through the installed vault-cli from the tool call's own cwd, so a write without
-`--vault` is checked in the vault it would target. An interpreter one-liner whose inline code
+computed. An ssh `-o ProxyCommand` or `-o LocalCommand` is read as the shell command it
+runs. An unquoted variable is split the
+way the shell splits it, so a command line held in one is seen; an empty expansion
+contributes nothing to its word (`fl${X}ag` with `X` empty is `flag`); a variable a
+subshell, branch, loop, prefix or indexed assignment, `read` (also `builtin read`),
+`unset`, `eval`, `source`, `mapfile`/`readarray`, `getopts`, `printf -v`, `let`,
+`((X=…))`/`X++`, a nameref (`declare -n`, `local -n`, `typeset -n`) or a shell function
+can change is treated as unknown. The page is read through the installed vault-cli: with
+`--vault` from that vault, and without it from every configured vault, because vault-cli
+runs a call without `--vault` over every configured vault; an operator flag in any of
+them counts. An interpreter one-liner whose inline code
 (`python3 -c`, `perl -e`, `php -r`, `awk` program) names vault-cli or is a computed
 value (`python3 -c "$CODE"`) is refused. A
 computed program is refused when it is a bare word, when its arguments look like a flag

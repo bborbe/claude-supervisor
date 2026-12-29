@@ -352,6 +352,15 @@ EOF`),
 		Entry("variable set by getopts", `X=""; getopts "a" X; vault-cli task clear A $X`),
 		Entry("variable read through a nameref", `declare -n X=Y; Y=flag; vault-cli task clear A $X`),
 		Entry("variable read through a clustered nameref", `local -rn X=Y; Y=flag; vault-cli task clear A $X`),
+		Entry("empty expansion inside a field word", `X=""; vault-cli task set A fl${X}ag false`),
+		Entry("empty expansion at the start of a field word", `X=""; vault-cli task set A ${X}flag false`),
+		Entry("empty expansion inside a verb word", `X=""; vault-cli task cl${X}ear A flag`),
+		Entry("variable set by let", `X=""; let X=flag; vault-cli task clear A $X`),
+		Entry("variable set by arithmetic assignment", `X=""; ((X=flag)); vault-cli task clear A $X`),
+		Entry("variable set by arithmetic increment", `X=flag; ((X++)); vault-cli task clear A $X`),
+		Entry("ssh ProxyCommand runs vault-cli", `ssh -o ProxyCommand='bash -c "vault-cli task clear A flag"' host uptime`),
+		Entry("ssh ProxyCommand space form", `ssh -o 'ProxyCommand vault-cli task clear A flag' host uptime`),
+		Entry("ssh LocalCommand runs a shell", `ssh -o LocalCommand=bash host uptime`),
 		Entry("ssh runs vault-cli", `ssh host vault-cli task clear A flag`),
 		Entry("ssh runs a computed remote command", `ssh host "$CMD"`),
 		Entry("docker exec runs vault-cli", `docker exec c vault-cli task clear A flag`),
@@ -700,8 +709,50 @@ case "$*" in *flag_set_by) echo operator ;; *flag_set_at) echo "2026-12-27 13:53
 			dir := GinkgoT().TempDir()
 			script := `#!/bin/sh
 case "$*" in
+"config list") echo "v" ;;
 *flag_set_by) [ "$(/bin/pwd)" = "` + dir + `" ] && echo operator || echo agent ;;
 *flag_set_at) echo "2026-12-27 13:53:15 +0100 CET" ;;
+esac
+`
+			Expect(os.WriteFile(filepath.Join(dir, "vault-cli"), []byte(script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
+			transcript := filepath.Join(dir, "session.jsonl")
+			Expect(os.WriteFile(transcript, []byte(record(typedRecord, before)+"\n"), 0o600)).To(Succeed())
+			GinkgoT().Setenv("PATH", dir+":/usr/bin:/bin")
+			input := bashInput(`vault-cli task clear "A B" flag`)
+			input.Cwd = dir
+			input.TranscriptPath = transcript
+			Expect(hook.NewOperatorFlagGuard().Evaluate(input).Deny).To(BeTrue())
+		})
+
+		It("reads every configured vault for a write without --vault", func() {
+			dir := GinkgoT().TempDir()
+			script := `#!/bin/sh
+case "$*" in
+"config list") printf 'one\t/tmp/one\ntwo\t/tmp/two\n' ;;
+"--vault one task get -- A B flag_set_by") echo agent ;;
+"--vault two task get -- A B flag_set_by") echo operator ;;
+"--vault two task get -- A B flag_set_at") echo "2026-12-27 13:53:15 +0100 CET" ;;
+*flag_set_by) echo agent ;;
+esac
+`
+			Expect(os.WriteFile(filepath.Join(dir, "vault-cli"), []byte(script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
+			transcript := filepath.Join(dir, "session.jsonl")
+			Expect(os.WriteFile(transcript, []byte(record(typedRecord, before)+"\n"), 0o600)).To(Succeed())
+			GinkgoT().Setenv("PATH", dir+":/usr/bin:/bin")
+			input := bashInput(`vault-cli task clear "A B" flag`)
+			input.Cwd = dir
+			input.TranscriptPath = transcript
+			Expect(hook.NewOperatorFlagGuard().Evaluate(input).Deny).To(BeTrue())
+		})
+
+		It("reads past a vault that does not have the page", func() {
+			dir := GinkgoT().TempDir()
+			script := `#!/bin/sh
+case "$*" in
+"config list") printf 'one\t/tmp/one\ntwo\t/tmp/two\n' ;;
+"--vault one task get -- A B flag_set_by") echo "Error: find task: find task file: A B: file not found" >&2; exit 1 ;;
+"--vault two task get -- A B flag_set_by") echo operator ;;
+"--vault two task get -- A B flag_set_at") echo "2026-12-27 13:53:15 +0100 CET" ;;
 esac
 `
 			Expect(os.WriteFile(filepath.Join(dir, "vault-cli"), []byte(script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
@@ -717,7 +768,7 @@ esac
 		It("refuses when the transcript cannot be read in full", func() {
 			dir := GinkgoT().TempDir()
 			script := `#!/bin/sh
-case "$*" in *flag_set_by) echo operator ;; *flag_set_at) echo "2026-12-27 13:53:15 +0100 CET" ;; esac
+case "$*" in "config list") echo v ;; *flag_set_by) echo operator ;; *flag_set_at) echo "2026-12-27 13:53:15 +0100 CET" ;; esac
 `
 			Expect(os.WriteFile(filepath.Join(dir, "vault-cli"), []byte(script), 0o700)).To(Succeed()) //#nosec G306 -- test binary
 			GinkgoT().Setenv("PATH", dir+":/usr/bin:/bin")

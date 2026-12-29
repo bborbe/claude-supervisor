@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -167,15 +168,51 @@ func isOperatorActor(actor string) bool {
 }
 
 // readFlagProvenance asks vault-cli, so the page is resolved exactly as the
-// guarded command would resolve it: from the cwd the tool call runs in, since a
-// call without --vault takes its vault from there. It runs the installed
-// vault-cli, never the path the command names: the command is not approved yet,
-// and running a program it chose would execute that program unapproved.
+// guarded command would resolve it. With --vault that is one vault; without it
+// vault-cli runs the call over every configured vault (first success, in map
+// order), so the page is read from every vault and an operator flag in any of
+// them counts. It runs the installed vault-cli, never the path the command
+// names: the command is not approved yet, and running a program it chose would
+// execute that program unapproved.
 func readFlagProvenance(ctx context.Context, write FlagWrite, cwd string) (FlagProvenance, error) {
+	if slices.Contains(write.Globals, "--vault") {
+		return readFlagProvenanceIn(ctx, write, write.Globals, cwd)
+	}
+	names, err := configuredVaultNames(ctx, cwd)
+	if err != nil {
+		return FlagProvenance{}, err
+	}
+	var found []FlagProvenance
+	for _, name := range names {
+		provenance, err := readFlagProvenanceIn(ctx, write, []string{"--vault", name}, cwd)
+		if err != nil {
+			if isPageNotFound(err) {
+				continue
+			}
+			return FlagProvenance{}, err
+		}
+		found = append(found, provenance)
+	}
+	for _, provenance := range found {
+		if isOperatorActor(provenance.SetBy) {
+			return provenance, nil
+		}
+	}
+	if len(found) > 0 {
+		return found[0], nil
+	}
+	return FlagProvenance{}, nil
+}
+
+// readFlagProvenanceIn reads the page's flag provenance from the vaults the
+// globals name.
+func readFlagProvenanceIn(
+	ctx context.Context, write FlagWrite, globals []string, cwd string,
+) (FlagProvenance, error) {
 	ctx, cancel := context.WithTimeout(ctx, operatorFlagReadTimeout)
 	defer cancel()
 	get := func(key string) (string, error) {
-		args := append(append([]string{}, write.Globals...), write.Kind, "get", "--", write.Page, key)
+		args := append(append([]string{}, globals...), write.Kind, "get", "--", write.Page, key)
 		var stderr bytes.Buffer
 		command := exec.CommandContext(ctx, vaultCLI, args...) //#nosec G204 -- fixed binary, arguments are parsed from the command
 		command.Dir = cwd
@@ -195,6 +232,35 @@ func readFlagProvenance(ctx context.Context, write FlagWrite, cwd string) (FlagP
 		return FlagProvenance{}, err
 	}
 	return FlagProvenance{SetBy: setBy, SetAt: parseFlagTime(setAt)}, nil
+}
+
+// configuredVaultNames lists the vault names vault-cli is configured with.
+func configuredVaultNames(ctx context.Context, cwd string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, operatorFlagReadTimeout)
+	defer cancel()
+	var stderr bytes.Buffer
+	command := exec.CommandContext(ctx, vaultCLI, "config", "list") //#nosec G204 -- fixed binary
+	command.Dir = cwd
+	command.Stderr = &stderr
+	out, err := command.Output()
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "%s", firstLine(strings.TrimSpace(stderr.String())))
+	}
+	var names []string
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		names = append(names, fields[0])
+	}
+	return names, nil
+}
+
+// isPageNotFound reports vault-cli's answer for a page that does not exist in a
+// vault: `Error: find task: find task file: <name>: file not found`.
+func isPageNotFound(err error) bool {
+	return strings.Contains(err.Error(), "file not found")
 }
 
 // parseFlagTime reads the forms vault-cli prints: Go's own time text for a YAML

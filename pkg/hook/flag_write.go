@@ -206,6 +206,34 @@ func flagWrites(command string, depth int) []FlagWrite {
 					}
 				}
 			}
+		case *syntax.BinaryArithm:
+			// `((X=flag))`, `((X+=flag))` and the like assign X.
+			if typed == nil || typed.X == nil {
+				return true
+			}
+			switch typed.Op {
+			case syntax.Assgn, syntax.AddAssgn, syntax.SubAssgn, syntax.MulAssgn,
+				syntax.QuoAssgn, syntax.RemAssgn, syntax.AndAssgn, syntax.OrAssgn,
+				syntax.XorAssgn, syntax.ShlAssgn, syntax.ShrAssgn, syntax.AndBoolAssgn,
+				syntax.OrBoolAssgn, syntax.XorBoolAssgn:
+				if word, ok := typed.X.(*syntax.Word); ok {
+					if name := wordValue(word, values); name != "" && name != unknownWord {
+						values[name] = unknownWord
+					}
+				}
+			}
+		case *syntax.UnaryArithm:
+			// `((X++))` and `((--X))` assign X.
+			if typed == nil || typed.X == nil {
+				return true
+			}
+			if typed.Op == syntax.Inc || typed.Op == syntax.Dec {
+				if word, ok := typed.X.(*syntax.Word); ok {
+					if name := wordValue(word, values); name != "" && name != unknownWord {
+						values[name] = unknownWord
+					}
+				}
+			}
 		case *syntax.WordIter:
 			if typed != nil && typed.Name != nil {
 				values[typed.Name.Value] = unknownWord
@@ -273,7 +301,7 @@ func callPoisonsVariables(words []string) bool {
 	}
 	rest := words[u.index+1:]
 	switch path.Base(words[u.index]) {
-	case "unset", "read", "eval", "source", ".", "mapfile", "readarray", "getopts":
+	case "unset", "read", "eval", "source", ".", "mapfile", "readarray", "getopts", "let":
 		return true
 	case "printf":
 		return shortFlagBeforeSeparator(rest, 'v')
@@ -441,7 +469,11 @@ func partsFields(parts []syntax.WordPart, values map[string]string) []string {
 		trailing := len(value) > 0 && isShellSpace(value[len(value)-1])
 		pieces := strings.Fields(value)
 		if len(pieces) == 0 {
-			flush()
+			// An empty expansion contributes nothing: `fl${X}ag` with X empty is
+			// the one word `flag`. Only whitespace splits the word.
+			if leading || trailing {
+				flush()
+			}
 			continue
 		}
 		if leading {
@@ -1547,6 +1579,11 @@ func callWrites(words []string, depth int) []FlagWrite {
 func outOfProcessWrites(base string, args []string) bool {
 	switch base {
 	case "ssh":
+		if value, ok := sshCommandOption(args); ok {
+			// ProxyCommand and LocalCommand run a shell command on this machine.
+			valueWords := append([]string{value}, strings.Fields(value)...)
+			return mentionsRunnerCommand(valueWords) || containsUnknown(valueWords)
+		}
 		remote, ok := sshRemoteCommand(args)
 		if !ok {
 			return true
@@ -1566,6 +1603,33 @@ func outOfProcessWrites(base string, args []string) bool {
 
 // sshShortArgument lists ssh's short options that take an argument.
 const sshShortArgument = "BbcDEeFIiJLlmOopQRSWw"
+
+// sshCommandOption returns the command string of an ssh -o ProxyCommand or
+// -o LocalCommand option, which ssh runs locally through a shell.
+func sshCommandOption(args []string) (string, bool) {
+	for i := 0; i < len(args); i++ {
+		w := args[i]
+		var option string
+		switch {
+		case w == "-o" && i+1 < len(args):
+			option = args[i+1]
+		case strings.HasPrefix(w, "-o") && len(w) > 2:
+			option = w[2:]
+		default:
+			continue
+		}
+		lower := strings.ToLower(option)
+		for _, name := range []string{"proxycommand", "localcommand"} {
+			if !strings.HasPrefix(lower, name) {
+				continue
+			}
+			value := strings.TrimSpace(option[len(name):])
+			value = strings.TrimPrefix(value, "=")
+			return value, true
+		}
+	}
+	return "", false
+}
 
 // sshRemoteCommand returns the remote command words of an ssh call: the words
 // after the destination. It reports false for an option it does not know.
