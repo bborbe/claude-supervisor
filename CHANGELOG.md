@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.611.5
 
 - fix: **the program writers and their readers use the task's log file.** `park-event register` and `flagged-triage wake` write their record with `vault-cli log append` instead of the page's `# Progress` section; `VaultWaitPage.Log` (read through `WaitPageLog`) carries the log, `flaggedtriage` prefers its dated entries over the page, and `VaultAnchor`'s gate and card checks read the log's last line with the page as fallback; `agents/fleet-drive.md`, `docs/worker-session-states.md` and `commands/steps/fleet-triage-flagged.md` follow.
 - fix: **worker instructions name the task's log file.** `commands/worker-drive.md`, `commands/goal-loop.md` § Manager contract, `docs/attention-and-delegation.md`, `docs/role-mode-matrix.md` and `docs/parked-waits.md` write entries with `vault-cli log append` instead of the page's `# Progress` section.
