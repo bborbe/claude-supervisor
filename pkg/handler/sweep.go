@@ -16,16 +16,6 @@ import (
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
-// staleRowsFactor bounds how old the cached rows may be, as a multiple of the
-// tick interval.
-//
-// Three intervals tolerates two missed ticks before the endpoint refuses: one
-// missed tick is ordinary, two is a hiccup, three means the gate has stopped and
-// the rows no longer describe the fleet. Past the bound the answer is 503 WITH
-// THE AGE, never the stale rows — a stale verdict presented as fresh is the
-// mislabelling this whole task exists to remove.
-const staleRowsFactor = 3
-
 // Sweep serves the sweep gate's classified rows for one subject.
 //
 // GET only, with the subject as `?subject=<name>`. It answers DATA, not the
@@ -109,7 +99,7 @@ func Sweep(base sweepgate.Config) http.Handler {
 					subject, cfg.StateDir, filepath.Join(cfg.StateDir, "vaults")))
 			return
 		}
-		limit := time.Duration(staleRowsFactor) * cfg.Interval
+		limit := sweepgate.StaleRowsLimit(cfg.Interval)
 		if age := cfg.Now.Now().Time().Sub(info.ModTime()); age > limit {
 			// A stale verdict is the mislabelling this whole task removes, so it is
 			// refused WITH its age rather than served as though it were fresh.
@@ -251,7 +241,7 @@ func SweepVerdict(base sweepgate.Config) http.Handler {
 					subject, cfg.StateDir, filepath.Join(cfg.StateDir, "vaults")))
 			return
 		}
-		limit := time.Duration(staleRowsFactor) * cfg.Interval
+		limit := sweepgate.StaleRowsLimit(cfg.Interval)
 		recordedAt := info.ModTime()
 		if age := cfg.Now.Now().Time().Sub(recordedAt); age > limit {
 			writeError(resp, http.StatusServiceUnavailable,

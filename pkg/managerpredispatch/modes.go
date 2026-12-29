@@ -136,40 +136,6 @@ func runWriteTracked(ctx context.Context, subject string, stdin io.Reader, stdou
 	return 0
 }
 
-func runWriteBuckets(
-	ctx context.Context,
-	vault, subject, runbook string,
-	stdin io.Reader,
-	stdout, stderr io.Writer,
-) int {
-	data, err := readAllStdin(ctx, stdin)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return exitUsage
-	}
-	parsed, err := parseJSONValue(ctx, []byte(data))
-	if err != nil {
-		fmt.Fprintf(stderr, "bucket sets must be JSON: %s\n", err.Error())
-		return exitUsage
-	}
-	declared, declarationErr := declaredBucketNamesFor(ctx, vault, runbook)
-	if declarationErr != "" {
-		fmt.Fprintln(stderr, declarationErr)
-		return exitUsage
-	}
-	if shapeErr := bucketShapeError(parsed, declared); shapeErr != "" {
-		fmt.Fprintln(stderr, shapeErr)
-		return exitUsage
-	}
-	path := bucketsPath(subject)
-	if err := writeFileAtomic(ctx, path, []byte(encodeSortedJSON(parsed))); err != nil {
-		fmt.Fprintln(stderr, err)
-		return 1
-	}
-	fmt.Fprintln(stdout, path)
-	return 0
-}
-
 func readStoredVerdicts(ctx context.Context, subject string) *jsonObject {
 	data, err := readFileWithLegacy(verdictsPath(subject))
 	if err != nil {
