@@ -207,6 +207,28 @@ var _ = ginkgo.Describe("TerminalTaskReaper", func() {
 		}))
 	})
 
+	ginkgo.It("says in the log why a session it closed was not asked first", func() {
+		gomega.Expect(reaperLine(ReaperResult{Kind: "terminal-task", SessionID: "s1", Closed: true})).
+			To(gomega.Equal("job=reaper action=terminal-task result=closed id=s1 not_asked=headless"))
+	})
+
+	ginkgo.It("keeps a finished session its guard refuses, and names the reason", func() {
+		sup := &reaperSupervisor{sessions: []Session{{ID: "s1"}}}
+		reaper := &TerminalTaskReaper{
+			Supervisor: sup,
+			Resolver:   stubResolver{task: AnchoredTask{Status: "completed", Matches: 1}},
+			Refuse:     func(context.Context, string) string { return "busy-target" },
+		}
+
+		results, err := reaper.Reap(ctx)
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(sup.stopped).To(gomega.BeEmpty())
+		gomega.Expect(results).To(gomega.Equal([]ReaperResult{
+			{Kind: "terminal-task", SessionID: "s1", Reason: "busy-target"},
+		}))
+	})
+
 	// A non-terminal task is not notable — no line, no close.
 	ginkgo.It("leaves a session whose task is in progress alone", func() {
 		sup := &reaperSupervisor{sessions: []Session{{ID: "s1"}}}

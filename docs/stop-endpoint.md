@@ -188,7 +188,8 @@ operator flag, is a
 page whose session should not be running. So is a `completed` or `aborted` page,
 under two extra conditions: no terminal shows the session (it is held by a dtach
 server with no client), and no other page records it as unfinished. A finished
-session in an open tab is left to whoever is reading it. The tick runs the guarded close on
+session in an open tab is asked and then closed by the `finished-close` job
+([`finished-close.md`](finished-close.md)). The tick runs the guarded close on
 each such page's recorded session once per tick, so a live session that outlived
 the stop stops holding a fleet slot.
 
