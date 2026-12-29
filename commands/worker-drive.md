@@ -127,7 +127,7 @@ Task tool with:
 
 It returns the diagnosis, the verdict word, the wait table, the drive table, the proposed snapshot JSON and a ≤ 1 KB `key=value` hand-back; its full output is the payload at `~/.claude/state/worker-drive-handback/<SID>.payload`.
 
-**It never writes. Three writes stay here:** the snapshot below, §1's `TodoWrite`, §1's peer-safety-gated log-file append (`vault-cli log append`) — a subagent's `TodoWrite` does not render in the operator's UI, and the reader holds neither this session's `claude_session_id` nor its UI.
+**It never writes. Three writes stay here:** the snapshot below, §1's `TodoWrite`, §1's peer-safety-gated log-file append — a subagent's `TodoWrite` does not render in the operator's UI, and the reader holds neither this session's `claude_session_id` nor its UI.
 
 Write the reader's proposed JSON to `SNAP=~/.claude/state/diagnose-snapshot-<session-uuid>.json` — this session's file only, keyed on the scratchpad uuid, never a shared name and never another session's file.
 
@@ -153,15 +153,15 @@ Two writes, different lifetimes, **both here, from the reader's returned payload
 
 **Actionable rows → `TodoWrite`, immediately.** One todo per `✅` row, phrased as the *action*, not the criterion; tick each as you drive, and drop any that turns out blocked mid-run. It is the operator's live progress view and it replaces any interim status report. No `TodoWrite` in the session → say so in your first turn and fall back to one short progress line every ~5 actions.
 
-**Blocked rows → one entry in the task's log file, gated on change.** Write it with `vault-cli log append "<task>" --vault "<vault>" --text "…"` — never into the page's `# Progress` section — and never rewrite an earlier entry:
+**Blocked rows → a dated log entry, gated on change.** Append:
 
-```bash
+```
 vault-cli log append "<task>" --vault "<vault>" --text "/supervisor:worker-drive run #<n> — blocked: <item> · blocker: <specific, verified this run> · lever: <what would clear it> · owner: <who>"
 ```
 
-`vault-cli log append` dates the entry and adds the page's `Log: [[<task> Log]]` link when missing. Only when the blocker, lever or owner differs from the last such entry. Unchanged → write nothing and say so in the report.
+Only when the blocker, lever or owner differs from the last such entry. Unchanged → write nothing and say so in the report.
 
-**Peer safety.** If the task's `claude_session_id` does not name this session, the log-file append is the *only* write permitted — never the title, Success Criteria, Tasks, DoD or Summary; contradictory evidence goes in the entry plus a `SendMessage` to the owner. ⚠️ Precedence against the manager contract: `commands/goal-loop.md` § Manager contract.
+**Peer safety.** If the task's `claude_session_id` does not name this session, the log-file append is the *only* write — never the title, Success Criteria, Tasks, DoD or Summary; contradictory evidence goes in the entry plus a `SendMessage` to the owner. ⚠️ Precedence against the manager contract: `commands/goal-loop.md` § Manager contract.
 
 ## Step 2 — The repetition gate (the core mechanism)
 
@@ -200,7 +200,7 @@ Both real levers in that session were found *after* the user pushed, never by th
 
 ⚠️ **Read the event-wait threshold from its one home, never restate a number** (distinct from the goal tier's `2 × interval` staleness threshold): `park-event threshold`. A wait at or under it stays live; over it parks.
 
-1. **Park — one call, which sets the clock, the event key and the record together:** `park-event register --task "<task>" --event "<what it waits on>" --recheck "2026-11-02T02:00:00+01:00"`. It writes `park_event` and `defer_date` — **the full instant, which the readers honour** — writes the park's record as a `later (on <event>): …` line to the task's log file with `vault-cli log append` — never into the page's `# Progress` section (without it the row reads `unverifiable`; `--action "<what resumes it>"` when a cron or launchd job does), joins a watch a peer already holds for that event (the earliest re-check wins, so joining never delays the peer), and records the task name so `due` names something `/supervisor:open` can open. An **event-bound** wait with no date gets a **bounded re-check instant**, at most a day out; the reopened session re-parks with `--repark`, and after the third re-park routes the wait to its manager as a §5 criterion challenge. Never leave an event wait undated.
+1. **Park — one call, which sets the clock, the event key and the record together:** `park-event register --task "<task>" --event "<what it waits on>" --recheck "2026-11-02T02:00:00+01:00"`. It writes `park_event` and `defer_date` — **the full instant, which the readers honour** — writes the park's record as a `later (on <event>): …` line in the log file (`vault-cli log append`) (without it the row reads `unverifiable`; `--action "<what resumes it>"` when a cron or launchd job does), joins a watch a peer already holds for that event (the earliest re-check wins, so joining never delays the peer), and records the task name so `due` names something `/supervisor:open` can open. An **event-bound** wait with no date gets a **bounded re-check instant**, at most a day out; the reopened session re-parks with `--repark`, and after the third re-park routes the wait to its manager as a §5 criterion challenge. Never leave an event wait undated.
 
    **One checkable event ends the whole wait → add `--wake-on`**; the daemon reopens the task when it happens, `--recheck` is the fallback: `"pr:owner/repo#N:<reviewed|merged|closed|conflicting>"`, `"release:owner/repo@<sha>"` or `"task:<vault>/<title>"`. ⚠️ Pass it again on each re-park. Never for an event plus a window. Contract: `docs/parked-waits.md` § Event wake.
 
@@ -222,7 +222,7 @@ A row needing work only the operator can do (an export from an external tool, a 
 Ban list. If the next action is one of these, **do it and report it** — a question here is the failure mode, not politeness:
 
 - Ticking checkboxes whose evidence is already recorded in the file. *(Live example: a session reporting `0/22 (0%)` while its own Progress log records five merged milestones, ending "Want me to do that?" — the drift then makes the completion gate unreachable, so the task can never close.)*
-- Syncing progress, updating a task/goal page, writing a Progress entry.
+- Syncing progress, updating a task/goal page, writing a log entry.
 - Fixing a defect found while doing approved work.
 - Running the next sub-step of an already-approved action.
 - Reading a file, re-verifying a claim, re-running a check.
@@ -275,7 +275,7 @@ A relocated criterion is **not a met criterion**. Ticking it `[x]` with a "moved
 - `bborbe/lockbox` go.mod reaches 1.27.0 — unfinishable here: "no operator action" is a fleet property
 ```
 
-No checkbox on a moved line — it is not this task's to check. The follow-up task carries it as an open `[ ]`, and the Progress entry records the move with its reason and date.
+No checkbox on a moved line — it is not this task's to check. The follow-up task carries it as an open `[ ]`, and the log entry records the move with its reason and date.
 
 **A partially-met criterion splits into two lines, never one ticked line.** DoD-2 on that same run read "verified by unit test + deployed; real-run verification moved" — ticked. Correct form: `- [x] classifier shipped and deployed (v0.17.12)` stays, and `real-run verification on a genuine failing gate` moves out under `# Moved`. One line per owner.
 
@@ -289,11 +289,11 @@ Test each remaining criterion: **if this passed tomorrow, what would I actually 
 
 **Apply the test to your own replacement, before writing it.** The correction is a new criterion and fails the same way — ask "if my replacement passed tomorrow, what would I know?" Observed 2026-09-09: a 7-day Sentry-silence window was correctly rejected as unfalsifiable (the issue fires ~0.22/day, so 7 days expects ~1.5 events), and the 48h steady-state window written to replace it had the identical defect — it measured steady state for a defect that only fires on shutdown, against pods with 0 restarts. Both would have been ticked honestly. The second was caught an hour later, by which point it had been written into the task file and was one `/supervisor:worker-drive` run away from costing 27h of wall-clock wait.
 
-Correcting a criterion is a framing change: allowed when `claude_session_id` names this session, otherwise an entry appended to the task's log file (`vault-cli log append`) plus a `SendMessage` to the owner. Same rule and same precedence as § Peer safety above — the manager-side statement of both lives in `commands/goal-loop.md` § Manager contract.
+Correcting a criterion is a framing change: allowed when `claude_session_id` names this session, otherwise a log entry plus a `SendMessage` to the owner. Same rule and same precedence as § Peer safety above — the manager-side statement of both lives in `commands/goal-loop.md` § Manager contract.
 
 ### The follow-up task must be well-formed
 
-When Axis A produces a split, the new task is a real task and gets the full template — **`# Success Criteria`, `# Tasks`, `# Definition of Done`**, plus a log entry naming the split and its reason (written with `vault-cli log append` to the task's log file — never into the page's `# Progress`). Carry the investigation findings across; do not leave them only in the parent.
+When Axis A produces a split, the new task is a real task and gets the full template — **`# Success Criteria`, `# Tasks`, `# Definition of Done`**, plus a log entry naming the split and reason. Carry the investigation findings across; do not leave them only in the parent.
 
 Observed the same day: a split emitted Success Criteria and no `# Tasks`, so the next session that picked it up was told `Phase: plan-unvalidated · Plan: not started (missing SC/Tasks)` before it could do anything. A split that hands the next session a planning chore has moved the work without moving the readiness.
 
@@ -505,7 +505,7 @@ Every rule above still applies to the fallback text.
 - **Ship state changes, not descriptions.** A run that only reports has failed — an inventory is not an outcome.
 - **Always open the report with the `🎯 Goal:` / `📌 Task:` links**, resolved via `vault-cli` and percent-encoded. Short reports and ⚪ DONE verdicts are exactly when they get dropped, and exactly when the operator needs them.
 - **Inventory before acting.** Every run starts with the drive table; every open item gets a blocker and a lever, or it is `nothing` and gets driven now.
-- **Push actionable rows to `TodoWrite`; append blocked rows to the task's log file only when the analysis changed.** The todo list is the live progress view — never write an interim checkpoint panel on top of it.
+- **Push actionable rows to `TodoWrite`; append blocked rows to the log only when the analysis changed.** The todo list is the live progress view — never write an interim checkpoint panel on top of it.
 - **Never return WAIT on a blocker at count ≥ 3.** Bypass, scope cut, or handoff with a deadline — pick one and execute it.
 - **Hunt levers before parking.** External ownership is a reason to be careful, not a reason to idle.
 - **Never ask on a non-fork.** §4's ban list is absolute.

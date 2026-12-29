@@ -140,7 +140,7 @@ A bounded park is released by movement or by its age, never because a pull
 request was already merged when it was first seen: that would release the row on
 every tick.
 
-⚠️ Each hourly release is a resume. Three of them without a `# Progress` write or
+⚠️ Each hourly release is a resume. Three of them without a log-file write or
 a ticked box still reach the resume cap, so a review slower than about three
 hours can end in `resume-churn`.
 
