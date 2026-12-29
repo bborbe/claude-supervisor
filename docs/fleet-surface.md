@@ -1313,6 +1313,26 @@ are unchanged, because that path reads `phase`, never `approved_by`. The round s
 `commands/steps/manager-approve.md`; the decision and its refusal tests are
 `pkg/managerapproval`.
 
+**The operator confirms changed criteria once.** When a subject's closing item was reworded
+after the operator approved it, or the subject has no approval on record, `manager-approval
+decide` adds a `confirm[]` entry beside the refusal: the subject, its kind, the changed
+item texts verbatim, one 12-character hash per item, a `key` (hash of kind, subject and the
+hashed item list, so two subjects never share a card), a `dedup_key`, and a `state`. One
+card per subject lists every changed item. The decision reads the stored card itself —
+`attention-ask poll` is never used for it, because it prints `ANSWERED` for a manager's
+answer too. **Only an operator answer counts**: a card answered with `answerer: manager` is
+ignored and asked again. A card whose `expires_at` has passed, or that the store no longer
+holds, is asked again too; a dismissal or hidden card is a decline. `state` is `post` (post
+one card with `attention-ask post --dedup-key` and store its id in `criteria_confirm_card`
+on the subject, `<key>:<item id>`), `waiting` (the stored card is still open), `confirmed`
+(the operator chose `confirm`: write `record` to `criteria_confirmed_items`) or `declined`
+(write `key` to `criteria_declined_key`, so the same list is not asked again). A confirmation
+is by the item text's hash, never a timestamp, and `record` keeps the earlier confirmations
+that still match an item, so confirming one change never revokes another; any rewording
+changes the hash and the item is refused again until confirmed. The confirmed item then
+approves in the manager's own round. The fields live on the subject page, and the tests are
+`pkg/managerapproval`.
+
 ⚠️ **The `check-resume-flag-clause.py` linter that pinned this was retired on 2026-11-20 with the thin-caller rewrite; the predicate it parsed now has **no linter successor**, so this bullet is prose-only until one is written.**, which parses the gate's `not parked`
 bullet into a predicate and evaluates fixture rows through it and through Step 0.5's own
 selector lines. A token grep would not hold this: deleting the token and adding a new

@@ -135,8 +135,42 @@ func (v *VaultPages) read(ctx context.Context, kind string, row pkg.VaultAPIRow)
 		Goals: linkNames(row.Goals), Topics: linkNames(row.Topics), Members: record.Members,
 		ApprovedAt: record.Approval.At, ApprovedBy: record.Approval.By,
 		ApprovedFor: record.Approval.For, ApprovedForItem: record.Approval.ForItem,
-		Body: record.Body,
+		ConfirmedItems: splitTokens(record.Frontmatter["criteria_confirmed_items"]),
+		ConfirmCard:    frontmatterString(record.Frontmatter["criteria_confirm_card"]),
+		DeclinedKey:    frontmatterString(record.Frontmatter["criteria_declined_key"]),
+		Body:           record.Body,
 	}, nil
+}
+
+// splitTokens reads a comma-joined string or a YAML list of strings.
+func splitTokens(value any) []string {
+	switch typed := value.(type) {
+	case string:
+		var tokens []string
+		for _, token := range strings.Split(typed, ",") {
+			if token = strings.TrimSpace(token); token != "" {
+				tokens = append(tokens, token)
+			}
+		}
+		return tokens
+	case []any:
+		var tokens []string
+		for _, entry := range typed {
+			if token := frontmatterString(entry); token != "" {
+				tokens = append(tokens, token)
+			}
+		}
+		return tokens
+	}
+	return nil
+}
+
+// frontmatterString reads one frontmatter scalar as a string.
+func frontmatterString(value any) string {
+	if typed, ok := value.(string); ok {
+		return strings.TrimSpace(typed)
+	}
+	return ""
 }
 
 // linkNames turns parent entries into page titles. vault-api serves them as written in

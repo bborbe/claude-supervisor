@@ -21,9 +21,11 @@ func init() {
 			fmt.Fprintf(os.Stderr, "manager-approval: %v\n", err)
 			return 2
 		}
+		store := attentionaskpoll.ConfigFromEnv()
 		return managerapproval.Run(
 			subcommandContext(), argv, pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL()),
-			askedrows.Answers{Dirs: dirs, Poll: attentionaskpoll.ConfigFromEnv()},
+			askedrows.Answers{Dirs: dirs, Poll: store},
+			managerapproval.StoreCards{Config: store},
 			os.Stdin, os.Stdout, os.Stderr)
 	})
 }

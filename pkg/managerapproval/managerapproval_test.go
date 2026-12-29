@@ -35,6 +35,16 @@ const (
 type vault struct {
 	root    string
 	answers answers
+	// cards is what the attention store says about the confirmation cards posted.
+	cards cards
+}
+
+// cards is the store's answer for the confirmation cards a test posted, by item id.
+type cards map[string]managerapproval.Card
+
+func (c cards) Card(_ context.Context, itemID string) (managerapproval.Card, bool, error) {
+	card, ok := c[itemID]
+	return card, ok, nil
 }
 
 // answers holds what the operator did with the cards that named a row.
@@ -49,7 +59,7 @@ func (a answers) OperatorAnswered(_ context.Context, row string) (string, error)
 }
 
 func newVault() vault {
-	v := vault{root: ginkgo.GinkgoT().TempDir()}
+	v := vault{root: ginkgo.GinkgoT().TempDir(), cards: cards{}}
 	v.git(commitAt, "init", "-q")
 	return v
 }
@@ -143,10 +153,11 @@ func (v vault) Page(_ context.Context, _, id, _ string) (pkg.VaultAPIPage, error
 		}
 		return ""
 	}
-	return pkg.VaultAPIPage{Body: body, Members: members(body), Approval: pkg.VaultAPIApproval{
-		At: word("approved_at"), By: word("approved_by"),
-		For: word("approved_for"), ForItem: word("approved_for_item"),
-	}}, nil
+	return pkg.VaultAPIPage{Body: body, Members: members(body), Frontmatter: front,
+		Approval: pkg.VaultAPIApproval{
+			At: word("approved_at"), By: word("approved_by"),
+			For: word("approved_for"), ForItem: word("approved_for_item"),
+		}}, nil
 }
 
 func (v vault) record(path string) (map[string]any, string) {
@@ -215,6 +226,7 @@ func todoTask(parents string) string {
 }
 
 const underGoal = "goals:\n    - '[[Fast Board]]'"
+
 const sc1 = "SC1: The board loads fast, so that nobody waits."
 
 // standard is a vault with an approved topic, an approved goal under it, and todo rows.
@@ -252,6 +264,7 @@ func decideAs(
 		Pages:   &managerapproval.VaultPages{Reader: v, Vault: "test"},
 		History: managerapproval.GitHistory{Root: v.root},
 		Answers: v.answers,
+		Cards:   v.cards,
 	}.Decide(context.Background(), managerapproval.Request{
 		Tier: tier, Subject: subject, Candidates: rows,
 		Capacity: managerapproval.Capacity{Live: &live, Soft: &soft},
@@ -753,11 +766,174 @@ var _ = ginkgo.Describe("manager approval", func() {
 		})
 	})
 
+	ginkgo.Context("confirmation of changed items", func() {
+		const reworded = "SC1: The board loads fast on every machine, so that nobody waits."
+		const rewordedAgain = "SC1: The board loads fast on every device, so that nobody waits."
+		const rewordedDoD = "DoD1: Shipped to every board."
+		bodyWith := func(sc string) string { return strings.Replace(goalBody, sc1, sc, 1) }
+		// changed is a goal whose SC1 was reworded after the operator approved it.
+		changed := func() vault {
+			v := standard()
+			v.write("24 Goals/Fast Board.md", approvedPage()+bodyWith(reworded))
+			v.commit(laterAt)
+			return v
+		}
+		row := func(item string) managerapproval.Candidate {
+			return candidate(func(c *managerapproval.Candidate) { c.Item = item })
+		}
+		ginkgo.It("approves a confirmed item, and refuses it again after the next rewording", func() {
+			v := changed()
+			first := asGoal(v, row(reworded))
+			expectRefused(first, managerapproval.ReasonItemChanged)
+			gomega.Expect(first.Confirm).To(gomega.HaveLen(1))
+			entry := first.Confirm[0]
+			gomega.Expect(entry.State).To(gomega.Equal(managerapproval.ConfirmPost))
+			gomega.Expect(entry.Key).To(gomega.MatchRegexp(`^[0-9a-f]{12}$`))
+			gomega.Expect(entry.DedupKey).To(gomega.Equal("criteria-confirm:" + entry.Key))
+			gomega.Expect(entry.Items).To(gomega.Equal([]string{reworded}))
+
+			v.cards["card-1"] = managerapproval.Card{Answered: managerapproval.ConfirmOption}
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirm_card: "`+entry.Key+`:card-1"`)+bodyWith(reworded))
+			second := asGoal(v, row(reworded))
+			gomega.Expect(second.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(second.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmConfirmed))
+			gomega.Expect(second.Confirm[0].Record).To(gomega.Equal(entry.Hashes[0]))
+
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirm_card: "`+entry.Key+`:card-1"`,
+				`criteria_confirmed_items: "`+second.Confirm[0].Record+`"`)+bodyWith(reworded))
+			third := asGoal(v, row(reworded))
+			gomega.Expect(third.Refused).To(gomega.BeEmpty())
+			gomega.Expect(third.Approve).To(gomega.HaveLen(1))
+			gomega.Expect(third.Confirm).To(gomega.BeEmpty())
+
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirmed_items: "`+second.Confirm[0].Record+`"`)+bodyWith(rewordedAgain))
+			v.commit("2026-12-06T10:00:00+01:00")
+			again := asGoal(v, row(rewordedAgain))
+			expectRefused(again, managerapproval.ReasonItemChanged)
+			gomega.Expect(again.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(again.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmPost))
+			gomega.Expect(again.Confirm[0].Key).NotTo(gomega.Equal(entry.Key))
+		})
+
+		ginkgo.It("counts an operator answer given between two rounds", func() {
+			v := changed()
+			key := asGoal(v, row(reworded)).Confirm[0].Key
+			v.cards["card-1"] = managerapproval.Card{Answered: managerapproval.ConfirmOption}
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirm_card: "`+key+`:card-1"`)+bodyWith(reworded))
+			round := asGoal(v, row(reworded))
+			gomega.Expect(round.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmConfirmed))
+			gomega.Expect(round.Confirm[0].Card).To(gomega.Equal("card-1"))
+		})
+
+		ginkgo.It("keeps an earlier confirmation when a second item is confirmed", func() {
+			v := changed()
+			first := asGoal(v, row(reworded)).Confirm[0]
+			v.cards["card-1"] = managerapproval.Card{Answered: managerapproval.ConfirmOption}
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirm_card: "`+first.Key+`:card-1"`)+bodyWith(reworded))
+			confirmed := asGoal(v, row(reworded)).Confirm[0].Record
+			gomega.Expect(confirmed).To(gomega.Equal(first.Hashes[0]))
+
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirmed_items: "`+confirmed+`"`)+
+				strings.Replace(bodyWith(reworded), "DoD1: Released.", rewordedDoD, 1))
+			v.commit("2026-12-06T10:00:00+01:00")
+			next := asGoal(v, row(rewordedDoD))
+			expectRefused(next, managerapproval.ReasonItemChanged)
+			gomega.Expect(next.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(next.Confirm[0].Hashes).To(gomega.HaveLen(1))
+			gomega.Expect(next.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmPost))
+			// the operator confirms the new list: the record keeps the earlier confirmation
+			v.cards["card-2"] = managerapproval.Card{Answered: managerapproval.ConfirmOption}
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirmed_items: "`+confirmed+`"`,
+				`criteria_confirm_card: "`+next.Confirm[0].Key+`:card-2"`)+
+				strings.Replace(bodyWith(reworded), "DoD1: Released.", rewordedDoD, 1))
+			both := asGoal(v, row(rewordedDoD))
+			gomega.Expect(both.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(both.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmConfirmed))
+			gomega.Expect(both.Confirm[0].Record).To(gomega.Equal(confirmed + "," + next.Confirm[0].Hashes[0]))
+			// the earlier confirmation still approves its own item
+			gomega.Expect(asGoal(v, row(reworded)).Approve).To(gomega.HaveLen(1))
+		})
+
+		ginkgo.It("never counts a manager's answer as a confirmation", func() {
+			v := changed()
+			key := asGoal(v, row(reworded)).Confirm[0].Key
+			v.cards["card-1"] = managerapproval.Card{ByManager: true}
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirm_card: "`+key+`:card-1"`)+bodyWith(reworded))
+			decision := asGoal(v, row(reworded))
+			expectRefused(decision, managerapproval.ReasonItemChanged)
+			gomega.Expect(decision.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(decision.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmPost))
+			gomega.Expect(decision.Confirm[0].Record).To(gomega.BeEmpty())
+		})
+
+		ginkgo.It("never confirms from a card posted for another subject", func() {
+			v := changed()
+			v.write("24 Goals/Slow Board.md", approvedPage()+bodyWith(reworded))
+			v.write("25 Tasks/Slow It.md", todoTask("goals:\n    - '[[Slow Board]]'"))
+			slowRow := candidate(func(c *managerapproval.Candidate) { c.Name, c.Item = "Slow It", reworded })
+			keyA := asGoal(v, row(reworded)).Confirm[0].Key
+			keyB := decideAs(v, managerapproval.TierGoal, "Slow Board", 1, slowRow).Confirm[0].Key
+			gomega.Expect(keyB).NotTo(gomega.Equal(keyA))
+
+			v.cards["card-1"] = managerapproval.Card{Answered: managerapproval.ConfirmOption}
+			v.write("24 Goals/Slow Board.md", approvedPage(
+				`criteria_confirm_card: "`+keyA+`:card-1"`)+bodyWith(reworded))
+			slow := decideAs(v, managerapproval.TierGoal, "Slow Board", 1, slowRow)
+			expectRefused(slow, managerapproval.ReasonItemChanged)
+			gomega.Expect(slow.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(slow.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmPost))
+		})
+
+		ginkgo.DescribeTable("asks again for a card that can no longer be answered",
+			func(card managerapproval.Card, found bool) {
+				v := changed()
+				key := asGoal(v, row(reworded)).Confirm[0].Key
+				if found {
+					v.cards["card-1"] = card
+				}
+				v.write("24 Goals/Fast Board.md", approvedPage(
+					`criteria_confirm_card: "`+key+`:card-1"`)+bodyWith(reworded))
+				decision := asGoal(v, row(reworded))
+				expectRefused(decision, managerapproval.ReasonItemChanged)
+				gomega.Expect(decision.Confirm).To(gomega.HaveLen(1))
+				gomega.Expect(decision.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmPost))
+				gomega.Expect(decision.Confirm[0].Record).To(gomega.BeEmpty())
+			},
+			ginkgo.Entry("expired unanswered", managerapproval.Card{Expired: true}, true),
+			ginkgo.Entry("gone from the store", managerapproval.Card{}, false),
+		)
+
+		ginkgo.It("stops asking after the operator declined the same list", func() {
+			v := changed()
+			key := asGoal(v, row(reworded)).Confirm[0].Key
+			v.cards["card-1"] = managerapproval.Card{Declined: true}
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_confirm_card: "`+key+`:card-1"`)+bodyWith(reworded))
+			decision := asGoal(v, row(reworded))
+			gomega.Expect(decision.Confirm).To(gomega.HaveLen(1))
+			gomega.Expect(decision.Confirm[0].State).To(gomega.Equal(managerapproval.ConfirmDeclined))
+
+			v.write("24 Goals/Fast Board.md", approvedPage(
+				`criteria_declined_key: "`+key+`"`)+bodyWith(reworded))
+			quiet := asGoal(v, row(reworded))
+			expectRefused(quiet, managerapproval.ReasonItemChanged)
+			gomega.Expect(quiet.Confirm).To(gomega.BeEmpty())
+		})
+	})
+
 	ginkgo.Context("command", func() {
 		run := func(v vault, input string, args ...string) (string, string, int) {
 			var out, errOut bytes.Buffer
 			code := managerapproval.Run(
-				context.Background(), args, v, v.answers, strings.NewReader(input), &out, &errOut)
+				context.Background(), args, v, v.answers, v.cards, strings.NewReader(input), &out, &errOut)
 			return out.String(), errOut.String(), code
 		}
 		ginkgo.It("prints the decision as JSON", func() {

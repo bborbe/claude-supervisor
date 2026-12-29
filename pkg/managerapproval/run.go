@@ -85,6 +85,7 @@ func Run(
 	args []string,
 	reader VaultReader,
 	answers Answers,
+	cards Cards,
 	stdin io.Reader,
 	out, errOut io.Writer,
 ) int {
@@ -126,6 +127,7 @@ func Run(
 		Pages:   &VaultPages{Reader: reader, Vault: *vault},
 		History: GitHistory{Root: *root},
 		Answers: answers,
+		Cards:   cards,
 	}.Decide(ctx, request)
 	encoder := json.NewEncoder(out)
 	encoder.SetEscapeHTML(false)
