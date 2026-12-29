@@ -72,6 +72,10 @@ const (
 	ExpiredInboxItemState InboxItemState = "expired"
 	// SessionEndedInboxItemState means the child left before the item settled.
 	SessionEndedInboxItemState InboxItemState = "session-ended"
+	// UnprovenInboxItemState means keys were sent to a tab session and its
+	// transcript never showed the message. It may have arrived, so it is never
+	// sent again. A headless item never gets here: its write returns an error.
+	UnprovenInboxItemState InboxItemState = "unproven"
 )
 
 // InboxItemStates is a collection of InboxItemState values.
@@ -84,6 +88,7 @@ var AvailableInboxItemStates = InboxItemStates{
 	RanInboxItemState,
 	ExpiredInboxItemState,
 	SessionEndedInboxItemState,
+	UnprovenInboxItemState,
 }
 
 // String returns the state as its wire value.
@@ -99,10 +104,12 @@ func (s InboxItemState) Validate(ctx context.Context) error {
 	return nil
 }
 
-// Terminal reports whether the item can no longer change: it ran, expired, or
-// its session ended. Retention may drop only terminal items.
+// Terminal reports whether the item can no longer change: it ran, expired, its
+// session ended, or its delivery stayed unproven. Retention may drop only
+// terminal items.
 func (s InboxItemState) Terminal() bool {
-	return s == RanInboxItemState || s == ExpiredInboxItemState || s == SessionEndedInboxItemState
+	return s == RanInboxItemState || s == ExpiredInboxItemState ||
+		s == SessionEndedInboxItemState || s == UnprovenInboxItemState
 }
 
 // Contains reports whether state is in the collection.
@@ -110,8 +117,8 @@ func (s InboxItemStates) Contains(state InboxItemState) bool {
 	return collection.Contains(s, state)
 }
 
-// InboxItem is one message or slash command recorded for a headless child, and
-// what became of it.
+// InboxItem is one message or slash command recorded for a session, and what
+// became of it.
 type InboxItem struct {
 	ID          string            `json:"id"`
 	Kind        InboxItemKind     `json:"kind"`
@@ -129,6 +136,18 @@ type InboxItem struct {
 	// with the same answer id is delivered once, never twice — the answer a
 	// session already received is not written to it again.
 	AnswerID string `json:"answer_id,omitempty"`
+	// WriteStartedAt, SubmittedAt and TranscriptOffset say how far a delivery into
+	// a tab session got: each is on disk before the key press it stands for, so a
+	// successor daemon knows which keys may have been sent. They are never set on a
+	// headless item.
+	//
+	// WriteStartedAt is when the daemon was about to type the text.
+	WriteStartedAt *libtime.DateTime `json:"write_started_at,omitempty"`
+	// SubmittedAt is when the daemon was about to press Enter.
+	SubmittedAt *libtime.DateTime `json:"submitted_at,omitempty"`
+	// TranscriptOffset is where the search for the message starts: the
+	// transcript's size before typing, and once delivered the entry that proved it.
+	TranscriptOffset *int64 `json:"transcript_offset,omitempty"`
 	// turn is the sequence number of the turn that carries a delivered item. It
 	// is process-local on purpose: turn numbers restart with the daemon, so a
 	// persisted one would match an unrelated turn of the successor and report a
@@ -202,11 +221,11 @@ func newInboxItem(
 	}
 	kind := MessageInboxItemKind
 	if strings.HasPrefix(request.Text, "/") {
-		if !isAllowedSlashCommand(request.Text) && !isAllowedGoalCommand(request.Text) {
+		if !isAllowedInboxCommand(request.Text) {
 			return InboxItem{}, errors.Wrapf(
 				ctx, ErrSlashCommandNotAllowed,
-				"command %q is not allowlisted (allowed: %s, /goal <condition>)",
-				request.Text, allowedSlashCommandSummary(),
+				"command %q is not allowlisted (allowed: %s, %s, /goal <condition>)",
+				request.Text, allowedSlashCommandSummary(), strings.Join(inboxOnlySlashCommands, ", "),
 			)
 		}
 		kind = SlashCommandInboxItemKind
@@ -224,6 +243,103 @@ func newInboxItem(
 		ExpiresAt:  now.Add(libtime.Duration(expiresIn)),
 		AnswerID:   request.AnswerID,
 	}, nil
+}
+
+// acceptInboxItem appends item to a session's items, or returns the one already
+// there that it repeats. Both kinds of session record through it, so what
+// collapses and when an inbox is full cannot differ between them.
+func acceptInboxItem(
+	ctx context.Context,
+	sessionID string,
+	items []InboxItem,
+	item InboxItem,
+) (updated []InboxItem, stored InboxItem, deduplicated bool, err error) {
+	if existing, ok := repeatedInboxItem(items, item); ok {
+		return items, existing, true, nil
+	}
+	if pending := pendingInboxItems(items); pending >= InboxMaxPending {
+		return nil, InboxItem{}, false, errors.Wrapf(ctx, ErrInboxFull,
+			"session %q already holds %d unsettled inbox items", sessionID, pending)
+	}
+	return trimInboxItems(append(items, item)), item, false, nil
+}
+
+// provenInTab reports whether a tab's transcript showed the item. Only a tab's item
+// carries an offset.
+func (i InboxItem) provenInTab() bool {
+	return i.TranscriptOffset != nil && i.DeliveredAt != nil
+}
+
+// repeatedInboxItem returns the recorded item that the new one repeats.
+func repeatedInboxItem(items []InboxItem, item InboxItem) (InboxItem, bool) {
+	// A slash command is idempotent while it waits: two reloads queued behind one
+	// turn would run back to back for nothing. A message is content, and the same
+	// sentence sent twice is two messages.
+	if item.Kind == SlashCommandInboxItemKind {
+		for _, existing := range items {
+			if existing.State == AcceptedInboxItemState &&
+				existing.Kind == item.Kind && existing.Text == item.Text {
+				return existing, true
+			}
+		}
+	}
+	return RepeatedInboxAnswer(items, item.AnswerID)
+}
+
+// RepeatedInboxAnswer returns the item that already carries the answer.
+//
+// ⚠️ An attention answer is idempotent by its answer id, whatever its text:
+// a repeated message carrying the same answer generation is the same decision,
+// not two messages — the session must receive it once. An item that EXPIRED
+// undelivered (or whose session ended before it settled) does not hold the
+// answer id: the answer never reached the session, so a redelivery may land.
+// An unproven one does hold it: it may have arrived. So does one of a tab that
+// ended after the transcript had shown the answer: a tab is resumed under the
+// same id, and would get the answer a second time.
+func RepeatedInboxAnswer(items []InboxItem, answerID string) (InboxItem, bool) {
+	if answerID == "" {
+		return InboxItem{}, false
+	}
+	for _, existing := range items {
+		if existing.AnswerID != answerID ||
+			existing.State == ExpiredInboxItemState ||
+			existing.State == SessionEndedInboxItemState && !existing.provenInTab() {
+			continue
+		}
+		return existing, true
+	}
+	return InboxItem{}, false
+}
+
+// pendingInboxItems counts the items not yet settled.
+func pendingInboxItems(items []InboxItem) int {
+	pending := 0
+	for _, item := range items {
+		if !item.State.Terminal() {
+			pending++
+		}
+	}
+	return pending
+}
+
+// expireInboxItems turns every accepted item past its deadline into `expired`, in
+// place, and reports whether it changed one. Such an item is never written: a
+// caller that named a deadline is saying the item is worthless after it. An item
+// the daemon already typed into a tab is left alone, `expired` would say it was
+// never written.
+func expireInboxItems(items []InboxItem, now libtime.DateTime) bool {
+	changed := false
+	for index := range items {
+		item := &items[index]
+		if item.State != AcceptedInboxItemState || item.WriteStartedAt != nil ||
+			!now.After(item.ExpiresAt) {
+			continue
+		}
+		item.State = ExpiredInboxItemState
+		item.ClosedAt = now.Ptr()
+		changed = true
+	}
+	return changed
 }
 
 // trimInboxItems drops the oldest terminal items beyond the retention bound. A

@@ -97,6 +97,18 @@ func isAllowedSlashCommand(command string) bool {
 		needsNamedSessionsSlashCommand(command)
 }
 
+// inboxOnlySlashCommands are the two steps of the compact macro that are not on the
+// allowlist: with them attention-controller can queue an approved compaction in full.
+// They stay off the fleet path, where no caller needs them.
+var inboxOnlySlashCommands = StringList{"/vault-cli:prepare-compact", "/vault-cli:post-compact"}
+
+// isAllowedInboxCommand reports whether the inbox may queue command.
+func isAllowedInboxCommand(command string) bool {
+	return isAllowedSlashCommand(command) ||
+		inboxOnlySlashCommands.Contains(command) ||
+		isAllowedGoalCommand(command)
+}
+
 // isAllowedGoalCommand reports whether command is a `/goal <condition>` line the
 // goal path itself would accept.
 //

@@ -127,7 +127,7 @@ func applySGR(params []int, dim bool) bool {
 	for index := 0; index < len(params); {
 		param := params[index]
 		switch param {
-		case 38, 48: // colour: skip its sub-parameters
+		case 38, 48, 58: // colour: skip its sub-parameters
 			index++
 			if index < len(params) && params[index] == 5 {
 				index += 2 // 38;5;n

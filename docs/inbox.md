@@ -1,9 +1,19 @@
 # The session inbox
 
-The inbox is a per-child queue inside the daemon. A message or an allowlisted
-slash command sent to a **headless** child the supervisor holds is recorded, and
-written to the child's stdin only when the child is at a turn boundary with
-nothing blocking — never into a running turn.
+The inbox is a per-session queue inside the daemon. A caller says "send this
+message to this session" and does not need to know what kind of session it is:
+the route, the item fields and the item states are the same for a headless child
+the supervisor holds and for an interactive tab session.
+
+What differs is only how the daemon writes the message:
+
+| Session | Written by | Written when |
+|---|---|---|
+| headless child | its stdin | at a turn boundary with nothing blocking, never into a running turn |
+| tab session | typing into its input box, then Enter | when the input box is empty and no menu is open, also during a turn |
+
+The sections up to § Tab sessions describe the headless write. § Tab sessions
+names every point where a tab differs.
 
 ## Routes
 
@@ -20,7 +30,9 @@ It is the inbox's idempotency key — a repeated message carrying the same answe
 id returns the existing item (`deduplicated: true`) and is delivered once,
 across the accepted, delivered and ran states. An item that expired undelivered
 (or whose session ended before it settled) does not hold the answer id: the
-answer never reached the session, so a redelivery may land.
+answer never reached the session, so a redelivery may land. The id is looked up on
+both sides, so a session that is resumed as the other kind does not get the answer
+again.
 
 `202`:
 
@@ -34,8 +46,9 @@ answer never reached the session, so a redelivery may land.
 `state` is `accepted` when the child is busy and `delivered` when it was already
 idle and the turn was written at once. `400` for empty text, a negative expiry
 or a slash command off the allowlist; `404` for a session the daemon does not
-hold; `429` when the session already holds 100 unsettled items (see Expiry,
-retention and the pending bound).
+hold and that is no live tab session either; `429` when the session already holds
+100 unsettled items (see Expiry, retention and the pending bound). A tab session
+refuses a few more texts, see § What a tab refuses.
 
 ### GET /api/1.0/sessions/{id}/inbox
 
@@ -65,11 +78,12 @@ has its own `result`.
 | `id` | random id, the handle for reading the item back |
 | `kind` | `message`, or `slash-command` when the text begins with `/` |
 | `text` | what is written to the child |
-| `state` | one of the five states below |
+| `state` | one of the five states below, or `unproven` for a tab |
 | `accepted_at` | when the item was recorded |
 | `delivered_at` | when it was written to the child's stdin |
 | `closed_at` | when it reached a terminal state |
 | `expires_at` | the deadline for staying `accepted` |
+| `write_started_at`, `submitted_at`, `transcript_offset` | tab sessions only: how far the delivery got, see § The delivery |
 | `reason` | free text, present when the state alone does not explain the item |
 
 A slash command must be on the same allowlist `run_slash_command` uses
@@ -77,9 +91,10 @@ A slash command must be on the same allowlist `run_slash_command` uses
 with a level of `low`, `medium`, `high`, `xhigh`, `max` or `auto`,
 `/model <name>` with one model id or alias, `/color <colour>` with one of
 `red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, `cyan`, `default`,
-and `/rename <name>` with one non-empty printable name); anything else is
-refused with `400` and nothing is recorded. An empty text is refused the same
-way.
+and `/rename <name>` with one non-empty printable name). The inbox also takes
+`/vault-cli:prepare-compact` and `/vault-cli:post-compact`, the other two steps of
+the `compact` macro, and `/goal <condition>`. Anything else is refused with `400`
+and nothing is recorded. An empty text is refused the same way.
 
 ## The five states
 
@@ -205,7 +220,7 @@ registry status was `busy` or `waiting`. They now try the inbox first:
 | Session | Outcome |
 |---|---|
 | busy, a headless child this daemon holds | `queued` — the command is in the session's inbox; the result carries `item_id` and the detail `inbox item <id> (status busy)` |
-| busy, a tab session | `busy`, as before — nothing is typed into any pane |
+| busy, a tab session | `busy`, as before — the fleet verbs do not use a tab's inbox |
 | busy, and the inbox refused the item | `busy`, with the error in the detail |
 | idle | unchanged: written at once, never queued |
 
@@ -216,8 +231,172 @@ The one-shot CLIs print the count in their summary line
 (`reloaded=… refused=… busy=… queued=… no-pane=… unverified=…`). A `queued`
 session does not make the exit code non-zero; a `busy` one still does.
 
+## Tab sessions
+
+### Which session is a tab session
+
+An id the supervisor does not hold is looked up in Claude Code's session registry
+(`~/.claude/sessions/<pid>.json`). A live entry with entrypoint `cli` is a tab
+session. Anything else stays `404`: an id nobody knows, a dead pid, or a headless
+session of another daemon, whose stdin this daemon does not own.
+
+A child that exited and was resumed in a tab is a tab session. `GET` lists the
+items of both, and still answers for a tab that is gone while its items are kept.
+
+### What a tab refuses
+
+These texts, which a headless child accepts, answer `400` for a tab, and nothing
+is recorded:
+
+| Text | Why |
+|---|---|
+| more than 2000 characters or 15 lines | it scrolls inside the input box, so it cannot be compared before Enter and might hide what a person typed. A window too small to show a permitted message has the same effect: the item waits and ends `unproven` |
+| with a control character other than a line break | every character is a key press, and these are commands to the terminal |
+| starting with `!` | the input box runs the rest as a shell command |
+| ending in a backslash | Enter would then add a line instead of submitting |
+| a slash command behind a space | the input box ignores the space, so the command would run without having been checked against the allowlist |
+
+### One writer
+
+Every write takes the session's lock in `SessionLocks`, keyed by session id, from
+the first look at the input box until the message is proven or given up on. The
+key is the id and not the pane, because one session can be reached both through a
+WezTerm pane and through its dtach socket. A held lock is not an error: the item
+stays `accepted` and the sweep tries again. Locks of other sessions are not
+affected.
+
+A message waits while an earlier one with the same text is still in the session's
+queue: the transcript entry of the first would be taken for the second's.
+
+Items are written in the order they were accepted. An item that cannot be written
+yet holds back the later ones of the same session, never those of another.
+
+### The delivery
+
+1. Resolve the session's process again and find its dtach socket or pane. A pane
+   id is never stored: WezTerm reuses them.
+2. A slash command waits here until the session is not in a turn: Claude Code
+   records a queued command only once it runs. Read the screen. Continue only when the input box is empty (a dim suggestion
+   counts as empty) and no menu or dialog is open.
+3. Save the item with `write_started_at` and the transcript's current size.
+4. Type the text in pieces of at most 150 characters, a line break as its own key.
+   Claude Code takes a longer burst for a paste and shows `[Pasted text #1]`; a
+   real paste would reach the session marked as text from somewhere else, and an
+   answer would not count as one. Typing stops when a prompt opens between two
+   pieces.
+5. Read the screen until the input box holds exactly the text. If it holds
+   anything else, stop: no Enter, nothing deleted.
+6. Save the item with `submitted_at`, then press Enter. Enter is sometimes
+   swallowed: when the box still holds exactly the text 3 seconds later, and the
+   transcript does not show it, press it again, three times at most.
+7. Read the transcript from the saved size until it holds the message.
+
+A save that fails stops the delivery before the key press it was meant to record.
+
+| Wait | Length | When it is over |
+|---|---|---|
+| step 5, for the text to show | 3 seconds | the box holds something else: `unproven`. A menu or an unreadable screen: the next sweep continues with § After a restart |
+| step 7, for the transcript | 3 minutes | `unproven`, or, while the session is in a turn, wait on: Claude Code sometimes queues a message without recording its text, and shows it when the turn is over |
+| for a session missing from the registry | 5 minutes | its items read `session-ended`. A session that is closed and resumed keeps them |
+
+### What proves a delivery
+
+Only Claude Code's own transcript, read from the size saved in step 3. The daemon
+never writes a transcript.
+
+| Entry | Meaning |
+|---|---|
+| `user` with exactly the text | the session took the message as a turn |
+| `queue-operation` / `enqueue` with exactly the text | the session was busy and queued it |
+| `queue-operation` / `remove`, or an attached `queued_command`, with exactly the text | a queued message was taken into the running turn |
+| `user`, or `system` / `local_command`, with `<command-name>` naming the command | a slash command ran |
+
+`delivered_at` is the timestamp of that entry. An input box that became empty
+proves nothing: a swallowed message looks the same.
+
+A queued message can be pulled back into the input box by the person at the
+keyboard (`queue-operation` / `popAll`). It is then their text. The item stays
+`delivered`, its `reason` says it was taken back, and it is not sent again.
+
+### Item states for a tab
+
+The states are the ones in § The five states, plus one more terminal state, which
+a headless item never reaches today:
+
+| State | Meaning for a tab |
+|---|---|
+| `accepted` | recorded, not yet proven |
+| `delivered` | the transcript holds the message |
+| `ran` | a turn that contains the message ended (`system` / `turn_duration` after it), or a command without a turn ran |
+| `expired` | the deadline passed and nothing was ever typed |
+| `session-ended` | the session left before the item settled |
+| `unproven` | keys were sent and the transcript never showed the message; `reason` says how far it got. Never sent again by the daemon |
+
+An `unproven` item keeps its `answer_id`: the answer may have arrived, so a
+repeated message returns the item instead of sending it again. The same holds for a
+`session-ended` item that was delivered before: the tab may be resumed.
+
+`ran` for a tab does not promise a turn of its own: Claude Code may take a queued
+message into the running turn.
+
+### After a restart
+
+The saved item says how far the delivery got. The transcript is searched first in
+every case; a match settles the item as `delivered`.
+
+| Saved | Input box | Action |
+|---|---|---|
+| nothing written yet | any | normal delivery |
+| `write_started_at` | empty, message not in the transcript | a person may have pressed Enter, and the transcript is written late: wait 3 minutes from `write_started_at`, and on while the session is in a turn or its status cannot be read, then deliver again |
+| `write_started_at` | exactly the text | press Enter, continue at step 7 |
+| `write_started_at` | anything else | `unproven` |
+| `submitted_at` less than 3 minutes ago | exactly the text | Enter did not land: press Enter once more, continue at step 7 |
+| `submitted_at` longer ago | exactly the text | the person may have taken it back from the queue: `unproven`, Enter is not pressed |
+| `submitted_at` | anything else, message not in the transcript after the wait | `unproven` |
+
+### A person at the keyboard
+
+Text the daemon did not type is never submitted, changed or deleted. The item
+waits until the box is empty. The same holds for an open menu: a message never
+answers one.
+
+One gap remains. A key pressed between the last read in step 5 and the Enter in
+step 6 goes in with the message. The keyboard is shared, so no check can close
+it; the steps keep the time between the two as short as possible.
+
+### Reading a detached screen
+
+A session in a WezTerm pane is read from the pane. A detached one is read through
+a second dtach client. Claude Code 2.1.358 draws nothing for a new client while
+the terminal keeps its size, so when no input box was drawn the reading makes the
+terminal one row shorter for a moment, restores it, and waits up to 2 seconds until
+the session has its size back. A daemon that is killed in that moment (not stopped:
+a stop waits for it) leaves the session one row shorter until a client attaches or
+its window is resized. While panes cannot be listed, a
+session that somebody has open is not read this way, and its items wait.
+
+### Storage
+
+Items of a tab session are stored in `tab-inbox/<session-id>.json` beside the
+sessions directory (by default `~/.claude/state/claude-wrapper/tab-inbox/`),
+written to a temporary file and renamed. The key is the session id, so the queue
+survives a restart of the daemon and a resume of the session under a new process.
+A `202` is sent only after the item is on disk. A file whose items are all
+terminal is removed after seven days.
+
+### Differences a caller can see
+
+- A `POST` for a tab session answers `202` with `accepted`; the write follows at
+  once, but not inside the request.
+- `ran` may share a turn with other messages, see above.
+- `unproven` can occur. Treat it as "a person should look", not as a failure to
+  retry.
+
 ## Scope
 
-Headless children only. A tab session is not held by the supervisor, so it has
-no inbox: `POST …/inbox` for one is `404`, and the fleet verbs keep reporting a
-busy tab as `busy`. `POST …/message` is unchanged and still writes immediately.
+Headless children the daemon holds and live tab sessions on the same machine.
+Answers to an open menu are key presses, not messages, and do not go through the
+inbox. Programs that type through `/api/1.0/panes/{id}/text` or `/api/1.0/dtach`
+do not take the session lock; they have to move to the inbox to be kept apart
+from it. `POST …/message` is unchanged: headless
+only, and written immediately.

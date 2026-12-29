@@ -171,52 +171,15 @@ func (c *child) acceptInbox(
 		return InboxItem{}, false, false,
 			errors.Wrapf(ctx, ErrSessionExited, "session %q exited", c.id)
 	}
-	// A slash command is idempotent while it waits: two reloads queued behind one
-	// turn would run back to back for nothing. A message is content, and the same
-	// sentence sent twice is two messages.
-	if item.Kind == SlashCommandInboxItemKind {
-		for _, existing := range c.inbox.items {
-			if existing.State == AcceptedInboxItemState &&
-				existing.Kind == item.Kind && existing.Text == item.Text {
-				return existing, true, false, nil
-			}
-		}
+	updated, stored, deduplicated, err := acceptInboxItem(ctx, c.id, c.inbox.items, item)
+	if err != nil {
+		return InboxItem{}, false, false, err
 	}
-	// ⚠️ An attention answer is idempotent by its answer id, whatever its text:
-	// a repeated message carrying the same answer generation is the same decision,
-	// not two messages — the session must receive it once. An item that EXPIRED
-	// undelivered (or whose session ended before it settled) does not hold the
-	// answer id: the answer never reached the session, so a redelivery may land.
-	if item.AnswerID != "" {
-		for _, existing := range c.inbox.items {
-			if existing.AnswerID != item.AnswerID {
-				continue
-			}
-			if existing.State == ExpiredInboxItemState ||
-				existing.State == SessionEndedInboxItemState {
-				continue
-			}
-			return existing, true, false, nil
-		}
+	if deduplicated {
+		return stored, true, false, nil
 	}
-	if pending := c.pendingInboxCountLocked(); pending >= InboxMaxPending {
-		return InboxItem{}, false, false, errors.Wrapf(ctx, ErrInboxFull,
-			"session %q already holds %d unsettled inbox items", c.id, pending)
-	}
-	c.inbox.items = trimInboxItems(append(c.inbox.items, item))
+	c.inbox.items = updated
 	return item, false, c.reserveInboxLocked(), nil
-}
-
-// pendingInboxCountLocked counts the items not yet settled. The caller must hold
-// c.mutex.
-func (c *child) pendingInboxCountLocked() int {
-	pending := 0
-	for _, item := range c.inbox.items {
-		if !item.State.Terminal() {
-			pending++
-		}
-	}
-	return pending
 }
 
 // inboxPendingLocked reports whether the child still owes a delivery. The caller
@@ -374,25 +337,14 @@ func (c *child) sweepInbox(ctx context.Context) {
 	}
 }
 
-// expireInboxLocked turns every accepted item past its deadline into `expired`.
-// Such an item is never written: a caller that named a deadline is saying the
-// item is worthless after it.
+// expireInboxLocked settles every item past its deadline. The caller must hold
+// c.mutex.
 func (c *child) expireInboxLocked() bool {
-	now := c.now.Now()
-	changed := false
-	for index := range c.inbox.items {
-		item := &c.inbox.items[index]
-		if item.State != AcceptedInboxItemState || !now.After(item.ExpiresAt) {
-			continue
-		}
-		item.State = ExpiredInboxItemState
-		item.ClosedAt = now.Ptr()
-		changed = true
+	if !expireInboxItems(c.inbox.items, c.now.Now()) {
+		return false
 	}
-	if changed {
-		c.inbox.items = trimInboxItems(c.inbox.items)
-	}
-	return changed
+	c.inbox.items = trimInboxItems(c.inbox.items)
+	return true
 }
 
 // deliverInbox writes the oldest accepted item as its own turn. The caller holds

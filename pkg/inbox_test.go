@@ -147,7 +147,7 @@ var _ = ginkgo.Describe("inbox item types", func() {
 		}
 		gomega.Expect(InboxItemKind("macro").Validate(ctx)).To(gomega.HaveOccurred())
 		gomega.Expect(InboxItemState("lost").Validate(ctx)).To(gomega.HaveOccurred())
-		gomega.Expect(AvailableInboxItemStates).To(gomega.HaveLen(5))
+		gomega.Expect(AvailableInboxItemStates).To(gomega.HaveLen(6))
 		gomega.Expect(SlashCommandInboxItemKind.String()).To(gomega.Equal("slash-command"))
 		gomega.Expect(SessionEndedInboxItemState.String()).To(gomega.Equal("session-ended"))
 	})
@@ -166,6 +166,9 @@ var _ = ginkgo.Describe("inbox item types", func() {
 		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("delivered_at"))
 		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("closed_at"))
 		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("reason"))
+		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("write_started_at"))
+		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("submitted_at"))
+		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("transcript_offset"))
 	})
 
 	// Retention must never cost an item that is still owed something: only the
@@ -296,6 +299,19 @@ var _ = ginkgo.Describe("supervisor inbox", func() {
 		gomega.Expect(inboxErr).NotTo(gomega.HaveOccurred())
 		gomega.Expect(items).To(gomega.BeEmpty())
 		gomega.Expect(f.written()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("accepts every step of the compact macro", func() {
+		for _, macro := range AvailableMacros() {
+			if macro.Name != "compact" {
+				continue
+			}
+			for _, step := range macro.Steps {
+				gomega.Expect(f.enqueue(ctx, step).Kind).To(gomega.Equal(SlashCommandInboxItemKind), step)
+			}
+			return
+		}
+		ginkgo.Fail("no compact macro")
 	})
 
 	ginkgo.It("accepts a /goal condition, so a busy child's goal can be queued", func() {
