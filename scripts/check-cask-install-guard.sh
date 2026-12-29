@@ -19,6 +19,16 @@
 # Gatekeeper blocks the exec — the 10 s bound then SIGKILLs it (exit 137) and brew
 # reverts the upgrade. The static half asserts the probe stays gone.
 #
+# There is deliberately NO `codesign` step and NO `binaries:` stanza (removed
+# 2026-12-29): inside the cask sandbox HOME is a temp dir and `~/Library/Keychains`
+# is read-denied, so `codesign --force --sign` printed `no identity found` and took
+# its "leave as shipped" branch (measured in a real cask sandbox: rc=1); and a
+# `binary` symlink is unlinked on every upgrade, leaving the hook binary missing for
+# seconds and the newly linked ad-hoc copy stalling at `_dyld_start` past the hook's
+# 10 s timeout. The launchd autosign signs the staged copy and renames it onto
+# /opt/homebrew/bin in one atomic rename; the cask creates the symlink only when the
+# live path is absent (fresh install).
+#
 # Static half: every platform. Dynamic half: macOS only, skipped elsewhere.
 set -euo pipefail
 
@@ -33,10 +43,18 @@ ok()  { echo "  ✓ $*"; }
 grep -q 'install_steps' "$yaml" || die "the cask install_steps hook is gone"
 grep -q 'com.apple.quarantine' "$yaml" || die "the quarantine strip is gone"
 # The CI build ships ad-hoc-signed bytes (the release identity never leaves the
-# login keychain), so the cask is the only place the installed binary gets signed.
-# Without this step an upgrade installs unsigned bytes and the Full Disk Access
-# grant, which is pinned to the certificate leaf, no longer matches.
-grep -q 'codesign --force --sign' "$yaml" || die "the post-install codesign step is gone"
+# login keychain), and inside Homebrew's cask sandbox codesign can never reach the
+# keychain — so the cask must not pretend to sign. The launchd autosign signs the
+# staged copy; a codesign step here would only take its "leave as shipped" branch.
+if grep -v '^[[:space:]]*#' "$yaml" | grep -q 'codesign --force --sign'; then
+  die "a codesign step is back in .goreleaser.yaml — inside the cask sandbox it always prints 'no identity found' and leaves the binary as shipped"
+fi
+# A `binary` stanza symlinks into the Caskroom version dir and is UNLINKED on every
+# upgrade — the seconds-long ENOENT window the atomic rename removes.
+if grep -qE '^[[:space:]]*binaries:' "$yaml"; then
+  die "a binaries: stanza is back in .goreleaser.yaml — Homebrew unlinks the symlink on every upgrade and the live path disappears"
+fi
+grep -q 'ln -s' "$yaml" || die "the fresh-install symlink step is gone"
 # The probe executes the staged binary before the sandboxed sign step can sign it,
 # so Gatekeeper refuses the exec and the bound kills it — brew then reverts the
 # upgrade. It must not come back.
@@ -49,8 +67,8 @@ if grep -q 'must_succeed: false' "$yaml"; then
 fi
 
 mandatory=$(grep -c 'must_succeed: true' "$yaml" || true)
-[ "$mandatory" -ge 2 ] || die "expected 2 mandatory hook steps, found $mandatory"
-ok "hook is mandatory (2 steps), signs on install, and has no --version probe"
+[ "$mandatory" -ge 3 ] || die "expected 3 mandatory hook steps, found $mandatory"
+ok "hook is mandatory (3 steps), strips quarantine, creates the symlink only when absent, and has no codesign step or --version probe"
 
 if [ "$(uname -s)" != "Darwin" ]; then
   echo "  · dynamic half skipped (xattr is macOS-only)"
@@ -68,10 +86,8 @@ trap cleanup EXIT
 # Lift the shell snippets straight out of the hook, so the test cannot pass
 # against a copy that has drifted from what the cask actually runs.
 #
-# Two steps: strip, sign. Only the strip is lifted — the sign step is covered by
-# the static half above and is NOT executed here, because running it on the
-# operator's Mac would touch the login keychain and could raise a codesign
-# authorization prompt from a test.
+# One step per staged binary: strip. Only the strip is lifted — the fresh-install
+# symlink step writes into /opt/homebrew/bin and is not run from a test.
 python3 - "$yaml" "$work" <<'PY'
 import pathlib, re, sys
 
@@ -79,8 +95,8 @@ text = pathlib.Path(sys.argv[1]).read_text()
 out = pathlib.Path(sys.argv[2])
 pattern = re.compile(r'args: \["-c", "(.*?)", "sh", "\{\{ \.StagedPath \}\}/claude-wrapper"\]')
 scripts = [match.replace('\\"', '"') for match in pattern.findall(text)]
-if len(scripts) != 2:
-    sys.exit(f"expected 2 hook steps in {sys.argv[1]}, found {len(scripts)}")
+if len(scripts) != 1:
+    sys.exit(f"expected 1 hook step in {sys.argv[1]}, found {len(scripts)}")
 (out / "step-strip.sh").write_text(scripts[0] + "\n")
 PY
 
