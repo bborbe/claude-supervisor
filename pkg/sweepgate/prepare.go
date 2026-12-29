@@ -115,7 +115,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 		Busy:        busy,
 		Registry:    registry,
 		Feed:        feed,
-		Digest:      Digest(tasks),
+		Digest:      subjectDigest(ctx, cfg, branch, tasks),
 		ParkBasis:   parkBasis,
 		ParkSeconds: parkSeconds,
 	}, nil

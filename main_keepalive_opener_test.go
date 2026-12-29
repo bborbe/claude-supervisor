@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 
+	libtime "github.com/bborbe/time"
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 
@@ -149,4 +150,44 @@ var _ = ginkgo.Describe("keepaliveOpener", func() {
 		gomega.Expect(refused).To(gomega.BeTrue())
 		gomega.Expect(reason).To(gomega.Equal("not-opened-no-session"))
 	})
+})
+
+var _ = ginkgo.Describe("newRestartDeferralDrain", func() {
+	ctx := context.Background()
+
+	ginkgo.DescribeTable("restarts only a subject that is not finished",
+		func(status string, restarts int) {
+			previous := newTopicKeepaliveDecide
+			ginkgo.DeferCleanup(func() { newTopicKeepaliveDecide = previous })
+			newTopicKeepaliveDecide = func(string, string, string, string) *pkg.TopicKeepaliveDecider {
+				return &pkg.TopicKeepaliveDecider{
+					Row: func(context.Context) (pkg.VaultAPIRow, bool, string, error) {
+						return pkg.VaultAPIRow{Title: "Some Topic", Status: status}, true, "", nil
+					},
+				}
+			}
+			now := libtime.NewCurrentDateTime()
+			store := pkg.NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
+			gomega.Expect(store.Add(ctx, pkg.PendingRecord{
+				SessionID: "s1", Vault: "/vaults/v1", Task: "Some Topic", Branch: "topic",
+				Kind: pkg.PendingKindRestartDeferral, CreatedAt: now.Now().Time(),
+			})).To(gomega.Succeed())
+			acted := 0
+			act := func(context.Context, string, pkg.LapsedManagerDecision) error {
+				acted++
+				return nil
+			}
+
+			err := newRestartDeferralDrain(act, store, now, func(string) {})(ctx)
+
+			gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+			gomega.Expect(acted).To(gomega.Equal(restarts))
+			records, listErr := store.List(ctx)
+			gomega.Expect(listErr).To(gomega.Not(gomega.HaveOccurred()))
+			gomega.Expect(records).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("completed", "completed", 0),
+		ginkgo.Entry("aborted", "aborted", 0),
+		ginkgo.Entry("in_progress", "in_progress", 1),
+	)
 })
