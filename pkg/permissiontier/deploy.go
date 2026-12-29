@@ -36,11 +36,37 @@ var helmVerbs = map[string]bool{
 const attentionWatcherRestart = "/com.bborbe.attention-watcher"
 
 // ownDaemonLabels are the launchd labels of this machine's own daemons — the
-// attention board and the wrapper. Restarting one is the operator's call, as
-// installing it is (ownDaemonCasks).
+// attention board and the wrapper, and the board's helper jobs. Restarting one
+// is the operator's call, as installing it is (ownDaemonCasks). The labels are
+// the ones `launchctl list` shows on this Mac; `com.bborbe.attention-controller`
+// is the older spelling, kept so it stays the operator's.
 var ownDaemonLabels = map[string]bool{
-	"com.bborbe.attention-controller":  true,
-	"com.github.bborbe.claude-wrapper": true,
+	"com.github.bborbe.attention-controller":       true,
+	"com.github.bborbe.attention-approve-executor": true,
+	"com.github.bborbe.attention-sc2-versions":     true,
+	"com.bborbe.attention-controller":              true,
+	"com.github.bborbe.claude-wrapper":             true,
+}
+
+// ownDaemonLabelPrefixes are the label prefixes of the helper jobs that belong
+// to an own daemon: the board's logrotate and the wrapper's soak job.
+var ownDaemonLabelPrefixes = []string{
+	"com.github.bborbe.attention-controller-",
+	"com.github.bborbe.claude-wrapper-",
+}
+
+// isOwnDaemonLabel reports whether label is one of the own daemons or one of
+// their helper jobs.
+func isOwnDaemonLabel(label string) bool {
+	if ownDaemonLabels[label] {
+		return true
+	}
+	for _, prefix := range ownDaemonLabelPrefixes {
+		if strings.HasPrefix(label, prefix) && len(label) > len(prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // ownToolLabelPrefixes are the launchd label prefixes of this machine's own
@@ -64,7 +90,7 @@ func isOtherOwnToolRestart(args []string) bool {
 	if label == "" || strings.ContainsAny(label, "$`*?[\\") {
 		return false
 	}
-	if ownDaemonLabels[label] {
+	if isOwnDaemonLabel(label) {
 		return false
 	}
 	for _, prefix := range ownToolLabelPrefixes {
