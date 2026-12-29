@@ -141,7 +141,7 @@ Who answers the card follows from its tier (`claude-wrapper permission-tier`), n
 ```bash
 base=$(git -C "<vault root>" rev-list -1 --before="<release time>" HEAD)
 git -C "<vault root>" diff --no-color -U0 "$base" HEAD -- "<tasks dir>" \
-  | grep -E '^\+[[:space:]]*- \[x\] (\*\*)?(⚠️ *)?(\*\*)?production-touching' \
+  | grep -iE '^\+[[:space:]]*[-*] \[x\][[:space:]]+(\*\*)?(⚠️ *)?(\*\*)?production-touching' \
   | grep -vE 'card `?[0-9a-f]{32}'
 ```
 

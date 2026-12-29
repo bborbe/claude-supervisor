@@ -5,11 +5,11 @@
     "agents/fleet-drive.md": 52939,
     "agents/fleet-sweep-reader.md": 57158,
     "agents/goal-drive.md": 152451,
-    "agents/goal-sweep-reader.md": 173365,
+    "agents/goal-sweep-reader.md": 176494,
     "commands/fleet-loop.md": 6553,
     "commands/goal-drive.md": 7522,
     "commands/goal-loop.md": 33847,
-    "commands/goal-status.md": 48865,
+    "commands/goal-status.md": 48863,
     "commands/open.md": 37231,
     "commands/steps/round-tail.md": 13305,
     "commands/worker-drive.md": 49893

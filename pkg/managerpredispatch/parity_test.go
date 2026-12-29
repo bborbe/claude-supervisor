@@ -124,6 +124,15 @@ func setParityEnv(env map[string]string, root string) func() {
 	}
 }
 
+func containsArg(argv []string, want string) bool {
+	for _, arg := range argv {
+		if arg == want {
+			return true
+		}
+	}
+	return false
+}
+
 func stateTree(root string) map[string]string {
 	out := map[string]string{}
 	stateDir := filepath.Join(root, "state")
@@ -156,6 +165,14 @@ var _ = Describe("manager-predispatch parity", func() {
 			Expect(doc.Cases).To(HaveLen(parityFixtureCounts[fixture]))
 
 			for _, test := range doc.Cases {
+				// --write-buckets no longer accepts a reader-typed classification
+				// on stdin: it classifies through pkg/sweepgate for the subject.
+				// The captured Python cases assert the retired stdin contract, so
+				// they are skipped here; write_buckets_test.go covers the new
+				// contract (classifier output, malformed/empty/stale refusals).
+				if containsArg(test.Argv, "--write-buckets") {
+					continue
+				}
 				root := GinkgoT().TempDir()
 				realRoot, err := filepath.EvalSymlinks(root)
 				Expect(err).NotTo(HaveOccurred())

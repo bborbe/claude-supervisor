@@ -10,9 +10,11 @@ allowed-tools:
 ---
 
 The topic tier's spawn-adjacent surface is now **one gate**: the ceiling the wrapper's open
-endpoint runs before a topic create. No round starts a goal manager — the wrapper's flagged
-tick opens one, on an operator flag — so `topic-spawn` starts nothing: it answers the topic
-tier's own question, "may a manager be opened for this TOPIC page?".
+endpoint runs before a topic create. `topic-spawn` starts nothing: a goal manager is started by
+the topic round's own step (`commands/steps/topic-start-goals.md`, `claude-wrapper topic-start
+decide` — R10, an approved goal that closes a named open item of the topic), or opened by the
+wrapper's flagged tick on an operator flag. `topic-spawn` answers the topic tier's own
+question, "may a manager be opened for this TOPIC page?".
 
 ⚠️ **This command holds no `spawn_agent` tool, deliberately.** A topic manager is created by
 the wrapper's open endpoint; a second, hand-rolled spawn route in the topic tier would be a

@@ -140,6 +140,20 @@ suffix), and it is the same rule the reader uses for `?vault=<family>`.
 in the shared `<StateDir>`: they are machine-global, and each gate must read every
 marker so it can withhold the arms belonging to another vault.
 
+**`<slug>.rows.json` is written only for subjects the gate ticks** — the configured
+list and the armed set. A takeover goal with no manager of its own is not in
+either, so no rows file exists for it. The manager sweep's bucket writer
+(`claude-wrapper manager-predispatch --write-buckets`) therefore does not read
+the cache at all: it classifies the subject on demand through
+`sweepgate.ClassifiedRows` (the same `Bucket`/`Classify` the frame uses), scoped
+to the one vault and subject, maps the classifier's bucket keys onto the vault
+runbook's declared bucket names, and refuses malformed, empty or stale output
+and a row set that differs from the staged tracked set. It writes the bucket
+record and, beside it, `<slug>.classifier-rows.json` — that tick's classifier
+rows — so the saved store can be compared against the classifier's own output.
+A cached rows file older than `sweepgate.StaleRowsLimit(interval)` is named and
+refused, never used.
+
 **Readers resolve the newest candidate**, not the flat path first:
 `RowsPathForRead` and `StatePathForRead` compare the flat primary against every
 `vaults/*/` match and serve whichever was written last. The old primary-first

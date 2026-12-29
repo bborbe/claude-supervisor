@@ -495,6 +495,11 @@ func runSave(
 	bucketsFrom := options.buckets
 	if bucketsFrom == "" {
 		bucketsFrom = env.bucketsPath(options.subject)
+		if reason := staleBucketSetsReason(env, options.subject, payloadFile); reason != "" {
+			fmt.Fprintf(stderr,
+				"refusing stale bucket sets: %s — the snapshot is left unchanged.\n", reason)
+			return exitUsage
+		}
 	}
 	if options.buckets != "" || existsWithLegacy(bucketsFrom) {
 		data, err := readFileWithLegacy(bucketsFrom)
