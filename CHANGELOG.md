@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - fix: **manager rounds write one entry to the subject's log file and never append to the page.** `commands/steps/round-tail.md` `noop: false` now says to write one entry with `vault-cli log append "<subject>" --text "..."` and reconcile only the page's current state, and `noop: true` writes no page and no log entry; `commands/steps/goal-closure.md` records the unevidenced-closure notice in the page's log file. `scripts/budget-baseline.json` raised `commands/steps/round-tail.md` 13305 → 13562. Task: 8158299d-9d9a-4d64-9977-f7b5ee3e2b01
 
+## v0.608.0
+
+- fix: **`manager-coverage-gate` refuses an unrecognised delta token by name instead of failing open to every owner.** The gate accepted only `no-change` / `no change` / `unchanged` / `nochange` and `change` / `changed`, and anything else — including the sweep reader's `uncomputable` and an empty delta — dispatched EVERY tracked owner at exit 10, turning an unreadable delta into a full sweep. It now exits `3` (`ManagerCoverageUnrecognisedDelta`) with nothing on stdout and a stderr line naming the offending token and the accepted tokens; `commands/steps/goal-coverage.md` tells the caller exit `3` dispatches no coverage agent and reports the refusal. `pkg/managercoveragegate_test.go`'s `fails open on an unrecognised delta` case is inverted into a refusal regression and a second case pins the empty delta; the four parity-fixture cases that hit the branch are updated. Change set: `pkg/managercoveragegate.go`, `pkg/managercoveragegate_test.go`, `testdata/cmdhelpers/manager_coverage_gate.json`, `commands/steps/goal-coverage.md`, `CHANGELOG.md`. Task: e3c31aff-7694-43ef-9dd5-0dfafc84d4c2
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning
