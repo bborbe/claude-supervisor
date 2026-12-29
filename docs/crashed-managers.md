@@ -24,14 +24,15 @@ A subject cards only when **all** of these hold:
 1. It has a page under `24 Goals/` (goal branch) or `23 Topics/` (topic branch). A record with no
    page is an **abandoned record**, never a card.
 2. On the goal branch the page reads `status: in_progress`. A todo / backlog / completed goal has
-   no running manager to keep, so it is reported, never carded.
+   no running manager to keep, so it is reported, never carded. On the topic branch the page is
+   neither `completed`, `aborted` nor on `hold`, for the same reason; any other status still cards.
 3. `claude-wrapper manager-liveness --state` reads `STALE` or `LAPSED`.
 4. The page records a `claude_session_id` and `claude-wrapper liveness-oracle --check` answers `LIVE`. An
    `ABSENT` session is an abandoned record; an undecidable probe is never a card.
 
 ## What never cards
 
-`STOPPED` (a deliberate stand-down), `SLEEPING` (a date-gated wait), `OK`, `WORKING`, `IDLE`,
+`STOPPED` (a deliberate stand-down, or a finished page), `SLEEPING` (a date-gated wait), `OK`, `WORKING`, `IDLE`,
 `EXITED`, `UNARMED`, `WRONG-BRANCH`, and any probe failure (`INVALID` / `UNREADABLE`). A
 **fleet** record is counted and reported but never carded: it has no page to carry a session id,
 so live-but-lapsed cannot be established.

@@ -97,6 +97,38 @@ var _ = ginkgo.Describe("DecisionParkDecider", func() {
 		gomega.Expect(readings.Rows[0].SessionID).To(gomega.Equal("client-sid"))
 	})
 
+	// One cleared approval and one absent session: only the status decides.
+	ginkgo.DescribeTable("offers a resume only for an unfinished task",
+		func(status string, candidates int) {
+			projects := ginkgo.GinkgoT().TempDir()
+			gomega.Expect(os.MkdirAll(filepath.Join(projects, "-Users-someone-vault"), 0o750)).To(gomega.Succeed())
+			writeDecisionParkTranscript(projects, "sid-1", "2026-11-01T00:00:00Z")
+			decider := &DecisionParkDecider{
+				VaultPath: ginkgo.GinkgoT().TempDir(),
+				Vault:     "vault",
+				Rows: decisionParkFakeRows{rows: []VaultAPIRow{{
+					Title: "A Row", Status: status, SessionID: "sid-1",
+					ApprovedAt: "2026-11-06T00:00:00Z",
+				}}},
+				ResumesDir:    ginkgo.GinkgoT().TempDir(),
+				TranscriptDir: projects,
+				Now:           func() time.Time { return time.Unix(1800000000, 0) },
+				Session: func(context.Context, string) (string, error) {
+					return "ABSENT", nil
+				},
+			}
+
+			readings := decider.Decide(context.Background())
+
+			gomega.Expect(readings.OK).To(gomega.BeTrue())
+			gomega.Expect(readings.Candidates).To(gomega.Equal(candidates))
+			gomega.Expect(readings.Rows).To(gomega.HaveLen(candidates))
+		},
+		ginkgo.Entry("completed", "completed", 0),
+		ginkgo.Entry("aborted", "aborted", 0),
+		ginkgo.Entry("in_progress", "in_progress", 1),
+	)
+
 	ginkgo.It("reports a vault-api outage as not ok, never an empty result", func() {
 		decider := &DecisionParkDecider{
 			VaultPath: ginkgo.GinkgoT().TempDir(),
