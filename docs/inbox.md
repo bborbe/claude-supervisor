@@ -89,9 +89,10 @@ A slash command must be on the same allowlist `run_slash_command` uses
 with a level of `low`, `medium`, `high`, `xhigh`, `max` or `auto`,
 `/model <name>` with one model id or alias, `/color <colour>` with one of
 `red`, `blue`, `green`, `yellow`, `purple`, `orange`, `pink`, `cyan`, `default`,
-and `/rename <name>` with one non-empty printable name); anything else is
-refused with `400` and nothing is recorded. An empty text is refused the same
-way.
+and `/rename <name>` with one non-empty printable name). The inbox also takes
+`/vault-cli:prepare-compact` and `/vault-cli:post-compact`, the other two steps of
+the `compact` macro, and `/goal <condition>`. Anything else is refused with `400`
+and nothing is recorded. An empty text is refused the same way.
 
 ## The five states
 

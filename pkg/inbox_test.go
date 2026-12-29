@@ -301,6 +301,19 @@ var _ = ginkgo.Describe("supervisor inbox", func() {
 		gomega.Expect(f.written()).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("accepts every step of the compact macro", func() {
+		for _, macro := range AvailableMacros() {
+			if macro.Name != "compact" {
+				continue
+			}
+			for _, step := range macro.Steps {
+				gomega.Expect(f.enqueue(ctx, step).Kind).To(gomega.Equal(SlashCommandInboxItemKind), step)
+			}
+			return
+		}
+		ginkgo.Fail("no compact macro")
+	})
+
 	ginkgo.It("accepts a /goal condition, so a busy child's goal can be queued", func() {
 		item := f.enqueue(ctx, "/goal every Success Criteria box is ticked")
 

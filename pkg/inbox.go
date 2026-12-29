@@ -221,11 +221,11 @@ func newInboxItem(
 	}
 	kind := MessageInboxItemKind
 	if strings.HasPrefix(request.Text, "/") {
-		if !isAllowedSlashCommand(request.Text) && !isAllowedGoalCommand(request.Text) {
+		if !isAllowedInboxCommand(request.Text) {
 			return InboxItem{}, errors.Wrapf(
 				ctx, ErrSlashCommandNotAllowed,
-				"command %q is not allowlisted (allowed: %s, /goal <condition>)",
-				request.Text, allowedSlashCommandSummary(),
+				"command %q is not allowlisted (allowed: %s, %s, /goal <condition>)",
+				request.Text, allowedSlashCommandSummary(), strings.Join(inboxOnlySlashCommands, ", "),
 			)
 		}
 		kind = SlashCommandInboxItemKind
