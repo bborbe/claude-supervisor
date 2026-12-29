@@ -57,7 +57,9 @@ samples a hung process, then posts an operator card asking for a reinstall
 (`attention-controller-approve-run` — it never reinstalls by itself, and needs no
 Claude session to report). One check at a time (mkdir lock holding the pid; a lock
 whose owner is gone is stale and is taken over); log
-`~/.claude/state/hook-health/check.log`.
+`~/.claude/state/hook-health/check.log`. `make check-hook-health-check` (in
+`make precommit`) runs the script against stand-ins only and proves the
+fingerprint, failure and lock cases.
 
 ## Why it lives here
 

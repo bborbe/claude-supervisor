@@ -28,6 +28,7 @@ LOCK="$LOG_DIR/lock"
 STATE="$LOG_DIR/last-state"
 PROBES="${HOOK_HEALTH_PROBES:-10}"
 INTERVAL="${HOOK_HEALTH_INTERVAL:-30}"
+PROBE_TIMEOUT="${HOOK_HEALTH_PROBE_TIMEOUT:-10}"
 GTIMEOUT="${HOOK_HEALTH_TIMEOUT:-/opt/homebrew/bin/gtimeout}"
 CARD="${HOOK_HEALTH_CARD:-$HOME/.local/bin/attention-controller-approve-run}"
 PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/tmp","session_id":"hook-health-check"}'
@@ -35,26 +36,29 @@ PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"comma
 mkdir -p "$LOG_DIR" || exit 0
 
 # Only check when the hook binary changed since the last completed check.
-# `readlink -f` resolves a relative cask symlink; a plain readlink would leave a
-# relative target that stat cannot read (fp empty) and the state would lock the
-# check off after the first run. Absolute paths: a coreutils gnubin on PATH turns
-# `stat -f` into filesystem mode.
-target=$(/usr/bin/readlink -f "$HOOK" 2>/dev/null || true)
+# realpath resolves a relative cask symlink (macOS `readlink` has no portable
+# `-f`); a relative target stat cannot read leaves fp empty and the state would
+# lock the check off after the first run. Absolute paths: a coreutils gnubin on
+# PATH turns `stat -f` into filesystem mode.
+target=$(/usr/bin/python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOOK" 2>/dev/null || true)
 [ -n "$target" ] || target="$HOOK"
 fp=$(/usr/bin/stat -f '%m %i' "$target" 2>/dev/null || true)
 if [ -n "$fp" ] && [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fp" ]; then
   exit 0
 fi
 
-# One check at a time; a lock whose owner is gone is stale and is taken over.
+# One check at a time; a lock whose owner is gone is stale and is taken over
+# atomically — `mv` of the stale dir to a unique name, so only one taker wins.
 # The pid is verified after writing and the EXIT trap removes the lock only when
-# this process still owns it, so two concurrent takeovers cannot both run.
+# this process still owns it.
 if ! mkdir "$LOCK" 2>/dev/null; then
   owner=$(cat "$LOCK/pid" 2>/dev/null || true)
   if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
     exit 0
   fi
-  rm -rf "$LOCK"
+  stale="$LOCK.stale.$$"
+  mv "$LOCK" "$stale" 2>/dev/null || exit 0
+  rm -rf "$stale"
   mkdir "$LOCK" 2>/dev/null || exit 0
 fi
 echo $$ > "$LOCK/pid"
@@ -72,7 +76,7 @@ fi
 
 probe() {
   local out rc
-  out=$(printf '%s' "$PAYLOAD" | "$GTIMEOUT" -k 2 10 "$HOOK" 2>/dev/null)
+  out=$(printf '%s' "$PAYLOAD" | "$GTIMEOUT" -k 2 "$PROBE_TIMEOUT" "$HOOK" 2>/dev/null)
   rc=$?
   [ "$rc" -eq 0 ] && [ -n "$out" ]
 }
