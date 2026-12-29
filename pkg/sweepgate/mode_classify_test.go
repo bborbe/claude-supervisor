@@ -171,3 +171,58 @@ var _ = ginkgo.Describe("classify snapshot", func() {
 		gomega.Expect(payload["tasks"]).NotTo(gomega.HaveKey("writer"))
 	})
 })
+
+var _ = ginkgo.Describe("classify snapshot bucket", func() {
+	ginkgo.It("keeps the prior snapshot's per-task bucket key when it rewrites the snapshot", func() {
+		ctx := context.Background()
+		root := ginkgo.GinkgoT().TempDir()
+		vault := filepath.Join(root, "vault")
+		gomega.Expect(os.MkdirAll(vault, 0o755)).To(gomega.Succeed())
+		copyTree(vault, fixtureVault())
+
+		state := filepath.Join(root, "state")
+		feed := filepath.Join(root, "feed")
+		heartbeat := filepath.Join(root, "heartbeat")
+		for _, dir := range []string{state, feed, heartbeat} {
+			gomega.Expect(os.MkdirAll(dir, 0o755)).To(gomega.Succeed())
+		}
+
+		prev := map[string]classifyTask{
+			"Completed Task": {Status: "completed", Phase: "execution", Liveness: LivenessNone, Bucket: "done"},
+			"Aborted Task":   {Status: "aborted", Phase: "execution", Liveness: LivenessNone, Bucket: "done"},
+		}
+		writePrevSnapshot(state, prev)
+
+		cfg := withDiskSources(Config{
+			Vault:        vault,
+			Subject:      paritySubject,
+			StateDir:     state,
+			FeedDir:      feed,
+			HeartbeatDir: heartbeat,
+			StoreURL:     "http://127.0.0.1:1",
+			Version:      "dev",
+		})
+		resolved, err := cfg.WithDefaults(ctx)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+
+		var stdout, stderr bytes.Buffer
+		RunClassify(ctx, resolved, &stdout, &stderr)
+
+		got := snapshotTasksOf(state)
+		gomega.Expect(got).To(gomega.HaveKey("Completed Task"))
+		gomega.Expect(got["Completed Task"].Bucket).To(gomega.Equal("done"))
+		gomega.Expect(got).To(gomega.HaveKey("Aborted Task"))
+		gomega.Expect(got["Aborted Task"].Bucket).To(gomega.Equal("done"))
+	})
+
+	ginkgo.It("writes the bucket key into the snapshot JSON", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		path := filepath.Join(dir, "s.snapshot.json")
+		tasks := map[string]classifyTask{"A": {Status: "in_progress", Bucket: "progressing"}}
+		saveClassifySnapshot(context.Background(), path, "claude-wrapper v0.1.0", tasks, nil, nil)
+
+		raw, err := os.ReadFile(path)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(string(raw)).To(gomega.ContainSubstring(`"bucket": "progressing"`))
+	})
+})

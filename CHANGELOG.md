@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the sweep gate classifier keeps the snapshot's per-task `bucket` key when it rewrites the snapshot.** `classifyTask` gains `Bucket` (`json:"bucket,omitempty"`), copied verbatim from the prior snapshot in `classifyState` — never recomputed: the manager's `--save` advances the bucket baseline, and a gate tick that recomputed it would swallow a bucket move before the next `manager-predispatch --bucket-delta` could report it. Without it, a gate rewrite erased the key and `--bucket-delta` rendered `uncomputable — the prior snapshot carries no per-task bucket field`. `ClassifyEvents` ignores the field. Tests: `pkg/sweepgate/mode_classify_test.go` "keeps the prior snapshot's per-task bucket key when it rewrites the snapshot" and "writes the bucket key into the snapshot JSON". Change set: `pkg/sweepgate/mode_classify.go`, `pkg/sweepgate/mode_classify_test.go`, `pkg/sweepgate/mode_classify_parity_test.go`, `CHANGELOG.md`. Task: 7c1f4a2e-9b3d-4e6a-8f2c-1d5b7a9e3c04
+
 ## v0.611.0
 
 - fix: **the liveness readers read a task's log file when one exists.** A worker that logs to `logs/tasks/<page name> Log.md` no longer looks stalled or unchanged: the flagged-tick progress-stall clock, continuation/resume-churn, the worker-keepalive resume cap, the parked baseline, and the sweep-gate and manager-predispatch Go ports take the progress hash from the log's dated entries and the change instant from the log file's mtime, falling back to the page when no log exists. Task: 9b2b0617-8bfb-4d42-a19d-b3df6a6950d1
