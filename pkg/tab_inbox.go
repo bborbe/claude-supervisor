@@ -1,0 +1,554 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	stderrors "errors"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/bborbe/errors"
+	"github.com/bborbe/run"
+	libtime "github.com/bborbe/time"
+	"github.com/golang/glog"
+)
+
+// TabInbox is the inbox of interactive tab sessions. It types a message into the
+// session's own input box. The contract is docs/inbox.md § Tab sessions.
+type TabInbox interface {
+	// Enqueue records one item for a live tab session and starts its delivery.
+	// The item is on disk when it returns. ErrSessionNotFound means the id is no
+	// live tab session on this machine.
+	Enqueue(ctx context.Context, sessionID string, request InboxRequest) (InboxItem, bool, error)
+	// Inbox returns every item the session retains, oldest first.
+	Inbox(ctx context.Context, sessionID string) ([]InboxItem, error)
+	// Sweep settles what a deadline or an ended session decides and starts a
+	// delivery for every session that is owed one. It does not wait for them.
+	Sweep(ctx context.Context)
+}
+
+// TabRegistry is the part of the session registry the inbox needs.
+type TabRegistry interface {
+	Live(ctx context.Context) ([]RegistryEntry, error)
+}
+
+// TabTerminal is the terminal one session runs in.
+type TabTerminal interface {
+	// Screen returns the drawn screen with its escape sequences.
+	Screen(ctx context.Context) (string, error)
+	// Type sends text as key presses, and nothing after it.
+	Type(ctx context.Context, text string) error
+}
+
+// TabTerminals finds the terminal of a session.
+type TabTerminals interface {
+	Resolve(ctx context.Context, sessionID string) (TabTerminal, error)
+}
+
+// TabInboxTiming is how long a delivery waits. A zero wait reads once.
+type TabInboxTiming struct {
+	// Poll is the pause between two readings.
+	Poll time.Duration
+	// Draw is how long typed text may take to show in the input box.
+	Draw time.Duration
+	// Proof is how long the transcript may take to show a submitted message.
+	Proof time.Duration
+	// Gone is how long a session may be missing from the registry before its
+	// items end.
+	Gone time.Duration
+}
+
+// DefaultTabInboxTiming returns the waits the daemon uses.
+func DefaultTabInboxTiming() TabInboxTiming {
+	return TabInboxTiming{
+		Poll: 250 * time.Millisecond,
+		Draw: 3 * time.Second,
+		// Claude Code writes its transcript late: attention-controller saw a turn
+		// that was still missing 69 s after it had started. Giving up early would
+		// call a delivered message unproven.
+		Proof: 3 * time.Minute,
+		// Long enough for a session that is closed and resumed under a new process.
+		Gone: 5 * time.Minute,
+	}
+}
+
+// tabInboxRetention is how long a file is kept once all its items are settled.
+const tabInboxRetention = 7 * 24 * time.Hour
+
+// enterKeyPress submits the input box. It is always sent on its own: in one burst
+// with the text the TUI swallows it.
+const enterKeyPress = "\r"
+
+// The reasons an item carries. None quotes the screen: it may show a person's
+// draft, and an item is readable by every caller.
+const (
+	tabReasonDraft      = "the input box holds text the daemon did not type"
+	tabReasonMenu       = "a menu or dialog is open in the session"
+	tabReasonNoBox      = "the screen shows no input box"
+	tabReasonNotLive    = "the input box is not drawn at the bottom of the screen"
+	tabReasonTakenBack  = "taken back from the queue into the input box by the person at the keyboard"
+	tabReasonNotDrawn   = "the text was typed but never showed in the input box; Enter was not pressed"
+	tabReasonNotAlone   = "the text was typed but the input box holds something else; Enter was not pressed and nothing was deleted"
+	tabReasonNoProof    = "Enter was pressed but the transcript never showed the message"
+	tabReasonNoOffset   = "typing had started, but the saved item does not say where in the transcript to look for it"
+	tabReasonPastExpiry = "the deadline passed after typing had started and the transcript never showed the message"
+)
+
+// errTabItemMoved stops a delivery whose item was settled, or ran out of time,
+// since the delivery last looked at it.
+var errTabItemMoved = stderrors.New("inbox item is no longer waiting")
+
+// NewTabInbox creates a TabInbox. ctx is the daemon's lifetime: deliveries run on
+// it, not on the request that recorded the item. locks must be the set every
+// other writer of these sessions uses.
+func NewTabInbox(
+	ctx context.Context,
+	store TabInboxStore,
+	registry TabRegistry,
+	terminals TabTerminals,
+	transcripts TabTranscripts,
+	locks *SessionLocks,
+	now libtime.CurrentDateTimeGetter,
+	timing TabInboxTiming,
+) TabInbox {
+	return &tabInbox{
+		ctx:         ctx,
+		store:       store,
+		registry:    registry,
+		terminals:   terminals,
+		transcripts: transcripts,
+		locks:       locks,
+		now:         now,
+		timing:      timing,
+		queues:      map[string]*tabQueue{},
+	}
+}
+
+type tabInbox struct {
+	ctx         context.Context
+	store       TabInboxStore
+	registry    TabRegistry
+	terminals   TabTerminals
+	transcripts TabTranscripts
+	locks       *SessionLocks
+	now         libtime.CurrentDateTimeGetter
+	timing      TabInboxTiming
+
+	// background counts the running deliveries, so a spec can wait for them.
+	background sync.WaitGroup
+
+	mutex  sync.Mutex
+	queues map[string]*tabQueue
+}
+
+// tabQueue is one session's items and its one delivery.
+type tabQueue struct {
+	sessionID string
+
+	mutex  sync.Mutex
+	loaded bool
+	// items is what is on disk. It changes only after a successful save.
+	items []InboxItem
+	// running is set while a delivery works on this session, again when another
+	// one was asked for meanwhile.
+	running bool
+	again   bool
+	// goneSince is since when the session is missing from the registry.
+	goneSince *libtime.DateTime
+
+	// turns is how far each delivered item was followed. Only the running delivery
+	// touches it.
+	turns map[string]TabTurn
+}
+
+func (t *tabInbox) Enqueue(
+	ctx context.Context,
+	sessionID string,
+	request InboxRequest,
+) (InboxItem, bool, error) {
+	if err := t.requireLiveTab(ctx, sessionID); err != nil {
+		return InboxItem{}, false, err
+	}
+	item, err := newInboxItem(ctx, request, t.now.Now())
+	if err != nil {
+		return InboxItem{}, false, err
+	}
+	if err := validateTabText(ctx, item.Text); err != nil {
+		return InboxItem{}, false, err
+	}
+	var stored InboxItem
+	var deduplicated bool
+	queue := t.queue(sessionID)
+	if err := t.update(ctx, queue, func(items []InboxItem) ([]InboxItem, bool, error) {
+		updated, accepted, repeated, err := acceptInboxItem(ctx, sessionID, items, item)
+		stored, deduplicated = accepted, repeated
+		return updated, !repeated, err
+	}); err != nil {
+		return InboxItem{}, false, err
+	}
+	t.deliver(queue)
+	return stored, deduplicated, nil
+}
+
+func (t *tabInbox) Inbox(ctx context.Context, sessionID string) ([]InboxItem, error) {
+	if err := t.requireLiveTab(ctx, sessionID); err != nil {
+		return nil, err
+	}
+	return t.items(ctx, t.queue(sessionID))
+}
+
+// validateTabText refuses text that key presses would not deliver as this one
+// message. It is the one place to change once a line break can be typed safely:
+// today a newline may submit the first line early, and any other control character
+// is a command to the terminal.
+//
+// The other two are the input box's own prefixes. It ignores leading spaces, so
+// ` /exit` would run a command that newInboxItem took for a message and never
+// checked against the allowlist, and `!` runs the rest as a shell command.
+func validateTabText(ctx context.Context, text string) error {
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return errors.Wrapf(ctx, ErrInvalidInboxRequest,
+			"a message to a tab session must be one line without control characters")
+	}
+	typed := strings.TrimSpace(text)
+	if strings.HasPrefix(typed, "!") {
+		return errors.Wrapf(ctx, ErrInvalidInboxRequest,
+			"a message to a tab session must not start with '!', the session would run it in a shell")
+	}
+	if strings.HasPrefix(typed, "/") && !strings.HasPrefix(text, "/") {
+		return errors.Wrapf(ctx, ErrInvalidInboxRequest,
+			"a slash command to a tab session must not start with a space")
+	}
+	return nil
+}
+
+func (t *tabInbox) requireLiveTab(ctx context.Context, sessionID string) error {
+	live, err := t.liveTabs(ctx)
+	if err != nil {
+		return err
+	}
+	if !live[sessionID] {
+		return errors.Wrapf(ctx, ErrSessionNotFound, "session %q is no live tab session", sessionID)
+	}
+	return nil
+}
+
+func (t *tabInbox) liveTabs(ctx context.Context) (map[string]bool, error) {
+	entries, err := t.registry.Live(ctx)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "read session registry failed")
+	}
+	live := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if entry.Entrypoint == "cli" {
+			live[entry.SessionID] = true
+		}
+	}
+	return live, nil
+}
+
+func (t *tabInbox) Sweep(ctx context.Context) {
+	sessionIDs, err := t.store.Sessions(ctx)
+	if err != nil {
+		glog.Warningf("sweep tab inboxes failed: %v", err)
+		return
+	}
+	if len(sessionIDs) == 0 {
+		return
+	}
+	// A registry that cannot be read says nothing about any session, so nothing is
+	// ended on it. Deliveries still start and find out for themselves.
+	live, err := t.liveTabs(ctx)
+	if err != nil {
+		glog.Warningf("sweep tab inboxes without the registry: %v", err)
+	}
+	for _, sessionID := range sessionIDs {
+		if ctx.Err() != nil {
+			return
+		}
+		queue := t.queue(sessionID)
+		ended := live != nil && queue.stayedGone(live[sessionID], t.now.Now(), t.timing.Gone)
+		if err := t.settle(ctx, queue, ended); err != nil {
+			glog.Warningf("settle tab inbox of %s failed: %v", sessionID, err)
+			continue
+		}
+		t.deliver(queue)
+	}
+}
+
+// stayedGone records one reading of the registry, and reports whether the session
+// has now been missing for the whole grace period. A session that is closed and
+// resumed is missing for a moment and keeps its items.
+func (q *tabQueue) stayedGone(live bool, now libtime.DateTime, grace time.Duration) bool {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	if live {
+		q.goneSince = nil
+		return false
+	}
+	if q.goneSince == nil {
+		q.goneSince = now.Ptr()
+	}
+	return now.Sub(*q.goneSince) >= libtime.Duration(grace)
+}
+
+// settle applies what needs no terminal: deadlines, the end of the session, and
+// the removal of an old file.
+func (t *tabInbox) settle(ctx context.Context, queue *tabQueue, ended bool) error {
+	now := t.now.Now()
+	if err := t.update(ctx, queue, func(items []InboxItem) ([]InboxItem, bool, error) {
+		changed := expireInboxItems(items, now)
+		if ended {
+			changed = endInboxItems(items, now) || changed
+		}
+		return trimInboxItems(items), changed, nil
+	}); err != nil {
+		return err
+	}
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	for _, item := range queue.items {
+		if !item.State.Terminal() || item.ClosedAt == nil ||
+			now.Sub(*item.ClosedAt) < libtime.Duration(tabInboxRetention) {
+			return nil
+		}
+	}
+	if err := t.store.Remove(ctx, queue.sessionID); err != nil {
+		return err
+	}
+	queue.items = nil
+	return nil
+}
+
+// endInboxItems settles every item of a session that is gone, in place.
+func endInboxItems(items []InboxItem, now libtime.DateTime) bool {
+	changed := false
+	for index := range items {
+		item := &items[index]
+		if item.State.Terminal() {
+			continue
+		}
+		item.Reason = ""
+		if item.State == DeliveredInboxItemState {
+			item.Reason = inboxReasonCloseUnobserved
+		}
+		item.State = SessionEndedInboxItemState
+		item.ClosedAt = now.Ptr()
+		changed = true
+	}
+	return changed
+}
+
+func (t *tabInbox) queue(sessionID string) *tabQueue {
+	t.mutex.Lock()
+	defer t.mutex.Unlock()
+	queue, ok := t.queues[sessionID]
+	if !ok {
+		queue = &tabQueue{sessionID: sessionID, turns: map[string]TabTurn{}}
+		t.queues[sessionID] = queue
+	}
+	return queue
+}
+
+// items returns a copy of the session's items.
+func (t *tabInbox) items(ctx context.Context, queue *tabQueue) ([]InboxItem, error) {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	if err := t.loadLocked(ctx, queue); err != nil {
+		return nil, err
+	}
+	return append([]InboxItem{}, queue.items...), nil
+}
+
+// loadLocked reads the session's file once. The caller holds queue.mutex.
+func (t *tabInbox) loadLocked(ctx context.Context, queue *tabQueue) error {
+	if queue.loaded {
+		return nil
+	}
+	items, err := t.store.Load(ctx, queue.sessionID)
+	if err != nil {
+		return err
+	}
+	queue.items = items
+	queue.loaded = true
+	return nil
+}
+
+// update changes the session's items on disk first and in memory after it, so
+// what this process believes is never ahead of what a successor would read.
+// change gets a copy and reports whether it changed anything.
+func (t *tabInbox) update(
+	ctx context.Context,
+	queue *tabQueue,
+	change func(items []InboxItem) (updated []InboxItem, changed bool, err error),
+) error {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	if err := t.loadLocked(ctx, queue); err != nil {
+		return err
+	}
+	updated, changed, err := change(append([]InboxItem{}, queue.items...))
+	if err != nil || !changed {
+		return err
+	}
+	if err := t.store.Save(ctx, queue.sessionID, updated); err != nil {
+		return err
+	}
+	queue.items = updated
+	return nil
+}
+
+// deliver starts the session's delivery unless one is running. Each session has
+// its own, so a slow one holds up nobody else.
+func (t *tabInbox) deliver(queue *tabQueue) {
+	queue.mutex.Lock()
+	defer queue.mutex.Unlock()
+	if queue.running {
+		queue.again = true
+		return
+	}
+	queue.running = true
+	t.background.Add(1)
+	if err := run.NewBackgroundRunner(t.ctx).Run(func(ctx context.Context) error {
+		defer t.background.Done()
+		for {
+			t.work(ctx, queue)
+			if !queue.another(ctx) {
+				return nil
+			}
+		}
+	}); err != nil {
+		queue.running = false
+		t.background.Done()
+		glog.Warningf("start delivery for %s failed: %v", queue.sessionID, err)
+	}
+}
+
+// another reports whether the delivery has to run once more, and ends it if not.
+func (q *tabQueue) another(ctx context.Context) bool {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	q.running = q.again && ctx.Err() == nil
+	q.again = false
+	return q.running
+}
+
+// work follows the delivered items, then delivers the waiting ones in order until
+// one has to wait.
+func (t *tabInbox) work(ctx context.Context, queue *tabQueue) {
+	t.follow(ctx, queue)
+	for ctx.Err() == nil {
+		item, ok := queue.next()
+		if !ok {
+			return
+		}
+		release, ok := t.locks.TryAcquire(queue.sessionID)
+		if !ok {
+			return
+		}
+		delivery := &tabDelivery{inbox: t, queue: queue, item: item}
+		settled := delivery.run(ctx)
+		release()
+		if !settled {
+			return
+		}
+	}
+}
+
+// next returns the oldest item that waits for its delivery.
+func (q *tabQueue) next() (InboxItem, bool) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	for _, item := range q.items {
+		if item.State == AcceptedInboxItemState {
+			return item, true
+		}
+	}
+	return InboxItem{}, false
+}
+
+// follow looks up what became of the delivered items.
+func (t *tabInbox) follow(ctx context.Context, queue *tabQueue) {
+	items, err := t.items(ctx, queue)
+	if err != nil {
+		glog.Warningf("read tab inbox of %s failed: %v", queue.sessionID, err)
+		return
+	}
+	turns := map[string]TabTurn{}
+	for _, item := range items {
+		if ctx.Err() != nil {
+			return
+		}
+		if item.State != DeliveredInboxItemState || item.TranscriptOffset == nil {
+			continue
+		}
+		turn, ok := queue.turns[item.ID]
+		if !ok {
+			turn = TabTurn{Offset: *item.TranscriptOffset}
+		}
+		if !turn.TakenBack && !turn.Ended {
+			turn, err = t.transcripts.Follow(ctx, queue.sessionID, turn, item.Text)
+			if err != nil {
+				glog.V(2).Infof("follow inbox item %s failed: %v", item.ID, err)
+			}
+		}
+		turns[item.ID] = turn
+		t.recordTurn(ctx, queue, item, turn)
+	}
+	queue.turns = turns
+}
+
+// recordTurn writes what follow found into the item.
+func (t *tabInbox) recordTurn(ctx context.Context, queue *tabQueue, item InboxItem, turn TabTurn) {
+	reason := item.Reason
+	if turn.TakenBack {
+		reason = tabReasonTakenBack
+	}
+	if !turn.Ended && reason == item.Reason {
+		return
+	}
+	closedAt := turn.EndedAt
+	if closedAt == nil {
+		closedAt = t.now.Now().Ptr()
+	}
+	if _, err := t.change(ctx, queue, item.ID, func(item *InboxItem) error {
+		item.Reason = reason
+		if turn.Ended {
+			item.State = RanInboxItemState
+			item.ClosedAt = closedAt
+		}
+		return nil
+	}); err != nil {
+		glog.Warningf("record the turn of inbox item %s failed: %v", item.ID, err)
+	}
+}
+
+// change saves a change to one item that is not settled yet.
+func (t *tabInbox) change(
+	ctx context.Context,
+	queue *tabQueue,
+	itemID string,
+	change func(item *InboxItem) error,
+) (InboxItem, error) {
+	var changed InboxItem
+	err := t.update(ctx, queue, func(items []InboxItem) ([]InboxItem, bool, error) {
+		for index := range items {
+			item := &items[index]
+			if item.ID != itemID || item.State.Terminal() {
+				continue
+			}
+			if err := change(item); err != nil {
+				return nil, false, err
+			}
+			changed = *item
+			return trimInboxItems(items), true, nil
+		}
+		return nil, false, errTabItemMoved
+	})
+	return changed, err
+}

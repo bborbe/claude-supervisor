@@ -1,0 +1,172 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	stderrors "errors"
+	"fmt"
+	"os/exec"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// terminalLog records which terminal was read and typed into.
+type terminalLog struct {
+	calls    []string
+	panes    []PaneRecord
+	panesErr error
+}
+
+func (l *terminalLog) List(context.Context) ([]PaneRecord, error) { return l.panes, l.panesErr }
+
+func (l *terminalLog) ReadText(_ context.Context, paneID int, escapes bool, scrollback int) (string, error) {
+	l.calls = append(l.calls, fmt.Sprintf("read pane %d escapes=%t scrollback=%d", paneID, escapes, scrollback))
+	return "", nil
+}
+
+func (l *terminalLog) TypeText(_ context.Context, paneID int, text string) error {
+	l.calls = append(l.calls, fmt.Sprintf("type pane %d %q", paneID, text))
+	return nil
+}
+
+type socketLog struct{ log *terminalLog }
+
+func (s socketLog) Screen(_ context.Context, socket string, tty string) (string, error) {
+	s.log.calls = append(s.log.calls, "read socket "+socket+" "+tty)
+	return "", nil
+}
+
+func (s socketLog) Type(_ context.Context, socket string, text string) error {
+	s.log.calls = append(s.log.calls, fmt.Sprintf("type socket %s %q", socket, text))
+	return nil
+}
+
+var _ = ginkgo.Describe("TabTerminals", func() {
+	var (
+		ctx      context.Context
+		log      *terminalLog
+		registry *fakeTabTerminalRegistry
+		snapshot DtachSnapshot
+		snapErr  error
+	)
+
+	const server = "dtach -A /tmp/s.sock -r winch claude"
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		log = &terminalLog{}
+		registry = &fakeTabTerminalRegistry{entries: []RegistryEntry{
+			{PID: 100, SessionID: tabSessionID, Entrypoint: "cli"},
+		}}
+		snapshot, snapErr = nil, nil
+	})
+
+	use := func() error {
+		terminals := NewTabTerminals(registry, log, socketLog{log: log},
+			func(context.Context) (DtachSnapshot, error) { return snapshot, snapErr })
+		terminal, err := terminals.Resolve(ctx, tabSessionID)
+		if err != nil {
+			return err
+		}
+		if _, err := terminal.Screen(ctx); err != nil {
+			return err
+		}
+		return terminal.Type(ctx, "hi")
+	}
+
+	ginkgo.It("uses the pane of a session without dtach", func() {
+		snapshot = DtachSnapshot{{PID: 100, PPID: 50, TTY: "ttys001", Args: "claude"}}
+		log.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys001"}, {PaneID: 8, TTYName: "/dev/ttys002"}}
+		gomega.Expect(use()).To(gomega.Succeed())
+		gomega.Expect(log.calls).To(gomega.Equal([]string{
+			"read pane 7 escapes=true scrollback=0", `type pane 7 "hi"`,
+		}))
+	})
+
+	ginkgo.It("reads the pane that shows a dtach session and types through the socket", func() {
+		snapshot = DtachSnapshot{
+			{PID: 90, PPID: 1, TTY: "??", Args: server},
+			{PID: 100, PPID: 90, TTY: "ttys009", Args: "claude"},
+			{PID: 91, PPID: 50, TTY: "ttys001", Args: server},
+		}
+		log.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys001"}}
+		gomega.Expect(use()).To(gomega.Succeed())
+		gomega.Expect(log.calls).To(gomega.Equal([]string{
+			"read pane 7 escapes=true scrollback=0", `type socket /tmp/s.sock "hi"`,
+		}))
+	})
+
+	ginkgo.DescribeTable("captures the screen of a dtach session no WezTerm pane shows",
+		func(panesErr error) {
+			snapshot = DtachSnapshot{
+				{PID: 90, PPID: 1, TTY: "??", Args: server},
+				{PID: 100, PPID: 90, TTY: "ttys009", Args: "claude"},
+			}
+			log.panesErr = panesErr
+			gomega.Expect(use()).To(gomega.Succeed())
+			gomega.Expect(log.calls).To(gomega.Equal([]string{
+				"read socket /tmp/s.sock ttys009", `type socket /tmp/s.sock "hi"`,
+			}))
+		},
+		ginkgo.Entry("detached", nil),
+		ginkgo.Entry("WezTerm is not running", stderrors.New("no mux")),
+	)
+
+	ginkgo.DescribeTable("finds no terminal rather than a wrong one",
+		func(arrange func()) {
+			arrange()
+			gomega.Expect(use()).NotTo(gomega.Succeed())
+			gomega.Expect(log.calls).To(gomega.BeEmpty())
+		},
+		ginkgo.Entry("the process is gone", func() {}),
+		ginkgo.Entry("the pid belongs to another program now", func() {
+			snapshot = DtachSnapshot{{PID: 100, PPID: 50, TTY: "ttys001", Args: "vim"}}
+			log.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys001"}}
+		}),
+		ginkgo.Entry("no pane has its terminal", func() {
+			snapshot = DtachSnapshot{{PID: 100, PPID: 50, TTY: "ttys001", Args: "claude"}}
+		}),
+		ginkgo.Entry("two panes claim its terminal", func() {
+			snapshot = DtachSnapshot{{PID: 100, PPID: 50, TTY: "ttys001", Args: "claude"}}
+			log.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys001"}, {PaneID: 8, TTYName: "/dev/ttys001"}}
+		}),
+		ginkgo.Entry("the pane list cannot be read", func() {
+			snapshot = DtachSnapshot{{PID: 100, PPID: 50, TTY: "ttys001", Args: "claude"}}
+			log.panesErr = stderrors.New("no mux")
+		}),
+		ginkgo.Entry("the process table cannot be read", func() { snapErr = stderrors.New("ps failed") }),
+		ginkgo.Entry("the registry cannot be read", func() { registry.err = stderrors.New("unreadable") }),
+	)
+})
+
+type fakeTabTerminalRegistry struct {
+	SessionRegistry
+	entries []RegistryEntry
+	err     error
+}
+
+func (f *fakeTabTerminalRegistry) Entries(context.Context) ([]RegistryEntry, error) {
+	return f.entries, f.err
+}
+
+var _ = ginkgo.Describe("captureScreen", func() {
+	ginkgo.It("returns what a program draws on a terminal of the given size", func() {
+		cmd := exec.Command("/bin/sh", "-c", "stty size; printf 'done'; sleep 30")
+		screen, err := captureScreen(context.Background(), cmd, 33, 111, 5*time.Second, 200*time.Millisecond)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(screen).To(gomega.ContainSubstring("33 111"))
+		gomega.Expect(screen).To(gomega.HaveSuffix("done"))
+		gomega.Expect(cmd.ProcessState).NotTo(gomega.BeNil(), "the program must not outlive the capture")
+	})
+
+	ginkgo.It("reports a program that draws nothing", func() {
+		_, err := captureScreen(context.Background(), exec.Command("/usr/bin/true"), 24, 80,
+			300*time.Millisecond, 50*time.Millisecond)
+		gomega.Expect(err).To(gomega.HaveOccurred())
+	})
+})
