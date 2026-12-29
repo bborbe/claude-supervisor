@@ -8,7 +8,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/bborbe/claude-supervisor/pkg/answeredattribution"
 	"github.com/bborbe/claude-supervisor/pkg/attentionanswer"
 	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 )
@@ -55,24 +54,34 @@ func cardFromItem(item map[string]any, now time.Time) Card {
 		// Closed with no answer recorded: no operator answer can arrive on it any more.
 		return Card{Expired: true}
 	}
+	// Only a positively attributed operator answer counts. The `answerer` field is
+	// self-asserted (any arm can pass `--answerer operator`), so it is never trusted: the
+	// answer must carry the operator's own arm, no manager resolution, and a client record
+	// with no automation flag. A manager's answer, a gate-answerer answer, a scripted
+	// client and an unattributed record are all "not the operator's".
+	if !operatorAnswered(item) {
+		return Card{ByManager: true, DedupKey: cardDedupKey(item)}
+	}
 	kind, _ := answer["kind"].(string)
 	switch kind {
 	case "skip", "hidden":
-		return Card{Declined: true}
+		return Card{Declined: true, DedupKey: cardDedupKey(item)}
 	}
 	value, _ := answer["value"].(string)
-	answerer, _ := answer["answerer"].(string)
-	// An option answer posted through `attention-answer` carries no `answerer`, so an
-	// absent one is never the operator's by default: it must be positively attributed —
-	// the operator's own arm, no manager resolution, and a client record with no
-	// automation flag. Everything else (a manager's answer, a scripted client) is not.
-	if answerer == "operator" || (answerer == "" && operatorAnswered(item)) {
-		return Card{Answered: value}
-	}
-	return Card{ByManager: true}
+	return Card{Answered: value, DedupKey: cardDedupKey(item)}
 }
 
-// operatorAnswered reports whether an answer with no `answerer` field is the operator's own.
+// cardDedupKey is the card's dedup key as the store holds it. It binds an answer to the
+// exact list the card asked about.
+func cardDedupKey(item map[string]any) string {
+	key, _ := item["dedup_key"].(string)
+	return key
+}
+
+// operatorAnswered reports whether the answer on this card is the operator's own: the
+// operator's arm, no manager resolution, and a client record with no automation flag. The
+// same rule for every answer kind — an operator dismissal is a decline, a manager
+// dismissal is not.
 func operatorAnswered(item map[string]any) bool {
 	answeredBy, _ := item["answered_by"].(string)
 	if !attentionanswer.IsOperatorArm(answeredBy) {
@@ -82,7 +91,14 @@ func operatorAnswered(item map[string]any) bool {
 	if resolvedBy, _ := item["resolved_by"].(string); resolvedBy != "" {
 		return false
 	}
-	return answeredattribution.OperatorAnswered(item)
+	client, ok := item["answered_client"].(map[string]any)
+	if !ok {
+		return false
+	}
+	if automation, ok := client["automation"].(bool); ok && automation {
+		return false
+	}
+	return true
 }
 
 // cardDeadline is the card's expires_at, else created_at plus the store's default life.

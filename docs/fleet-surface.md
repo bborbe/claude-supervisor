@@ -1327,14 +1327,18 @@ empty, and a client record exists with no automation flag; any other arm (a mana
 answerer), a set `resolved_by`, a missing client record or an `automation: true` client is
 not a confirmation and the card is asked again. A card whose `expires_at` has passed, or that the store no longer
 holds, is asked again too; a dismissal or hidden card is a decline. `state` is `post` (post
-one card with `attention-ask post --dedup-key` and store its id in `criteria_confirm_card`
-on the subject, `<key>:<item id>`), `waiting` (the stored card is still open), `confirmed`
-(the operator chose `confirm`: write `record` to `criteria_confirmed_items`) or `declined`
-(write `key` to `criteria_declined_key`, so the same list is not asked again). A confirmation
-is by the item text's hash, never a timestamp, and `record` keeps the earlier confirmations
-that still match an item, so confirming one change never revokes another; any rewording
-changes the hash and the item is refused again until confirmed. The confirmed item then
-approves in the manager's own round. The fields live on the subject page, and the tests are
+one card with `attention-ask post --dedup-key`, then write the entry's `append` plus the
+printed item id to `criteria_confirm_card` on the subject — entries `<key>:<item id>:<hashes>`
+separated by `;`, so earlier entries are kept), `waiting` (the stored card is still open),
+`confirmed` (the operator chose `confirm`: write `record` to `criteria_confirmed_items`) or
+`declined` (write `key` to `criteria_declined_key`, so the same list is not asked again). A
+confirmation is by the item text's hash, never a timestamp, and `record` keeps the earlier
+confirmations that still match an item, so confirming one change never revokes another; any
+rewording changes the hash and the item is refused again until confirmed. `criteria_confirmed_items`
+is manager-writable, so the decision never trusts it on its own: each hash is re-checked
+against a stored entry whose hashes hash to its key and whose card the store says the
+operator answered `confirm` with that same dedup key; anything else confirms nothing. The
+confirmed item then approves in the manager's own round. The fields live on the subject page, and the tests are
 `pkg/managerapproval`.
 
 ⚠️ **The `check-resume-flag-clause.py` linter that pinned this was retired on 2026-11-20 with the thin-caller rewrite; the predicate it parsed now has **no linter successor**, so this bullet is prose-only until one is written.**, which parses the gate's `not parked`

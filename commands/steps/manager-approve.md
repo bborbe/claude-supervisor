@@ -44,7 +44,7 @@ PAYLOAD
 
   A failed command stops that row: set both fields back to `""`, report it and go on with the next. Do not spawn here: the row reaches the drive leg like any approved row, and its readiness audit still applies.
 - **`refused[]`** — print `<name> — <reason>` in the round's table. Every one stays the operator's. `item-changed-since-approval`: the item was reworded since the subject was approved. `subject-approval-not-recorded`: the subject has no approval to compare with. `operator-answered`: the operator already answered a card naming the row, and `card` is its id. `attention-ask poll` it: an answer that approves the row by name is acted on as `commands/steps/goal-gates.md` acts on `ANSWERED:`, any other turned it down. `operator-answer-unreadable`: a card naming the row cannot be read; report it, never treat it as unanswered. When the store no longer holds the card, only the operator's own approval moves the row.
-- **`confirm[]`** — the subject's changed closing items (or a subject with no recorded approval) need the operator's one-time confirmation. Each entry carries the subject, its `kind`, the changed `items` verbatim, `hashes`, `key` (this kind, subject and exact list), `dedup_key`, `state`, `card` and `record`; `<kind>` and `$SUBJECT_NAME` below are the entry's `kind` and `subject` (the subject page title). The decision reads the stored card itself; **never poll it with `attention-ask poll`** — that prints `ANSWERED` for a manager's answer too, and only an operator answer counts. Act on `state`:
+- **`confirm[]`** — the subject's changed closing items (or a subject with no recorded approval) need the operator's one-time confirmation. Each entry carries the subject, its `kind`, the changed `items` verbatim, `hashes`, `key` (this kind, subject and exact list), `dedup_key`, `state`, `card`, `append` and `record`; `<kind>` and `$SUBJECT_NAME` below are the entry's `kind` and `subject` (the subject page title). The decision reads the stored card itself; **never poll it with `attention-ask poll`** — that prints `ANSWERED` for a manager's answer too, and only an operator answer counts. Act on `state`:
   - `confirmed` — the operator chose `confirm` on the card stored for this `key`. Write the record; the rows are decided on the next tick:
 
     ```bash
@@ -60,12 +60,12 @@ PAYLOAD
     ```bash
     attention-ask post --producer-kind manager --dedup-key "<dedup_key>" \
       --payload "$PAYLOAD" --option confirm --option "not now" --recommend confirm
-    vault-cli --vault "<vault>" <kind> set "$SUBJECT_NAME" criteria_confirm_card "<key>:<the ITEM_ID: it printed>"
+    vault-cli --vault "<vault>" <kind> set "$SUBJECT_NAME" criteria_confirm_card "<append><the ITEM_ID: it printed>"
     ```
 
-    `$PAYLOAD` names the subject and every string in `items` verbatim; read it through a QUOTED heredoc (an item can carry a backtick or a `$(…)`). No `ITEM_ID:` line → save nothing and report the output.
+    `append` is the value so far with the new entry's `<key>:<hashes>:` added; the item id goes at its end. It keeps every earlier entry, so an earlier confirmation stays verified while this card is open. `$PAYLOAD` names the subject and every string in `items` verbatim; read it through a QUOTED heredoc (an item can carry a backtick or a `$(…)`). No `ITEM_ID:` line → save nothing and report the output.
   - `waiting` — the card for this `key` is still open; write nothing.
 
-  A confirmation is by content, never by time: `record` holds item hashes and keeps the earlier confirmations that still match an item, so never write `hashes` alone. ⚠️ **Never write `criteria_confirmed_items` without the card's operator answer** — that is approving your own criteria. A changed list has a new `key` and is asked once more.
+  A confirmation is by content, never by time: `record` holds item hashes and keeps the earlier confirmations that still match an item, so never write `hashes` alone. The decision re-checks every written hash against the card the operator answered (the stored entry's hashes must hash to its key, and the card's dedup key must name that key with an operator `confirm` answer), so a hand-written `criteria_confirmed_items` confirms nothing. ⚠️ **Never write `criteria_confirmed_items` without the card's operator answer** — that is approving your own criteria. A changed list has a new `key` and is asked once more.
 
 ⚠️ **Exit 2 means no decision.** Print the stderr line and approve nothing this tick.
