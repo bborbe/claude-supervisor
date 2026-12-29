@@ -61,6 +61,12 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("brew prefix with expansion", "brew --prefix $FORMULA", "manager"),
 		ginkgo.Entry("brew info with expansion", "brew info --json=v2 $FORMULA", "manager"),
 		ginkgo.Entry("value-taking flag on another formula", "brew upgrade --language en firefox", "manager"),
+		ginkgo.Entry("foreign cask with spaced input redirect", "brew upgrade --cask firefox < /dev/null", "manager"),
+		ginkgo.Entry("foreign cask with spaced both-stream redirect", "brew upgrade --cask firefox >& /dev/null", "manager"),
+		ginkgo.Entry("env -S brew info", "env -S 'brew info attention-controller'", "manager"),
+		ginkgo.Entry("xargs brew info", "xargs brew info attention-controller", "manager"),
+		ginkgo.Entry("xargs formula-only upgrade", "xargs brew upgrade --formula", "manager"),
+		ginkgo.Entry("xargs formula-only install", "xargs brew install --formula firefox", "manager"),
 		ginkgo.Entry("harmless read-only command", "ls -la", "allowlist"),
 	)
 
@@ -119,6 +125,25 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 		ginkgo.Entry("value-taking flag on cask upgrade", "brew upgrade --cask --appdir /Applications", "own-daemon-install"),
 		ginkgo.Entry("expansion operand", "brew upgrade --cask $CASK", ""),
 		ginkgo.Entry("nested substitution operand", "brew upgrade --cask $(echo claude-wrapper)", ""),
+		ginkgo.Entry("glob operand", "brew install claude-*", "unverifiable"),
+		ginkgo.Entry("verb-position expansion", "brew $VERB claude-wrapper", "unverifiable"),
+		ginkgo.Entry("verb-position expansion with cask flag", "brew $VERB --cask claude-wrapper", "unverifiable"),
+		ginkgo.Entry("verb-position substitution", "brew $(echo upgrade) --cask claude-wrapper", "unverifiable"),
+		ginkgo.Entry("xargs stdin operand", "echo attention-controller | xargs brew install", "unverifiable"),
+		ginkgo.Entry("xargs stdin operand with flags", "xargs -n 1 brew install", "unverifiable"),
+		ginkgo.Entry("xargs stdin operand with foreign cask", "xargs brew install --cask firefox", "unverifiable"),
+		ginkgo.Entry("xargs explicit own cask", "xargs -n 1 brew install --cask claude-wrapper", "own-daemon-install"),
+		ginkgo.Entry("xargs operand-less upgrade", "xargs -n 1 brew upgrade", "own-daemon-install"),
+		ginkgo.Entry("env -S install", "env -S 'brew install claude-wrapper'", "own-daemon-install"),
+		ginkgo.Entry("env -S upgrade", `env -S "brew upgrade --cask attention-controller"`, "own-daemon-install"),
+		ginkgo.Entry("env --split-string install", "env --split-string='brew reinstall claude-wrapper'", "own-daemon-install"),
+		ginkgo.Entry("env -S attached install", "env -S'brew install claude-wrapper'", "own-daemon-install"),
+		ginkgo.Entry("spaced both-stream redirect after upgrade", "brew upgrade >& /dev/null", "own-daemon-install"),
+		ginkgo.Entry("spaced stderr both-stream redirect after upgrade", "brew upgrade 2>& /dev/null", "own-daemon-install"),
+		ginkgo.Entry("xargs spaced both-stream redirect", "xargs -n 1 brew upgrade >& /dev/null", "own-daemon-install"),
+		ginkgo.Entry("xargs spaced stderr both-stream redirect", "xargs -n 1 brew upgrade 2>& /dev/null", "own-daemon-install"),
+		ginkgo.Entry("spaced input redirect", "brew upgrade < /dev/null", "own-daemon-install"),
+		ginkgo.Entry("cask upgrade with spaced input redirect", "brew upgrade --cask claude-wrapper < /dev/null", "own-daemon-install"),
 	)
 
 	ginkgo.It("does not panic on a redirect-only loop body", func() {
@@ -127,6 +152,14 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 			verdict = TierFor("Bash", map[string]any{"command": "for f in out; do > $f; done"}, entries, Context{})
 		}).NotTo(gomega.Panic())
 		gomega.Expect(verdict.Tier).To(gomega.Equal("manager"))
+	})
+
+	ginkgo.It("does not panic when xargs has only redirect targets", func() {
+		for _, command := range []string{"> xargs > /dev/null", "xargs > /dev/null", "> /dev/null xargs"} {
+			gomega.Expect(func() {
+				TierFor("Bash", map[string]any{"command": command}, entries, Context{})
+			}).NotTo(gomega.Panic(), command)
+		}
 	})
 
 	ginkgo.It("never panics and never rates an own-daemon install manager across wrappers, redirects and operands", func() {
@@ -192,7 +225,9 @@ var _ = ginkgo.Describe("own-daemon-install", func() {
 								"Bash", map[string]any{"command": cmd}, entries, Context{},
 							)
 						}).NotTo(gomega.Panic(), "command %q", cmd)
-						wantOperator := operand.own || (operand.name == "none" && verb == "upgrade")
+						wantOperator := operand.own ||
+							(operand.name == "none" && verb == "upgrade") ||
+							wrapper == "xargs"
 						if wantOperator {
 							gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),
 								"command %q (wrapper=%s redirect=%s)", cmd, wrapper, redirect)

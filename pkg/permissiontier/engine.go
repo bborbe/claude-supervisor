@@ -329,15 +329,19 @@ func segmentForm(
 			}
 		}
 		if len(rest) > 0 {
-			cleanRest := make([]string, 0, len(cleanArgv))
-			for _, arg := range cleanArgv[1:] {
-				if !strings.HasPrefix(arg, "-") {
-					cleanRest = append(cleanRest, arg)
-				}
-			}
-			form, err := checkArgv(env, rest, cleanRest)
+			// The clean view stays the unfiltered xargs argv: filtering flags here
+			// would drop `--formula` before the own-daemon view reads it.
+			form, err := checkArgv(env, rest, cleanArgv)
 			if err != nil || form != "" {
 				return form, err
+			}
+		}
+		if cmd, ok := xargsCommand(cleanArgv); ok {
+			if form := ownDaemonInstallForm(cmd); form != "" {
+				return form, nil
+			}
+			if form := ownDaemonXargsForm(cmd); form != "" {
+				return form, nil
 			}
 		}
 	}
@@ -371,6 +375,14 @@ func segmentForm(
 		for i := 1; i < len(cleanRaw); i++ {
 			if form := ownDaemonInstallForm(cleanRaw[i:]); form != "" {
 				return form, nil
+			}
+			if cmd, ok := xargsCommand(cleanRaw[i:]); ok {
+				if form := ownDaemonInstallForm(cmd); form != "" {
+					return form, nil
+				}
+				if form := ownDaemonXargsForm(cmd); form != "" {
+					return form, nil
+				}
 			}
 		}
 	}

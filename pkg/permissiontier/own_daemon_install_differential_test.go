@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
-	"testing"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -202,59 +201,16 @@ func loadBaseline() map[string]string {
 	return table
 }
 
-// TestGenerateOwnDaemonBaseline writes the compact origin/master golden table
-// when BASELINE_BIN names a classifier built from origin/master.
-func TestGenerateOwnDaemonBaseline(t *testing.T) {
-	bin := os.Getenv("BASELINE_BIN")
-	if bin == "" {
-		t.Skip("BASELINE_BIN not set")
+// ownDaemonInstallShape reports whether a command names a brew install verb
+// (or a brew expansion that could resolve to one), so an unverifiable upward
+// move is attributable to the own-daemon form and not some other rule.
+func ownDaemonInstallShape(cmd string) bool {
+	if !strings.Contains(cmd, "brew") {
+		return false
 	}
-	gomega.RegisterTestingT(t)
-	corpus := differentialCorpus()
-	generated := generatedSet()
-	compact := compactBaseline{
-		Source: "origin/master 494d94f95 (v0.604.3) built with `go build` and queried " +
-			"via `permission-tier --tool Bash --input -`",
-		GeneratedDefault:   "manager",
-		GeneratedOverrides: map[string]string{},
-		OtherTiers:         map[string][]string{"manager": {}, "operator": {}, "allowlist": {}},
-	}
-	for _, cmd := range corpus {
-		command := exec.Command(bin, "permission-tier", "--tool", "Bash", "--input", "-")
-		command.Stdin = strings.NewReader(cmd)
-		var out, errOut bytes.Buffer
-		command.Stdout = &out
-		command.Stderr = &errOut
-		if err := command.Run(); err != nil {
-			t.Fatalf("baseline failed for %q: %v %s", cmd, err, errOut.String())
-		}
-		var verdict struct {
-			Tier string `json:"tier"`
-		}
-		if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &verdict); err != nil {
-			t.Fatalf("parse baseline for %q: %v (%s)", cmd, err, out.String())
-		}
-		if generated[cmd] {
-			if verdict.Tier != compact.GeneratedDefault {
-				compact.GeneratedOverrides[cmd] = verdict.Tier
-			}
-			continue
-		}
-		compact.OtherTiers[verdict.Tier] = append(compact.OtherTiers[verdict.Tier], cmd)
-	}
-	for tier := range compact.OtherTiers {
-		sort.Strings(compact.OtherTiers[tier])
-	}
-	if err := os.MkdirAll("testdata", 0o755); err != nil {
-		t.Fatal(err)
-	}
-	payload, err := json.MarshalIndent(compact, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(baselinePath, payload, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	return strings.Contains(cmd, "install") || strings.Contains(cmd, "upgrade") ||
+		strings.Contains(cmd, "reinstall") || strings.Contains(cmd, "$VERB") ||
+		strings.Contains(cmd, "$CASKS")
 }
 
 var _ = ginkgo.Describe("differential against origin/master", func() {
@@ -272,9 +228,59 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				"command %q moved from %s to %s", cmd, base, verdict.Tier)
 			gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
 			gomega.Expect(*verdict.Form == "own-daemon-install" ||
-				(*verdict.Form == "unverifiable" && strings.Contains(cmd, "brew"))).
+				(*verdict.Form == "unverifiable" && ownDaemonInstallShape(cmd))).
 				To(gomega.BeTrue(),
 					"non own-daemon command %q moved from %s to %s", cmd, base, verdict.Tier)
 		}
+	})
+
+	// The compact origin/master golden table is regenerated when BASELINE_BIN
+	// names a classifier built from origin/master and BASELINE_SOURCE names the
+	// revision it came from; the source is never hand-written.
+	ginkgo.It("generates the compact baseline when BASELINE_BIN is set", func() {
+		bin := os.Getenv("BASELINE_BIN")
+		if bin == "" {
+			ginkgo.Skip("BASELINE_BIN not set")
+		}
+		source := os.Getenv("BASELINE_SOURCE")
+		gomega.Expect(source).NotTo(gomega.BeEmpty(),
+			"BASELINE_SOURCE must name the origin/master revision the binary was built from")
+		corpus := differentialCorpus()
+		generated := generatedSet()
+		compact := compactBaseline{
+			Source:             source,
+			GeneratedDefault:   "manager",
+			GeneratedOverrides: map[string]string{},
+			OtherTiers:         map[string][]string{"manager": {}, "operator": {}, "allowlist": {}},
+		}
+		for _, cmd := range corpus {
+			command := exec.Command(bin, "permission-tier", "--tool", "Bash", "--input", "-")
+			command.Stdin = strings.NewReader(cmd)
+			var out, errOut bytes.Buffer
+			command.Stdout = &out
+			command.Stderr = &errOut
+			err := command.Run()
+			gomega.Expect(err).NotTo(gomega.HaveOccurred(),
+				"baseline failed for %q: %s", cmd, errOut.String())
+			var verdict struct {
+				Tier string `json:"tier"`
+			}
+			gomega.Expect(json.Unmarshal(bytes.TrimSpace(out.Bytes()), &verdict)).
+				To(gomega.Succeed(), "parse baseline for %q (%s)", cmd, out.String())
+			if generated[cmd] {
+				if verdict.Tier != compact.GeneratedDefault {
+					compact.GeneratedOverrides[cmd] = verdict.Tier
+				}
+				continue
+			}
+			compact.OtherTiers[verdict.Tier] = append(compact.OtherTiers[verdict.Tier], cmd)
+		}
+		for tier := range compact.OtherTiers {
+			sort.Strings(compact.OtherTiers[tier])
+		}
+		gomega.Expect(os.MkdirAll("testdata", 0o755)).To(gomega.Succeed())
+		payload, err := json.MarshalIndent(compact, "", "  ")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(os.WriteFile(baselinePath, payload, 0o644)).To(gomega.Succeed())
 	})
 })

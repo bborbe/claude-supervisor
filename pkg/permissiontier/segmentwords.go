@@ -5,6 +5,7 @@
 package permissiontier
 
 import (
+	"path"
 	"regexp"
 	"strings"
 )
@@ -66,10 +67,14 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 		return nil, nil, nil, nil, err
 	}
 	kept := make([]string, 0, len(toks))
+	cleanKept := make([]string, 0, len(toks))
 	tail := make([]string, 0, 2)
 	writes := make([]string, 0, 2)
 	nextIsWrite := false
+	skipCleanNext := false
 	for _, token := range toks {
+		dropClean := skipCleanNext
+		skipCleanNext = false
 		if nextIsWrite {
 			nextIsWrite = false
 			// A leading redirect must not become argv[0].
@@ -80,11 +85,17 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 		// `x>~/f` is one shlex word: `x` plus a redirect.
 		if idx := strings.IndexByte(token, '>'); idx >= 0 && !redirectPattern.MatchString(token) {
 			kept = append(kept, token[:idx])
+			if !dropClean {
+				cleanKept = append(cleanKept, token[:idx])
+			}
 			token = token[idx:]
 		}
 		match := redirectPattern.FindStringSubmatch(token)
 		if match == nil {
 			kept = append(kept, token)
+			if !dropClean {
+				cleanKept = append(cleanKept, token)
+			}
 			continue
 		}
 		op := match[1]
@@ -92,6 +103,11 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 		isOutput := op != "<"
 		if target == "" {
 			nextIsWrite = isOutput
+			if !isOutput {
+				// A spaced input redirect (`brew upgrade < /dev/null`) keeps its
+				// target in the master argv but not in the clean view.
+				skipCleanNext = true
+			}
 			continue
 		}
 		if fdOrDash.MatchString(target) {
@@ -106,7 +122,7 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 		}
 	}
 	env, argv := stripSegmentWords(append(append([]string{}, kept...), tail...))
-	_, cleanArgv := stripSegmentWords(append([]string{}, kept...))
+	cleanArgv := cleanSegmentWords(append([]string{}, cleanKept...))
 	return env, argv, cleanArgv, writes, nil
 }
 
@@ -145,6 +161,88 @@ func stripSegmentWords(toks []string) (map[string]string, []string) {
 	return env, toks
 }
 
+// cleanSegmentWords is stripSegmentWords for the clean view: it also expands
+// `env -S <string>` so a quoted split-string cannot hide `brew install …`.
+func cleanSegmentWords(toks []string) []string {
+	for len(toks) > 0 && keywordWords[toks[0]] {
+		toks = toks[1:]
+	}
+	for len(toks) > 0 && envPattern.MatchString(toks[0]) {
+		toks = toks[1:]
+	}
+	for len(toks) > 0 && passthroughWords[toks[0]] {
+		toks = toks[1:]
+		for len(toks) > 0 && (strings.HasPrefix(toks[0], "-") || durationPattern.MatchString(toks[0])) {
+			toks = toks[1:]
+		}
+	}
+	if len(toks) > 1 && path.Base(toks[0]) == "env" {
+		expanded, err := expandEnvArgv(toks)
+		if err != nil {
+			// Keep the env word so ownDaemonInstallForm reports the command
+			// unverifiable instead of dropping it.
+			return toks
+		}
+		return expanded
+	}
+	return toks
+}
+
+// expandEnvArgv expands an `env` invocation — its assignments, flags and the
+// `-S` / `--split-string` string that env splits into words — to the command
+// argv it runs. A non-env argv is returned unchanged.
+func expandEnvArgv(argv []string) ([]string, error) {
+	if len(argv) == 0 || path.Base(argv[0]) != "env" {
+		return argv, nil
+	}
+	args := argv[1:]
+	words := make([]string, 0, len(args))
+	for i := 0; i < len(args); {
+		arg := args[i]
+		switch {
+		case arg == "--":
+			words = append(words, args[i+1:]...)
+			return words, nil
+		case arg == "-S" || arg == "--split-string":
+			if i+1 >= len(args) {
+				return nil, unverifiable("env %s with no string", arg)
+			}
+			split, err := splitWords(args[i+1])
+			if err != nil {
+				return nil, err
+			}
+			words = append(words, split...)
+			i += 2
+		case strings.HasPrefix(arg, "--split-string="):
+			split, err := splitWords(strings.TrimPrefix(arg, "--split-string="))
+			if err != nil {
+				return nil, err
+			}
+			words = append(words, split...)
+			i++
+		case strings.HasPrefix(arg, "-S") && len(arg) > 2:
+			split, err := splitWords(arg[2:])
+			if err != nil {
+				return nil, err
+			}
+			words = append(words, split...)
+			i++
+		case envPattern.MatchString(arg):
+			i++
+		case strings.HasPrefix(arg, "-"):
+			if arg == "-u" || arg == "--unset" || arg == "-C" || arg == "--chdir" {
+				i += 2
+			} else {
+				i++
+			}
+		default:
+			words = append(words, args[i:]...)
+			return words, nil
+		}
+	}
+	return words, nil
+}
+
 // stripRedirectTokens drops redirect operators and their targets from a raw
 // token list, leaving the wrapper tokens a suffix scan needs while keeping
 // redirect targets out of the own-daemon view.
@@ -167,8 +265,15 @@ func stripRedirectTokens(tokens []string) []string {
 			out = append(out, token)
 			continue
 		}
-		if match[2] == "" {
+		// `>&` and `N>&` match as `>` plus a `&` target; the real target is the
+		// next token, exactly as in parseSegment.
+		target := strings.TrimLeft(match[2], "&")
+		if target == "" {
 			skipNext = true
+			continue
+		}
+		if fdOrDash.MatchString(target) {
+			continue
 		}
 	}
 	return out
