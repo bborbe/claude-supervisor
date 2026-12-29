@@ -106,6 +106,17 @@ change: a subject the (new) process has not seen whose stored digest is younger
 than two intervals was ticked just before the restart, so it is not new and its
 change wakes.
 
+**A digest change that moves no wake input wakes nobody.** The tick stores the
+wake inputs it saw (`wake` in the state file) and compares them with the previous
+tick's: a change to `met`, `defer_date`, `deferred`, `blocked_by`,
+`operator_flagged`, `declared_wait`, `status` or `phase` wakes; `stuck` wakes on
+its rising edge only; a row added wakes unless its inputs equal a removed row's
+(a rename). A session-id change, a row removed, a rename and a stuck falling wake
+nobody, and the skip is logged as `WAKE skipped (non-actionable change:
+<reasons>)`. A sleep-state flip wakes on its own — the digest's `|asleep` suffix
+moves while the rows are identical. A state written before the `wake` map
+existed, or an unreadable state, fails open and wakes.
+
 Every pass logs `sweep-gate subjects: configured=N armed=M added=K [<names>]`,
 including a pass that adds nothing, and a second `withheld=` line naming each
 live arm marker it could not tick and why — another subject, another vault, an

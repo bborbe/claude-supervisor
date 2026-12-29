@@ -37,6 +37,14 @@ type State struct {
 	Members    int                  `json:"members"`
 	BusySince  map[string]BusyStamp `json:"busy_since"`
 	RecordedAt string               `json:"recorded_at"`
+	// Wake is the previous tick's per-row wake inputs, the baseline the wake
+	// decision compares against. Absent on a state written before this field
+	// existed: a nil map fails the decision open, so the first change after the
+	// upgrade wakes exactly as it did before.
+	Wake map[string]WakeInput `json:"wake,omitempty"`
+	// Asleep is the previous tick's sleep state, so a sleep-state flip — whose
+	// digest suffix moves while the rows are identical — wakes on its own.
+	Asleep bool `json:"asleep,omitempty"`
 }
 
 // Settled is the settled-ask memory for one subject.
