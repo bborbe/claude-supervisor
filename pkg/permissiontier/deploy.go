@@ -386,7 +386,7 @@ func couldBeBrewHead(head string) bool {
 	if strings.ContainsAny(base, "$`{}()\\") || strings.Contains(base, "__SUBST__") {
 		return true
 	}
-	ok, err := path.Match(base, "brew")
+	ok, err := path.Match(strings.ReplaceAll(base, "[!", "[^"), "brew")
 	if err != nil {
 		return true
 	}
@@ -405,6 +405,22 @@ func hasExpansionOrInstallVerb(args []string) bool {
 		}
 		if strings.Contains(arg, "$") || strings.Contains(arg, "`") ||
 			strings.Contains(arg, "__SUBST__") || strings.ContainsAny(arg, "{}()") {
+			return true
+		}
+		if strings.ContainsAny(arg, "*?[") && couldMatchInstallVerb(arg) {
+			return true
+		}
+	}
+	return false
+}
+
+// couldMatchInstallVerb reports whether a glob argument could expand to a
+// Homebrew install verb (`inst*`, `upgrad?`). A glob operand of find or grep
+// (`*.png`, `*.md`) matches no install verb.
+func couldMatchInstallVerb(arg string) bool {
+	pattern := strings.ReplaceAll(arg, "[!", "[^")
+	for verb := range brewInstallVerbs {
+		if ok, err := path.Match(pattern, verb); err == nil && ok {
 			return true
 		}
 	}

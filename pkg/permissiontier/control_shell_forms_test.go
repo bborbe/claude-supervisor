@@ -88,5 +88,17 @@ var _ = ginkgo.Describe("shell control forms with variable operands", func() {
 		ginkgo.Entry("glob command word with verb expansion only",
 			`br?w $VERB`,
 			"unverifiable"),
+		ginkgo.Entry("glob command word with glob verb",
+			`br?w inst* claude-wrapper`,
+			"unverifiable"),
+		ginkgo.Entry("glob command word with glob upgrade verb",
+			`br?w upgrad? claude-wrapper`,
+			"unverifiable"),
+		ginkgo.Entry("negated bracket command word with install verb",
+			`[!x]rew install claude-wrapper`,
+			"unverifiable"),
+		ginkgo.Entry("negated bracket command word with verb expansion",
+			`[!x]rew $V claude-wrapper`,
+			"unverifiable"),
 	)
 })
