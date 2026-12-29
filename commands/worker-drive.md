@@ -495,7 +495,7 @@ Every rule above still applies to the fallback text.
 **Manager first.** Everything this run wants a decision on goes through `attention-ask post`, which routes it to your nearest live manager and lets it reach the operator only when the gate is **operator-only by form**, the manager **declined**, **no manager above is live**, or the manager **did not answer within one round**.
 
 - **A risky step gets the manager's advice, even mid-run, then its own card**: `docs/attention-and-delegation.md` § 8. **Rewording a criterion skips the manager**: an `approve:` on your own card.
-- ⚠️ **Never a second ask, never one earlier in the run.** A mid-turn question waits for the close.
+- **No second ask, none earlier in the run.** Except risky-step advice, a question waits for the close.
 - **Nothing to ask → no message and no modal.** An empty ask is an interruption, not a closer.
 - **One card per ask.** A waiting-verb closer mints its own; never add a `📣 Board:` line on top.
 - ⚠️ **Why a message here and a card on the manager tier.** A worker ends its turn on the answer; a manager round's next tick is a scheduled wakeup, so a modal there stalls its schedule (`commands/steps/manager-gates.md`).
