@@ -389,13 +389,13 @@ func registerLocked(
 		return nil, err
 	}
 	if task != "" {
-		if err := writeTaskKey(ctx, deps.VaultCLI, task, record, event, previousEvent, vault, action, deps.Now()); err != nil {
+		if err := writeTaskKey(ctx, deps.VaultCLI, task, record, event, vault, action, deps.Now()); err != nil {
 			return nil, err
 		}
 	}
 	result := &registerResult{record: record, created: created}
 	if reparked {
-		moved, moveErr := advanceMembers(ctx, deps.VaultCLI, record, event, previousEvent, record.RecheckAt, vault, task, action, deps.Now())
+		moved, moveErr := advanceMembers(ctx, deps.VaultCLI, record, event, record.RecheckAt, vault, task, action, deps.Now())
 		if moveErr != nil {
 			result.moved = moved
 			return result, moveErr
