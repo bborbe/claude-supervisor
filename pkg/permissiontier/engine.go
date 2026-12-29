@@ -428,8 +428,10 @@ func segmentForm(
 			if form := ownDaemonInstallForm(cleanRaw[i:]); form != "" {
 				return form, nil
 			}
-			if form := ownDaemonUnsafeHeadForm(cleanRaw[i:]); form != "" {
-				return form, nil
+			if base != "find" || findExecCommandAt(cleanRaw, i) {
+				if form := ownDaemonUnsafeHeadForm(cleanRaw[i:]); form != "" {
+					return form, nil
+				}
 			}
 			if cmd, ok := xargsCommand(cleanRaw[i:]); ok {
 				if form := ownDaemonInstallForm(cmd); form != "" {

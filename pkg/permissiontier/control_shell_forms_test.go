@@ -37,6 +37,7 @@ var _ = ginkgo.Describe("shell control forms with variable operands", func() {
 		ginkgo.Entry("find with glob operands", `find . -name 'a*' -o -name 'b*'`),
 		ginkgo.Entry("grep with glob pattern", `grep -o '\[\[[^]]*\]\]' file`),
 		ginkgo.Entry("for loop with [ ] body", `for f in a b; do [ -e "$f" ] && echo x; done`),
+		ginkgo.Entry("path-qualified [ test", `/bin/[ -f x ]`),
 	)
 
 	ginkgo.DescribeTable("own-daemon installs inside control forms stay operator",
@@ -99,6 +100,15 @@ var _ = ginkgo.Describe("shell control forms with variable operands", func() {
 			"unverifiable"),
 		ginkgo.Entry("negated bracket command word with verb expansion",
 			`[!x]rew $V claude-wrapper`,
+			"unverifiable"),
+		ginkgo.Entry("glob command word with bundle verb",
+			`br?w bundle`,
+			"unverifiable"),
+		ginkgo.Entry("timeout value flag hides bundle verb expansion",
+			`timeout 5 $CMD bundle`,
+			"unverifiable"),
+		ginkgo.Entry("POSIX class bracket command word",
+			`[[:alpha:]]rew install claude-wrapper`,
 			"unverifiable"),
 	)
 })

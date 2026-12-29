@@ -355,10 +355,7 @@ var xargsValueFlags = map[string]bool{
 // claude-wrapper` hides `$CMD` behind the wrapper's value flag — and the
 // remaining words read like an own-daemon install if the word were brew.
 func ownDaemonUnsafeHeadForm(argv []string) string {
-	if len(argv) == 0 || envPattern.MatchString(argv[0]) {
-		return ""
-	}
-	if !couldBeBrewHead(argv[0]) || !hasExpansionOrInstallVerb(argv[1:]) {
+	if len(argv) == 0 || envPattern.MatchString(argv[0]) || !couldBeBrewHead(argv[0]) {
 		return ""
 	}
 	if ownDaemonInstallForm(append([]string{"brew"}, argv[1:]...)) != "" {
@@ -367,64 +364,49 @@ func ownDaemonUnsafeHeadForm(argv []string) string {
 	return ""
 }
 
+// findExecTokens are find's action flags that introduce a command word.
+var findExecTokens = map[string]bool{
+	"-exec": true, "-execdir": true, "-ok": true, "-okdir": true,
+}
+
+// findExecCommandAt reports whether argv[i] is the command word find runs
+// after -exec/-execdir/-ok/-okdir, rather than a path/name operand of find.
+func findExecCommandAt(argv []string, i int) bool {
+	return i > 0 && findExecTokens[argv[i-1]]
+}
+
 // couldBeBrewHead reports whether a command word could resolve to `brew`: a
-// literal `brew` basename (a path may carry expansions), an expansion, or a
-// glob that matches `brew` (`br?w`, `bre*`, `*`). A literal different basename
-// (`ast-grep-runner.sh`) or a glob that cannot match `brew` (`a*`, `*.md`) is
-// not a brew candidate; the literal `[` test command is not one either.
+// literal `brew` basename (a path may carry expansions), an expansion, a
+// bracket pattern (`[!x]rew`, `[[:alpha:]]rew`) or a `*`/`?` glob that matches
+// `brew` (`br?w`, `bre*`, `*`). The literal `[`/`[[` test commands (also with
+// a path) and a literal different basename (`ast-grep-runner.sh`) are not brew
+// candidates, and a glob that cannot match `brew` (`a*`, `*.md`) is not one
+// either.
 func couldBeBrewHead(head string) bool {
-	if head == "[" || head == "[[" {
+	base := path.Base(head)
+	if base == "[" || base == "[[" {
 		return false
 	}
-	base := path.Base(head)
 	if base == "brew" {
 		return true
 	}
-	if !strings.ContainsAny(base, "$`*?[]{}()\\") && !strings.Contains(base, "__SUBST__") {
-		return false
-	}
-	if strings.ContainsAny(base, "$`{}()\\") || strings.Contains(base, "__SUBST__") {
+	if strings.ContainsAny(base, "$`") || strings.Contains(base, "__SUBST__") {
 		return true
 	}
-	ok, err := path.Match(strings.ReplaceAll(base, "[!", "[^"), "brew")
+	if idx := strings.IndexByte(base, '['); idx >= 0 {
+		// Any bracket pattern whose literal prefix is a prefix of `brew` could
+		// expand to brew (`[!x]rew`, `[[:alpha:]]rew`, `br[eo]w`); a jq/glob
+		// expression like `.jobs[]` cannot.
+		return strings.HasPrefix("brew", base[:idx])
+	}
+	if !strings.ContainsAny(base, "*?") {
+		return false
+	}
+	ok, err := path.Match(base, "brew")
 	if err != nil {
 		return true
 	}
 	return ok
-}
-
-// hasExpansionOrInstallVerb reports whether args carry a shell expansion or a
-// Homebrew install verb. An expansion command word only fails closed when the
-// rest could be an own-daemon install (`br?w $VERB claude-wrapper`,
-// `$CMD install claude-wrapper`); a glob operand of find or grep carries
-// neither and stays manager.
-func hasExpansionOrInstallVerb(args []string) bool {
-	for _, arg := range args {
-		if brewInstallVerbs[arg] {
-			return true
-		}
-		if strings.Contains(arg, "$") || strings.Contains(arg, "`") ||
-			strings.Contains(arg, "__SUBST__") || strings.ContainsAny(arg, "{}()") {
-			return true
-		}
-		if strings.ContainsAny(arg, "*?[") && couldMatchInstallVerb(arg) {
-			return true
-		}
-	}
-	return false
-}
-
-// couldMatchInstallVerb reports whether a glob argument could expand to a
-// Homebrew install verb (`inst*`, `upgrad?`). A glob operand of find or grep
-// (`*.png`, `*.md`) matches no install verb.
-func couldMatchInstallVerb(arg string) bool {
-	pattern := strings.ReplaceAll(arg, "[!", "[^")
-	for verb := range brewInstallVerbs {
-		if ok, err := path.Match(pattern, verb); err == nil && ok {
-			return true
-		}
-	}
-	return false
 }
 
 // ownDaemonExpandedForm runs the own-daemon checks over the clean argv — the
@@ -480,8 +462,9 @@ func ownDaemonExpandedForm(argv []string, depth int) string {
 			if form := ownDaemonInstallForm(argv[i:]); form != "" {
 				return form
 			}
-			if form := ownDaemonUnsafeHeadForm(argv[i:]); form != "" {
-				return form
+			if (base != "find" || findExecCommandAt(argv, i)) &&
+				ownDaemonUnsafeHeadForm(argv[i:]) != "" {
+				return "unverifiable"
 			}
 			if cmd, ok := xargsCommand(argv[i:]); ok {
 				if form := ownDaemonInstallForm(cmd); form != "" {
