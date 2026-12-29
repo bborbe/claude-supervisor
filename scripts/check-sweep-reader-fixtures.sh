@@ -288,14 +288,19 @@ cat > "$RECEIPTS/sweep-reader-fixtures.readings" <<EOF
 }
 EOF
 
+# Stage the tracked set the reader's step-4 `--blocked-verdicts` call reads
+# (`<slug>.tracked.txt`); without it that call exits usage. The tracked set is
+# task FILE PATHS (the reader's input 1): a bare name that itself ends in `.md`
+# is normalised to the bare stem by `--write-tracked`, which would key the
+# `.md.md` row one `.md` short; a path loses exactly its single `.md` suffix.
+TRACKED_PATH="$(printf '%s\n' "$VAULT/25 Tasks/Orphaned Row.md" "$VAULT/25 Tasks/External Wait Row.md" \
+  "$VAULT/25 Tasks/Human Wait Row.md" "$VAULT/25 Tasks/Document the Record in docs-record.md.md" \
+  | claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-tracked | tail -1)"
+
 cat > "$WORK/prompt.txt" <<EOF
 Sweep the tracked set below in mode: snapshot. All inputs are supplied; do not probe anything yourself.
 
-- tracked set (task file paths):
-  - $VAULT/25 Tasks/Orphaned Row.md
-  - $VAULT/25 Tasks/External Wait Row.md
-  - $VAULT/25 Tasks/Human Wait Row.md
-  - $VAULT/25 Tasks/Document the Record in docs-record.md.md
+- tracked set path (read the names from this file; do NOT re-derive membership): $TRACKED_PATH
 - vault: $VAULT
 - mode: snapshot
 - timestamp: $NOW
@@ -314,15 +319,6 @@ Build the table rows from the Go classifier output (no typed task-name or bucket
   claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-payload
   claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-buckets   # again after the payload
 EOF
-
-# Stage the tracked set the reader's step-4 `--blocked-verdicts` call reads
-# (`<slug>.tracked.txt`); without it that call exits usage. The tracked set is
-# task FILE PATHS (the reader's input 1): a bare name that itself ends in `.md`
-# is normalised to the bare stem by `--write-tracked`, which would key the
-# `.md.md` row one `.md` short; a path loses exactly its single `.md` suffix.
-printf '%s\n' "$VAULT/25 Tasks/Orphaned Row.md" "$VAULT/25 Tasks/External Wait Row.md" \
-  "$VAULT/25 Tasks/Human Wait Row.md" "$VAULT/25 Tasks/Document the Record in docs-record.md.md" \
-  | claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-tracked
 
 echo "Running supervisor:goal-sweep-reader on the fixture vault ($VAULT)…"
 ( cd "$VAULT" && timeout "$READER_TIMEOUT" "$CLAUDE_BIN" -p --plugin-dir "$REPO_ROOT" \
@@ -361,5 +357,87 @@ for name, want in expected.items():
 if "Document the Record in docs-record" in name_to_bucket:
     print("DIFF: the reader stripped .md twice (bucket key 'Document the Record in docs-record')")
     bad += 1
+sys.exit(1 if bad else 0)
+PY
+
+CLASSIFIER_ROWS="$MANAGER_PREDISPATCH_STATE_DIR/sweep-reader-fixtures.classifier-rows.json"
+PAYLOAD="$MANAGER_PREDISPATCH_STATE_DIR/sweep-reader-fixtures.table"
+TRANSCRIPT="$(python3 - "$HOME/.claude/projects" <<'PY'
+import glob, os, sys
+files = []
+for directory in glob.glob(os.path.join(sys.argv[1], "*sweep-reader-fixtures*")):
+    files.extend(glob.glob(os.path.join(directory, "*.jsonl")))
+files = [path for path in files if os.path.isfile(path)]
+print(max(files, key=os.path.getmtime) if files else "")
+PY
+)"
+python3 - "$CLASSIFIER_ROWS" "$PAYLOAD" "$TRANSCRIPT" <<'PY'
+import json, os, sys
+classifier_path, payload_path, transcript_path = sys.argv[1:4]
+expected_names = [
+    "Orphaned Row",
+    "External Wait Row",
+    "Human Wait Row",
+    "Document the Record in docs-record.md",
+]
+bad = 0
+if not os.path.isfile(classifier_path):
+    print(f"FAIL: no classifier rows file at {classifier_path}")
+    bad += 1
+else:
+    rows = json.load(open(classifier_path)).get("rows", [])
+    if len(rows) != 4:
+        print(f"FAIL: classifier rows has {len(rows)} rows, want 4")
+        bad += 1
+    else:
+        print("ok: classifier-rows.json written with 4 rows")
+if not os.path.isfile(payload_path):
+    print(f"FAIL: no payload file at {payload_path}")
+    bad += 1
+else:
+    table = open(payload_path, encoding="utf-8").read()
+    missing = [name for name in expected_names if name not in table]
+    if missing:
+        print(f"FAIL: payload table missing names: {missing}")
+        bad += 1
+    else:
+        print("ok: payload table rendered from classifier rows")
+if not transcript_path or not os.path.isfile(transcript_path):
+    print("FAIL: reader transcript not found — cannot check for typed name lists")
+    bad += 1
+else:
+    typed = 0
+    commands = []
+    with open(transcript_path, encoding="utf-8") as fh:
+        for line in fh:
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            message = record.get("message") or {}
+            content = message.get("content") if isinstance(message, dict) else None
+            if not isinstance(content, list):
+                continue
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                    continue
+                text = json.dumps(block.get("input") or {})
+                if sum(1 for name in expected_names if name in text) >= 2:
+                    typed += 1
+                command = (block.get("input") or {}).get("command")
+                if isinstance(command, str) and "manager-predispatch" in command:
+                    commands.append(command)
+    if typed:
+        print(f"FAIL: {typed} reader tool call(s) carry a typed task-name list")
+        bad += 1
+    else:
+        print("ok: no reader tool call carries a typed task-name list")
+    buckets = [i for i, c in enumerate(commands) if "--write-buckets" in c]
+    payload = [i for i, c in enumerate(commands) if "--write-payload" in c]
+    if len(buckets) < 2 or not payload or not (buckets[0] < payload[0] < buckets[-1]):
+        print(f"FAIL: expected --write-buckets before and after --write-payload, got commands={commands}")
+        bad += 1
+    else:
+        print("ok: --write-buckets ran before and after --write-payload")
 sys.exit(1 if bad else 0)
 PY
