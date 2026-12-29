@@ -93,6 +93,12 @@ var _ = ginkgo.Describe("observeComposer", func() {
 		func(screen string, live bool) {
 			gomega.Expect(observeComposer(screen).Live).To(gomega.Equal(live))
 		},
+		ginkgo.Entry("a dim suggestion over two rows",
+			"❯"+composerNBSP+"\x1b[2mfix the test that\n  fails on Mondays\x1b[0m\n"+composerPanel, true),
+		ginkgo.Entry("a draft with a dim completion over two rows",
+			"❯ fix\x1b[2m the test that\n  fails on Mondays\x1b[0m\n"+composerPanel, true),
+		ginkgo.Entry("a dim suggestion over two rows without the box's rule",
+			"❯"+composerNBSP+"\x1b[2mfix the test that\n  fails on Mondays\x1b[0m\noutput\n", false),
 		ginkgo.Entry("above the status panel", "output\n❯ \n"+composerPanel, true),
 		ginkgo.Entry("a long wrapped draft above the status panel",
 			"output\n❯ one\n"+strings.Repeat("  more\n", 14)+composerPanel, true),

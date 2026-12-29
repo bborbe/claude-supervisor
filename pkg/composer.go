@@ -128,7 +128,8 @@ func observeComposer(screen string) composerObservation {
 		drafts[at] = promptGlyph
 	}
 	rows := composerRows(drafts, at)
-	live := composerIsLive(lines, at+len(rows))
+	// A dim suggestion may wrap. Its rows are no draft, but they are in the box.
+	live := composerIsLive(lines, at+max(len(rows), len(composerRows(lines, at))))
 	// The footer is looked for below the draft's own rows: a draft may quote one.
 	// A draft may itself be a numbered list. The box's rule right under it tells the
 	// two apart: a menu's options have none.
