@@ -65,7 +65,7 @@ Refer to a rule by its number instead of repeating it.
 | **R7** | Production, irreversible and credential steps are asked one by one, just before they run. No plan approval covers them. | Partly: workers follow it as a written rule, and some commands are blocked by hooks; nothing stops a worker at every step marked `production-touching` |
 | **R8** | Only the operator changes what a box says, a goal sentence or the limits of an approval. Ticking a proven box is not such a change: managers tick the boxes of their own topic or goal, workers those of their own task. | Partly: managers ask with one card ([goal-recheck.md](../commands/steps/goal-recheck.md)); a worker may still move or correct a criterion of its own task ([worker-drive.md](../commands/worker-drive.md) step 5) |
 | **R9** | Healthy means that the last round finished recently. A sign of life is not enough. | No: a loop can stop while its check still reads OK |
-| **R10** | A manager opens the approved work that its own open boxes need: a topic manager opens goals, a goal manager opens tasks and their workers. It opens nothing for another topic or goal. | Partly: goal managers open their workers; no topic round starts a goal manager yet |
+| **R10** | A manager opens the approved work that its own open boxes need: a topic manager opens goals, a goal manager opens tasks and their workers. It opens nothing for another topic or goal. | Yes: goal managers open their workers; a topic manager starts the goal managers its own open boxes need (`claude-wrapper topic-start decide`, `commands/steps/topic-start-goals.md`), at most 3 per topic under the fleet's manager ceiling |
 
 "Running", "ready" and "waiting" describe **work**, not boxes: part of a box can be running while
 another part waits.
@@ -122,9 +122,10 @@ for it.
 *part* of a box instead of one per box, and all missing tasks created at once instead of one per
 round. Outside an approved plan, today's stricter limits stay.
 
-**Decided by the operator on 2026-10-20 and again on 2026-12-28, not built yet:** topic managers start
-the goal managers that the topic's open boxes need (R10). The limit on managers running at the same
-time stays.
+**Built (2026-12-29):** topic managers start the goal managers that the topic's open boxes need
+(R10) — `claude-wrapper topic-start decide`, the topic round's row 6
+(`commands/steps/topic-start-goals.md`). The limit on managers running at the same time stays: at
+most 3 goal managers per topic, never past the fleet's manager ceiling.
 
 **Not decided yet, each one separately:**
 

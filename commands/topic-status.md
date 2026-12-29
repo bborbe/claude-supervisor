@@ -128,4 +128,6 @@ cross-session state for every later tick.
    I do about this topic", that is `/supervisor:topic-loop`, not this snapshot.
 
 ⚠️ **A goal that no manager owns is a row, not an error.** It renders `—` in the Manager
-cell. No round starts a goal manager — the wrapper's flagged tick opens one, on an operator flag — and a goal no manager owns is a row.
+cell. The topic round starts a goal manager only for an approved goal that closes a named open
+item of the topic (`commands/steps/topic-start-goals.md` — R10, at most 3 per topic and never
+past the fleet's manager ceiling); every other unowned goal is a row.
