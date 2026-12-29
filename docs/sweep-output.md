@@ -34,6 +34,16 @@ Silence is ambiguous: a quiet loop and a dead loop look identical from the outsi
 - **Header and cells are both left-aligned.**
 - Over-long cells truncate with `…`.
 
+### The HELD self-check line
+
+After the box, the frame prints one HELD self-check line:
+
+```
+  HELD: 1 rendered · 1 held in store
+```
+
+It reconciles the HELD Status cells the table text actually rendered against the tracked rows whose `claude_session_id` the hold store holds (`~/.local/state/claude-supervisor/session-holds.json`, or `~/.claude/state/session-holds.json` when the moved store does not exist yet). When the two differ the line reads `⚠️ HELD mismatch: <rendered> rendered · <held> held in store` instead — so a dropped overlay is a named discrepancy, never a silent plain `✅ done` cell. The count is derived from the rendered rows, not echoed from the store: a store echo would read the same whether or not the overlay rendered.
+
 ### The Status cell — the icon legend
 
 Status carries the bucket icon per the operator's `Icons` note *(operator's vault; not shipped with this plugin)*; the legend is restated below so this file is self-contained:

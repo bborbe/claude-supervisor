@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the sweep frame carries a HELD self-check line, so a dropped `⏸️ HELD` overlay is named rather than silent.** `pkg/sweepgate/render.go` `HeldSelfCheck(table, prepared)` counts the HELD Status cells the rendered table text actually carries against the tracked rows whose `claude_session_id` the hold store holds, and `Frame` prints `HELD: <n> rendered · <m> held in store` — or `⚠️ HELD mismatch: …` when they differ — two spaces under the box. `docs/sweep-output.md` gains § *The HELD self-check line*; `docs/sweep-gate.md` § Divergences records the line; `agents/goal-sweep-reader.md` step 7 emits the same line from the classifier rows' `label` and the hold store. The `parity-topic` goldens and the hand-derived `Second Topic` frame carry the line. Tests: `pkg/sweepgate/held_selfcheck_test.go`. Task: 696d6e87-a91d-4996-91d7-9297f84f48ed
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning
