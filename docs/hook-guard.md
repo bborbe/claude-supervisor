@@ -30,9 +30,11 @@ Two bounds, and the inner one is the one that fails closed:
   2026-12-29, when a hung `/opt/homebrew/bin/claude-supervisor-hook || exit 2` entry
   hit the harness default of 600 s 529 times and the tool calls still ran.
 - **The `gtimeout` wrapper (10 s)** ends the hook before the harness timeout and
-  turns a timeout into exit 2 with a message naming the hook. Exit 2 is the
-  PreToolUse block: the call is refused. A guard deny or a crash exits non-zero and
-  still becomes exit 2 through the `|| { ... exit 2; }` arm.
+  turns a timeout into exit 2 with a message naming the hook. On the PreToolUse
+  entry exit 2 blocks the tool call; on the PostToolUse and PostToolUseFailure
+  entries the call has already run and exit 2 only surfaces the message. A guard
+  deny or a crash exits non-zero and still becomes exit 2 through the
+  `|| { ... exit 2; }` arm.
 
 `~/.claude/settings.json` is not versioned (it is gitignored in `bborbe/claude`), so
 this page is the source of the entry shape.

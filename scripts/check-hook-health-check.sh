@@ -17,6 +17,11 @@ ok()  { echo "  ✓ $*"; }
 [ -x "$script" ] || die "scripts/hook-health-check.sh is missing or not executable"
 bash -n "$script" || die "scripts/hook-health-check.sh has a syntax error"
 
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "  · skipped (gtimeout, BSD stat and sample are macOS-only)"
+  exit 0
+fi
+
 work=$(mktemp -d "${TMPDIR:-/tmp}/hook-health-check.XXXXXX")
 cleanup() { rm -rf "$work"; }
 trap cleanup EXIT
@@ -81,3 +86,24 @@ echo $$ > "$work/h4/lock/pid"
 run "$work/healthy.sh" "$work/h4" || die "live-lock run returned non-zero"
 [ ! -f "$work/h4/check.log" ] || die "live lock was ignored"
 ok "live lock respected"
+
+# 6. a failing card does not record the fingerprint (the next tick retries)
+cat > "$work/fail-card.sh" <<'SH'
+#!/bin/bash
+exit 1
+SH
+chmod +x "$work/fail-card.sh"
+mkdir -p "$work/h5"
+if env HOOK_HEALTH_BIN="$work/hang.sh" HOOK_HEALTH_LOG_DIR="$work/h5" HOOK_HEALTH_PROBES=2 \
+  HOOK_HEALTH_INTERVAL=0 HOOK_HEALTH_PROBE_TIMEOUT=1 HOOK_HEALTH_CARD="$work/fail-card.sh" \
+  "$script"; then die "hanging run with a failing card returned 0"; fi
+[ ! -f "$work/h5/last-state" ] || die "a failing card still recorded the fingerprint"
+ok "failing card: fingerprint not recorded"
+
+# 7. a missing gtimeout is reported, not misread as a dead hook
+mkdir -p "$work/h6"
+if env HOOK_HEALTH_BIN="$work/healthy.sh" HOOK_HEALTH_LOG_DIR="$work/h6" HOOK_HEALTH_PROBES=1 \
+  HOOK_HEALTH_INTERVAL=0 HOOK_HEALTH_TIMEOUT="$work/no-such-gtimeout" \
+  HOOK_HEALTH_CARD="$work/stub-card.sh" "$script"; then die "missing gtimeout returned 0"; fi
+grep -q 'gtimeout missing' "$work/h6/check.log" || die "missing gtimeout was not logged"
+ok "missing gtimeout: reported, no probe"

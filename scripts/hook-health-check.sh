@@ -43,7 +43,8 @@ mkdir -p "$LOG_DIR" || exit 0
 target=$(/usr/bin/python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$HOOK" 2>/dev/null || true)
 [ -n "$target" ] || target="$HOOK"
 fp=$(/usr/bin/stat -f '%m %i' "$target" 2>/dev/null || true)
-if [ -n "$fp" ] && [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fp" ]; then
+[ -n "$fp" ] || fp=missing
+if [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fp" ]; then
   exit 0
 fi
 
@@ -102,9 +103,7 @@ while [ "$i" -lt "$PROBES" ]; do
 done
 
 if [ "$bad" -lt 2 ]; then
-  if [ -n "$fp" ]; then
-    printf '%s' "$fp" > "$STATE"
-  fi
+  printf '%s' "$fp" > "$STATE"
   log "healthy: hook answered after the install"
   exit 0
 fi
@@ -129,7 +128,7 @@ card_rc=$?
 log "card done rc=$card_rc"
 # Record the fingerprint only after the card was posted and answered; a failed
 # post must not suppress every later check until the binary changes.
-if [ "$card_rc" -eq 0 ] && [ -n "$fp" ]; then
+if [ "$card_rc" -eq 0 ]; then
   printf '%s' "$fp" > "$STATE"
 fi
 exit 1
