@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the session inbox also takes messages for interactive tab sessions.** `POST /api/1.0/sessions/{id}/inbox` answered 404 for every session the daemon does not hold itself. It now accepts a live tab session with the same route, fields and states, types the message into the session's input box once that is empty and no menu is open, and presses Enter only when the box holds exactly that text. An item counts as `delivered` only when Claude Code's own transcript shows the message; when it never does, the item ends in the new state `unproven` and is not sent again. The items are kept in `tab-inbox/` beside the sessions directory, so a restarted daemon continues a delivery without sending a message twice. For a tab, text over 2,000 characters or 15 lines, text starting with `!` or ending in a backslash, and a slash command behind a space are refused with 400. Headless sessions behave as before, and the inbox of both kinds now takes all three steps of the `compact` macro (`docs/inbox.md` § Tab sessions). Tried against a live session: long text and line breaks are typed so that they do not turn into a paste, a menu under an empty input box is left alone, and a message counts as delivered only once the session's transcript holds it
+
 ## v0.611.5
 
 - fix: **the program writers and their readers use the task's log file.** `park-event register` and `flagged-triage wake` write their record with `vault-cli log append` instead of the page's `# Progress` section; `VaultWaitPage.Log` (read through `WaitPageLog`) carries the log, `flaggedtriage` prefers its dated entries over the page, and `VaultAnchor`'s gate and card checks read the log's last line with the page as fallback; `agents/fleet-drive.md`, `docs/worker-session-states.md` and `commands/steps/fleet-triage-flagged.md` follow.

@@ -1016,6 +1016,19 @@ var _ = ginkgo.Describe("TabInbox after a restart", func() {
 		gomega.Expect(f.tab.pressed()).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("does not guess when a submitted item does not say that it was typed", func() {
+		now := f.clock.Now()
+		appendEntries(f.tab.transcript, userEntry("hello"))
+		gomega.Expect(f.store.Save(context.Background(), tabSessionID, []InboxItem{{
+			ID: "item", Text: "hello", State: AcceptedInboxItemState,
+			ExpiresAt: now.Add(libtime.Duration(time.Hour)), SubmittedAt: now.Ptr(),
+		}})).To(gomega.Succeed())
+		f.restart()
+		f.sweep()
+		gomega.Expect(f.item("item").State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.pressed()).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("decides nothing when the daemon stops during a delivery", func() {
 		f.tab.set(func(tab *fakeTab) {
 			tab.recordsAs = func(string) []string {
