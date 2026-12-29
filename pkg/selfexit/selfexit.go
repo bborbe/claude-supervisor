@@ -15,6 +15,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 const (
@@ -44,6 +45,10 @@ type Deps struct {
 	Panes func(ctx context.Context) ([]Pane, error)
 	// Pages reads the task, goal and topic pages.
 	Pages PageReader
+	// Holds is where the operator's session holds are read.
+	Holds sessionholds.Deps
+	// VerdictWait bounds the wait for the session's closer to reach its transcript.
+	VerdictWait time.Duration
 	// KillPane closes one WezTerm pane.
 	KillPane func(ctx context.Context, paneID string) error
 	// Terminate signals one process and reports whether it is gone.
@@ -65,6 +70,10 @@ func NewDeps(now libtime.CurrentDateTimeGetter) Deps {
 		Processes: pkg.ReadDtachSnapshot,
 		Panes:     listPanes,
 		Pages:     newPageReader(),
+		Holds:     sessionholds.DefaultDeps(),
+
+		VerdictWait: verdictWait,
+
 		KillPane:  killPane,
 		Terminate: terminate,
 		SelfPID:   os.Getpid(),
@@ -91,7 +100,7 @@ func Run(ctx context.Context, deps Deps, sid string, dryRun bool) int {
 		// below would judge one session and the signal would hit another.
 		return deps.refuse(fmt.Sprintf("pid %d does not run this command — a session may only end itself", target.pid))
 	}
-	reason, why := deps.finishedReason(ctx, sid, target.headless)
+	reason, why := deps.finishedReason(ctx, sid, target)
 	if why != "" {
 		return deps.refuse(why)
 	}
