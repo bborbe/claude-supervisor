@@ -420,3 +420,22 @@ var _ = ginkgo.Describe("the vault anchor", func() {
 		gomega.Expect(anchor.GateUncarded(ctx, "sid-1")).To(gomega.BeFalse())
 	})
 })
+
+var _ = ginkgo.Describe("log-file tail readers", func() {
+	ginkgo.It("takes the last entry line and skips the log frontmatter", func() {
+		logText := "---\npage_type: log\n---\n\n- 2026-12-23 — a\n- 2026-12-24 — later (on CI green): merge it\n"
+		gomega.Expect(managerfleet.LastLogLine(logText)).To(
+			gomega.Equal("- 2026-12-24 — later (on CI green): merge it"))
+		gomega.Expect(managerfleet.LastLogLine("---\npage_type: log\n---\n")).To(gomega.Equal(""))
+	})
+	ginkgo.It("reads the held-awaiting phrase from the log tail", func() {
+		gomega.Expect(managerfleet.GateDeclaredTail("# Tasks\n- [ ] x\n", "- 2026-12-24 — waiting on the operator")).
+			To(gomega.BeTrue())
+		gomega.Expect(managerfleet.GateDeclaredTail("# Tasks\n- [ ] x\n", "- 2026-12-24 — done")).To(gomega.BeFalse())
+	})
+	ginkgo.It("reads a card id from the log tail", func() {
+		gomega.Expect(managerfleet.CardRecordedTail("", "- 2026-12-24 — card 0123456789abcdef0123456789abcdef")).
+			To(gomega.BeTrue())
+		gomega.Expect(managerfleet.CardRecordedTail("", "- 2026-12-24 — none")).To(gomega.BeFalse())
+	})
+})

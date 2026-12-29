@@ -17,7 +17,9 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient.WaitPage", func() {
 	read := func(kind string, status int, body string) (VaultWaitPage, bool, string, error) {
 		path := ""
 		server := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
-			path = req.URL.RequestURI()
+			if path == "" {
+				path = req.URL.RequestURI()
+			}
 			resp.WriteHeader(status)
 			_, _ = resp.Write([]byte(body))
 		}))
@@ -73,4 +75,43 @@ var _ = ginkgo.Describe("HTTPVaultAPIClient.WaitPage", func() {
 		ginkgo.Entry("blocked_by of another shape", 200,
 			`{"frontmatter":{"status":"next","blocked_by":[1]},"body":"b"}`),
 	)
+})
+
+var _ = ginkgo.Describe("HTTPVaultAPIClient.WaitPageLog", func() {
+	readLog := func(status int, body string) (string, bool, string, error) {
+		path := ""
+		server := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+			path = req.URL.RequestURI()
+			resp.WriteHeader(status)
+			_, _ = resp.Write([]byte(body))
+		}))
+		defer server.Close()
+		content, found, err := HTTPVaultAPIClient{BaseURL: server.URL}.WaitPageLog(
+			context.Background(), "my-vault", "task", "A B")
+		return content, found, path, err
+	}
+	ginkgo.It("reads the task's log file by its vault-scoped path", func() {
+		content, found, path, err := readLog(200, `{"content":"---\npage_type: log\n---\n\n- 2026-12-23 — x\n"}`)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeTrue())
+		gomega.Expect(path).To(gomega.Equal("/pages/logs/tasks/A%20B%20Log.md?vault=my-vault"))
+		gomega.Expect(content).To(gomega.ContainSubstring("- 2026-12-23 — x"))
+	})
+	ginkgo.It("uses the goal and topic log folders for those kinds", func() {
+		_, _, goalPath, _ := readLog(200, `{"content":""}`)
+		gomega.Expect(goalPath).To(gomega.ContainSubstring("logs/tasks/"))
+		server := httptest.NewServer(http.HandlerFunc(func(resp http.ResponseWriter, req *http.Request) {
+			gomega.Expect(req.URL.Path).To(gomega.HavePrefix("/pages/logs/goals/"))
+			_, _ = resp.Write([]byte(`{"content":"x"}`))
+		}))
+		defer server.Close()
+		_, _, err := HTTPVaultAPIClient{BaseURL: server.URL}.WaitPageLog(
+			context.Background(), "v", "goal", "G")
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+	})
+	ginkgo.It("reports a 404 as no log file", func() {
+		_, found, _, err := readLog(404, `{"error":"not_found"}`)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(found).To(gomega.BeFalse())
+	})
 })

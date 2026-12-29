@@ -9,3 +9,6 @@ var ParseReleaseTag = parseReleaseTag
 
 // ReleaseQuery exposes the release-tag GraphQL query to the external test package.
 var ReleaseQuery = releaseQuery
+
+// PageProgressEntries exposes pageProgressEntries to the external test package.
+var PageProgressEntries = pageProgressEntries

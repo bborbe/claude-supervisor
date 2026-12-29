@@ -342,7 +342,7 @@ func (e *evaluator) unlessHeld(
 		}
 	}
 	token, _, _ := strings.Cut(entry.Reason, ":")
-	if slices.Contains(gaveUp, token) && len(progressEntries(page.Body)) > 0 {
+	if slices.Contains(gaveUp, token) && len(pageProgressEntries(page)) > 0 {
 		return withSource(decision{verdict: CouldNotVerify, reason: needsReading, evidence: d.evidence},
 			waitText{Text: noWaitText, Source: "page"})
 	}

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
@@ -42,6 +43,38 @@ type progressSection struct {
 }
 
 func progressEntries(body string) []entry { return scanProgress(body).entries }
+
+// pageProgressEntries returns the page's Progress entries: the log file's dated
+// entries when the page has a log file that holds any, else the page's
+// `# Progress` section.
+func pageProgressEntries(page pkg.VaultWaitPage) []entry {
+	if entries := logEntries(page.Log); len(entries) > 0 {
+		return entries
+	}
+	return progressEntries(page.Body)
+}
+
+// datedLogLine matches the first line of a dated log entry.
+var datedLogLineRe = regexp.MustCompile(`^(?:- |## )\d{4}-\d{2}-\d{2}`)
+
+// logEntries reads the dated entries of a log file content, with their indented
+// continuation lines. The log frontmatter and blank lines are skipped.
+func logEntries(logText string) []entry {
+	lines := strings.Split(logText, "\n")
+	entries := make([]entry, 0)
+	for i := 0; i < len(lines); i++ {
+		if !datedLogLineRe.MatchString(lines[i]) {
+			continue
+		}
+		text := lines[i]
+		for i+1 < len(lines) && strings.HasPrefix(lines[i+1], "  ") {
+			i++
+			text += "\n" + lines[i]
+		}
+		entries = append(entries, newEntry(text, ""))
+	}
+	return entries
+}
 
 // scanProgress reads the section's notes in page order: bullets, sub-headings and loose
 // lines, each with its continuation lines. The section ends at the next heading of its

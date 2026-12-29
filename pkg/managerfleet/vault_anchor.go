@@ -209,7 +209,8 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 	if err != nil {
 		return false
 	}
-	if !GateDeclared(page.Body) {
+	tail := a.lastLine(ctx, row, page.Body)
+	if !GateDeclaredTail(page.Body, tail) {
 		return false
 	}
 	cardID := row.cardID
@@ -218,7 +219,28 @@ func (a *VaultAnchor) GateUncarded(ctx context.Context, sessionID string) bool {
 		// typed CardID is the same page frontmatter the row would have carried.
 		cardID = page.CardID
 	}
-	return !CardRecorded(cardID, page.Body)
+	return !CardRecordedTail(cardID, tail)
+}
+
+// waitPageLogReader is the optional vault-api read for a page's log file. A
+// client that does not serve it (an older client, a test fake) answers "no log
+// file" and the page's `# Progress` section stays the source.
+type waitPageLogReader interface {
+	WaitPageLog(ctx context.Context, vault, kind, name string) (string, bool, error)
+}
+
+// lastLine returns the tail a gate or card check reads: the last line of the
+// page's log file when the vault has one with entries, else the last line of
+// the page's `# Progress` section.
+func (a *VaultAnchor) lastLine(ctx context.Context, row anchorRow, body string) string {
+	if reader, ok := a.Client.(waitPageLogReader); ok {
+		if content, found, err := reader.WaitPageLog(ctx, row.vault, row.kind, row.id); err == nil && found {
+			if tail := LastLogLine(content); tail != "" {
+				return tail
+			}
+		}
+	}
+	return LastProgressLine(body)
 }
 
 // load reads the row index once.
@@ -314,16 +336,35 @@ var heldAwaitingPhrases = []string{
 	"waiting on the operator",
 }
 
+// LastLogLine returns the last non-empty line of a log file's content, skipping
+// the log frontmatter, or "" when the log holds no entry.
+func LastLogLine(logText string) string {
+	tail := ""
+	for _, line := range strings.Split(logText, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || trimmed == "---" || strings.HasPrefix(trimmed, "page_type:") {
+			continue
+		}
+		tail = trimmed
+	}
+	return tail
+}
+
 // GateDeclared is `gate_declared()`: a task checkbox naming a production-touching
 // or operator-only step, or a last progress line carrying a held-awaiting phrase.
 func GateDeclared(body string) bool {
+	return GateDeclaredTail(body, LastProgressLine(body))
+}
+
+// GateDeclaredTail is GateDeclared with the tail line given by the caller — the
+// log file's last line when the page has a log, else LastProgressLine(body).
+func GateDeclaredTail(body, tail string) bool {
 	for _, line := range strings.Split(body, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "- [ ] ") && strings.Contains(trimmed, productionTouchingMarker) {
 			return true
 		}
 	}
-	tail := LastProgressLine(body)
 	if tail == "" {
 		return false
 	}
@@ -339,9 +380,13 @@ func GateDeclared(body string) bool {
 // CardRecorded is `card_recorded()`: a card id by either convention — the
 // typed `card_id` field, or a 32-hex token in the body's last progress line.
 func CardRecorded(cardID, body string) bool {
+	return CardRecordedTail(cardID, LastProgressLine(body))
+}
+
+// CardRecordedTail is CardRecorded with the tail line given by the caller.
+func CardRecordedTail(cardID, tail string) bool {
 	if strings.TrimSpace(cardID) != "" {
 		return true
 	}
-	tail := LastProgressLine(body)
 	return tail != "" && cardIDPattern.MatchString(tail)
 }
