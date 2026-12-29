@@ -14,6 +14,9 @@
 //     `$WEZTERM_PANE`, and ending that would kill the manager.
 //  3. A task, goal or topic page proves the work is finished, handed over or
 //     parked on a watched future instant (see anchor.go, park.go).
+//     With no page at all, the session's own clean `/vault-cli:session-close` in the
+//     current turn is the proof, unless the operator holds the session or it
+//     leaves uncommitted work behind (see verdict.go). Being idle proves nothing.
 //  4. The attention store holds no open question of this session (see gate.go).
 //
 // ⚠️ Closing the tab is not enough. A cc-* launcher runs claude under a dtach
