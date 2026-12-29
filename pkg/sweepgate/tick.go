@@ -113,6 +113,8 @@ func Tick(
 		Members:    len(prepared.Tasks),
 		BusySince:  prepared.Busy,
 		RecordedAt: cfg.Now.Now().Time().Format("2006-01-02T15:04:05-07:00"),
+		Wake:       WakeInputs(prepared.Tasks),
+		Asleep:     prepared.Asleep,
 	}
 	writeStatePath, err := StatePath(ctx, cfg, cfg.Subject)
 	if err != nil {
