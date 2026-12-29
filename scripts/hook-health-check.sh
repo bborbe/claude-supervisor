@@ -3,24 +3,29 @@
 # hook-health-check — after a claude-wrapper install, does claude-supervisor-hook
 # answer?
 #
-# Started detached by ~/.local/bin/sign-local-binaries after it signs the binaries
-# (the cask's post-install cannot probe: inside Homebrew's sandbox the staged
-# binary is ad-hoc and Gatekeeper blocks the exec, which reverts the upgrade). It
-# runs outside every Claude session, so a hanging hook cannot block the check
-# itself.
+# Started by ~/.local/bin/sign-local-binaries (the launchd local-autosign job)
+# through `python3 ... start_new_session=True`, so the check gets its own session
+# and launchd does not end it with the autosign job's process group. It runs
+# outside every Claude session, so a hanging hook cannot block the check itself.
+#
+# The autosign job runs every 60 s, not only after an install: the check exits
+# at once unless the hook binary changed since the last completed check (its
+# resolved target + mtime + inode is compared with $LOG_DIR/last-state).
 #
 # Probes every 30 s for 5 minutes (10 probes); two missing answers in a row is a
 # failure. On failure it samples a hung process, then posts an operator card
 # (attention-controller-approve-run) asking for a reinstall — it never reinstalls
 # by itself, and needs no Claude session to report.
 #
-# One check at a time (mkdir lock). Log: ~/.claude/state/hook-health/check.log
+# One check at a time (mkdir lock holding the pid; a lock whose owner is gone is
+# stale and is taken over). Log: ~/.claude/state/hook-health/check.log
 set -u
 
 HOOK="${HOOK_HEALTH_BIN:-/opt/homebrew/bin/claude-supervisor-hook}"
 LOG_DIR="${HOOK_HEALTH_LOG_DIR:-$HOME/.claude/state/hook-health}"
 LOG="$LOG_DIR/check.log"
 LOCK="$LOG_DIR/lock"
+STATE="$LOG_DIR/last-state"
 PROBES="${HOOK_HEALTH_PROBES:-10}"
 INTERVAL="${HOOK_HEALTH_INTERVAL:-30}"
 GTIMEOUT="${HOOK_HEALTH_TIMEOUT:-/opt/homebrew/bin/gtimeout}"
@@ -28,10 +33,27 @@ CARD="${HOOK_HEALTH_CARD:-$HOME/.local/bin/attention-controller-approve-run}"
 PAYLOAD='{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"ls"},"cwd":"/tmp","session_id":"hook-health-check"}'
 
 mkdir -p "$LOG_DIR" || exit 0
-if ! mkdir "$LOCK" 2>/dev/null; then
+
+# Only check when the hook binary changed since the last completed check.
+# Absolute paths: a coreutils gnubin on PATH turns `stat -f` into filesystem mode.
+target=$(/usr/bin/readlink "$HOOK" 2>/dev/null || true)
+[ -n "$target" ] || target="$HOOK"
+fp=$(/usr/bin/stat -f '%m %i' "$target" 2>/dev/null || echo missing)
+if [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fp" ]; then
   exit 0
 fi
-trap 'rmdir "$LOCK" 2>/dev/null' EXIT
+
+# One check at a time; a lock whose owner is gone is stale and is taken over.
+if ! mkdir "$LOCK" 2>/dev/null; then
+  owner=$(cat "$LOCK/pid" 2>/dev/null || true)
+  if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
+    exit 0
+  fi
+  rm -rf "$LOCK"
+  mkdir "$LOCK" 2>/dev/null || exit 0
+fi
+echo $$ > "$LOCK/pid"
+trap 'rm -rf "$LOCK"' EXIT
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
 
@@ -42,7 +64,7 @@ probe() {
   [ "$rc" -eq 0 ] && [ -n "$out" ]
 }
 
-log "start: hook=$HOOK -> $(readlink "$HOOK" 2>/dev/null)"
+log "start: hook=$HOOK -> $target fp=$fp"
 bad=0
 i=0
 while [ "$i" -lt "$PROBES" ]; do
@@ -62,6 +84,7 @@ while [ "$i" -lt "$PROBES" ]; do
   fi
 done
 
+printf '%s' "$fp" > "$STATE"
 if [ "$bad" -lt 2 ]; then
   log "healthy: hook answered after the install"
   exit 0
