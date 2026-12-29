@@ -8,9 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## v0.609.0
+## Unreleased
 
 - fix: **the liveness readers read a task's log file when one exists.** A worker that logs to `logs/tasks/<page name> Log.md` no longer looks stalled or unchanged: the flagged-tick progress-stall clock, continuation/resume-churn, the worker-keepalive resume cap, the parked baseline, and the sweep-gate and manager-predispatch Go ports take the progress hash from the log's dated entries and the change instant from the log file's mtime, falling back to the page when no log exists. Task: 9b2b0617-8bfb-4d42-a19d-b3df6a6950d1
+
+## v0.609.0
+
 - feat: **a tab with no linked page closes itself once it says it is done.** `claude-wrapper self-exit` refused every session that no task, goal or topic page records, so finished side quests stayed open until the operator closed them. Such a session may now end when its current turn ran `/vault-cli:session-close` and then printed the clean closer (`⚪ DONE` with `👤 You: nothing`). It still stays open when it is only idle, has an open question, is held by the operator, is the only live session in a directory with uncommitted changes, has a message waiting, or is listed on an open page nobody owns; the refusal names the reason.
 
 ## v0.608.3
