@@ -36,6 +36,7 @@ var sessionActions = []string{
 	"model",
 	"permission-mode",
 	"inbox",
+	"typing-turn",
 	"activity",
 	"pane",
 	"jump",

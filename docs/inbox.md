@@ -240,6 +240,13 @@ An id the supervisor does not hold is looked up in Claude Code's session registr
 session. Anything else stays `404`: an id nobody knows, a dead pid, or a headless
 session of another daemon, whose stdin this daemon does not own.
 
+A session that Claude Code moved to the background (registry field `jobId`) has a
+terminal nobody sees. It is written to through the interactive session that shows it:
+the one live session whose `parkedJobId` names the job, and whose transcript ends with
+its continuation in exactly this session. Without such a session its items wait. The
+interactive session itself gets nothing meanwhile, because its terminal does not show
+it: its items wait until it is back.
+
 A child that exited and was resumed in a tab is a tab session. `GET` lists the
 items of both, and still answers for a tab that is gone while its items are kept.
 
@@ -264,6 +271,15 @@ key is the id and not the pane, because one session can be reached both through 
 WezTerm pane and through its dtach socket. A held lock is not an error: the item
 stays `accepted` and the sweep tries again. Locks of other sessions are not
 affected.
+
+A program that presses keys itself, to answer an open menu, takes the same lock first:
+
+- `POST /api/1.0/sessions/{id}/typing-turn` with an optional `{"seconds": n}`, 15 by
+  default and at most 60, answers `200` with a `turn_id`, `409` while another writer
+  has the lock, and `404` for an id that is no live tab session.
+- `DELETE /api/1.0/sessions/{id}/typing-turn/{turn_id}` gives it back. The answer is
+  `{"returned": false}` when the time was over before: another writer may have typed
+  since.
 
 A message waits while an earlier one with the same text is still in the session's
 queue: the transcript entry of the first would be taken for the second's.
@@ -397,6 +413,6 @@ terminal is removed after seven days.
 Headless children the daemon holds and live tab sessions on the same machine.
 Answers to an open menu are key presses, not messages, and do not go through the
 inbox. Programs that type through `/api/1.0/panes/{id}/text` or `/api/1.0/dtach`
-do not take the session lock; they have to move to the inbox to be kept apart
-from it. `POST …/message` is unchanged: headless
+do not take the session lock on their own. To be kept apart from the inbox, they send
+messages through it, and take a typing turn (§ One writer) for menu keys. `POST …/message` is unchanged: headless
 only, and written immediately.

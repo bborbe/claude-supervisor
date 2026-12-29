@@ -54,6 +54,11 @@ type RegistryEntry struct {
 	// scan cannot see the bg-spare process), while it skips an interactive tab the
 	// tab record writer owns. See heartbeatPoster.round.
 	Kind string
+	// JobID is the short id of a session that runs as a background job.
+	JobID string
+	// ParkedJobID names the background job this interactive session shows in its
+	// terminal instead of itself.
+	ParkedJobID string
 }
 
 // SessionRegistry reads Claude Code's own session registry.
@@ -273,13 +278,15 @@ func (r *sessionRegistry) ensureCache() *registryCache {
 
 // registryFile is the on-disk shape, narrowed to the fields this package reads.
 type registryFile struct {
-	PID        int    `json:"pid"`
-	SessionID  string `json:"sessionId"`
-	Status     string `json:"status"`
-	Cwd        string `json:"cwd"`
-	Name       string `json:"name"`
-	Entrypoint string `json:"entrypoint"`
-	Kind       string `json:"kind"`
+	PID         int    `json:"pid"`
+	SessionID   string `json:"sessionId"`
+	Status      string `json:"status"`
+	Cwd         string `json:"cwd"`
+	Name        string `json:"name"`
+	Entrypoint  string `json:"entrypoint"`
+	Kind        string `json:"kind"`
+	JobID       string `json:"jobId"`
+	ParkedJobID string `json:"parkedJobId"`
 	// path is the file the entry was read from, recorded so Location can report
 	// the real registry file rather than deriving a name the registry never used.
 	path string
@@ -586,13 +593,15 @@ func (r *sessionRegistry) EntriesFresh(ctx context.Context) ([]RegistryEntry, er
 // carries the file path, which is an internal detail the public type omits.
 func registryEntryOf(entry registryFile) RegistryEntry {
 	return RegistryEntry{
-		PID:        entry.PID,
-		SessionID:  entry.SessionID,
-		Status:     entry.Status,
-		Cwd:        entry.Cwd,
-		Name:       entry.Name,
-		Entrypoint: entry.Entrypoint,
-		Kind:       entry.Kind,
+		PID:         entry.PID,
+		SessionID:   entry.SessionID,
+		Status:      entry.Status,
+		Cwd:         entry.Cwd,
+		Name:        entry.Name,
+		Entrypoint:  entry.Entrypoint,
+		Kind:        entry.Kind,
+		JobID:       entry.JobID,
+		ParkedJobID: entry.ParkedJobID,
 	}
 }
 
