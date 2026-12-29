@@ -20,7 +20,7 @@
 # reverts the upgrade. The static half asserts the probe stays gone.
 #
 # There is deliberately NO `codesign` step and NO `binaries:` stanza (removed
-# 2026-12-29): inside the cask sandbox HOME is a temp dir and `~/Library/Keychains`
+# 2026-12-29): inside the cask sandbox HOME is a temp dir and `$HOME/Library/Keychains`
 # is read-denied, so `codesign --force --sign` printed `no identity found` and took
 # its "leave as shipped" branch (measured in a real cask sandbox: rc=1); and a
 # `binary` symlink is unlinked on every upgrade, leaving the hook binary missing for

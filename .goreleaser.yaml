@@ -106,7 +106,7 @@ homebrew_casks:
     # copy OUTSIDE Homebrew's sandbox and renames it onto /opt/homebrew/bin/<name> in
     # one atomic rename, so the live path never disappears and never points at an
     # unsigned binary. Inside the cask sandbox `codesign --force --sign` can never
-    # sign — HOME is a temp dir and `~/Library/Keychains` is read-denied, so it
+    # sign — HOME is a temp dir and `$HOME/Library/Keychains` is read-denied, so it
     # prints `no identity found` (measured 2026-12-29 in a real cask sandbox: rc=1,
     # and `local-autosign.log` shows the launchd job signing every upgrade's binaries).
     #
