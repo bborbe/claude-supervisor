@@ -22,10 +22,14 @@ import (
 // times. This gate runs FIRST, model-free, and answers one question: given the
 // sweep's own delta, which owners does this tick actually need a coverage map for?
 //
-// ⚠️ Fail open, by design. A delta this gate does not recognise, a CHANGE carrying no
-// names, and a name that resolves to no owner all dispatch EVERY owner rather than
-// none: a dispatch not saved wastes one subagent call, while a coverage map silently
-// skipped on a tick that moved leaves the round reporting a stale table as current.
+// ⚠️ Fail open for a change, refuse an unreadable delta. A CHANGE carrying no names and
+// a name that resolves to no owner still dispatch EVERY owner rather than none: a
+// dispatch not saved wastes one subagent call, while a coverage map silently skipped on
+// a tick that moved leaves the round reporting a stale table as current. An
+// unrecognised delta is different: it is refused by name at
+// ManagerCoverageUnrecognisedDelta (3) with nothing on stdout, because failing open
+// there turns an unreadable delta into a full sweep and exit 0 would read as a
+// no-change tick — the caller reports the refusal instead of guessing.
 //
 // ⚠️ stdout is the dispatch list and nothing else. The no-change marker goes to
 // stderr, because every caller counts stdout lines to decide how many agents to
@@ -39,14 +43,16 @@ const (
 	// ManagerCoverageUsage means the tracked set could not be read; the caller falls
 	// back to its own set and dispatches every owner.
 	ManagerCoverageUsage = 2
+	// ManagerCoverageUnrecognisedDelta means the delta named no verdict this gate
+	// knows; the caller dispatches nothing and reports the refusal.
+	ManagerCoverageUnrecognisedDelta = 3
 )
 
 // managerCoverageNoChangeMarker is the stderr line a no-change tick prints.
 const managerCoverageNoChangeMarker = "no change since the last sweep"
 
 // managerCoverageNoChangeSpellings and managerCoverageChangeSpellings are the verdicts
-// the sweep reader renders. Anything else falls through to the fail-open branch rather
-// than half-matching.
+// the sweep reader renders. Anything else is refused by name rather than half-matching.
 var (
 	managerCoverageNoChangeSpellings = map[string]bool{
 		"no-change": true, "no change": true, "unchanged": true, "nochange": true,
@@ -62,8 +68,8 @@ var managerCoverageDeltaPrefix = regexp.MustCompile(`(?i)^delta\s*:\s*`)
 //
 // ⚠️ Only the LEADING clause is compared, and only exactly. A change description that
 // happens to mention "no change" somewhere inside its prose must not read as a
-// no-change verdict: failing open over-dispatches and costs tokens, while a wrong
-// NO-CHANGE skips coverage silently — and only that direction is unsafe.
+// no-change verdict: a wrong NO-CHANGE skips coverage silently, and that is the one
+// direction that must never be guessed.
 func ManagerCoverageNormaliseDelta(raw string) string {
 	text := strings.TrimSpace(raw)
 	text = managerCoverageDeltaPrefix.ReplaceAllString(text, "")
@@ -228,7 +234,7 @@ type ManagerCoverageGateConfig struct {
 	Subject string
 }
 
-// RunManagerCoverageGate is the CLI: 0 no-change, 10 change, 2 usage.
+// RunManagerCoverageGate is the CLI: 0 no-change, 10 change, 2 usage, 3 refused delta.
 func RunManagerCoverageGate(config ManagerCoverageGateConfig, out, errOut io.Writer) int {
 	if config.Tracked == "" {
 		fmt.Fprintln(errOut, "manager-coverage-gate: --tracked is required")
@@ -260,9 +266,25 @@ func RunManagerCoverageGate(config ManagerCoverageGateConfig, out, errOut io.Wri
 		return managerCoverageEmit(selected, out)
 	}
 
-	fmt.Fprintf(errOut, "manager-coverage-gate: unrecognised delta %s — failing open to %d owners\n",
-		PyRepr(config.Delta), len(owners))
-	return managerCoverageEmit(owners, out)
+	fmt.Fprintf(errOut,
+		"manager-coverage-gate: unrecognised delta %s — refused, dispatch nothing; accepted delta tokens: %s\n",
+		PyRepr(config.Delta), managerCoverageAcceptedDeltaTokens())
+	return ManagerCoverageUnrecognisedDelta
+}
+
+// managerCoverageAcceptedDeltaTokens lists every delta token the gate accepts, sorted,
+// for the refusal line that names the contract.
+func managerCoverageAcceptedDeltaTokens() string {
+	tokens := make([]string, 0,
+		len(managerCoverageNoChangeSpellings)+len(managerCoverageChangeSpellings))
+	for token := range managerCoverageNoChangeSpellings {
+		tokens = append(tokens, token)
+	}
+	for token := range managerCoverageChangeSpellings {
+		tokens = append(tokens, token)
+	}
+	sort.Strings(tokens)
+	return strings.Join(tokens, ", ")
 }
 
 // managerCoverageContains reports whether list holds value.

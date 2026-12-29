@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **a tab with no linked page closes itself once it says it is done.** `claude-wrapper self-exit` refused every session that no task, goal or topic page records, so finished side quests stayed open until the operator closed them. Such a session may now end when its current turn ran `/vault-cli:session-close` and then printed the clean closer (`⚪ DONE` with `👤 You: nothing`). It still stays open when it is only idle, has an open question, is held by the operator, is the only live session in a directory with uncommitted changes, or is listed on an open page nobody owns; the refusal names the reason.
 
+## v0.608.0
+
+- fix: **`manager-coverage-gate` refuses an unrecognised delta token by name instead of failing open to every owner.** The gate accepted only `no-change` / `no change` / `unchanged` / `nochange` and `change` / `changed`, and anything else — including the sweep reader's `uncomputable` and an empty delta — dispatched EVERY tracked owner at exit 10, turning an unreadable delta into a full sweep. It now exits `3` (`ManagerCoverageUnrecognisedDelta`) with nothing on stdout and a stderr line naming the offending token and the accepted tokens; `commands/steps/goal-coverage.md` tells the caller exit `3` dispatches no coverage agent and reports the refusal. `pkg/managercoveragegate_test.go`'s `fails open on an unrecognised delta` case is inverted into a refusal regression and a second case pins the empty delta; the four parity-fixture cases that hit the branch are updated. Change set: `pkg/managercoveragegate.go`, `pkg/managercoveragegate_test.go`, `testdata/cmdhelpers/manager_coverage_gate.json`, `commands/steps/goal-coverage.md`, `CHANGELOG.md`. Task: e3c31aff-7694-43ef-9dd5-0dfafc84d4c2
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning
