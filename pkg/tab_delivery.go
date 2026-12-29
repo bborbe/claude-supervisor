@@ -28,7 +28,7 @@ type tabDelivery struct {
 
 // run reports whether the item is settled, so the next one may follow.
 func (d *tabDelivery) run(ctx context.Context) bool {
-	if d.item.WriteStartedAt != nil {
+	if d.item.WriteStartedAt != nil || d.item.SubmittedAt != nil {
 		if settled, done := d.lookUp(ctx); done {
 			return settled
 		}
