@@ -147,7 +147,7 @@ var _ = ginkgo.Describe("inbox item types", func() {
 		}
 		gomega.Expect(InboxItemKind("macro").Validate(ctx)).To(gomega.HaveOccurred())
 		gomega.Expect(InboxItemState("lost").Validate(ctx)).To(gomega.HaveOccurred())
-		gomega.Expect(AvailableInboxItemStates).To(gomega.HaveLen(5))
+		gomega.Expect(AvailableInboxItemStates).To(gomega.HaveLen(6))
 		gomega.Expect(SlashCommandInboxItemKind.String()).To(gomega.Equal("slash-command"))
 		gomega.Expect(SessionEndedInboxItemState.String()).To(gomega.Equal("session-ended"))
 	})
@@ -166,6 +166,9 @@ var _ = ginkgo.Describe("inbox item types", func() {
 		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("delivered_at"))
 		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("closed_at"))
 		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("reason"))
+		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("write_started_at"))
+		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("submitted_at"))
+		gomega.Expect(encoded).NotTo(gomega.ContainSubstring("transcript_offset"))
 	})
 
 	// Retention must never cost an item that is still owed something: only the
