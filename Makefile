@@ -31,9 +31,11 @@ check-changelog-size: $(CHECK_BIN)
 # Gatekeeper BEFORE `main`, so the daemon holds a pid, never binds :18090, and the
 # fleet loses its supervisor while launchd still says `running` (measured 2026-12-14:
 # EXIT=124, 7 fds, no sockets). The strip used to be `must_succeed: false`, which is
-# how that install stayed silent. This fails if either step becomes optional again,
-# and on macOS it runs both steps against fixtures — clean, quarantined, unremovable
-# quarantine, working binary, hanging binary.
+# how that install stayed silent. This also fails if a codesign step or a binary
+# stanza returns (inside the cask sandbox codesign always prints "no identity found";
+# a binary symlink is unlinked on every upgrade), if homebrew_casks or the
+# push-cask.sh step is gone, and on macOS it runs the strip step against fixtures —
+# clean, quarantined, unremovable quarantine.
 check-cask-install-guard:
 	@bash scripts/check-cask-install-guard.sh
 
