@@ -10,7 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- fix: **a shell control form whose test command takes a variable operand keeps its manager tier.** `if [ "$r" != "0" ]`, `elif [ … ]`, `while [ -n "$x" ]`, `until [ … ]`, `! [ … ]` and `[ -f "$f" ] && …` no longer rate `unverifiable`/operator because `ownDaemonUnsafeHeadForm` no longer reads the literal `[` test command as a glob; own-daemon installs inside those blocks still rate `own-daemon-install` and a `$CMD` command word stays `unverifiable`/operator. Specs: `pkg/permissiontier/control_shell_forms_test.go` and the answer-path `permissionTierRefusal` specs in `pkg/answer_tier_guard_test.go`.
+- fix: **a shell control form whose test command takes a variable operand keeps its manager tier.** `if [ "$r" != "0" ]`, `elif [ … ]`, `while [ -n "$x" ]`, `until [ … ]`, `! [ … ]` and `[ -f "$f" ] && …` no longer rate `unverifiable`/operator because `ownDaemonUnsafeHeadForm` no longer reads the literal `[` test command as a glob; own-daemon installs inside those blocks still rate `own-daemon-install` and a `$CMD` command word stays `unverifiable`/operator. An expansion command word fails closed only when that word could resolve to `brew` and the rest names an expansion or install verb, so glob operands of `find`/`grep` stay manager. Specs: `pkg/permissiontier/control_shell_forms_test.go` and the answer-path `permissionTierRefusal` specs in `pkg/answer_tier_guard_test.go`.
 
 ## v0.611.1
 

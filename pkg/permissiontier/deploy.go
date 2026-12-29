@@ -355,15 +355,10 @@ var xargsValueFlags = map[string]bool{
 // claude-wrapper` hides `$CMD` behind the wrapper's value flag — and the
 // remaining words read like an own-daemon install if the word were brew.
 func ownDaemonUnsafeHeadForm(argv []string) string {
-	if len(argv) == 0 {
+	if len(argv) == 0 || envPattern.MatchString(argv[0]) {
 		return ""
 	}
-	if argv[0] == "[" {
-		// `[` is the POSIX test command, not a glob; its operands commonly carry
-		// variables (`if [ "$r" != "0" ]`).
-		return ""
-	}
-	if !unsafeBrewOperand(argv[0]) || !hasInstallVerb(argv[1:]) {
+	if !couldBeBrewHead(argv[0]) || !hasExpansionOrInstallVerb(argv[1:]) {
 		return ""
 	}
 	if ownDaemonInstallForm(append([]string{"brew"}, argv[1:]...)) != "" {
@@ -372,13 +367,44 @@ func ownDaemonUnsafeHeadForm(argv []string) string {
 	return ""
 }
 
-// hasInstallVerb reports whether args name a Homebrew install verb. An
-// expansion command word only fails closed when the rest could be an
-// own-daemon install (`$CMD install claude-wrapper`, `$CMD upgrade`); a glob
-// argument to find or grep has no install verb and stays manager.
-func hasInstallVerb(args []string) bool {
+// couldBeBrewHead reports whether a command word could resolve to `brew`: a
+// literal `brew` basename (a path may carry expansions), an expansion, or a
+// glob that matches `brew` (`br?w`, `bre*`, `*`). A literal different basename
+// (`ast-grep-runner.sh`) or a glob that cannot match `brew` (`a*`, `*.md`) is
+// not a brew candidate; the literal `[` test command is not one either.
+func couldBeBrewHead(head string) bool {
+	if head == "[" || head == "[[" {
+		return false
+	}
+	base := path.Base(head)
+	if base == "brew" {
+		return true
+	}
+	if !strings.ContainsAny(base, "$`*?[]{}()\\") && !strings.Contains(base, "__SUBST__") {
+		return false
+	}
+	if strings.ContainsAny(base, "$`{}()\\") || strings.Contains(base, "__SUBST__") {
+		return true
+	}
+	ok, err := path.Match(base, "brew")
+	if err != nil {
+		return true
+	}
+	return ok
+}
+
+// hasExpansionOrInstallVerb reports whether args carry a shell expansion or a
+// Homebrew install verb. An expansion command word only fails closed when the
+// rest could be an own-daemon install (`br?w $VERB claude-wrapper`,
+// `$CMD install claude-wrapper`); a glob operand of find or grep carries
+// neither and stays manager.
+func hasExpansionOrInstallVerb(args []string) bool {
 	for _, arg := range args {
 		if brewInstallVerbs[arg] {
+			return true
+		}
+		if strings.Contains(arg, "$") || strings.Contains(arg, "`") ||
+			strings.Contains(arg, "__SUBST__") || strings.ContainsAny(arg, "{}()") {
 			return true
 		}
 	}
