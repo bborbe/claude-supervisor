@@ -79,6 +79,8 @@ var textForms = []textForm{
 	{"publish", regexp.MustCompile(`gog\s+(gmail|chat)\b[^\n]*\bsend\b|gh\s+release\s+create\b|` +
 		`npm\s+publish\b|docker\s+push\b`)},
 	{"live-trade", regexp.MustCompile(`\btrade-(create|close|modify)\b|trading-api-write`)},
+	{"own-daemon-install", regexp.MustCompile(
+		`\bbrew\s+(install|upgrade|reinstall)\b[^\n]*\b(attention-controller|claude-wrapper)\b`)},
 }
 
 // checkArgv is the first operator form found in one argv, or "".
@@ -236,6 +238,44 @@ func loopWords(loops []loopBinding, varName string) ([]string, bool) {
 	return nil, false
 }
 
+// expandLoopVarSlices resolves every bound loop variable in argv, returning the
+// concrete word lists the segment can run. ok is false when argv names no bound
+// variable; at most 64 combinations are returned.
+func expandLoopVarSlices(argv []string, loops []loopBinding) ([][]string, bool) {
+	results := make([][]string, 0, 4)
+	found := false
+	var walk func(remaining, acc []string)
+	walk = func(remaining, acc []string) {
+		if len(results) >= 64 {
+			return
+		}
+		if len(remaining) == 0 {
+			results = append(results, append([]string{}, acc...))
+			return
+		}
+		tok := remaining[0]
+		if name, ok := loopVar(tok); ok {
+			if bound, hasBound := loopWords(loops, name); hasBound {
+				found = true
+				for _, candidate := range bound {
+					fields := strings.Fields(candidate)
+					if len(fields) == 0 {
+						continue
+					}
+					walk(remaining[1:], append(append([]string{}, acc...), fields...))
+				}
+				return
+			}
+		}
+		walk(remaining[1:], append(append([]string{}, acc...), tok))
+	}
+	walk(argv, nil)
+	if !found {
+		return nil, false
+	}
+	return results, len(results) > 0
+}
+
 // unquotedBraceExpansion reports a `{a,b}` that bash would brace-expand — i.e. one outside
 // quotes. Quoted and backslash-escaped characters are masked before the match. Fail closed: an
 // unterminated quote or trailing backslash cannot be masked reliably, so it reports true.
@@ -296,6 +336,9 @@ func segmentForm(
 	}
 	if head == "eval" || head == "source" || head == "." {
 		return "", unverifiable("%s runs text this check cannot see", head)
+	}
+	if form := ownDaemonExpandedForm(cleanArgv, depth); form != "" {
+		return form, nil
 	}
 	base := path.Base(head)
 	if shells[base] {
@@ -589,6 +632,15 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					}
 				}
 				continue
+			}
+		}
+		if len(loops) > 0 {
+			if resolved, ok := expandLoopVarSlices(cleanArgv, loops); ok {
+				for _, words := range resolved {
+					if form := ownDaemonExpandedForm(words, depth); form != "" {
+						return form, nil
+					}
+				}
 			}
 		}
 		form, err := segmentForm(env, argv, cleanArgv, seg, depth)

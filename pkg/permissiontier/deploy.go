@@ -161,8 +161,14 @@ func ownDaemonInstallForm(argv []string) string {
 	if verbIndex < 0 || !brewInstallVerbs[args[verbIndex]] {
 		return ""
 	}
-	sawOperand := false
 	formulaOnly := false
+	for _, arg := range args[verbIndex+1:] {
+		if arg == "--formula" || arg == "--formulae" {
+			formulaOnly = true
+			break
+		}
+	}
+	sawOperand := false
 	skipNext := false
 	for _, arg := range args[verbIndex+1:] {
 		if skipNext {
@@ -181,7 +187,6 @@ func ownDaemonInstallForm(argv []string) string {
 			return "unverifiable"
 		}
 		if arg == "--formula" || arg == "--formulae" {
-			formulaOnly = true
 			continue
 		}
 		candidate := arg
@@ -191,7 +196,7 @@ func ownDaemonInstallForm(argv []string) string {
 			continue
 		}
 		sawOperand = true
-		if ownDaemonCasks[path.Base(candidate)] {
+		if !formulaOnly && ownDaemonCasks[path.Base(candidate)] {
 			return "own-daemon-install"
 		}
 	}
@@ -265,6 +270,77 @@ var xargsValueFlags = map[string]bool{
 	"-L": true, "--max-lines": true, "-s": true, "--max-chars": true,
 	"-d": true, "--delimiter": true, "-E": true, "--eof": true,
 	"-a": true, "--arg-file": true, "-I": true, "--replace": true,
+}
+
+// ownDaemonExpandedForm runs the own-daemon checks over the clean argv — the
+// env-expanded, redirect-stripped view — so `env -S 'sh -c "brew upgrade"'`,
+// `env -S 'xargs brew install'` and `env -S 'nohup brew upgrade'` reach the
+// same wrapper, shell, xargs and interpreter analysis as a plain segment.
+func ownDaemonExpandedForm(argv []string, depth int) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	if form := ownDaemonInstallForm(argv); form != "" {
+		return form
+	}
+	base := path.Base(argv[0])
+	if base == "xargs" {
+		if cmd, ok := xargsCommand(argv); ok {
+			if form := ownDaemonInstallForm(cmd); form != "" {
+				return form
+			}
+			if form := ownDaemonXargsForm(cmd); form != "" {
+				return form
+			}
+		}
+	}
+	if shells[base] {
+		if idx := inlineProgramIndex(argv, "c", nil); idx >= 0 && idx < len(argv) {
+			form, err := ClassifyBash(argv[idx], depth+1)
+			if err != nil {
+				return "unverifiable"
+			}
+			if form != "" {
+				return form
+			}
+		}
+		return ""
+	}
+	if interpreters[base] {
+		index := inlineProgramIndex(argv, "ce", []string{"--eval"})
+		if index >= 0 && index < len(argv) {
+			if form := scanText(argv[index]); form != "" {
+				return form
+			}
+		}
+	}
+	if base == "find" || wrappers[base] {
+		for i := 1; i < len(argv); i++ {
+			if form := ownDaemonInstallForm(argv[i:]); form != "" {
+				return form
+			}
+			if cmd, ok := xargsCommand(argv[i:]); ok {
+				if form := ownDaemonInstallForm(cmd); form != "" {
+					return form
+				}
+				if form := ownDaemonXargsForm(cmd); form != "" {
+					return form
+				}
+			}
+			if shells[path.Base(argv[i])] {
+				if idx := inlineProgramIndex(argv[i:], "c", nil); idx >= 0 && idx < len(argv)-i {
+					form, err := ClassifyBash(argv[i+idx], depth+1)
+					if err != nil {
+						return "unverifiable"
+					}
+					if form != "" {
+						return form
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // xargsCommand returns the command argv an xargs invocation runs, and whether

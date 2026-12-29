@@ -73,6 +73,7 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 	nextIsWrite := false
 	skipCleanNext := false
 	for _, token := range toks {
+		origToken := token
 		dropClean := skipCleanNext
 		skipCleanNext = false
 		if nextIsWrite {
@@ -85,40 +86,33 @@ func parseSegment(segment string) (map[string]string, []string, []string, []stri
 		// `x>~/f` is one shlex word: `x` plus a redirect.
 		if idx := strings.IndexByte(token, '>'); idx >= 0 && !redirectPattern.MatchString(token) {
 			kept = append(kept, token[:idx])
-			if !dropClean {
-				cleanKept = append(cleanKept, token[:idx])
-			}
 			token = token[idx:]
 		}
 		match := redirectPattern.FindStringSubmatch(token)
 		if match == nil {
 			kept = append(kept, token)
-			if !dropClean {
-				cleanKept = append(cleanKept, token)
+		} else {
+			op := match[1]
+			target := strings.TrimLeft(match[2], "&")
+			isOutput := op != "<"
+			if target == "" {
+				nextIsWrite = isOutput
+			} else if !fdOrDash.MatchString(target) {
+				// Kept as an operand for the path checks, but at the END: a redirect written before the
+				// command word (`> /dev/null git push --force …`) would otherwise become argv[0] and the
+				// real command would never be classified.
+				tail = append(tail, target)
+				if isOutput {
+					writes = append(writes, target)
+				}
 			}
-			continue
 		}
-		op := match[1]
-		target := strings.TrimLeft(match[2], "&")
-		isOutput := op != "<"
-		if target == "" {
-			nextIsWrite = isOutput
-			if !isOutput {
-				// A spaced input redirect (`brew upgrade < /dev/null`) keeps its
-				// target in the master argv but not in the clean view.
+		if !dropClean {
+			words, needTarget := cleanTokenWords(origToken)
+			cleanKept = append(cleanKept, words...)
+			if needTarget {
 				skipCleanNext = true
 			}
-			continue
-		}
-		if fdOrDash.MatchString(target) {
-			continue
-		}
-		// Kept as an operand for the path checks, but at the END: a redirect written before the
-		// command word (`> /dev/null git push --force …`) would otherwise become argv[0] and the
-		// real command would never be classified.
-		tail = append(tail, target)
-		if isOutput {
-			writes = append(writes, target)
 		}
 	}
 	env, argv := stripSegmentWords(append(append([]string{}, kept...), tail...))
@@ -162,30 +156,105 @@ func stripSegmentWords(toks []string) (map[string]string, []string) {
 }
 
 // cleanSegmentWords is stripSegmentWords for the clean view: it also expands
-// `env -S <string>` so a quoted split-string cannot hide `brew install …`.
+// `env -S <string>` so a quoted split-string cannot hide `brew install …`,
+// and re-runs the keyword/env/passthrough stripping on the expanded words
+// (`env -S 'FOO=1 nohup brew upgrade'` still reaches `brew upgrade`).
 func cleanSegmentWords(toks []string) []string {
-	for len(toks) > 0 && keywordWords[toks[0]] {
-		toks = toks[1:]
-	}
-	for len(toks) > 0 && envPattern.MatchString(toks[0]) {
-		toks = toks[1:]
-	}
-	for len(toks) > 0 && passthroughWords[toks[0]] {
-		toks = toks[1:]
-		for len(toks) > 0 && (strings.HasPrefix(toks[0], "-") || durationPattern.MatchString(toks[0])) {
+	for {
+		for len(toks) > 0 && keywordWords[toks[0]] {
 			toks = toks[1:]
 		}
-	}
-	if len(toks) > 1 && path.Base(toks[0]) == "env" {
-		expanded, err := expandEnvArgv(toks)
-		if err != nil {
-			// Keep the env word so ownDaemonInstallForm reports the command
-			// unverifiable instead of dropping it.
-			return toks
+		for len(toks) > 0 && envPattern.MatchString(toks[0]) {
+			toks = toks[1:]
 		}
-		return expanded
+		for len(toks) > 0 && passthroughWords[toks[0]] {
+			toks = toks[1:]
+			for len(toks) > 0 && (strings.HasPrefix(toks[0], "-") || durationPattern.MatchString(toks[0])) {
+				toks = toks[1:]
+			}
+		}
+		if len(toks) > 1 && path.Base(toks[0]) == "env" {
+			expanded, err := expandEnvArgv(toks)
+			if err != nil {
+				// Keep the env word so ownDaemonInstallForm reports the command
+				// unverifiable instead of dropping it.
+				return toks
+			}
+			toks = expanded
+			continue
+		}
+		return toks
 	}
-	return toks
+}
+
+// cleanTokenWords splits a raw shlex word at any redirect operator embedded in
+// it — `<`, `>`, `&>` and their doubled forms — returning the non-redirect
+// words before it. needTarget reports a redirect whose target is the next
+// token (`brew upgrade < /dev/null`, `brew upgrade >& /dev/null`).
+func cleanTokenWords(token string) ([]string, bool) {
+	words := make([]string, 0, 1)
+	rest := token
+	for {
+		idx := strings.IndexAny(rest, "<>")
+		if idx < 0 {
+			if rest != "" {
+				words = append(words, rest)
+			}
+			return words, false
+		}
+		opStart := idx
+		if idx > 0 && rest[idx-1] == '&' {
+			opStart = idx - 1
+		}
+		prefix := rest[:opStart]
+		if prefix != "" && !allDigits(prefix) {
+			words = append(words, prefix)
+		}
+		j := opStart
+		if j < len(rest) && rest[j] == '&' {
+			j++
+		}
+		if j < len(rest) {
+			j++
+		}
+		if j < len(rest) && rest[j] == rest[j-1] {
+			j++
+		}
+		if j < len(rest) && rest[j] == '&' && rest[j-1] == '>' {
+			j++
+		}
+		next := strings.IndexAny(rest[j:], "<>")
+		var target string
+		if next < 0 {
+			target = rest[j:]
+			rest = ""
+		} else {
+			target = rest[j : j+next]
+			rest = rest[j+next:]
+		}
+		if target == "" {
+			if rest == "" {
+				return words, true
+			}
+			continue
+		}
+		if rest == "" {
+			return words, false
+		}
+	}
+}
+
+// allDigits reports whether s is a non-empty run of ASCII digits.
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // expandEnvArgv expands an `env` invocation — its assignments, flags and the
@@ -254,26 +323,10 @@ func stripRedirectTokens(tokens []string) []string {
 			skipNext = false
 			continue
 		}
-		if idx := strings.IndexByte(token, '>'); idx >= 0 && !redirectPattern.MatchString(token) {
-			if prefix := token[:idx]; prefix != "" {
-				out = append(out, prefix)
-			}
-			token = token[idx:]
-		}
-		match := redirectPattern.FindStringSubmatch(token)
-		if match == nil {
-			out = append(out, token)
-			continue
-		}
-		// `>&` and `N>&` match as `>` plus a `&` target; the real target is the
-		// next token, exactly as in parseSegment.
-		target := strings.TrimLeft(match[2], "&")
-		if target == "" {
+		words, needTarget := cleanTokenWords(token)
+		out = append(out, words...)
+		if needTarget {
 			skipNext = true
-			continue
-		}
-		if fdOrDash.MatchString(target) {
-			continue
 		}
 	}
 	return out
