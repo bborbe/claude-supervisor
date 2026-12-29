@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.611.2
 
 - fix: **a shell control form whose test command takes a variable operand keeps its manager tier.** `if [ "$r" != "0" ]`, `elif [ … ]`, `while [ -n "$x" ]`, `until [ … ]`, `! [ … ]` and `[ -f "$f" ] && …` no longer rate `unverifiable`/operator because `ownDaemonUnsafeHeadForm` keeps its existing check but first returns manager for a head that cannot be `brew` (`couldBeBrewHead`: literal `[`/`[[` or another literal name, and `*`/`?` globs that do not match `brew`); own-daemon installs inside those blocks still rate `own-daemon-install` and a `$CMD` command word stays `unverifiable`/operator, while `br?w bundle`, `[!x]rew …`, `[[:alpha:]]rew …`, `br?w $VERB …` stay operator. An env-assignment head (`FROM=$1 …`) and a `find` operand that is not after `-exec`/`-execdir`/`-ok`/`-okdir` are not command words. Specs: `pkg/permissiontier/control_shell_forms_test.go` and the answer-path `permissionTierRefusal` specs in `pkg/answer_tier_guard_test.go`.
 
