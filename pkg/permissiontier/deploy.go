@@ -309,7 +309,15 @@ var xargsValueFlags = map[string]bool{
 // claude-wrapper` hides `$CMD` behind the wrapper's value flag — and the
 // remaining words read like an own-daemon install if the word were brew.
 func ownDaemonUnsafeHeadForm(argv []string) string {
-	if len(argv) == 0 || !unsafeBrewOperand(argv[0]) {
+	if len(argv) == 0 {
+		return ""
+	}
+	if argv[0] == "[" {
+		// `[` is the POSIX test command, not a glob; its operands commonly carry
+		// variables (`if [ "$r" != "0" ]`).
+		return ""
+	}
+	if !unsafeBrewOperand(argv[0]) {
 		return ""
 	}
 	if ownDaemonInstallForm(append([]string{"brew"}, argv[1:]...)) != "" {
