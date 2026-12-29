@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the `accepted_at` of two inbox messages posted at once follows the order in which they are delivered.** The time was taken before the inbox decided the order, so the message delivered second could carry the earlier time, by microseconds. Both were delivered once and apart from each other, only the reported times contradicted the order. Applies to headless and tab sessions
+
 ## v0.613.2
 
 - **fix** — 3cf1d04 the sweep gate wakes only on an actionable digest change
