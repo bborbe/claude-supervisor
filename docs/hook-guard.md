@@ -172,6 +172,19 @@ Two rules that example earned:
   the unit table missed it because its `if` case returned early on a nested loop and
   never reached `Else`.
 
+## The hand-back cap
+
+`HandbackCapGuard` (`pkg/hook/guard_handback_cap.go`) is a PreToolUse guard on
+`SubagentHandback`: a message over 1024 bytes from an agent whose definition states
+the ≤ 1 KB hand-back cap (`supervisor:fleet-round` and the other capped agents;
+bare and plugin-scoped names both match) is refused, with the size, the cap and what
+to do in the reason. It fails open on a missing or unknown `agent_type`, an
+unreadable input or any error, and allows the call after two refusals for the same
+`agent_id` (logged to `~/.claude/state/handback-cap/allowed.jsonl`), so no agent is
+stuck at its last step. Measured 2026-12-29: a fleet-round hand-back of 1149 B (an
+`Artifacts:` list of six paths on top of the verdict) failed the `check handback-size` probe. Whether Claude Code fires this hook for `SubagentHandback` with
+`agent_type` is the first point of the live check after install.
+
 ## The operator's flag
 
 `OperatorFlagGuard` protects the flag the operator sets on a task, goal or topic. On

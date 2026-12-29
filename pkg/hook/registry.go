@@ -30,5 +30,6 @@ func NewDefaultRegistry() *Registry {
 		NewToolLogGuard(),
 		NewBlockedLogGuard(),
 		NewRegressionSweepGuard(),
+		NewHandbackCapGuard(),
 	)
 }
