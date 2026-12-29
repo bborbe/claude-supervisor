@@ -60,6 +60,16 @@ var _ = ginkgo.Describe("classify events", func() {
 		gomega.Expect(ClassifyEvents(prev, cur)).To(gomega.Equal([]string{"worker gone: A"}))
 	})
 
+	ginkgo.It("reports a defer date coming due and not one that stays deferred", func() {
+		prev := map[string]classifyTask{"A": classifyTaskOf("in_progress", "execution", LivenessLive)}
+		prev["A"] = classifyTask{Status: "in_progress", Phase: "execution", Liveness: LivenessLive, Deferred: true}
+		cur := map[string]classifyTask{"A": classifyTaskOf("in_progress", "execution", LivenessLive)}
+		cur["A"] = classifyTask{Status: "in_progress", Phase: "execution", Liveness: LivenessLive, Deferred: false}
+		gomega.Expect(ClassifyEvents(prev, cur)).To(gomega.Equal([]string{"defer due: A"}))
+		// Still deferred is not a transition.
+		gomega.Expect(ClassifyEvents(prev, prev)).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("treats a new member as progress-only", func() {
 		prev := map[string]classifyTask{}
 		cur := map[string]classifyTask{"A": classifyTaskOf("completed", "execution", LivenessNone)}

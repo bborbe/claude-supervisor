@@ -5,6 +5,7 @@
 package sweepgate
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -24,7 +25,7 @@ import (
 // Per task, sorted by name:
 //
 //	<name>|<status>|<phase>|<session>|<defer_date>|<blocked_by>|<met>|
-//	<operator_flagged 0|1>|<stuck 0|1>|<declared_wait>\n
+//	<operator_flagged 0|1>|<stuck 0|1>|<declared_wait>|<deferred 0|1>\n
 //
 // then the literal line `--members--\n`, then each name sorted followed by `\n`.
 //
@@ -62,6 +63,15 @@ import (
 // woke nobody. `Met` is the rendered `n/m` string (or `—`), which is why it moves
 // on a tick but not on a prose-only Progress edit.
 //
+// ⚠️ **`deferred` is the one time-derived input, and it exists because hashing
+// the `defer_date` VALUE does not make a defer coming due move anything.** The
+// value is the same string before and after the date passes, so `defer_date`
+// alone moved the digest only when the field was set or edited. `Deferred` is
+// `IsDeferred(now, t)` at the tick's instant (set by `ApplyDeferred` in
+// PrepareShared), so a row crossing from future to due flips the bit and wakes
+// the manager — the gate is the only wake source now that the topic timer is
+// gone, and a due defer_date that moved nothing would be a silent wait.
+//
 // ⚠️ **The first run after an UPGRADE reports one spurious CHANGE per subject, and
 // that is expected rather than a fault.** The stored record carries no version, so
 // every subject holding a pre-change digest compares unequal exactly once. Bounded
@@ -87,16 +97,38 @@ func Digest(tasks []Task) string {
 		if task.OperatorFlagged {
 			flagged = 1
 		}
-		fmt.Fprintf(hash, "%s|%s|%s|%s|%s|%s|%s|%d|%d|%s\n",
+		deferred := 0
+		if task.Deferred {
+			deferred = 1
+		}
+		fmt.Fprintf(hash, "%s|%s|%s|%s|%s|%s|%s|%d|%d|%s|%d\n",
 			task.Name, task.Status, task.Phase, task.Session,
 			task.DeferDate, blockedByKey(task.BlockedBy), task.Met,
-			flagged, stuck, task.DeclaredWait)
+			flagged, stuck, task.DeclaredWait, deferred)
 	}
 	hash.Write([]byte("--members--\n"))
 	for _, task := range sorted {
 		hash.Write([]byte(task.Name + "\n"))
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// subjectDigest is the row digest plus the subject's own sleep.
+//
+// ⚠️ **The end of a sleep must be a change of its own.** The tick stores a digest
+// before it wakes, and the wake guard refuses a sleeping manager — so a change that
+// lands during a sleep is recorded as seen and wakes nobody. No row bit moves when the
+// subject's own instant passes, and the gate is the goal loop's only wake source:
+// without this the manager would stay silent until some later change.
+//
+// A subject that is awake keeps the plain row digest, so a stored one stays valid.
+func subjectDigest(ctx context.Context, cfg Config, branch string, tasks []Task) string {
+	digest := Digest(tasks)
+	if cfg.Asleep == nil || !cfg.Asleep(ctx, cfg.Subject, branch, cfg.Vault) {
+		return digest
+	}
+	sum := sha256.Sum256([]byte(digest + "|asleep"))
+	return hex.EncodeToString(sum[:])
 }
 
 // blockedByKey renders the declared blocker list order-insensitively, so a

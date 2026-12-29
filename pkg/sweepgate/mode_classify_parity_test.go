@@ -208,7 +208,17 @@ func runParityCase(c parityCase) {
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	var wantTasksMap map[string]classifyTask
 	gomega.Expect(json.Unmarshal(wantTasks, &wantTasksMap)).To(gomega.Succeed())
-	gomega.Expect(snapshotTasksOf(state)).To(gomega.Equal(wantTasksMap))
+	// ⚠️ `deferred` is a Go-only classifier input: the Python reference has no
+	// defer-date classification, so the captured golden carries no such key and
+	// every golden row unmarshals it as false. Compare the shared fields and
+	// assert the Go-only bit separately.
+	got := snapshotTasksOf(state)
+	for name, task := range got {
+		task.Deferred = false
+		got[name] = task
+	}
+	gomega.Expect(got).To(gomega.Equal(wantTasksMap))
+	gomega.Expect(snapshotTasksOf(state)["Deferred Task"].Deferred).To(gomega.BeTrue())
 }
 
 func prepareTasks(ctx context.Context, vault, stateDir string) map[string]classifyTask {

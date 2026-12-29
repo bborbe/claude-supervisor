@@ -312,6 +312,7 @@ spawn_agent({ prompt, resume: "<session-id>", interactive: false })
 
 ## Documentation
 
+- [How the supervisor system works](docs/design.md) — the one-page design: parts, numbered rules, flows, and what we want to change
 * [State folder ownership](docs/state-folder-ownership.md) — which program writes each `~/.claude/state` folder, and which only read it
 - [Fleet surface](docs/fleet-surface.md) — the spawn shape and the table render spec (canonical)
 - [Fleet pusher](docs/fleet-pusher.md) — the cheap wake cadence: two in-process interval jobs in `bborbe/claude-wrapper`, and the things that look healthy and are not

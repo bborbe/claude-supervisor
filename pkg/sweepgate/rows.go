@@ -57,6 +57,24 @@ func ClassifiedRows(ctx context.Context, cfg Config) ([]Row, error) {
 	return rowsFrom(cfg.Now.Now().Time(), prepared), nil
 }
 
+// StaleRowsFactor bounds how old cached rows may be, as a multiple of the tick
+// interval: three intervals tolerates two missed ticks before the rows no longer
+// describe the fleet.
+const StaleRowsFactor = 3
+
+// StaleRowsLimit returns the age past which a cached rows file is stale:
+// StaleRowsFactor tick intervals.
+//
+// It is the ONE definition of the staleness bound: the HTTP route refuses a
+// cached rows file past it, and the manager-predispatch bucket writer names a
+// stale cached file it refuses to read.
+func StaleRowsLimit(interval time.Duration) time.Duration {
+	if interval <= 0 {
+		interval = DefaultInterval
+	}
+	return time.Duration(StaleRowsFactor) * interval
+}
+
 // rowsFrom classifies an already-prepared set.
 //
 // Split out from ClassifiedRows so the classification can be asserted without a

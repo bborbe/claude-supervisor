@@ -33,7 +33,7 @@ func vaultAPIClient() VaultAPI {
 	if VaultAPIClient != nil {
 		return VaultAPIClient
 	}
-	return pkg.VaultAPIClientFromEnv(pkg.DefaultVaultAPIURL)
+	return pkg.VaultAPIClientFromEnv(pkg.VaultAPIURL())
 }
 
 // vaultNameOf is the vault's configured name: the root directory's basename,

@@ -303,13 +303,66 @@ var _ = ginkgo.Describe("manager approval", func() {
 		})
 	})
 
+	ginkgo.Context("a task with one-way steps", func() {
+		const restart = "⚠️ production-touching — restart the example service — SC1"
+		const upload = "**⚠️ production-touching** — publish the example report"
+		steps := func(lines string) vault {
+			v := standard()
+			v.write("25 Tasks/Cache It.md", todoTask(underGoal)+"\n# Tasks\n\n"+lines+
+				"\n# Progress\n\n- [ ] ⚠️ production-touching — only a note\n")
+			return v
+		}
+		oneWay := func(named ...string) managerapproval.Candidate {
+			return candidate(func(c *managerapproval.Candidate) {
+				c.Door, c.OneWaySteps = "one-way-self-contained", named
+			})
+		}
+
+		ginkgo.It("is approved when the page marks every named step", func() {
+			v := steps("- [ ] Build it\n- [ ] " + restart + "\n- [/] " + upload + "\n")
+			decision := asGoal(v, oneWay(restart, "- [/] "+upload))
+			gomega.Expect(decision.Refused).To(gomega.BeEmpty())
+			gomega.Expect(decision.Approve).To(gomega.HaveLen(1))
+			gomega.Expect(decision.Approve[0].Name).To(gomega.Equal("Cache It"))
+		})
+
+		ginkgo.DescribeTable("is refused as not marked",
+			func(lines string, named ...string) {
+				expectRefused(asGoal(steps(lines), oneWay(named...)), managerapproval.ReasonStepNotMarked)
+			},
+			ginkgo.Entry("no step named", "- [ ] "+restart+"\n"),
+			ginkgo.Entry("one of two steps unmarked", "- [ ] "+restart+"\n- [ ] Delete the old data\n",
+				restart, "Delete the old data"),
+			ginkgo.Entry("the marker is only mentioned", "- [ ] Discuss production-touching steps\n",
+				"Discuss production-touching steps"),
+			ginkgo.Entry("a step that is not on the page", "- [ ] Build it\n", restart),
+			ginkgo.Entry("a marked line outside the tasks", "- [ ] Build it\n",
+				"⚠️ production-touching — only a note"),
+			ginkgo.Entry("a step already ticked", "- [x] "+restart+"\n", restart),
+		)
+
+		ginkgo.It("stays with the operator when the door is wide or unsure, marked or not", func() {
+			for _, door := range []string{"one-way-wide", "unsure", ""} {
+				row := oneWay(restart)
+				row.Door = door
+				expectRefused(asGoal(steps("- [ ] "+restart+"\n"), row), managerapproval.ReasonOneWay)
+			}
+		})
+
+		ginkgo.It("does not extend to a goal", func() {
+			row := oneWay(restart)
+			row.Name, row.Kind, row.Item = "Next Goal", "goal", "G1 — Every goal is closed."
+			expectRefused(asTopic(standard(), row), managerapproval.ReasonOneWay)
+		})
+	})
+
 	ginkgo.DescribeTable("refuses, and leaves the row in the inbox",
 		func(change func(*managerapproval.Candidate), reason string) {
 			expectRefused(asGoal(standard(), candidate(change)), reason)
 		},
-		ginkgo.Entry("a one-way step", func(c *managerapproval.Candidate) {
+		ginkgo.Entry("a one-way step nobody named", func(c *managerapproval.Candidate) {
 			c.Door = "one-way-self-contained"
-		}, managerapproval.ReasonOneWay),
+		}, managerapproval.ReasonStepNotMarked),
 		ginkgo.Entry("an unsure door", func(c *managerapproval.Candidate) { c.Door = "unsure" },
 			managerapproval.ReasonOneWay),
 		ginkgo.Entry("a door without a reason", func(c *managerapproval.Candidate) { c.DoorReason = " " },

@@ -29,6 +29,11 @@ type classifyTask struct {
 	Stuck        bool   `json:"stuck"`
 	ProgressHash string `json:"progress_hash"`
 	Met          string `json:"met"`
+	// Deferred is IsDeferred(now, t) at the tick's instant. It is a classifier
+	// input, not just a digest bit: a row crossing from deferred to due is the
+	// sixth actionable transition (`defer due`), so a due defer_date wakes the
+	// manager instead of landing progress-only.
+	Deferred bool `json:"deferred"`
 }
 
 // classifySnapshot is one tick's recorded state, replayable from its diff.
@@ -81,6 +86,12 @@ func ClassifyEvents(prev, cur map[string]classifyTask) []string {
 		if (p.Liveness == LivenessLive || p.Liveness == LivenessParked) &&
 			c.Liveness == LivenessNone && c.Status == "in_progress" {
 			events = append(events, fmt.Sprintf("worker gone: %s", name))
+		}
+		// The sixth transition: a row whose defer_date came due. Without it the
+		// deferred bit moves the digest and the tick lands progress-only, so a
+		// gate-only manager never wakes for a due defer_date.
+		if p.Deferred && !c.Deferred {
+			events = append(events, fmt.Sprintf("defer due: %s", name))
 		}
 	}
 	return events
@@ -187,6 +198,7 @@ func classifyState(tasks []Task) map[string]classifyTask {
 			Stuck:        t.Stuck,
 			ProgressHash: t.ProgressHash,
 			Met:          t.Met,
+			Deferred:     t.Deferred,
 		}
 	}
 	return out

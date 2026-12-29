@@ -387,6 +387,7 @@ func sweepGateConfigFromFlags(flags sweepGateFlags) sweepgate.Config {
 		Armed:       *flags.armed,
 		Interval:    interval,
 		Wake:        newWakeFunc(flags),
+		Asleep:      pkg.WakeSubjectAsleep,
 		// The task rows and the goal/topic listings come from the index, not the
 		// filesystem. Wired here rather than in startSweepGate because the
 		// one-shot modes (check, render, tick) are built from this same

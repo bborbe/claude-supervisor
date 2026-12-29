@@ -31,7 +31,10 @@ print the full render to chat. Those rows are listed in § 2 and you leave them 
 not one of them** — you *do* render the round's output shape, to `<round>.render`, and the
 one-screen short form `<round>.screen` (`claude-wrapper fleet-screen --round <round> --session
 <manager session id>`); what stays the manager's is the printing of `<round>.screen`, and the
-manager never reads `<round>.render`.
+manager never reads `<round>.render`. ⚠️ **The routed material for the manager's row 11 goes into
+`<round>.digest` too** — append a `NEEDS-INPUT ROUTED` block carrying the `routed parks:` and
+`routed spawns:` lines to the digest, because the manager reads the digest and never
+`<round>.render` or the `parks=` file.
 
 ⚠️ **Answering a park is split, and the split is by whose worker it is.** Row 5d — the
 manager's **own** workers' parks — is yours to **answer**, and you hold

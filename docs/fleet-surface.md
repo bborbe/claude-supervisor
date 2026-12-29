@@ -30,7 +30,7 @@ marketplace changes the prefix with it — a one-place edit here, not a sweep of
 
 **A manager is never started in a worker session.** A worker session carries a *task*; a manager session carries a *topic or goal* and a loop. Arming one inside the other collapses the two roles, and the collapse is silent: the session keeps its task name and its task anchor while its turns now sweep a topic's whole tracked set, and the operator sees a worker whose tab is quietly doing someone else's job. (Operator rule, 2026-09-21 — stated when a worker session proposed to exercise a one-sweep `/supervisor:goal-loop` run as its own end-to-end check.)
 
-The direction that **is** allowed runs the other way, and the operator's hierarchy (2026-10-23, amended 2026-10-30; a goal manager owns its goal's rows again 2026-11-28) names what each level may open: **the fleet manager is top of everything** — it opens topic managers, and a **worker** only when no lower-tier manager owns that subject; **a topic manager opens workers**; **a goal manager opens none of its own goal's workers** and is itself opened only by the wrapper's flagged tick; **a worker opens nothing**. A manager is never opened fresh on the operator's behalf — only restarted, or opened because it was flagged (`docs/session-tiers.md` § The three tiers). A worker reaches its manager over `SendMessage`. **Starting a *topic* manager is the operator's decision** — no manager invents a topic — but the open is the fleet manager's, through `/supervisor:open --topic`; every rung below it belongs to a manager tier (`commands/topic-spawn.md`, `commands/open.md` § Step 2B).
+The direction that **is** allowed runs the other way, and the operator's hierarchy (2026-10-23, amended 2026-10-30; a goal manager owns its goal's rows again 2026-11-28; a topic manager opens the goal managers its own open boxes need 2026-12-28, R10) names what each level may open: **the fleet manager is top of everything** — it opens topic managers, and a **worker** only when no lower-tier manager owns that subject; **a topic manager opens workers, and the goal manager of an approved goal that closes a named open item of the topic** (at most 3 per topic and never past the fleet's manager ceiling); **a goal manager opens the workers its own goal needs** and is itself opened by its topic manager under R10 or by the wrapper's flagged tick; **a worker opens nothing**. A manager is never opened fresh on the operator's behalf — only restarted, opened because it was flagged, or, for a goal manager, opened by its topic manager under R10 (`docs/session-tiers.md` § The three tiers). A worker reaches its manager over `SendMessage`. **Starting a *topic* manager is the operator's decision** — no manager invents a topic — but the open is the fleet manager's, through `/supervisor:open --topic`; every rung below it belongs to a manager tier (`commands/topic-spawn.md`, `commands/open.md` § Step 2B).
 
 ⚠️ **The tree is a tree, not a ladder** — fleet → topic → worker, and a level may open any level below it, not only the next one down. A worker opens nothing. `docs/session-tiers.md` § The three tiers is the canonical table.
 
@@ -1298,9 +1298,12 @@ round filed itself): a **goal manager** a task of its own goal, a **topic manage
 its own topic, a topic-direct task, or a task of a goal of its own topic that it keeps (the
 round offers those goals only when `claude-wrapper takeover-leg` answers `act`; a goal with
 its own live manager approves its own tasks), each closing a named, still-open closing item of
-that subject. Refused, and left on the operator's approve card: a one-way step (a reviewed pull
-request to the operator's own repo and its automatic release is not one), no named open
-item, another subject, a subject not in execution, an item an open approved or running row
+that subject. A task with a one-way step (a reviewed pull request to the operator's own repo and
+its automatic release is not one) is approved when the page marks every such step
+`production-touching`; each step still waits for its own answer
+([`attention-and-delegation.md`](attention-and-delegation.md) § 8). Refused, and left on the
+operator's approve card: a one-way step that is not marked, a goal with a one-way step, a wide
+or unsure door, no named open item, another subject, a subject not in execution, an item an open approved or running row
 covers, a row named on an approval card the operator already answered (every step that
 posts one logs it for `pkg/askedrows`, by page title; a question asked in free text is not
 one), no free capacity, and an item whose text changed since the operator approved the

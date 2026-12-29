@@ -304,6 +304,18 @@ func DrainRestartDeferrals(
 				}
 				continue
 			}
+			if reason, refused := AsOpenRefused(restartErr); refused && reason == OpenReasonPageFinished {
+				// The page finished while the restart waited: the restart is no longer
+				// wanted, so the record goes instead of being retried.
+				if removeErr := store.Remove(ctx, entry.Key()); removeErr != nil {
+					return restarted, removeErr
+				}
+				if logf != nil {
+					logf(JobLine(KeepaliveJobName, "drain-pending",
+						"result", string(KeepaliveResultSkipped), "reason", reason, "id", entry.SessionID))
+				}
+				continue
+			}
 			return restarted, errors.Wrapf(ctx, restartErr, "drain restart deferral %s failed", entry.SessionID)
 		}
 		if removeErr := store.Remove(ctx, entry.Key()); removeErr != nil {

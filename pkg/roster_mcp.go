@@ -656,6 +656,12 @@ func terminalTaskStatus(status string) bool {
 	return status == "completed" || status == "aborted"
 }
 
+// IsFinishedPageStatus is terminalTaskStatus for a caller outside this package. It
+// reads a task, goal or topic page's status alike.
+func IsFinishedPageStatus(status string) bool {
+	return terminalTaskStatus(strings.TrimSpace(status))
+}
+
 // headlessModel returns the model a headless spawn must pass to the child.
 //
 // The caller's explicit `model` always wins. Otherwise the task's own

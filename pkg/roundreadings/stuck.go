@@ -12,8 +12,8 @@ const (
 	StuckDenied = "denied"
 	// StuckPermissionChannel means the session's permission channel is aborting.
 	StuckPermissionChannel = "permission-channel"
-	// StuckFrozen means neither the task file nor the transcript has moved for a
-	// whole interval while the owner is live.
+	// StuckFrozen means neither the task file nor the transcript has moved for the
+	// park threshold while the owner is live.
 	StuckFrozen = "frozen"
 	// StuckNone means every carrier was examined and none fired.
 	StuckNone = "none"
@@ -21,6 +21,21 @@ const (
 	// could not be measured at all.
 	StuckUnread = "unread"
 )
+
+// FrozenThreshold returns the frozen verdict's threshold in seconds: the round's park
+// threshold, 2 x the clamped tick interval.
+//
+// ⚠️ The frozen verdict and the park cell are the SAME threshold, deliberately. The
+// sweep reader's `parked-on-unregistered-gate` working (file) branch and the sweep's
+// `stuck` bucket both use 2 x the interval, `pkg/sweepgate.ParkThreshold` returns
+// `2 * interval` from an armed cadence (fixed 1800 s without one), and this document
+// records the same number as `park_threshold_seconds`. At 1 x the readings flagged a
+// live row `stuck: frozen` at half the threshold the drive leg uses, so the sweep
+// showed `⚠️ problem` on a row that was working (measured 2026-11-02, round 18: a row
+// classified `stuck` at 22 min against a 30-min park threshold).
+func FrozenThreshold(interval float64) float64 {
+	return 2 * interval
+}
 
 // StuckInput is everything the stuck ladder reads. It is a struct rather than a
 // long argument list because the ladder composes five carriers and a positional
@@ -59,8 +74,8 @@ type StuckInput struct {
 //   - **permission-channel** — the session's permission channel is aborting. The
 //     registry reads such a worker busy or waiting and the feed calls it
 //     progressing, while every write it exists to make fails.
-//   - **frozen** — neither the task file nor the transcript has moved for a whole
-//     interval while its owner is live.
+//   - **frozen** — neither the task file nor the transcript has moved for the park
+//     threshold (2 x the interval) while its owner is live.
 //
 // ⚠️ `permission-channel` is read BEFORE the `gated` short-circuit, and that
 // ordering is the point: a park on a session whose channel is dead is a park no
@@ -137,9 +152,10 @@ func StuckVerdict(in StuckInput) (string, string) {
 		age = transcript
 		basis = "task file and transcript"
 	}
-	if age >= in.Interval {
+	threshold := FrozenThreshold(in.Interval)
+	if age >= threshold {
 		return StuckFrozen, fmt.Sprintf("%s frozen %dm (>= %dm) while live",
-			basis, int(age/60), int(in.Interval/60))
+			basis, int(age/60), int(threshold/60))
 	}
 	return StuckNone, ""
 }

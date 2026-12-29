@@ -23,19 +23,20 @@ import (
 var modeFlags = []string{
 	"check", "print", "save", "write-tracked", "write-buckets",
 	"write-verdicts", "content-keys", "predicate", "write-payload",
-	"compare-tracked", "blocked-verdicts", "staged-divergence", "api",
-	"content-key-constants", "retry-inputs",
+	"compare-tracked", "blocked-verdicts", "staged-divergence", "bucket-delta",
+	"api", "content-key-constants", "retry-inputs",
 }
 
 type cliOptions struct {
-	subject string
-	vault   string
-	runbook string
-	payload string
-	buckets string
-	heal    bool
-	mode    string
-	help    bool
+	subject  string
+	vault    string
+	runbook  string
+	payload  string
+	buckets  string
+	snapshot string
+	heal     bool
+	mode     string
+	help     bool
 }
 
 func parseCLI(ctx context.Context, argv []string) (cliOptions, error) {
@@ -59,7 +60,7 @@ func parseCLI(ctx context.Context, argv []string) (cliOptions, error) {
 			hasValue = true
 		}
 		switch name {
-		case "subject", "vault", "runbook", "payload", "buckets":
+		case "subject", "vault", "runbook", "payload", "buckets", "snapshot":
 			if !hasValue {
 				index++
 				if index >= len(argv) {
@@ -78,6 +79,8 @@ func parseCLI(ctx context.Context, argv []string) (cliOptions, error) {
 				options.payload = value
 			case "buckets":
 				options.buckets = value
+			case "snapshot":
+				options.snapshot = value
 			}
 		case "heal":
 			if hasValue {
@@ -175,7 +178,7 @@ func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.
 	case "write-tracked":
 		return runWriteTracked(ctx, options.subject, stdin, stdout, stderr)
 	case "write-buckets":
-		return runWriteBuckets(ctx, options.vault, options.subject, options.runbook, stdin, stdout, stderr)
+		return runWriteBuckets(ctx, options.vault, options.subject, options.runbook, stdout, stderr)
 	case "write-verdicts":
 		return runWriteVerdicts(ctx, options.vault, options.subject, stdin, stdout, stderr)
 	case "write-payload":
@@ -186,6 +189,8 @@ func Run(ctx context.Context, argv []string, stdin io.Reader, stdout, stderr io.
 		return runBlockedVerdicts(ctx, options.vault, options.subject, stdout, stderr)
 	case "staged-divergence":
 		return runStagedDivergence(ctx, options.subject, stdout)
+	case "bucket-delta":
+		return runBucketDelta(ctx, options.snapshot, options.subject, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "manager-predispatch: unknown mode %q\n", options.mode)
 		return exitUsage

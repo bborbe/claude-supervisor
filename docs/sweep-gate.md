@@ -61,7 +61,7 @@ The tick is a manager loop's only wake source, so a subject outside both sets ha
 a loop that never runs while its liveness record keeps reading healthy. Before the
 armed set existed that was every manager armed outside the configured list.
 
-The walk starts from the arm markers, and a subject is armed when all five hold.
+The walk starts from the arm markers, and a subject is armed when all six hold.
 Each is read from a store the arm itself writes (`claude-wrapper manager-liveness --arm` in
 `bborbe/claude-supervisor`):
 
@@ -70,7 +70,8 @@ Each is read from a store the arm itself writes (`claude-wrapper manager-livenes
 | an arm marker for branch `goal` or `topic` names a session with a running pid | `<StateDir>/<branch>--<slug>.session` + the session registry | the arm's own evidence; a subject a session merely resolved is not a loop |
 | that session's own registration names a subject with the same branch and slug | `<WorkerManagerDir>/<session>.json` | the marker carries a slug, not a name; a session that has since registered another subject no longer manages this one |
 | the registration's `vault` is the gate's vault | the same record, against `--sweep-gate-vault` | both stores are global to the machine, so another vault's manager would otherwise get a same-named page here ticked and woken as its own |
-| no stand-down marker stands | `<StateDir>/<branch>--<slug>.stopped`, or the legacy `<slug>.stopped` | a stand-down is a decision, never a lapse; a marker written before records carried their branch still counts |
+| the page does not say `running: false`, unless the operator's flag keeps it running | the page's `running` field, through the index | a stand-down is a decision, never a lapse; an absent field on an unfinished page is not one |
+| the page is not `completed` or `aborted`, flagged or not | the page's `status` field, through the index | a finished subject has no work left to wake for, and completing a page removes its `running` field, so the row above cannot say so |
 | it resolves to a page of that branch in `--sweep-gate-vault` | `ResolveSubject` | the tick fails open on anything else |
 
 The vault is compared by directory name, case-folded, with a path reduced to its
@@ -115,6 +116,18 @@ and a stood-down subject are silent: neither is a finding.
 `GET /api/1.0/sweep/subjects` serves the same union through the same enumeration,
 and the configured list verbatim when the flag is off.
 
+**The wake checks the page again.** A configured subject, and the wake route
+`POST /api/1.0/sweep/wake`, do not go through the armed rules above. The wake guard
+therefore reads `claude-wrapper manager-liveness --state` before it types: a stood-down or
+finished subject reads `STOPPED` and is answered `SKIP skip:stopped`, a sleeping one
+`SKIP skip:sleeping`.
+
+**The end of a sleep is a change.** A refused wake is not retried: the tick stores its digest
+before it wakes. The subject's own sleep (its `.sleeping` marker, or a future `defer_date` on
+its own page) is therefore part of the digest, read through the same function the guard uses
+(`WakeSubjectAsleep`). When the instant passes, the digest moves and the manager is woken once,
+whether or not a task row changed meanwhile.
+
 The tick never opens or resumes a session. An armed subject whose manager dies
 drops out at the next pass; reopening it stays with the flagged tick.
 
@@ -139,6 +152,20 @@ suffix), and it is the same rule the reader uses for `?vault=<family>`.
 `<StateDir>/vaults/<family>` otherwise. The arm markers and the cadence files stay
 in the shared `<StateDir>`: they are machine-global, and each gate must read every
 marker so it can withhold the arms belonging to another vault.
+
+**`<slug>.rows.json` is written only for subjects the gate ticks** — the configured
+list and the armed set. A takeover goal with no manager of its own is not in
+either, so no rows file exists for it. The manager sweep's bucket writer
+(`claude-wrapper manager-predispatch --write-buckets`) therefore does not read
+the cache at all: it classifies the subject on demand through
+`sweepgate.ClassifiedRows` (the same `Bucket`/`Classify` the frame uses), scoped
+to the one vault and subject, maps the classifier's bucket keys onto the vault
+runbook's declared bucket names, and refuses malformed, empty or stale output
+and a row set that differs from the staged tracked set. It writes the bucket
+record and, beside it, `<slug>.classifier-rows.json` — that tick's classifier
+rows — so the saved store can be compared against the classifier's own output.
+A cached rows file older than `sweepgate.StaleRowsLimit(interval)` is named and
+refused, never used.
 
 **Readers resolve the newest candidate**, not the flat path first:
 `RowsPathForRead` and `StatePathForRead` compare the flat primary against every
@@ -188,7 +215,7 @@ every read at a temporary tree.
   from the fixture vault.
 - **The digest is classification-keyed, and the reference's is text-keyed.** The
   port's `Digest` hashes `name|status|phase|session|defer_date|blocked_by|met|
-  operator_flagged|stuck|declared_wait`; the reference hashes
+  operator_flagged|stuck|declared_wait|deferred`; the reference hashes
   `name|status|phase|session|progress_hash|liveness|stuck`. Two inputs are dropped
   and five are added, so the two digests differ by construction and
   `digest_test.go` asserts that they do rather than that they match.
@@ -210,10 +237,16 @@ every read at a temporary tree.
     was kept at `v0.488.0` to preserve the `LIVE → ABSENT` transition; this probe
     removes it to measure whether session deaths are the churn driver.
   - **Added — `defer_date`, `blocked_by`, `met`, `operator_flagged`,
-    `declared_wait`.** All five are classification inputs the reference never
-    hashed, so on the reference a checkbox tick, a defer coming due, a blocker being
-    declared or an operator flag landing woke nobody. This is the half that keeps
-    the dropped inputs from buying a missed change.
+    `declared_wait`, `deferred`.** All six are classification inputs the reference
+    never hashed, so on the reference a checkbox tick, a defer coming due, a blocker
+    being declared or an operator flag landing woke nobody. This is the half that
+    keeps the dropped inputs from buying a missed change. ⚠️ **`deferred` is the
+    time-derived bit that makes "a defer coming due" true rather than assumed**:
+    `defer_date` is the same string before and after the date passes, so hashing the
+    value alone only moved on the field being set or edited. `Deferred` is
+    `IsDeferred(now, t)` at the tick's instant (`ApplyDeferred` in PrepareShared), so
+    a row crossing from future to due flips the bit and wakes the manager — the gate
+    is the topic tier's only wake source once its `ScheduleWakeup` timer is gone.
   - **The two gates now agree.** `claude-wrapper manager-predispatch`'s `digest_of` made
     the same move on 2026-12-09; the sweep gate was the outlier. The first tick after
     the upgrade reports one spurious `CHANGE` per subject (the stored record carries
@@ -273,6 +306,14 @@ every read at a temporary tree.
   classify fixture's task now carries a `metrics_sessions` id so the stuck
   branch still has a worker (its `session` field stays `""`, so the golden
   tasks map is unchanged).
+- **The frame carries a HELD self-check line (2026-12-29).** After the box, the
+  frame prints `HELD: <rendered> rendered · <held> held in store` — the HELD
+  Status cells the table text actually rendered against the tracked rows whose
+  `claude_session_id` the hold store holds — or `⚠️ HELD mismatch: …` when the
+  two differ, so a dropped overlay is named rather than silent. The reference has
+  no such line; the `parity-topic` goldens and the hand-derived `Second Topic`
+  frame carry it, and that golden's provenance line gains the `; HELD self-check
+  line (2026-12-29)` suffix.
 
 Both reference copies are kept permanently. `generate.sh` stays re-runnable against
 them, and the line numbers cited in this page stay checkable after the vault's own
