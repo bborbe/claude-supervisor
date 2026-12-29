@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 // encodePythonJSON renders a value exactly as Python's json.dump(..., indent=N)
@@ -345,7 +347,7 @@ func (e *gateEnv) advanceRecordedAt(subject string, recordedAt *string) error {
 	return nil
 }
 
-func (e *gateEnv) snapshotTasks(tracked []*task, buckets map[string]string) *jsonObject {
+func (e *gateEnv) snapshotTasks(tracked []*task, buckets map[string]string, now time.Time) *jsonObject {
 	tasks := newJSONObject()
 	for _, item := range tracked {
 		entry := newJSONObject()
@@ -360,6 +362,13 @@ func (e *gateEnv) snapshotTasks(tracked []*task, buckets map[string]string) *jso
 		entry.set("stuck", item.Stuck)
 		entry.set("progress_hash", item.ProgressHash)
 		entry.set("met", item.Met)
+		// ⚠️ The sweep gate classifier reads this snapshot too: it emits the
+		// `defer due` transition on a row crossing from deferred to due. A
+		// snapshot written without the bit would erase the crossing between two
+		// gate ticks, so the predispatch snapshot carries the same field. Use
+		// sweepgate.IsDeferred itself — the function the gate classifier reads —
+		// so the writer and reader agree on every defer_date shape.
+		entry.set("deferred", sweepgate.IsDeferred(now, sweepgate.Task{DeferDate: item.DeferDate}))
 		// bucket is the bucket KEY this row held at snapshot time, read from
 		// this tick's classifier rows. The sweep reader's delta compares it
 		// with the next tick's rows so a bucket move driven by a liveness
@@ -411,7 +420,7 @@ func (e *gateEnv) saveLoopSnapshot(
 	payload.set("writer", "claude-wrapper manager-predispatch")
 	payload.set("fail_open", nil)
 	payload.set("events", []any{})
-	payload.set("tasks", e.snapshotTasks(tracked, buckets))
+	payload.set("tasks", e.snapshotTasks(tracked, buckets, time.Now()))
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return path, err
 	}

@@ -36,9 +36,11 @@ type Pane struct {
 
 // record is a session's registry entry, reduced to what the exit reads.
 type record struct {
+	sid        string
 	pid        int
 	rawPID     string
 	entrypoint string
+	cwd        string
 }
 
 // terminal is what the exit ends: a dtach session with the panes showing it, or
@@ -49,6 +51,8 @@ type terminal struct {
 	panes    []string
 	headless bool
 	isCaller bool // the session's process is the claude running this command
+	cwd      string
+	sharers  int // other live sessions in the same cwd
 }
 
 func (t terminal) String() string {
@@ -62,16 +66,15 @@ func (t terminal) String() string {
 	return where
 }
 
-// registryRecords returns the registry entries whose `sessionId` is sid, and every
-// pid the registry names. One session can have several entries: a crash leaves its
-// entry behind.
-func (d Deps) registryRecords(sid string) (records []record, registered map[int]bool) {
+// registryRecords returns every registry entry. One session can have several: a
+// crash leaves its entry behind.
+func (d Deps) registryRecords() []record {
 	dir := firstNonEmpty(d.Getenv("SESSIONS_DIR"), filepath.Join(d.Home, ".claude", "sessions"))
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil
+		return nil
 	}
-	registered = map[int]bool{}
+	var records []record
 	for _, entry := range entries {
 		if filepath.Ext(entry.Name()) != ".json" {
 			continue
@@ -84,6 +87,7 @@ func (d Deps) registryRecords(sid string) (records []record, registered map[int]
 			SessionID  string          `json:"sessionId"`
 			PID        json.RawMessage `json:"pid"`
 			Entrypoint string          `json:"entrypoint"`
+			CWD        string          `json:"cwd"`
 		}
 		if json.Unmarshal(raw, &row) != nil {
 			continue
@@ -92,15 +96,27 @@ func (d Deps) registryRecords(sid string) (records []record, registered map[int]
 		if err != nil {
 			pid = 0
 		}
-		registered[pid] = true
-		if row.SessionID != sid {
-			continue
-		}
 		records = append(records, record{
-			pid: pid, rawPID: string(row.PID), entrypoint: strings.TrimSpace(row.Entrypoint),
+			sid: row.SessionID, pid: pid, rawPID: string(row.PID),
+			entrypoint: strings.TrimSpace(row.Entrypoint), cwd: strings.TrimSpace(row.CWD),
 		})
 	}
-	return records, registered
+	return records
+}
+
+// sharers counts the other sessions with a running process in own's directory.
+func sharers(all []record, own record, procs pkg.DtachSnapshot) int {
+	running := make(map[int]bool, len(procs))
+	for _, proc := range procs {
+		running[proc.PID] = true
+	}
+	others := map[string]bool{}
+	for _, rec := range all {
+		if rec.sid != own.sid && rec.cwd == own.cwd && running[rec.pid] {
+			others[rec.sid] = true
+		}
+	}
+	return len(others)
 }
 
 // callerPID returns the claude process that runs this command: the nearest one above
@@ -134,7 +150,15 @@ func (d Deps) resolveTerminal(ctx context.Context, sid string) (terminal, string
 		// one could be read as a flag.
 		return terminal{}, fmt.Sprintf("$WEZTERM_PANE is not a pane id ('%s')", envPane)
 	}
-	records, registered := d.registryRecords(sid)
+	all := d.registryRecords()
+	registered := make(map[int]bool, len(all))
+	var records []record
+	for _, rec := range all {
+		registered[rec.pid] = true
+		if rec.sid == sid {
+			records = append(records, rec)
+		}
+	}
 	if len(records) == 0 {
 		return terminal{}, "no session-registry entry for this session — nothing ties it to a process"
 	}
@@ -157,7 +181,10 @@ func (d Deps) resolveTerminal(ctx context.Context, sid string) (terminal, string
 		d.warn(fmt.Sprintf("wezterm pane list unreadable (%v) — no pane is proven", err))
 		panes = nil
 	}
-	target := terminal{pid: rec.pid, headless: rec.entrypoint == headlessEntrypoint, isCaller: rec.pid == caller}
+	target := terminal{
+		pid: rec.pid, headless: rec.entrypoint == headlessEntrypoint, isCaller: rec.pid == caller,
+		cwd: rec.cwd, sharers: sharers(all, rec, procs),
+	}
 	// A session dtach holds always runs on dtach's pty. A claude started from its
 	// shell has no tty, so requiring one is a second guard behind the strict walk.
 	if !target.headless && ttyOf(procs, rec.pid) != "" {

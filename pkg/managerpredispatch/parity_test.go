@@ -59,6 +59,10 @@ var (
 	parityRunbook   = regexp.MustCompile(`(?m)^(could not read the bucket declaration at .*): .*$`)
 	parityWriter    = regexp.MustCompile(`"writer": "[^"]*"`)
 	paritySince     = regexp.MustCompile(`"since": [-+0-9.eE]+`)
+	// parityDeferred drops the Go-only `deferred` snapshot line: the Python
+	// reference has no defer-date classification, so the captured goldens carry
+	// no such key. The shared fields still compare byte-for-byte.
+	parityDeferred = regexp.MustCompile(`,\n[ \t]*"deferred": (?:true|false)`)
 	parityStateErr  = regexp.MustCompile(`(state parse error) \(.*\)`)
 	parityStateRead = regexp.MustCompile(`(state unreadable) \(.*\)`)
 	parityTrackedUn = regexp.MustCompile(`(fail-open: tracked set unreadable) \(.*\)`)
@@ -87,6 +91,7 @@ func scrubParity(text, root, realRoot string) string {
 	text = parityRunbook.ReplaceAllString(text, "$1: <ERR>")
 	text = parityWriter.ReplaceAllString(text, `"writer": "<WRITER>"`)
 	text = paritySince.ReplaceAllString(text, `"since": <NUM>`)
+	text = parityDeferred.ReplaceAllString(text, "")
 	text = parityStateErr.ReplaceAllString(text, "$1 (<ERR>)")
 	text = parityStateRead.ReplaceAllString(text, "$1 (<ERR>)")
 	text = parityTrackedUn.ReplaceAllString(text, "$1 (<ERR>)")
