@@ -250,11 +250,13 @@ func (r *TickRunner) tickSubject(ctx context.Context, cfg Config, shared *Shared
 	stderr := newLogWriter(logf, "sweep-gate "+cfg.Subject+": ")
 	reason := "digest differs"
 	baseline := false
+	var prevState State
 	if statePath, err := StatePath(ctx, cfg, cfg.Subject); err == nil {
 		if _, failReason, _ := LoadStored(ctx, statePath); failReason != "" {
 			reason = failReason
 		}
 		baseline = r.baselineTick(cfg, statePath)
+		prevState, _ = LoadState(ctx, statePath)
 	}
 	if exit := Tick(ctx, cfg, shared, io.Discard, stderr, CardBuilder(cfg)); exit == ExitChange {
 		logf("sweep-gate %s: VERDICT change (%s)", cfg.Subject, reason)
@@ -268,8 +270,34 @@ func (r *TickRunner) tickSubject(ctx context.Context, cfg Config, shared *Shared
 				cfg.Subject)
 			return
 		}
+		if wake, why := r.wakeDecision(ctx, cfg, prevState); !wake {
+			logf("sweep-gate %s: WAKE skipped (non-actionable change: %s)",
+				cfg.Subject, why)
+			return
+		}
 		r.wake(ctx, cfg, logf)
 	}
+}
+
+// wakeDecision reports whether the digest change just ticked wakes the manager,
+// and, when it does not, the reason the wake is skipped.
+//
+// It compares prev — the state read from the state file before Tick ran —
+// against the state this tick stored, so a change that only moves a
+// non-actionable input (session, a row removed, a rename, a stuck falling) wakes
+// nobody. A sleep-state flip wakes on its own: the digest's `|asleep` suffix
+// moves with it while the rows are identical. A missing baseline or an
+// unreadable state fails open: it wakes.
+func (r *TickRunner) wakeDecision(ctx context.Context, cfg Config, prev State) (bool, string) {
+	statePath, err := StatePath(ctx, cfg, cfg.Subject)
+	if err != nil {
+		return true, ""
+	}
+	cur, _ := LoadState(ctx, statePath)
+	if prev.Asleep != cur.Asleep {
+		return true, ""
+	}
+	return WakeActionable(prev.Wake, cur.Wake)
 }
 
 // baselineTick reports whether this tick only records a baseline for a newly

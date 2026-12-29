@@ -29,6 +29,11 @@ type Prepared struct {
 	Digest      string
 	ParkBasis   string
 	ParkSeconds int
+	// Asleep reports whether the subject is date-gated asleep at this tick. It
+	// is carried so the wake decision can treat a sleep-state flip as a change
+	// of its own — the digest's `|asleep` suffix moves with it, and the rows
+	// may be identical.
+	Asleep bool
 }
 
 // Prepare runs the one pipeline both the tick and the invariant consume: every
@@ -107,6 +112,7 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 	}
 	ApplyBlockedUpstream(tasks, statuses)
 	ApplyDeferred(tasks, now)
+	asleep := cfg.Asleep != nil && cfg.Asleep(ctx, cfg.Subject, branch, cfg.Vault)
 
 	return Prepared{
 		Snapshot:    Snapshot{Branch: branch, Members: members, Tasks: tasks},
@@ -115,9 +121,10 @@ func PrepareShared(ctx context.Context, cfg Config, shared *SharedReads) (Prepar
 		Busy:        busy,
 		Registry:    registry,
 		Feed:        feed,
-		Digest:      subjectDigest(ctx, cfg, branch, tasks),
+		Digest:      subjectDigest(tasks, asleep),
 		ParkBasis:   parkBasis,
 		ParkSeconds: parkSeconds,
+		Asleep:      asleep,
 	}, nil
 }
 

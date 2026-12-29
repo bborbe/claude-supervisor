@@ -5,7 +5,6 @@
 package sweepgate
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -122,9 +121,9 @@ func Digest(tasks []Task) string {
 // without this the manager would stay silent until some later change.
 //
 // A subject that is awake keeps the plain row digest, so a stored one stays valid.
-func subjectDigest(ctx context.Context, cfg Config, branch string, tasks []Task) string {
+func subjectDigest(tasks []Task, asleep bool) string {
 	digest := Digest(tasks)
-	if cfg.Asleep == nil || !cfg.Asleep(ctx, cfg.Subject, branch, cfg.Vault) {
+	if !asleep {
 		return digest
 	}
 	sum := sha256.Sum256([]byte(digest + "|asleep"))
