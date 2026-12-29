@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/reapcloser"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 const (
@@ -51,6 +54,8 @@ const (
 	TokenIdleAgeUnknown  = "idle-age-unknown"
 	TokenAskFailed       = "ask-failed"
 	TokenTabAskedFirst   = "tab-asked-first"
+	TokenDraft           = "draft-in-composer"
+	TokenPagesUnreadable = "pages-unreadable"
 	tokenUnderFloor      = "under-floor"
 	tokenAskPending      = "ask-pending"
 	tokenNotInRegistry   = "not-in-registry"
@@ -77,6 +82,11 @@ type FinishedCloser struct {
 	Deps CloseDeps
 	// Pane types the ask into a tab.
 	Pane Pane
+	// Holds is where the operator's holds are read: the store and the Hold window.
+	Holds sessionholds.Deps
+	// OpenCards names the sessions with an open card. Nil means the daemon runs
+	// without an attention store.
+	OpenCards pkg.OpenCardReader
 	// Slot is the drive's one-at-a-time slot, so the ask never types into a pane a
 	// drive is typing into. Nil skips it.
 	Slot *Driver
@@ -184,13 +194,9 @@ func (f *FinishedCloser) handle(ctx context.Context, row pkg.FinishedRow) string
 	if !asked && idle < f.floor() {
 		return tokenUnderFloor
 	}
-	if token, detail := f.guard(ctx, live, entry); token != "" {
-		return f.refuse(row, token, detail)
-	}
 	transcript := resolveTranscriptPath(f.Deps.ProjectsDir, row.SessionID)
-	verdict, _ := reapcloser.ClassifyTranscript(transcript)
-	if verdict == reapcloser.Parked {
-		return f.refuse(row, TokenAwaitingAnswer, "the session's last closer waits for the operator")
+	if token, detail := f.guard(ctx, live, entry, transcript); token != "" {
+		return f.refuse(row, token, detail)
 	}
 	if asked && promptedSince(transcript, ask.at) {
 		// Somebody is using the session again: the floor starts over.
@@ -201,16 +207,16 @@ func (f *FinishedCloser) handle(ctx context.Context, row pkg.FinishedRow) string
 		return tokenAskPending
 	}
 	if asked {
-		return f.close(ctx, row, "the session did not close itself after the ask")
+		return f.close(ctx, row, entry, "the session did not close itself after the ask")
 	}
 	if idle < f.floor() {
 		return tokenUnderFloor
 	}
 	if entry.Entrypoint == headlessEntrypoint {
-		return f.close(ctx, row, "not asked: a headless session has no prompt to type into")
+		return f.close(ctx, row, entry, "not asked: a headless session has no prompt to type into")
 	}
-	if verdict == reapcloser.Closed {
-		return f.close(ctx, row, "not asked: the session had already run its close")
+	if verdict, _ := reapcloser.ClassifyTranscript(transcript); verdict == reapcloser.Closed {
+		return f.close(ctx, row, entry, "not asked: the session had already run its close")
 	}
 	return f.ask(ctx, row, entry)
 }
@@ -219,9 +225,9 @@ func (f *FinishedCloser) handle(ctx context.Context, row pkg.FinishedRow) string
 // signalled. A tab also gets the close path's whole dry run, so a session the close
 // would refuse is not asked either.
 func (f *FinishedCloser) guard(
-	ctx context.Context, live map[string]pkg.RegistryEntry, entry pkg.RegistryEntry,
+	ctx context.Context, live map[string]pkg.RegistryEntry, entry pkg.RegistryEntry, transcript string,
 ) (string, string) {
-	if token, detail := KeepRefusal(ctx, f.Deps, live, entry); token != "" {
+	if token, detail := f.keepRefusal(ctx, live, entry, transcript); token != "" {
 		return token, detail
 	}
 	if entry.Entrypoint == headlessEntrypoint {
@@ -243,15 +249,18 @@ func (f *FinishedCloser) ask(
 		return f.refuse(row, TokenAskFailed, err.Error())
 	}
 	if paneID == "" {
-		return f.close(ctx, row, pkg.NotAskedDetached)
+		return f.close(ctx, row, entry, pkg.NotAskedDetached)
 	}
+	// Stamped before the send, which can take seconds to confirm: a prompt typed
+	// meanwhile is after the ask.
+	at := f.now()
 	if err := f.send(ctx, paneID); err != nil {
 		return f.refuse(row, TokenAskFailed, err.Error())
 	}
 	if f.asked == nil {
 		f.asked = map[string]finishedAsk{}
 	}
-	f.asked[row.SessionID] = finishedAsk{at: f.now(), row: row}
+	f.asked[row.SessionID] = finishedAsk{at: at, row: row}
 	f.report(row, FinishedStepAsked, "sent", SessionCloseCommand)
 	return ""
 }
@@ -266,13 +275,41 @@ func (f *FinishedCloser) send(ctx context.Context, paneID string) error {
 	return f.Pane.Send(ctx, paneID, SessionCloseCommand)
 }
 
-func (f *FinishedCloser) close(ctx context.Context, row pkg.FinishedRow, why string) string {
+func (f *FinishedCloser) close(
+	ctx context.Context, row pkg.FinishedRow, entry pkg.RegistryEntry, why string,
+) string {
+	if detail := f.draftRefusal(ctx, entry); detail != "" {
+		return f.refuse(row, TokenDraft, detail)
+	}
 	result, detail := f.Closer.CloseGuarded(ctx, row.Kind, row.SessionID)
 	if result != StopClosed {
 		return f.refuse(row, strings.TrimPrefix(result, "refused:"), detail)
 	}
 	delete(f.asked, row.SessionID)
 	f.report(row, FinishedStepClosed, result, why)
+	return ""
+}
+
+// draftRefusal refuses a tab whose composer is not provably empty: a draft leaves no
+// trace in the transcript or the registry, and closing the pane loses it.
+func (f *FinishedCloser) draftRefusal(ctx context.Context, entry pkg.RegistryEntry) string {
+	if entry.Entrypoint == headlessEntrypoint {
+		return ""
+	}
+	paneID, err := f.Pane.PaneFor(ctx, entry.PID)
+	if err != nil {
+		return "the session's pane could not be resolved: " + err.Error()
+	}
+	if paneID == "" {
+		return ""
+	}
+	text, err := f.Pane.Text(ctx, paneID)
+	if err != nil {
+		return "the session's pane could not be read: " + err.Error()
+	}
+	if !pkg.PaneIsReady(text) {
+		return "the session's composer is not empty"
+	}
 	return ""
 }
 
@@ -290,8 +327,8 @@ func (f *FinishedCloser) KeepReason(sessionID string) string {
 	}
 }
 
-// RefuseTerminal is the guard of the terminal-task reaper, whose sessions are
-// finished by definition: it names why one must stay open, or "".
+// RefuseTerminal is the guard of the terminal-task reaper, which reads task pages only
+// and stops a session without a check of its own: it names why one must stay open, or "".
 func (f *FinishedCloser) RefuseTerminal(ctx context.Context, sessionID string) string {
 	live, err := f.live(ctx)
 	if err != nil {
@@ -305,8 +342,32 @@ func (f *FinishedCloser) RefuseTerminal(ctx context.Context, sessionID string) s
 		// That reaper cannot ask, and the daemon's own children include tabs.
 		return TokenTabAskedFirst
 	}
-	token, _ := KeepRefusal(ctx, f.Deps, live, entry)
-	return token
+	rows, err := f.Rows.FinishedRows(ctx)
+	if err != nil {
+		return TokenPagesUnreadable
+	}
+	index := slices.IndexFunc(rows, func(row pkg.FinishedRow) bool { return row.SessionID == sessionID })
+	if index < 0 {
+		return TokenPagesUnreadable
+	}
+	if rows[index].OpenPage != "" {
+		return TokenUnfinishedPage
+	}
+	transcript := resolveTranscriptPath(f.Deps.ProjectsDir, sessionID)
+	if token, _ := f.keepRefusal(ctx, live, entry, transcript); token != "" {
+		return token
+	}
+	if f.Deps.Lister == nil {
+		return ""
+	}
+	workers, known := f.Deps.Lister.LiveWorkers(ctx, sessionID)
+	switch {
+	case !known:
+		return TokenLivenessUnknown
+	case len(workers) > 0:
+		return TokenLiveWorkers
+	}
+	return ""
 }
 
 // live reads the running sessions by id, never from the registry's cached listing.
@@ -322,15 +383,62 @@ func (f *FinishedCloser) live(ctx context.Context) (map[string]pkg.RegistryEntry
 	return live, nil
 }
 
-// KeepRefusal applies the hold, busy and dirty-worktree guards of the close path to
-// one registry entry, in that path's order. The child-table close of a headless
-// session has none of the first and last, so its callers run them here.
-func KeepRefusal(
-	ctx context.Context, deps CloseDeps, live map[string]pkg.RegistryEntry, entry pkg.RegistryEntry,
+// keepRefusal runs the checks a headless session needs too, which the child-table close
+// does not make: operator hold, busy, dirty worktree and an unanswered question.
+func (f *FinishedCloser) keepRefusal(
+	ctx context.Context, live map[string]pkg.RegistryEntry, entry pkg.RegistryEntry, transcript string,
 ) (string, string) {
-	if reason, held := heldReason(deps.HoldStore, entry.SessionID); held {
-		return TokenHeldSession, fmt.Sprintf("the session carries an operator hold (%s)", reason)
+	var panes []string
+	if entry.Entrypoint != headlessEntrypoint {
+		paneID, err := f.Pane.PaneFor(ctx, entry.PID)
+		if err != nil {
+			return TokenAskFailed, err.Error()
+		}
+		if paneID != "" {
+			panes = append(panes, paneID)
+		}
 	}
+	if why := sessionholds.HoldRefusal(ctx, f.Holds, entry.SessionID, panes); why != "" {
+		return TokenHeldSession, why
+	}
+	if token, detail := busyOrDirty(ctx, live, entry); token != "" {
+		return token, detail
+	}
+	if detail := f.waitsForAnswer(ctx, entry.SessionID, transcript); detail != "" {
+		return TokenAwaitingAnswer, detail
+	}
+	return "", ""
+}
+
+// waitsForAnswer names the question a session still has with the operator, or "". Every
+// closer verb but `nothing` and a parked `later` asks for something, and so does an open
+// card.
+func (f *FinishedCloser) waitsForAnswer(ctx context.Context, sessionID, transcript string) string {
+	_, line := reapcloser.ClassifyTranscript(transcript)
+	if _, closer, found := strings.Cut(line, "👤 You:"); found {
+		closer = strings.Trim(closer, " `*")
+		if closer != "" && !strings.HasPrefix(closer, "nothing") && !IsParkedVerb(closer) {
+			return "the session's last closer waits for the operator: " + closer
+		}
+	}
+	if f.OpenCards == nil {
+		return ""
+	}
+	cards, err := f.OpenCards.OpenSessionIDs(ctx)
+	if err != nil {
+		return "the open cards could not be read: " + err.Error()
+	}
+	if _, open := cards[sessionID]; open {
+		return "the session has an open card"
+	}
+	return ""
+}
+
+// busyOrDirty refuses a session that is not idle, or the only one in a worktree with
+// tracked changes.
+func busyOrDirty(
+	ctx context.Context, live map[string]pkg.RegistryEntry, entry pkg.RegistryEntry,
+) (string, string) {
 	if status := strings.ToLower(strings.TrimSpace(entry.Status)); status != "idle" {
 		return TokenBusyTarget, fmt.Sprintf("the session is %s, not idle", orUnknown(status))
 	}
@@ -355,44 +463,113 @@ func promptedSince(path string, at time.Time) bool {
 	if err != nil {
 		return true
 	}
+	answered := map[string]bool{}
 	for _, line := range tail.Lines {
-		var record struct {
-			Type      string    `json:"type"`
-			IsMeta    bool      `json:"isMeta"`
-			Timestamp time.Time `json:"timestamp"`
-			Message   struct {
-				Content json.RawMessage `json:"content"`
-			} `json:"message"`
-		}
+		var record transcriptPrompt
 		if json.Unmarshal([]byte(line), &record) != nil || record.Timestamp.IsZero() {
 			continue
 		}
 		if !record.Timestamp.After(at) {
 			return false
 		}
-		if record.Type == "user" && !record.IsMeta && isPrompt(record.Message.Content) {
+		if record.IsSidechain || record.IsCompactSummary {
+			continue
+		}
+		if record.isPrompt(answered) {
 			return true
 		}
 	}
-	return false
+	// The scan never reached the ask: a file longer than the scan may hide a prompt.
+	info, err := os.Stat(path)
+	return err != nil || info.Size() > reapcloser.ScanBytes
 }
 
-// isPrompt tells a typed prompt from the harness's own user records: tool results,
-// command output, task notifications and the ask.
-func isPrompt(content json.RawMessage) bool {
-	var text string
-	if json.Unmarshal(content, &text) != nil {
-		var blocks []struct {
-			Type string `json:"type"`
-			Text string `json:"text"`
-		}
-		if json.Unmarshal(content, &blocks) != nil {
-			return false
-		}
-		for _, block := range blocks {
-			if block.Type == "text" {
-				text += block.Text
+// transcriptPrompt is what promptedSince reads of one transcript record.
+type transcriptPrompt struct {
+	Type             string    `json:"type"`
+	IsMeta           bool      `json:"isMeta"`
+	IsSidechain      bool      `json:"isSidechain"`
+	IsCompactSummary bool      `json:"isCompactSummary"`
+	Timestamp        time.Time `json:"timestamp"`
+	Message          struct {
+		Content promptContent `json:"content"`
+	} `json:"message"`
+	// A prompt typed while a turn runs is recorded as an attachment.
+	Attachment struct {
+		Type   string        `json:"type"`
+		IsMeta bool          `json:"isMeta"`
+		Prompt promptContent `json:"prompt"`
+	} `json:"attachment"`
+}
+
+// isPrompt reports whether somebody used the session through this record. The caller
+// walks newest first, so a tool result is seen before its call: answered carries the ids.
+func (r transcriptPrompt) isPrompt(answered map[string]bool) bool {
+	switch {
+	case r.Type == "assistant":
+		for _, block := range r.Message.Content {
+			if answered[block.ID] && (block.Name == "AskUserQuestion" || block.Name == "ExitPlanMode") {
+				return true
 			}
+		}
+		return false
+	case r.Attachment.Type == "queued_command":
+		return !r.Attachment.IsMeta && r.Attachment.Prompt.typed()
+	case r.Type != "user" || r.IsMeta:
+		return false
+	}
+	for _, block := range r.Message.Content {
+		if block.Type != "tool_result" {
+			continue
+		}
+		answered[block.ToolUseID] = true
+		if block.IsError && strings.Contains(string(block.Content), rejectedByUser) {
+			return true
+		}
+	}
+	return r.Message.Content.typed()
+}
+
+// rejectedByUser is how the harness records a tool call somebody declined.
+const rejectedByUser = "The user doesn't want to"
+
+type promptBlock struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
+}
+
+// promptContent is a record's content, which is either a string or a list of blocks.
+type promptContent []promptBlock
+
+func (c *promptContent) UnmarshalJSON(raw []byte) error {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		*c = promptContent{{Type: "text", Text: text}}
+		return nil
+	}
+	var blocks []promptBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		return err
+	}
+	*c = blocks
+	return nil
+}
+
+// typed tells a typed prompt from the harness's own user records: tool results,
+// command output, task notifications and the ask.
+func (c promptContent) typed() bool {
+	var text string
+	for _, block := range c {
+		switch block.Type {
+		case "image":
+			return true
+		case "text":
+			text += block.Text
 		}
 	}
 	text = strings.TrimSpace(text)

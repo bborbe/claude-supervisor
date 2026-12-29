@@ -1545,7 +1545,7 @@ func startFleetFaces(
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
 		stateDir, now, attentionURL, *vaultProbeIntervalFlag, clearResumeChurn(ticks),
-		newFinishedCloser(supervisor, heartbeats, registry, tabs, stopper, families, now),
+		newFinishedCloser(supervisor, heartbeats, registry, tabs, stopper, families, attentionURL, now),
 	)
 
 	startFleetPusherJobs(

@@ -14,6 +14,7 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
+	"github.com/bborbe/claude-supervisor/pkg/sessionholds"
 )
 
 // newReaperJob builds the one ReaperJob that replaces IdleReaperJob: the four
@@ -110,6 +111,7 @@ func newFinishedCloser(
 	tabs pkg.TabClient,
 	stopper *managerfleet.Stopper,
 	families []pkg.FamilyConfig,
+	attentionURL string,
 	now libtime.CurrentDateTimeGetter,
 ) *managerfleet.FinishedCloser {
 	joiner := pkg.NewWeztermPaneJoiner("")
@@ -121,11 +123,13 @@ func newFinishedCloser(
 			Registry:   registry,
 			Now:        now,
 		},
-		Registry: registry,
-		Closer:   stopper,
-		Deps:     managerfleet.NewEnvCloseDeps(*flaggedTickVaultAPIURL, joiner, tabs, now),
-		Pane:     managerfleet.NewPane(joiner, tabs, now),
-		Slot:     stopper.Driver,
+		Registry:  registry,
+		Closer:    stopper,
+		Holds:     sessionholds.DefaultDeps(),
+		OpenCards: openCardsFromURL(attentionURL),
+		Deps:      managerfleet.NewEnvCloseDeps(*flaggedTickVaultAPIURL, joiner, tabs, now),
+		Pane:      managerfleet.NewPane(joiner, tabs, now),
+		Slot:      stopper.Driver,
 		Serves: func(ctx context.Context, vault string) bool {
 			for _, family := range families {
 				if family.Interval > 0 && pkg.RefuseForeignVault(ctx, family.Vault, vault, "") == nil {

@@ -10,10 +10,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
-- feat: **the daemon closes a finished session that did not close itself, in an open tab too.** A new `finished-close` job (every 5 minutes) takes each live session whose pages are all `completed` or `aborted` and that has been idle for 15 minutes: a task, goal or topic session, headless or in a tab. A tab is first asked to run `/vault-cli:session-close`; the daemon closes it only when that did not end it. A busy, held or parked session, the only session in a dirty worktree, and one that also holds an unfinished page stay open, each with its reason in the log. Contract: `docs/finished-close.md`.
+- feat: **the daemon closes a finished session that did not close itself, in an open tab too.** A new `finished-close` job (every 5 minutes) takes each live session whose pages are all `completed` or `aborted` and that has been idle for 15 minutes: a task, goal or topic session, headless or in a tab. A tab is first asked to run `/vault-cli:session-close`; the daemon closes it only when that did not end it. A session that is busy, held, waiting for an answer, or holding a typed draft, the only session in a dirty worktree, and one that also holds an unfinished page stay open, each with its reason in the log. Contract: `docs/finished-close.md`.
 - fix: the daemon's session closer reads a page's status at each close. It kept the first read for its whole life, so a page completed later was refused `task-not-terminal`.
 - fix: the close path reads the newest transcript of a session that was resumed from another directory. It took the first match, so it could miss an open question in the live transcript and close the tab.
-- fix: the `terminal-task` reaper no longer stops a session that is mid-turn, on operator hold, or alone in a dirty worktree. It leaves a finished tab to `finished-close`, as the idle reaper does every finished session.
+- fix: the `terminal-task` reaper no longer stops a session that is mid-turn, on operator hold, waiting for an answer, alone in a dirty worktree, or that still has live workers or an unfinished goal or topic. It leaves a finished tab to `finished-close`, and the idle reaper leaves it any finished session that job can judge.
 
 ## v0.609.0
 

@@ -26,23 +26,26 @@ every check reads the newest.
 
 A session idle from minute 0 is asked by minute 20 and closed by minute 30, unless its
 own close turn is still running. A prompt typed after the ask starts the 15 minutes over.
+So does an answered question, a declined tool call, and a prompt queued during the close turn.
 
 ## What stays open
 
 | Token | Why |
 |---|---|
 | `unfinished-page` | the session also holds a page that is not finished |
-| `held-session` | operator hold |
+| `held-session` | operator hold, by id or by the Hold window, or a hold that cannot be ruled out |
 | `busy-target` | not idle, including a running background shell |
 | `dirty-worktree` | the only session in a worktree with tracked changes |
-| `awaiting-answer`, `gate-held`, `gate-unanswerable` | an operator question is open |
+| `awaiting-answer`, `gate-held`, `gate-unanswerable` | an operator question is open: any closer verb but `nothing` and `later`, an open card, or cards that cannot be read. This includes a closer that only asks for the close |
+| `draft-in-composer` | text is typed but not sent, or the pane could not be read; checked right before the close |
 | `live-workers`, `liveness-unknown` | a manager's workers are live or cannot be counted |
 | `ask-failed` | the ask could not be typed, for example over a draft; retried next tick |
 | `idle-age-unknown`, `not-in-registry`, `registry-unreadable` | not enough evidence to close |
 
-The `terminal-task` reaper applies the hold, busy and worktree guards too, and leaves a tab
-to this job (`tab-asked-first`), because it cannot ask. The idle reaper leaves every
-finished session to this job.
+The `terminal-task` reaper applies the page, hold, busy, worktree, question and live-worker
+guards too, and leaves a tab to this job (`tab-asked-first`), because it cannot ask. The idle reaper leaves
+a finished session to this job, except one that also holds an unfinished page or that this
+job cannot judge.
 
 ## The log
 
