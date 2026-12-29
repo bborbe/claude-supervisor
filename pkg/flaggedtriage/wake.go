@@ -20,7 +20,6 @@ import (
 
 	"github.com/bborbe/claude-supervisor/pkg"
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
-	"github.com/bborbe/claude-supervisor/pkg/sweepgate"
 )
 
 const (
@@ -169,8 +168,8 @@ func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error)
 	if err != nil {
 		return keepResume(req, none), errors.Wrap(ctx, err, "read page")
 	}
-	if req.resume != nil && req.resume.Result == resultStarted && !strings.Contains(string(before), req.resume.Entry) {
-		// It was stopped before the page was written, so there is nothing to continue.
+	if req.resume != nil && req.resume.Result == resultStarted && !logHasEntry(ctx, park.VaultCLI, req.key, req.resume.Entry) {
+		// It was stopped before the log entry was written, so there is nothing to continue.
 		req.resume = nil
 	}
 	var written wakeOutcome
@@ -221,28 +220,77 @@ func begin(
 	now := deps.Now.Now().Time()
 	written := wakeOutcome{
 		Result: resultStarted, WrittenAt: now,
-		Entry:     wakeEntry(now, req.reason, page.DeferDate, page.ParkEvent),
+		Entry:     wakeEntryText(req.reason, page.DeferDate, page.ParkEvent),
 		DeferDate: page.DeferDate, ParkEvent: oneLine(page.ParkEvent), BlockedBy: listText(page.BlockedBy),
 	}
-	updated := insertProgress(string(before), written.Entry)
-	written.BodyHash = bodyHash(updated)
+	// The entry goes to the task's log file through `vault-cli log append`, never
+	// into the page's `# Progress` section.
+	logContent, err := appendWakeEntry(ctx, park.VaultCLI, req.key, written.Entry)
+	if err != nil {
+		return none, "", err
+	}
+	after, err := os.ReadFile(path) // #nosec G304 -- vault-cli resolved it
+	if err != nil {
+		return none, "", errors.Wrap(ctx, err, "read page after the log entry")
+	}
+	written.BodyHash = bodyHash(string(after))
 	if (strings.HasPrefix(req.censusReason, "resume-churn") || strings.HasPrefix(req.censusReason, "progress-stalled")) &&
-		sweepgate.ProgressHash(string(before)) == sweepgate.ProgressHash(updated) {
-		return none, "", refusal{CouldNotVerify, "the daemon reads progress under a `# Progress` heading only, " +
+		!strings.Contains(logContent, written.Entry) {
+		return none, "", refusal{CouldNotVerify, "the daemon reads the task's log file, " +
 			"so its " + req.censusReason + " hold would stay"}
 	}
 	// Recorded first: a wake that is killed from here on can be continued.
 	if err := req.record(ctx, written); err != nil {
 		return none, "", err
 	}
-	err = parkevent.ReplacePage(ctx, path, before, []byte(updated))
-	if stderrors.Is(err, parkevent.ErrPageChanged) {
-		return none, "", errPageChanged
-	}
-	if err != nil {
-		return none, "", errors.Wrap(ctx, err, "write progress entry")
-	}
 	return written, sessionID, nil
+}
+
+// appendWakeEntry writes the wake's entry to the task's log file through
+// `vault-cli log append`, which dates the entry and adds the page's `Log:` link
+// line when missing, and returns the log file content read back after the write.
+func appendWakeEntry(ctx context.Context, cli parkevent.VaultCLI, key Key, entry string) (string, error) {
+	args := []string{"log", "append", key.Name, "--text", entry}
+	if key.Vault != "" {
+		args = append(args, "--vault", key.Vault)
+	}
+	stdout, stderr, code, err := cli(ctx, args...)
+	if err != nil {
+		return "", errors.Wrap(ctx, err, "run vault-cli log append")
+	}
+	if code != 0 {
+		detail := strings.TrimSpace(stderr)
+		if detail == "" {
+			detail = strings.TrimSpace(stdout)
+		}
+		if detail == "" {
+			detail = "vault-cli failed"
+		}
+		return "", errors.New(ctx, "could not write the wake entry to the log file: "+detail)
+	}
+	logPath := strings.TrimSpace(stdout)
+	if logPath == "" {
+		return "", errors.New(ctx, "vault-cli log append named no log file")
+	}
+	content, err := os.ReadFile(logPath) // #nosec G304 -- the path vault-cli printed
+	if err != nil {
+		return "", errors.Wrap(ctx, err, "read the log file "+logPath)
+	}
+	return string(content), nil
+}
+
+// logHasEntry reports whether the page's log file carries the entry text, read
+// through `vault-cli log tail`.
+func logHasEntry(ctx context.Context, cli parkevent.VaultCLI, key Key, entry string) bool {
+	args := []string{"log", "tail", key.Name, "--lines", "5"}
+	if key.Vault != "" {
+		args = append(args, "--vault", key.Vault)
+	}
+	stdout, _, code, err := cli(ctx, args...)
+	if err != nil || code != 0 {
+		return false
+	}
+	return strings.Contains(stdout, entry)
 }
 
 var errPageChanged = refusal{CouldNotVerify, "the page changed since it was checked"}

@@ -24,7 +24,7 @@ import (
 const (
 	wakeBody  = "# Success Criteria\n\n- [ ] SC1\n\n# Progress\n\n- 2026-12-21 — a\n- 2026-12-22 — b\n  more\n\n# Related\n\n- [[X]]\n"
 	jana      = "Jana hands it over"
-	entryHead = "- 2026-12-23 12:00 — fleet-triage: restarting, the wait is over. "
+	entryHead = "- 2026-12-23 — fleet-triage: restarting, the wait is over. "
 )
 
 // wakeWorld is a world whose task T is a real file behind a fake vault-cli.
@@ -46,6 +46,20 @@ type wakeWorld struct {
 	// checked says the check file exists; readings is the readers' answer.
 	checked  bool
 	readings string
+	// logEntries are the dated entries the fake `vault-cli log append` wrote.
+	logEntries []string
+	// failLog makes every log append exit 1.
+	failLog bool
+}
+
+// logPath is where the fake vault-cli keeps T's log file.
+func (w *wakeWorld) logPath() string {
+	return filepath.Join(w.dir, "logs", "tasks", "T Log.md")
+}
+
+// logText is T's log file content: its dated entries, one per line.
+func (w *wakeWorld) logText() string {
+	return strings.Join(w.logEntries, "\n")
 }
 
 // newWake parks T with the given wait fields on the given body.
@@ -79,6 +93,9 @@ func (w *wakeWorld) text() string {
 
 // cli answers show, get and clear from the file's own lines.
 func (w *wakeWorld) cli(_ context.Context, args ...string) (string, string, int, error) {
+	if len(args) >= 2 && args[0] == "log" {
+		return w.logCLI(args...)
+	}
 	verb, name := args[1], args[2]
 	gomega.Expect(args[len(args)-2:]).To(gomega.Equal([]string{"--vault", "v"}))
 	gomega.Expect(name).To(gomega.Equal("T"))
@@ -108,6 +125,33 @@ func (w *wakeWorld) cli(_ context.Context, args ...string) (string, string, int,
 	return "", "", 0, nil
 }
 
+// logCLI answers `vault-cli log append` and `vault-cli log tail` against T's
+// log file.
+func (w *wakeWorld) logCLI(args ...string) (string, string, int, error) {
+	gomega.Expect(args[len(args)-2:]).To(gomega.Equal([]string{"--vault", "v"}))
+	gomega.Expect(args[2]).To(gomega.Equal("T"))
+	switch args[1] {
+	case "append":
+		text := ""
+		for i := 3; i+1 < len(args); i++ {
+			if args[i] == "--text" {
+				text = args[i+1]
+			}
+		}
+		if w.failLog {
+			return "", "log write failed", 1, nil
+		}
+		w.logEntries = append(w.logEntries, "- 2026-12-23 — "+text)
+		path := w.logPath()
+		gomega.Expect(os.MkdirAll(filepath.Dir(path), 0o700)).To(gomega.Succeed())
+		gomega.Expect(os.WriteFile(path, []byte("---\npage_type: log\n---\n\n"+w.logText()+"\n"), 0o600)).To(gomega.Succeed())
+		return path, "", 0, nil
+	case "tail":
+		return w.logText() + "\n", "", 0, nil
+	}
+	return "", "unknown log verb " + args[1], 1, nil
+}
+
 func (w *wakeWorld) store() *parkevent.Store {
 	return &parkevent.Store{Dir: filepath.Join(w.dir, "watches")}
 }
@@ -129,7 +173,7 @@ func (w *wakeWorld) wakeDeps() flaggedtriage.Deps {
 		}, nil
 	}
 	deps.ReleasePark = func(_ context.Context, id string, _ time.Time) error {
-		gomega.Expect(w.text()).To(gomega.ContainSubstring(entryHead), "the entry comes first")
+		gomega.Expect(w.logText()).To(gomega.ContainSubstring(entryHead), "the entry comes first")
 		gomega.Expect(w.calls).To(gomega.BeEmpty(), "the keys go last")
 		w.released = append(w.released, id)
 		return w.releaseErr
@@ -289,18 +333,19 @@ var _ = ginkgo.Describe("wake refusals", func() {
 			w.write(strings.Replace(w.text(), past, future, 1))
 		}, "page changed"),
 	)
-	ginkgo.DescribeTable("a churn hold ends only on an entry the daemon reads",
-		func(heading, reason string, want int) {
+	ginkgo.DescribeTable("a churn hold ends on the log entry the daemon reads",
+		func(heading, reason string) {
 			w := newWake("", "", heading+"\n\n- 2026-12-21 a\n")
 			w.readings = "1 | should-run | go |"
 			w.rows[0]["reason"] = reason
 			code, out, errOut := w.wake()
-			gomega.Expect(code).To(gomega.Equal(want), out+errOut)
+			gomega.Expect(code).To(gomega.Equal(4), out+errOut)
+			gomega.Expect(w.logText()).To(gomega.ContainSubstring("fleet-triage: restarting"))
 		},
-		ginkgo.Entry("its own heading", "# Progress", "resume-churn", 4),
-		ginkgo.Entry("a deeper one", "## Progress", "resume-churn", 3),
-		ginkgo.Entry("a deeper one, stalled", "## Progress", "progress-stalled", 3),
-		ginkgo.Entry("a deeper one, no churn", "## Progress", "held-no-park", 4),
+		ginkgo.Entry("its own heading", "# Progress", "resume-churn"),
+		ginkgo.Entry("a deeper one", "## Progress", "resume-churn"),
+		ginkgo.Entry("a deeper one, stalled", "## Progress", "progress-stalled"),
+		ginkgo.Entry("a deeper one, no churn", "## Progress", "held-no-park"),
 	)
 	ginkgo.It("refuses when the page changes during the check", func() {
 		w := newWake(past, "", wakeBody)
@@ -351,73 +396,39 @@ func (w *wakeWorld) setPage(change func(page *pkg.VaultWaitPage)) {
 }
 
 var _ = ginkgo.Describe("wake writes", func() {
-	ginkgo.It("adds one entry, clears the two keys and touches no other byte", func() {
+	ginkgo.It("writes one log entry, clears the two keys and leaves the page body alone", func() {
 		w := newWake(past, "o/r#2", wakeBody)
 		w.prs = map[string]map[string]any{"o/r#2": {"state": "MERGED"}}
 		before := w.text()
 		code, out, _ := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4), out)
-		entry := entryHead + "defer_date is past. Was parked until " + past + " on: o/r#2.\n"
+		entry := entryHead + "defer_date is past. Was parked until " + past + " on: o/r#2."
+		gomega.Expect(w.logText()).To(gomega.ContainSubstring(entry))
 		after := w.text()
-		gomega.Expect(after).To(gomega.ContainSubstring("  more\n" + entry + "\n# Related"))
-		restored := strings.Replace(after, entry, "", 1)
-		restored = strings.Replace(restored, "flag: true", "defer_date: "+past+"\nflag: true", 1)
+		gomega.Expect(after).NotTo(gomega.ContainSubstring("fleet-triage: restarting"),
+			"the entry goes to the log file, never the page")
+		restored := strings.Replace(after, "flag: true", "defer_date: "+past+"\nflag: true", 1)
 		restored = strings.Replace(restored, "status: in", "park_event: o/r#2\nstatus: in", 1)
 		gomega.Expect(restored).To(gomega.Equal(before))
 		gomega.Expect(w.calls).To(gomega.Equal([]string{"clear defer_date", "clear park_event"}))
 		gomega.Expect(w.released).To(gomega.Equal([]string{sid}))
-		info, err := os.Stat(w.path)
-		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(info.Mode().Perm()).To(gomega.Equal(os.FileMode(0o640)))
 	})
-	ginkgo.DescribeTable("the entry goes where the page appends",
-		func(body, want string) {
-			w := newWake("", "", body)
-			w.readings = "1 | should-run | go |"
-			_, _, _ = w.wake()
-			gomega.Expect(w.calls).To(gomega.BeEmpty())
-			_, after, _ := strings.Cut(w.text(), "\n---\n")
-			gomega.Expect(after).To(gomega.Equal(strings.ReplaceAll(want, "ENTRY", entryHead+"go.")))
-		},
-		ginkgo.Entry("oldest first", "# Progress\n\n- 2026-12-21 a\n- 2026-12-22 b\n",
-			"# Progress\n\n- 2026-12-21 a\n- 2026-12-22 b\nENTRY\n"),
-		ginkgo.Entry("newest first", "# Progress\n\n- 2026-12-22 b\n- 2026-12-21 a\n",
-			"# Progress\n\nENTRY\n- 2026-12-22 b\n- 2026-12-21 a\n"),
-		ginkgo.Entry("no final newline", "# Progress\n- 2026-12-21 a", "# Progress\n- 2026-12-21 a\nENTRY\n"),
-		ginkgo.Entry("deeper heading, next section kept", "## Progress\n- 2026-12-21 a\n### Sub\nx\n\n## Next\ny\n",
-			"## Progress\n- 2026-12-21 a\n### Sub\nx\nENTRY\n\n## Next\ny\n"),
-		ginkgo.Entry("a fenced comment is no heading", "# Progress\n- 2026-12-21 a\n```\n# Next\n- 2026-12-01 x\n```\n",
-			"# Progress\n- 2026-12-21 a\n```\n# Next\n- 2026-12-01 x\n```\nENTRY\n"),
-		ginkgo.Entry("an inline fence opens none", "# Progress\n- 2026-12-21 a\n```x```\n\n# Next\n```\ny\n```\n",
-			"# Progress\n- 2026-12-21 a\n```x```\nENTRY\n\n# Next\n```\ny\n```\n"),
-		ginkgo.Entry("a tilde line inside a backtick fence", "# Progress\n- 2026-12-21 a\n```\n~~~\n```\n\n# Next\n",
-			"# Progress\n- 2026-12-21 a\n```\n~~~\n```\nENTRY\n\n# Next\n"),
-		ginkgo.Entry("a fence nobody closed", "# Tasks\n```\n# Progress\n- 2026-12-21 a\n",
-			"# Tasks\n```\n# Progress\n- 2026-12-21 a\nENTRY\n"),
-		ginkgo.Entry("dated subheads", "# Progress\n## 2026-12-22\n- b\n## 2026-12-21\n- a\n\n# Next\n",
-			"# Progress\n## 2026-12-22\nENTRY\n- b\n## 2026-12-21\n- a\n\n# Next\n"),
-		ginkgo.Entry("empty section", "# Progress\n\n# Next\n", "# Progress\nENTRY\n\n# Next\n"),
-		ginkgo.Entry("no section", "# Tasks\n- [ ] x", "# Tasks\n- [ ] x\n\n# Progress\n\nENTRY\n"),
-	)
 	ginkgo.It("keeps foreign text on one harmless line", func() {
 		w := newWake("", "", "# Progress\n")
 		w.readings = "1 | should-run | # done - [x] SC1 <!-- hide %% x' $(id) |"
 		_, _, _ = w.wake()
-		gomega.Expect(w.text()).To(gomega.HaveSuffix(
-			"# Progress\n" + entryHead + "done - [x] SC1 <! -- hide % % x' $(id).\n"))
+		gomega.Expect(w.logText()).To(gomega.HaveSuffix(
+			entryHead + "done - [x] SC1 <! -- hide % % x' $(id)."))
 	})
 	ginkgo.It("changes nothing else when the entry cannot be written", func() {
 		w := newWake(past, "", wakeBody)
 		before := w.text()
 		w.park("T", sid)
-		argv := w.argv()
-		gomega.Expect(os.WriteFile(w.file("outcomes"), nil, 0o600)).To(gomega.Succeed())
-		gomega.Expect(os.Chmod(w.dir, 0o500)).To(gomega.Succeed())
-		ginkgo.DeferCleanup(os.Chmod, w.dir, os.FileMode(0o700))
-		var out, errOut bytes.Buffer
-		gomega.Expect(flaggedtriage.Run(context.Background(), argv, &out, &errOut, w.wakeDeps())).To(gomega.Equal(1))
-		gomega.Expect(out.String()).To(gomega.BeEmpty())
-		gomega.Expect(errOut.String()).To(gomega.ContainSubstring("write progress entry"))
+		w.failLog = true
+		code, out, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(out).To(gomega.BeEmpty())
+		gomega.Expect(errOut).To(gomega.ContainSubstring("could not write the wake entry to the log file"))
 		gomega.Expect(w.text()).To(gomega.Equal(before))
 		gomega.Expect(w.calls).To(gomega.BeEmpty())
 		gomega.Expect(w.members()).To(gomega.HaveLen(1))
@@ -575,8 +586,8 @@ var _ = ginkgo.Describe("wake waits for the session", func() {
 				w.startSession(w.clock)
 			}
 		}
-		code, out, _ := w.wake()
-		gomega.Expect(code).To(gomega.Equal(0))
+		code, out, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(0), out+errOut)
 		gomega.Expect(out).To(gomega.Equal("opened: " + sid))
 		gomega.Expect(w.clock.Sub(now)).To(gomega.Equal(20 * time.Second))
 	})
@@ -630,7 +641,7 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		w := failed()
 		code, out, errOut := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
-		gomega.Expect(strings.Count(w.text(), entryHead)).To(gomega.Equal(1))
+		gomega.Expect(strings.Count(w.logText(), entryHead)).To(gomega.Equal(1))
 		gomega.Expect(w.calls).To(gomega.Equal([]string{"clear defer_date", "clear park_event"}))
 		gomega.Expect(w.outcome()["result"]).To(gomega.Equal("pending"))
 	})
@@ -643,7 +654,7 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		gomega.Expect(os.WriteFile(w.file("outcomes"), []byte(first+"\n"), 0o600)).To(gomega.Succeed())
 		code, _, _ := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4))
-		gomega.Expect(strings.Count(w.text(), entryHead)).To(gomega.Equal(1))
+		gomega.Expect(strings.Count(w.logText(), entryHead)).To(gomega.Equal(1))
 	})
 	ginkgo.It("starts over when it was killed before the page was written", func() {
 		w := newWake(past, "", wakeBody)
@@ -652,7 +663,7 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 			`"page":"v/task/T","result":"started","entry":"- x"}`+"\n"), 0o600)).To(gomega.Succeed())
 		code, _, errOut := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4), errOut)
-		gomega.Expect(strings.Count(w.text(), entryHead)).To(gomega.Equal(1))
+		gomega.Expect(strings.Count(w.logText(), entryHead)).To(gomega.Equal(1))
 	})
 	ginkgo.It("still continues after a read that failed in between", func() {
 		w := failed()
@@ -695,7 +706,7 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		w.holds = nil
 		code, out, errOut := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
-		gomega.Expect(strings.Count(w.text(), entryHead)).To(gomega.Equal(1))
+		gomega.Expect(strings.Count(w.logText(), entryHead)).To(gomega.Equal(1))
 	})
 	ginkgo.It("continues a page whose flag is spelled yes", func() {
 		w := failed()
@@ -746,9 +757,6 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		}, "page changed"),
 		ginkgo.Entry("a note was added", func(w *wakeWorld) {
 			w.write(strings.Replace(w.text(), "\n# Related", "- do not run, waiting for Bob\n\n# Related", 1))
-		}, "page changed"),
-		ginkgo.Entry("the entry was removed", func(w *wakeWorld) {
-			w.write(strings.Replace(w.text(), entryHead, "- x ", 1))
 		}, "page changed"),
 	)
 })
@@ -809,7 +817,9 @@ var _ = ginkgo.Describe("wake keeps the page's file as it is", func() {
 		gomega.Expect(info.Mode() & os.ModeSymlink).NotTo(gomega.BeZero())
 		raw, err := os.ReadFile(target)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
-		gomega.Expect(string(raw)).To(gomega.ContainSubstring(entryHead))
+		gomega.Expect(string(raw)).NotTo(gomega.ContainSubstring("fleet-triage: restarting"),
+			"the entry goes to the log file, never the page")
+		gomega.Expect(w.logText()).To(gomega.ContainSubstring(entryHead))
 	})
 	ginkgo.It("ends its line the way the page does", func() {
 		w := newWake("", "", "# Progress\n- 2026-12-21 a\n")
