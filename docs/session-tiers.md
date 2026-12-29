@@ -28,17 +28,21 @@ Load this page, with the rest of `docs/`, via `/supervisor:read-guides`.
 The tiers form a **tree**, and the operator's hierarchy (2026-10-23, amended 2026-10-30, and
 2026-11-28 when the goal tier became an ownership source again) names what each level may open:
 **the fleet manager is top of everything** — it opens topic managers, and a **worker** only when
-no lower-tier manager owns that subject; **a topic manager opens workers**; **a goal manager
-owns the workers of its own goal and opens the ones its open Success Criteria and Definition of
-Done need** (operator, 2026-12-28); **a worker opens nothing**. A tier
+no lower-tier manager owns that subject; **a topic manager opens workers, and the goal managers
+its own open boxes need** (R10, operator ruling 2026-12-28 — an approved goal that closes a
+named open item of the topic, at most 3 per topic and never past the fleet's manager ceiling);
+**a goal manager owns the workers of its own goal and opens the ones its open Success Criteria
+and Definition of Done need** (operator, 2026-12-28); **a worker opens nothing**. A tier
 opens a lower one through `/supervisor:open`, never by a bare spawn.
 
 ⚠️ **Ownership and opening are different questions, and only ownership changed on 2026-11-28.**
 A goal manager IS the owner of its goal's rows — `claude-wrapper owner`'s `of_subject(branch="goal")`
 reads the goal page's own session first, then the declaring topic, then the fleet — so a goal
 manager running with no topic manager above it keeps its workers (the partial tree). **How a goal
-manager gets opened is unchanged:** the wrapper's flagged tick, on an operator flag, exactly as
-before. Nothing in this section licenses a round to open one.
+manager gets opened:** by its topic manager when the goal is approved and closes a named open
+item of the topic (`commands/steps/topic-start-goals.md`, `claude-wrapper topic-start decide`),
+or by the wrapper's flagged tick on an operator flag. A round opens no goal manager outside that
+rule.
 
 ⚠️ **The worker half of the ownership condition still binds.** A worker is opened directly by
 the fleet manager only when no lower-tier manager owns its subject — a goal's own manager
@@ -79,7 +83,10 @@ nothing new, while opening one decides who supervises. Four rules follow:
    round, not to fill a gap. Only restarted, or opened because it was flagged — or opened by
    the operator's own `/supervisor:open`, which checks no flag (ruling 2026-11-15: unflagged
    never opens *automatically*: the rounds check the flag before they call it, and the
-   command keeps the check on its undecidable-resume arm).
+   command keeps the check on its undecidable-resume arm) — **or, for a goal manager, opened by
+   the topic manager that needs it (R10, operator ruling 2026-12-28: a topic manager opens the
+   approved goals its own open boxes need, at most 3 per topic and never past the fleet's
+   manager ceiling).**
 
 ⚠️ **Rule 4 binds every tier.** The fleet tier removed its manager-proposal row on 2026-10-29
 (`commands/fleet-drive.md`: *"No manager-proposal row — the round does not propose managers for
@@ -88,8 +95,8 @@ unmanaged goals"*). No other tier restores that behaviour under another name.
 ⚠️ **The fleet tier opens no flagged goal or topic, and that is rule 4, not a retreat from
 rule 2.** The round once opened every flagged goal and topic with no live manager; that leg was
 retired, so a flagged goal or topic is now opened only by the tier that owns it — the topic
-manager drives a flagged goal's rows unless a live goal manager owns it (no round starts a goal
-manager), declining `phase:
+manager drives a flagged goal's rows unless a live goal manager owns it (the topic round starts
+one only for an approved goal its own open boxes need, R10), declining `phase:
 todo` (the operator's approval inbox, reported `WAITING`). The fleet tier opens nothing itself: the wrapper's
 flagged tick opens flagged rows, so a flagged goal or topic reaches the fleet round as a row to
 report, never as an open.
@@ -113,8 +120,8 @@ parked class needs its own marker, never this field.
 | Tier | Manages | May start | Done condition |
 |---|---|---|---|
 | **Fleet manager** | every topic manager, and every goal with no topic | a topic manager (on the operator's initiative), a **worker** directly when no lower-tier manager owns it — the round opens no goal or topic | the fleet has no unmanaged subject and no gate it owns is outstanding |
-| **Topic manager** | ONE topic's declared goal set and the workers it opens | a **worker** | every goal in its declared set is terminal, or its workers are all driven |
-| **Goal manager** | the workers of ONE goal | a **worker** for an approved task its own open Success Criteria or Definition of Done need (`commands/steps/goal-spawn.md`) — never one for another goal | every task of its goal is terminal, or its workers are all driven |
+| **Topic manager** | ONE topic's declared goal set and the workers it opens | a **worker**, and the **goal manager** of an approved goal its own open boxes need (R10; at most 3 per topic, never past the fleet ceiling) | every goal in its declared set is terminal, or its workers are all driven |
+| **Goal manager** | the workers of ONE goal | a **worker** for an approved task its own open Success Criteria or Definition of Done need (`commands/steps/goal-spawn.md`) — never one for another goal; opened by its topic manager under R10 or by the wrapper's flagged tick | every task of its goal is terminal, or its workers are all driven |
 | **Worker** | ONE anchored task | nothing — a worker never opens a session | its anchored task is terminal, or it reports the gate that stops it |
 
 ### Manager session names carry their tier
@@ -310,7 +317,9 @@ wrapper's flagged tick.** When the goal page is operator-flagged and eligible
 (`claude-wrapper flag-provenance` `flag_admits()` **and** `claude-wrapper flagged-eligible` `eligible()`),
 the tick emits `open-manager` for it and opens or resumes the goal's manager, so the census
 reports `wrapper flagged tick` and the row is kept. An unflagged or agent-flagged goal has no
-such resumer and stays unkept; a `cannot-tell` declaring topic, and a declaring topic whose
+such resumer here; the other opener is the topic round's R10 start step
+(`commands/steps/topic-start-goals.md` — an approved goal that closes a named open item of its
+declaring topic); a `cannot-tell` declaring topic, and a declaring topic whose
 session is live, are never handed on — the first is the second-writer guard, the second is the
 tick's own `open-manager` condition.
 
@@ -337,7 +346,7 @@ manager, so a live topic that merely stopped its round is not a resumer.
   keeper was retired with the goal-manager tier on 2026-11-24), so it comes back only when the
   operator flags the goal for the wrapper's flagged tick. This states what ships today; the
   automatic path is a follow-up.
-- **The per-topic N start cap is retired.** No round starts a goal manager (the flagged tick opens one), so `scripts/topic-spawn.py`'s `goal-manager at running >= N` refusal no longer applies, and no keep-alive verdict reads N.
+- **The per-topic N start cap holds again (2026-12-28).** The topic manager starts the goal managers its own open boxes need, at most 3 per topic (`topicstart.DefaultPerTopic`) and never past the fleet's manager ceiling; `claude-wrapper topic-start decide` is the decision and `commands/steps/topic-start-goals.md` the round's step. `scripts/topic-spawn.py` stays deleted.
 
 ## Command → tier
 
@@ -442,9 +451,9 @@ output — the fleet table.
 ## The manager boundary
 
 - **A manager is never started in a worker session.** ⚠️ **Starting a *topic* manager is the
-  operator's decision — the fleet manager performs the open. A goal manager is opened by the
-  wrapper's flagged tick, on an operator flag, and by nothing else (2026-11-28: the goal tier
-  is an ownership source again, but nothing in this tree opens one)** —
+  operator's decision — the fleet manager performs the open. A goal manager is opened by its
+  topic manager for an approved goal the topic's own open boxes need (R10, 2026-12-28), or by
+  the wrapper's flagged tick on an operator flag** —
   `docs/fleet-surface.md` § Session roles is the canonical statement.
 - **A manager does not execute a worker's task.** It spawns, drives, answers and reaps
   workers; the task's work happens in the worker's own session.
@@ -474,4 +483,4 @@ output — the fleet table.
   command and quoted result on the box line, and a row whose whole box text restates closing
   (`UndrivenClosingRestatements` in `pkg/undrivenplan.go`) is refused even when the payload
   asks for `proposal: create`.
-- **No tier starts a goal manager.** It is opened by the wrapper's flagged tick, on an operator flag. The topic manager drives each declared goal's rows through the goal-drive act leg — skipping any goal whose manager reads `owner` (§ The nearest-live-manager chain), and taking over only the OPEN workers of a goal whose manager is gone. The old `topic-spawn` goal-start path (`/supervisor:open --goal`, the five refusals `goal-not-in-scope` / `goal-not-startable` / `goal-terminal` / `goal-unflagged` / `manager-cap`, and the per-topic N ranking) is retired, as is the flag-gates-the-open rule it enforced — there is no open to gate.
+- **A topic manager starts the goal managers its own open boxes need (R10, operator ruling 2026-12-28).** The decision is `claude-wrapper topic-start decide`, the round's step is `commands/steps/topic-start-goals.md`: an approved goal that closes a named open item of the topic and has no live manager gets its goal manager started, at most 3 per topic and never past the fleet's manager ceiling; everything else is refused with a named reason. The wrapper's flagged tick still opens a flagged goal manager. The topic manager still drives each declared goal's rows through the goal-drive act leg — skipping any goal whose manager reads `owner` (§ The nearest-live-manager chain), and taking over only the OPEN workers of a goal whose manager is gone. The old `topic-spawn` goal-start path (`/supervisor:open --goal`, the five refusals `goal-not-in-scope` / `goal-not-startable` / `goal-terminal` / `goal-unflagged` / `manager-cap`, and the per-topic N ranking) stays retired — the start lives in the round's own step, not in `topic-spawn`.

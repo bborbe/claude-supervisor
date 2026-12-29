@@ -31,6 +31,7 @@ allowed-tools:
   - mcp__supervisor__list_agents
   - mcp__supervisor__agent_status
   - mcp__supervisor__answer_permission
+  - mcp__supervisor__manager_census
 argument-hint: "[topic] [--interval <N>m] (topic detected when omitted)"
 ---
 ⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask post` within 60 s. [`docs/voice-asks.md`](../docs/voice-asks.md).
@@ -62,7 +63,7 @@ three tiers). A worker row is reported upward to this topic manager.
 | 4g | Recommend scope | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/manager-recommend.md` |
 | 5 | Drive — dispatch the act leg for every declared goal | every tick, after the sweep — gated on the frozen-tree predicate | `${CLAUDE_PLUGIN_ROOT}/commands/steps/topic-drive-act.md` |
 | 5d | Own parks | every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/own-parks.md` |
-| 6 | Start — retired with the per-goal-manager slot | never | *inline — § Start below* |
+| 6 | Start — the goal managers the topic's open boxes need | every tick, after row 5d | `${CLAUDE_PLUGIN_ROOT}/commands/steps/topic-start-goals.md` |
 | 12 | Tail — re-arm the `Monitor` channels | end of every tick | `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-tail.md` |
 | 13 | Self-improvement | before the session ends, or a sweep exposes a gap | `${CLAUDE_PLUGIN_ROOT}/commands/steps/round-self-improvement.md` |
 
@@ -95,13 +96,23 @@ new work reported `WAITING` and never opened.
 ⚠️ **Drop every goal whose page reads a terminal `status` before driving it** — the goal-drive
 act leg reaps a finished worker; it never re-opens a closed goal.
 
-## Start — retired with the per-goal-manager slot
+## Start — the goal managers the topic's open boxes need (R10)
 
-A goal manager is opened by the wrapper's flagged tick, on an operator flag — never by this
-round, and never by the act leg. A goal that no manager owns is a **row**, not a start;
-`commands/topic-status.md` renders it `—`.
+The topic manager starts the goal manager of an approved goal that closes a named open item of
+the topic (operator ruling 2026-12-28, `docs/design.md` R10). The step is
+`commands/steps/topic-start-goals.md` (router row 6): it reads the topic's open closing items,
+asks `claude-wrapper topic-start decide` which goals may start, and opens each `start[]` goal
+with `/supervisor:open --goal "<goal>"`. A refused goal is a table line with its named reason,
+never a start.
 
-⚠️ **`topic-spawn.py --rank` and `/supervisor:topic-spawn "<goal>"` are gone.** The script is now the topic ceiling check only (`--topic-open`, `commands/topic-spawn.md`), and there is no goal to start. The per-topic N ranking and the five goal refusals retired with the per-goal-manager slot.
+⚠️ **The bounds hold:** at most 3 goal managers per topic (`topicstart.DefaultPerTopic`) and
+never past the fleet's manager ceiling. A goal manager the wrapper's flagged tick opens on an
+operator flag is unchanged. The act leg opens no goal manager — it drives rows; the start is
+this round's own row 6.
+
+⚠️ **`topic-spawn.py --rank` and `/supervisor:topic-spawn "<goal>"` stay gone.** `topic-spawn`
+is the topic ceiling check only (`--topic-open`, `commands/topic-spawn.md`); the start lives in
+this round's step, not in a spawn script.
 
 ## What this round must never do
 

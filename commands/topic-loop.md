@@ -34,6 +34,7 @@ allowed-tools:
   - mcp__supervisor__list_agents
   - mcp__supervisor__agent_status
   - mcp__supervisor__answer_permission
+  - mcp__supervisor__manager_census
 argument-hint: "[topic] [--interval <N>m] (topic detected when omitted)"
 ---
 ⚠️ **A voiced question is also a board card** — any `mcp__tts__say` containing `?` is paired with an `attention-ask post` within 60 s. Rule and detector: [`docs/voice-asks.md`](../docs/voice-asks.md).
@@ -191,8 +192,11 @@ code edits, no repo/PR/k8s verification, no investigation, no real debugging.
 - **Each declared goal is driven by its keeper, never started here.** The topic round asks
   `claude-wrapper owner --keeper` per goal: a goal whose manager reads `owner` is that manager's
   and is not driven here; a goal whose manager is gone is driven as an open-workers-only
-  takeover; no round starts a goal manager. `commands/topic-drive.md` § Start is the round's
-  own statement of that, and this line must not drift from it.
+  takeover. The round starts a goal manager only for an approved goal that closes a named open
+  item of the topic (`commands/steps/topic-start-goals.md`, `claude-wrapper topic-start
+  decide` — R10, operator ruling 2026-12-28, at most 3 per topic and never past the fleet's
+  manager ceiling). `commands/topic-drive.md` § Start is the round's own statement of that,
+  and this line must not drift from it.
 - **Anchored, always.** No work is delegated or spawned without a goal anchoring it.
   Read-only manager business (sweep, table, TTS) needs no anchor.
 
