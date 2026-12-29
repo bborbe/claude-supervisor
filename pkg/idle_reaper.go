@@ -105,6 +105,9 @@ type IdleReaperJob struct {
 	// Interval is how often the floor is evaluated. Zero means
 	// DefaultIdleReaperInterval.
 	Interval time.Duration
+	// Keep names why an idle session past the floor must stay open all the same, or
+	// "". Nil keeps none.
+	Keep func(sessionID string) string
 	// Logf writes the job's lines. Nil means log.Printf.
 	Logf func(format string, args ...any)
 	// Now is the clock the gap check reads. Nil means time.Now.
@@ -160,6 +163,9 @@ func (j *IdleReaperJob) Tick(ctx context.Context) (IdleReaperResult, error) {
 	floor := j.floor()
 	for _, session := range sessions {
 		reason := idleReapSkipReason(session, floor)
+		if reason == "" && j.Keep != nil {
+			reason = j.Keep(session.ID)
+		}
 		if reason != "" {
 			result.Skipped[reason]++
 			result.SkippedSessions = append(result.SkippedSessions,
