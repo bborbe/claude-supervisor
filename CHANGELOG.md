@@ -14,6 +14,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 - fix: the daemon's session closer reads a page's status at each close. It kept the first read for its whole life, so a page completed later was refused `task-not-terminal`.
 - fix: the `terminal-task` reaper no longer stops a session that is mid-turn, on operator hold, or alone in a dirty worktree, and the idle reaper leaves a finished session to `finished-close`.
 
+## v0.608.0
+
+- fix: **`manager-coverage-gate` refuses an unrecognised delta token by name instead of failing open to every owner.** The gate accepted only `no-change` / `no change` / `unchanged` / `nochange` and `change` / `changed`, and anything else — including the sweep reader's `uncomputable` and an empty delta — dispatched EVERY tracked owner at exit 10, turning an unreadable delta into a full sweep. It now exits `3` (`ManagerCoverageUnrecognisedDelta`) with nothing on stdout and a stderr line naming the offending token and the accepted tokens; `commands/steps/goal-coverage.md` tells the caller exit `3` dispatches no coverage agent and reports the refusal. `pkg/managercoveragegate_test.go`'s `fails open on an unrecognised delta` case is inverted into a refusal regression and a second case pins the empty delta; the four parity-fixture cases that hit the branch are updated. Change set: `pkg/managercoveragegate.go`, `pkg/managercoveragegate_test.go`, `testdata/cmdhelpers/manager_coverage_gate.json`, `commands/steps/goal-coverage.md`, `CHANGELOG.md`. Task: e3c31aff-7694-43ef-9dd5-0dfafc84d4c2
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning
@@ -21,7 +25,6 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## v0.607.2
 
 - fix: **a due `defer_date` now wakes the manager: the sweep gate classifier gains the `defer due` transition.** `pkg/sweepgate/mode_classify.go` `classifyTask` gains `Deferred` (from `Task.Deferred`, set by `ApplyDeferred(now)`), `classifyState` copies it, and `ClassifyEvents` emits `defer due: <name>` when a row crosses from deferred to due — the sixth actionable transition, so a due `defer_date` lands `wake=WOKEN` instead of `progress-only wake=none`. The classify parity test compares the shared fields and asserts the Go-only `deferred` bit separately (the Python reference has no defer-date classification). Tests: `pkg/sweepgate/mode_classify_test.go` (`defer due` on a crossing; no event while still deferred). Task: 950a0c7c-252e-4ed2-8dcf-39433b873f35
-- fix: skip the readiness gate on a flagged reopen when the task is already past planning (`phase: execution`, `ai_review` or `human_review`): `readinessFirstStep` returns the empty string for those three phases, so `reopenPrompt` and `workCommand` send only `/vault-cli:work-on-task "<name>"`; `todo`, `planning`, empty and unreadable phases keep the gate unchanged (fail closed). Tests: `pkg/flagged_reopen_test.go`.
 
 ## v0.607.1
 
