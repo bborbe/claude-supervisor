@@ -1059,3 +1059,72 @@ func executorFrontmatter(raw string) map[string]any {
 	}
 	return fields
 }
+
+// The keep-alive, the event wake, the flagged tick and the reconcile nudge all open
+// through OpenTick, so this is the one place a finished page is refused to all of them.
+var _ = ginkgo.Describe("OpenExecutor finished page", func() {
+	ctx := context.Background()
+
+	open := func(kind, folder, status string, withSession bool) (*openExecutorFixture, OpenRow) {
+		f := newOpenExecutorFixture()
+		lines := []string{"status: " + status}
+		if kind == OpenKindTask {
+			lines = append(lines, "role: agent")
+		}
+		if withSession {
+			lines = append(lines, "claude_session_id: "+openExecTestUUID(70))
+		}
+		writeOpenPage(f.dir, folder, "Done", lines...)
+		return f, OpenRow{Kind: kind, Vault: "v1", Name: "Done"}
+	}
+	spawned := func(f *openExecutorFixture) int {
+		return len(f.headless.requests) + len(f.tabOpener.requests)
+	}
+
+	ginkgo.DescribeTable("refuses the daemon's open and starts nothing",
+		func(kind, folder, status string, withSession bool) {
+			f, row := open(kind, folder, status, withSession)
+
+			verdicts := f.executor.OpenTick(ctx, []OpenRow{row})
+
+			gomega.Expect(verdicts).To(gomega.HaveLen(1))
+			gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+			gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonPageFinished))
+			gomega.Expect(spawned(f)).To(gomega.BeZero())
+		},
+		ginkgo.Entry("completed task", OpenKindTask, openTaskTestFolder, "completed", true),
+		ginkgo.Entry("aborted task", OpenKindTask, openTaskTestFolder, "aborted", true),
+		ginkgo.Entry("completed goal", OpenKindGoal, openGoalTestFolder, "completed", true),
+		ginkgo.Entry("aborted goal", OpenKindGoal, openGoalTestFolder, "aborted", true),
+		ginkgo.Entry("completed topic", OpenKindTopic, openTopicTestFolder, "completed", true),
+		ginkgo.Entry("aborted topic", OpenKindTopic, openTopicTestFolder, "aborted", true),
+		ginkgo.Entry("completed topic with no session", OpenKindTopic, openTopicTestFolder, "completed", false),
+	)
+
+	ginkgo.DescribeTable("still opens unfinished work for the daemon",
+		func(kind, folder string) {
+			f, row := open(kind, folder, "in_progress", true)
+
+			verdicts := f.executor.OpenTick(ctx, []OpenRow{row})
+
+			gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchResume))
+			gomega.Expect(spawned(f)).To(gomega.Equal(1))
+		},
+		ginkgo.Entry("task", OpenKindTask, openTaskTestFolder),
+		ginkgo.Entry("goal", OpenKindGoal, openGoalTestFolder),
+		ginkgo.Entry("topic", OpenKindTopic, openTopicTestFolder),
+	)
+
+	ginkgo.DescribeTable("still opens a finished page a caller names",
+		func(kind, folder string) {
+			f, row := open(kind, folder, "completed", true)
+
+			verdicts := f.executor.OpenRequest(ctx, []OpenRow{row}, "caller-1")
+
+			gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchResume))
+			gomega.Expect(spawned(f)).To(gomega.Equal(1))
+		},
+		ginkgo.Entry("goal", OpenKindGoal, openGoalTestFolder),
+		ginkgo.Entry("topic", OpenKindTopic, openTopicTestFolder),
+	)
+})

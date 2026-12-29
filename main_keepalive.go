@@ -492,6 +492,9 @@ func newRestartDeferralDrain(
 ) func(context.Context) error {
 	return func(ctx context.Context) error {
 		restart := func(ctx context.Context, pending pkg.PendingRecord) error {
+			if err := refuseFinishedRestart(ctx, pending); err != nil {
+				return err
+			}
 			return act(ctx, "restart", pkg.LapsedManagerDecision{
 				Verdict:   "restart",
 				SessionID: pending.SessionID,
@@ -502,6 +505,31 @@ func newRestartDeferralDrain(
 		}
 		_, err := pkg.DrainRestartDeferrals(ctx, store, restart, pkg.DefaultPendingRecordMaxAge, now, logf)
 		return err
+	}
+}
+
+// refuseFinishedRestart refuses a deferred restart whose page finished while the
+// restart waited. The deferral was decided on an earlier tick, so the decider's own
+// status check does not cover it.
+//
+// A page that cannot be read is an error, which keeps the record for the next tick;
+// a page that no longer resolves is not finished and is left to the act.
+func refuseFinishedRestart(ctx context.Context, pending pkg.PendingRecord) error {
+	if pending.Task == "" || (pending.Branch != "goal" && pending.Branch != "topic") {
+		return nil
+	}
+	row, found, _, err := newTopicKeepaliveDecide(
+		pending.Vault, pending.Task, pending.Branch, "",
+	).Row(ctx)
+	if err != nil {
+		return errors.Wrapf(ctx, err, "read page of deferred restart %s failed", pending.SessionID)
+	}
+	if !found || !pkg.IsFinishedPageStatus(row.Status) {
+		return nil
+	}
+	return &pkg.OpenRefusedError{
+		Reason:  pkg.OpenReasonPageFinished,
+		Message: pending.Task + " is " + row.Status,
 	}
 }
 

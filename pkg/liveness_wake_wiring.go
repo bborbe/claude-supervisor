@@ -7,6 +7,7 @@ package pkg
 import (
 	"bytes"
 	"context"
+	"log"
 	"strings"
 	"time"
 
@@ -80,17 +81,7 @@ func NewWakeFunc(w WakeWiring) func(
 					return runWakeGuard(ctx, guardTimeout, pane, subjectState, paneEscapes)
 				},
 				ReadState: func(ctx context.Context, subject, branch string) string {
-					// One source of truth: the in-process manager-liveness runner, not a
-					// second copy of its rules. `--state` prints `STATE\tslug\tdetail`.
-					var out, errOut bytes.Buffer
-					managerliveness.NewRunner(&out, &errOut,
-						managerliveness.WithWorkers(NewEnvLiveWorkerLister())).Run(ctx,
-						[]string{"--state", subject, "--branch", branch, "--vault", w.Vault})
-					line := strings.TrimSpace(out.String())
-					if line == "" {
-						return ""
-					}
-					return strings.SplitN(line, "\t", 2)[0]
+					return wakeSubjectState(ctx, subject, branch, w.Vault)
 				},
 				TypeWake: func(ctx context.Context, pane, prompt string, dryRun bool) string {
 					return TypeWake(ctx, pane, prompt, dryRun, WakeWriteEffects{
@@ -101,6 +92,29 @@ func NewWakeFunc(w WakeWiring) func(
 			})
 		return run.Line
 	}
+}
+
+// wakeSubjectState is the subject's `manager-liveness --state` word, or "" when the
+// runner printed none.
+//
+// One source of truth: the in-process manager-liveness runner, not a second copy of
+// its rules. `--state` prints `STATE\tslug\tdetail`.
+//
+// ⚠️ The subject needs its own `--subject` flag. Passed as a bare word after `--state`
+// the runner refused every call with a usage error on stderr and an empty stdout, which
+// this read as "no state" — so the guard never saw a stopped or a sleeping subject.
+func wakeSubjectState(ctx context.Context, subject, branch, vault string) string {
+	var out, errOut bytes.Buffer
+	code := managerliveness.NewRunner(&out, &errOut,
+		managerliveness.WithWorkers(NewEnvLiveWorkerLister())).Run(ctx,
+		[]string{"--state", "--subject", subject, "--branch", branch, "--vault", vault})
+	line := strings.TrimSpace(out.String())
+	if line == "" {
+		log.Printf("wake: state of %s %q unread (exit %d): %s",
+			branch, subject, code, strings.TrimSpace(errOut.String()))
+		return ""
+	}
+	return strings.SplitN(line, "\t", 2)[0]
 }
 
 // isHeadlessSession reports a session whose pids hold no terminal at all.

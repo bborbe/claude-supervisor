@@ -22,8 +22,8 @@ import (
 //
 // This is a faithful port of the retired Python carder. The carding path is
 // the whole behaviour: a subject carrying a `<branch>--<base>.cadence` record is
-// evaluated, and a LIVE-but-lapsed manager on an in_progress goal or on any topic
-// is carded exactly once. The retired predicates the Python file also carried
+// evaluated, and a LIVE-but-lapsed manager on an in_progress goal, or on a topic
+// that is neither finished nor on hold, is carded exactly once. The retired predicates the Python file also carried
 // (`goals_section`, `declares`, `declaring_topics`, `fleet_keeps`, `unkept_topics`,
 // `topic_manager_live`) are NOT part of this port — `evaluate` never consults them;
 // their two shared readers moved to `owner.py` when the Python file was deleted.
@@ -366,7 +366,19 @@ func crashedEvaluate(
 		row.Reason = fmt.Sprintf("no page under %s — an abandoned record, never a card", directory)
 		return row, nil
 	}
+	if status := strings.TrimSpace(subject.Status); branch == "topic" && crashedTopicIsDown(status) {
+		row.Reason = fmt.Sprintf(
+			"topic status %s — a topic with no manager to keep is reported, never carded", status,
+		)
+		return row, nil
+	}
 	return crashedEvaluateRow(ctx, subject, branch, probes, row)
+}
+
+// crashedTopicIsDown reports a topic with no manager to keep: finished, or put on
+// hold by the operator. Any other status, an absent one included, still cards.
+func crashedTopicIsDown(status string) bool {
+	return terminalTaskStatus(status) || status == "hold"
 }
 
 // crashedSubjectRow returns the vault's row of one kind whose title slugifies to
