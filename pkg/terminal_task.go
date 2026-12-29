@@ -424,12 +424,12 @@ func (c *child) stopHeadlessTurnEnd() {
 	if turns == 0 && !exempt {
 		log.Printf(
 			"agent %s: turn closed with ZERO assistant turns — stopping the session; "+
-				"it produced no output (retry budget spent)",
+				"it produced no output (retry budget spent) not_asked=headless-turn-end",
 			c.id,
 		)
 		return
 	}
-	log.Printf("agent %s: turn closed with nothing pending — stopping the session", c.id)
+	log.Printf("agent %s: turn closed with nothing pending — stopping the session not_asked=headless-turn-end", c.id)
 }
 
 // closeIfTaskTerminal resolves the session's task and stops the child when the

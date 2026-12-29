@@ -353,7 +353,9 @@ session is not in `DetachedSessionReader.Detached` (`DtachDetachedSessions` —
 the session registry plus the process table), so a finished session with an
 attached tab stays alive, as do an `in_progress` and an operator-held
 (`refused:held-session`) session in the same tick. The tick's one log line per
-attempt names `reason=finished`.
+attempt names `reason=finished`. A finished session in an open tab, and every
+headless one, is closed by the separate `finished-close` job:
+[`finished-close.md`](finished-close.md).
 
 That read is cached, so a `running: false` candidate is confirmed first: the tick
 re-reads the page file through `vault-cli` (`VaultCLIStoppedRowConfirmer`) and runs the

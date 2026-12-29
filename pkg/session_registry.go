@@ -551,6 +551,22 @@ func freshEntries(ctx context.Context, registry SessionRegistry) ([]RegistryEntr
 	return registry.Entries(ctx)
 }
 
+// LiveFresh is Live without the listing TTL, for a gate that is about to close a
+// session: see freshRegistry.
+func LiveFresh(ctx context.Context, registry SessionRegistry) ([]RegistryEntry, error) {
+	entries, err := freshEntries(ctx, registry)
+	if err != nil {
+		return nil, errors.Wrap(ctx, err, "read session registry")
+	}
+	live := make([]RegistryEntry, 0, len(entries))
+	for _, entry := range entries {
+		if pidAlive(entry.PID) {
+			live = append(live, entry)
+		}
+	}
+	return live, nil
+}
+
 // EntriesFresh returns every entry, rebuilding the listing rather than serving
 // the TTL-cached one.
 func (r *sessionRegistry) EntriesFresh(ctx context.Context) ([]RegistryEntry, error) {

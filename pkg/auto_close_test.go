@@ -316,6 +316,7 @@ var _ = ginkgo.Describe("the tick's close of finished sessions", func() {
 		tick.closeHeldAndDeferred(context.Background())
 		gomega.Expect(closer.calls).To(gomega.Equal([]string{"task:gone", "task:held"}))
 		gomega.Expect(lines[0]).To(gomega.ContainSubstring("reason=finished result=closed"))
+		gomega.Expect(lines[0]).To(gomega.ContainSubstring("not asked: no terminal shows the session"))
 	})
 
 	ginkgo.It("keeps every finished session when it cannot tell, and still closes the rest", func() {

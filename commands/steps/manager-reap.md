@@ -52,8 +52,8 @@ nowhere while reading as delivered. A summary line is a failure, not a rendering
 through its own `/supervisor:close`, or `/exit` when it has no task anchor. `claude-wrapper subject-reap`
 imports no `signal`, holds no `os.kill`, and writes no page — the only write the leg makes
 is the one `--post-cards` attention card per reaped subject, an `ack` that reports the
-condition and asks nothing. A leg that could close the manager itself is a different,
-riskier change and is not this one.
+condition and asks nothing. The daemon's `finished-close` job is what closes a finished
+manager that did not close itself (`docs/finished-close.md`); this leg stays evidence.
 
 ## 3. Read the SUMMARY, never the absence of output
 

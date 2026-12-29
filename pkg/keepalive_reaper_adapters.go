@@ -97,12 +97,17 @@ type TerminalTaskReaper struct {
 	// `vaults` after. Nil means the line omits the count rather than printing a
 	// misleading zero.
 	ListVaultCalls func() int64
+	// Refuse names why a session on a finished task must stay open (mid-turn, held,
+	// dirty worktree), or "". Stop itself has no guard. Nil refuses none.
+	Refuse func(ctx context.Context, sessionID string) string
 	// Logf writes the per-pass line. Nil means log.Printf.
 	Logf func(line string)
 }
 
 // Kind is the `action=` value.
-func (r *TerminalTaskReaper) Kind() string { return "terminal-task" }
+func (r *TerminalTaskReaper) Kind() string { return terminalTaskKind }
+
+const terminalTaskKind = "terminal-task"
 
 // logf writes one line, defaulting to the standard logger.
 func (r *TerminalTaskReaper) logf(line string) {
@@ -151,6 +156,12 @@ func (r *TerminalTaskReaper) Reap(ctx context.Context) ([]ReaperResult, error) {
 		closeChild, reason, notable := terminalTaskDecision(status)
 		if !notable {
 			continue
+		}
+		if closeChild && r.Refuse != nil {
+			if refusal := r.Refuse(ctx, session.ID); refusal != "" {
+				results = append(results, ReaperResult{Kind: r.Kind(), SessionID: session.ID, Reason: refusal})
+				continue
+			}
 		}
 		if closeChild {
 			if stopErr := r.Supervisor.Stop(ctx, session.ID); stopErr != nil {

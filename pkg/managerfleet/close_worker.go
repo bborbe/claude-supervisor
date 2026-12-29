@@ -125,6 +125,11 @@ type CloseDeps struct {
 	// task guards — a caller that has not wired it must not be told a session is
 	// unanchored on no evidence.
 	Anchor AnchorReader
+	// NewAnchor builds a fresh Anchor for one close. The anchor reads the page index
+	// once and keeps it, so a process that closes sessions for days must not reuse
+	// one: it would judge every page by its status at the first close. Nil keeps
+	// Anchor.
+	NewAnchor func() AnchorReader
 	// Lister counts the session's live spawned workers. Nil skips the liveness
 	// guards, for the same reason.
 	Lister LiveWorkerLister
@@ -474,6 +479,14 @@ func deliberateEndMarker(ctx context.Context, deps CloseDeps, sessionID string) 
 	return lines
 }
 
+// withFreshAnchor returns the deps with a page reader built for this close.
+func (d CloseDeps) withFreshAnchor() CloseDeps {
+	if d.NewAnchor != nil {
+		d.Anchor = d.NewAnchor()
+	}
+	return d
+}
+
 // inProcessCloser runs the Go close path in-process.
 type inProcessCloser struct {
 	deps CloseDeps
@@ -505,7 +518,7 @@ func NewInProcessStopCloser(deps CloseDeps) SessionCloser {
 
 // Close runs the guard sequence and reports the refusal, if any.
 func (c *inProcessCloser) Close(ctx context.Context, sessionID string) (string, string, error) {
-	verdict := RunClose(ctx, c.deps, sessionID, false, false)
+	verdict := RunClose(ctx, c.deps.withFreshAnchor(), sessionID, false, false)
 	if verdict.ExitCode == 0 {
 		return "", "", nil
 	}

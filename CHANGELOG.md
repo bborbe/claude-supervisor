@@ -8,6 +8,12 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **the daemon closes a finished session that did not close itself, in an open tab too.** A new `finished-close` job (every 5 minutes) takes each live session whose pages are all `completed` or `aborted` and that has been idle for 15 minutes: a task, goal or topic session, headless or in a tab. A tab is first asked to run `/vault-cli:session-close`; the daemon closes it only when that did not end it. A busy, held or parked session, the only session in a dirty worktree, and one that also holds an unfinished page stay open, each with its reason in the log. Contract: `docs/finished-close.md`.
+- fix: the daemon's session closer reads a page's status at each close. It kept the first read for its whole life, so a page completed later was refused `task-not-terminal`.
+- fix: the `terminal-task` reaper no longer stops a session that is mid-turn, on operator hold, or alone in a dirty worktree, and the idle reaper leaves a finished session to `finished-close`.
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning

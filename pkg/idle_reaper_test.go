@@ -245,6 +245,26 @@ var _ = ginkgo.Describe("IdleReaperJob closes", func() {
 	})
 })
 
+var _ = ginkgo.Describe("IdleReaperJob.Keep", func() {
+	ginkgo.It("leaves an idle session open for the reason Keep names", func() {
+		age := 3600
+		sup := &idleSupervisor{sessions: []Session{{
+			ID: "kept", Mode: SpawnModeHeadless, State: StateIdle, LastEventAgeSeconds: &age,
+		}}}
+		job := &IdleReaperJob{
+			Supervisor: sup,
+			Keep:       func(string) string { return "dirty-worktree" },
+			Logf:       func(string, ...any) {},
+		}
+
+		result, err := job.Tick(context.Background())
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(sup.stopped).To(gomega.BeEmpty())
+		gomega.Expect(result.Skipped).To(gomega.HaveKeyWithValue("dirty-worktree", 1))
+	})
+})
+
 // idleSupervisor fakes only what Tick reads: List, Get (stillReapable) and Stop.
 type idleSupervisor struct {
 	Supervisor

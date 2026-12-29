@@ -91,13 +91,17 @@ func NewEnvCloseDeps(
 		vaultAPIURL = pkg.DefaultVaultAPIURL
 	}
 	storeBase := pkg.SpawnLedgerEndpointBase(strings.TrimSpace(os.Getenv("ATTENTION_STORE_URL")))
+	newAnchor := func() AnchorReader {
+		return &VaultAnchor{Client: pkg.VaultAPIClientFromEnv(vaultAPIURL)}
+	}
 	return CloseDeps{
 		RegistryDir:    os.Getenv("SUPERVISOR_SESSIONS_DIR"),
 		HoldStore:      strings.TrimSpace(os.Getenv("SUPERVISOR_SESSION_HOLDS")),
 		ProjectsDir:    envPath("PROJECTS_DIR", ".claude/projects"),
 		SelfSessionID:  os.Getenv("CLAUDE_CODE_SESSION_ID"),
 		Store:          NewHTTPStoreGetter(storeBase, nil),
-		Anchor:         &VaultAnchor{Client: pkg.VaultAPIClientFromEnv(vaultAPIURL)},
+		Anchor:         newAnchor(),
+		NewAnchor:      newAnchor,
 		Lister:         pkg.NewEnvLiveWorkerLister(),
 		Marker:         pkg.NewStanddownMarkerWriter(),
 		RunningClearer: VaultCLIRunningClearer{},

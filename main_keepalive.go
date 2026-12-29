@@ -21,6 +21,7 @@ import (
 	libtime "github.com/bborbe/time"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/managerfleet"
 	"github.com/bborbe/claude-supervisor/pkg/parkevent"
 	"github.com/bborbe/claude-supervisor/pkg/parknudge"
 	"github.com/bborbe/claude-supervisor/pkg/resolvefolders"
@@ -45,6 +46,7 @@ func startTickJobs(
 	attentionURL string,
 	vaultProbeInterval time.Duration,
 	clearChurn func(ctx context.Context, keys []string),
+	finished *managerfleet.FinishedCloser,
 ) {
 	// The topic tier's liveness probes answer from the in-process oracle, not
 	// `liveness-oracle.py`. The sources are the daemon's own — the same registry,
@@ -59,7 +61,7 @@ func startTickJobs(
 		Transcript: pkg.NewTranscriptSource(pkg.DefaultProjectsDir(), now),
 	}
 	startLifecycleJobs(
-		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
+		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval, finished,
 	)
 	startKeepaliveIfEnabled(
 		ctx, keepalive, registry, vaults, tabs, surface, stateDir, now, attentionURL, clearChurn,

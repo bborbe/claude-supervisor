@@ -93,6 +93,11 @@ func reaperLine(result ReaperResult) string {
 	if !result.Closed && result.Reason != "" {
 		kv = append(kv, "reason", result.Reason)
 	}
+	if result.Closed && result.Kind == terminalTaskKind {
+		// A finished session is asked to run its own close first; the line of one that
+		// was not says why.
+		kv = append(kv, "not_asked", "headless")
+	}
 	return JobLine(ReaperJobName, result.Kind, kv...)
 }
 

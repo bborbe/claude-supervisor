@@ -457,7 +457,10 @@ var _ = ginkgo.Describe("headless turn end", func() {
 		expectKilled()
 		// "nothing pending" is true of both closes and reads as a normal end —
 		// which is how a worker that produced nothing stayed invisible.
-		gomega.Eventually(sink.String, "2s").Should(gomega.ContainSubstring("ZERO assistant turns"))
+		gomega.Eventually(sink.String, "2s").Should(gomega.And(
+			gomega.ContainSubstring("ZERO assistant turns"),
+			gomega.ContainSubstring("not_asked=headless-turn-end"),
+		))
 	})
 	ginkgo.It("stops a headless agent with no role (the default role)", func() {
 		c.session.Role = ""
@@ -533,6 +536,7 @@ var _ = ginkgo.Describe("headless turn end", func() {
 		gomega.Eventually(sink.String, "2s").Should(gomega.And(
 			gomega.ContainSubstring("stopping the session anyway"),
 			gomega.ContainSubstring("turn closed with nothing pending — stopping the session"),
+			gomega.ContainSubstring("not_asked=headless-turn-end"),
 		))
 	})
 	ginkgo.It("stops once the store-error retry budget is exhausted", func() {
