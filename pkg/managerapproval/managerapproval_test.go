@@ -9,6 +9,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,6 +23,7 @@ import (
 	"go.yaml.in/yaml/v3"
 
 	"github.com/bborbe/claude-supervisor/pkg"
+	"github.com/bborbe/claude-supervisor/pkg/attentionaskpoll"
 	"github.com/bborbe/claude-supervisor/pkg/managerapproval"
 )
 
@@ -927,6 +930,79 @@ var _ = ginkgo.Describe("manager approval", func() {
 			expectRefused(quiet, managerapproval.ReasonItemChanged)
 			gomega.Expect(quiet.Confirm).To(gomega.BeEmpty())
 		})
+	})
+
+	ginkgo.Context("confirmation card in the attention store", func() {
+		now := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+		read := func(item string) (managerapproval.Card, bool, error) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if item == "" {
+					http.NotFound(w, r)
+					return
+				}
+				_, _ = w.Write([]byte(item))
+			}))
+			defer server.Close()
+			cards := managerapproval.StoreCards{
+				Config: attentionaskpoll.Config{StoreURL: server.URL},
+				Now:    func() time.Time { return now },
+			}
+			return cards.Card(context.Background(), "0123456789abcdef0123456789abcdef")
+		}
+		open := func(extra string) string {
+			base := `"state":"open","created_at":"2026-12-29T10:00:00Z","expires_at":"2026-12-30T10:00:00Z"`
+			if extra != "" {
+				base += "," + extra
+			}
+			return "{" + base + "}"
+		}
+		answered := func(kind, value, answerer string) string {
+			answer := `"kind":"` + kind + `"`
+			if value != "" {
+				answer += `,"value":"` + value + `"`
+			}
+			if answerer != "" {
+				answer += `,"answerer":"` + answerer + `"`
+			}
+			return `{"state":"answered","answered_at":"2026-12-29T11:00:00Z","answer":{` + answer + `}}`
+		}
+
+		ginkgo.It("treats a missing card as expired and gone", func() {
+			_, found, err := read("")
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(found).To(gomega.BeFalse())
+		})
+		ginkgo.DescribeTable("reads the card's state", func(item string, want managerapproval.Card) {
+			card, found, err := read(item)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(found).To(gomega.BeTrue())
+			gomega.Expect(card).To(gomega.Equal(want))
+		},
+			ginkgo.Entry("open card waits", open(""), managerapproval.Card{}),
+			ginkgo.Entry("open card past its deadline expired",
+				open(`"expires_at":"2026-12-29T11:59:59Z"`), managerapproval.Card{Expired: true}),
+			ginkgo.Entry("open card with no deadline expires 24 h after creation",
+				`{"state":"open","created_at":"2026-12-28T11:59:59Z"}`, managerapproval.Card{Expired: true}),
+			ginkgo.Entry("open card with no deadline inside 24 h waits",
+				`{"state":"open","created_at":"2026-12-28T12:00:01Z"}`, managerapproval.Card{}),
+			ginkgo.Entry("reopened after a failed delivery waits",
+				open(`"answer_delivery":"failed_returned","answered_at":"2026-12-29T11:00:00Z","answer":{"kind":"option","value":"confirm","answerer":"operator"}`),
+				managerapproval.Card{}),
+			ginkgo.Entry("operator confirms", answered("option", "confirm", "operator"),
+				managerapproval.Card{Answered: "confirm"}),
+			ginkgo.Entry("operator chooses another option", answered("option", "not now", "operator"),
+				managerapproval.Card{Answered: "not now"}),
+			ginkgo.Entry("operator answer with no answerer is the operator's",
+				answered("option", "confirm", ""), managerapproval.Card{Answered: "confirm"}),
+			ginkgo.Entry("manager's answer is never a confirmation", answered("option", "confirm", "manager"),
+				managerapproval.Card{ByManager: true}),
+			ginkgo.Entry("dismissed card declined", answered("skip", "", "operator"),
+				managerapproval.Card{Declined: true}),
+			ginkgo.Entry("hidden card declined", answered("hidden", "", "operator"),
+				managerapproval.Card{Declined: true}),
+			ginkgo.Entry("closed with no answer expired", `{"state":"closed"}`,
+				managerapproval.Card{Expired: true}),
+		)
 	})
 
 	ginkgo.Context("command", func() {
