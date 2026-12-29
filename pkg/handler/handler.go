@@ -838,6 +838,8 @@ func statusFor(err error) int {
 		return http.StatusConflict
 	case errors.Is(err, pkg.ErrSessionNotIdle):
 		return http.StatusConflict
+	case errors.Is(err, pkg.ErrTypingTurnTaken):
+		return http.StatusConflict
 	case errors.Is(err, pkg.ErrPaneNotFound):
 		return http.StatusNotFound
 	case errors.Is(err, pkg.ErrStreamGap):

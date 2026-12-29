@@ -56,6 +56,7 @@ var _ = ginkgo.Describe("TabTerminals", func() {
 		registry *fakeTabTerminalRegistry
 		snapshot DtachSnapshot
 		snapErr  error
+		projects string
 	)
 
 	const server = "dtach -A /tmp/s.sock -r winch claude"
@@ -67,11 +68,12 @@ var _ = ginkgo.Describe("TabTerminals", func() {
 			{PID: 100, SessionID: tabSessionID, Entrypoint: "cli"},
 		}}
 		snapshot, snapErr = nil, nil
+		projects = ginkgo.GinkgoT().TempDir()
 	})
 
 	use := func() error {
 		terminals := NewTabTerminals(registry, log, socketLog{log: log},
-			func(context.Context) (DtachSnapshot, error) { return snapshot, snapErr })
+			func(context.Context) (DtachSnapshot, error) { return snapshot, snapErr }, NewTabTranscripts(projects))
 		terminal, err := terminals.Resolve(ctx, tabSessionID)
 		if err != nil {
 			return err
@@ -155,7 +157,75 @@ var _ = ginkgo.Describe("TabTerminals", func() {
 		}),
 		ginkgo.Entry("the process table cannot be read", func() { snapErr = stderrors.New("ps failed") }),
 		ginkgo.Entry("the registry cannot be read", func() { registry.err = stderrors.New("unreadable") }),
+		ginkgo.Entry("its terminal shows a background job instead", func() {
+			registry.entries[0].ParkedJobID = "job"
+			snapshot = DtachSnapshot{{PID: 100, PPID: 50, TTY: "ttys001", Args: "claude"}}
+			log.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys001"}}
+		}),
 	)
+
+	ginkgo.Context("a background session", func() {
+		const front = otherTabSessionID
+		continued := func(id string) string {
+			return `{"type":"continued-in","sessionId":"` + front + `","continuedInSessionId":"` + id + `"}`
+		}
+		end := func(entries ...string) {
+			appendEntries(filepath.Join(projects, "-work", front+".jsonl"), entries...)
+		}
+
+		ginkgo.BeforeEach(func() {
+			registry.entries = []RegistryEntry{
+				{PID: 100, SessionID: tabSessionID, Entrypoint: "cli", Kind: "bg", JobID: "job"},
+				{PID: 200, SessionID: front, Entrypoint: "cli", Kind: "interactive", ParkedJobID: "job"},
+			}
+			snapshot = DtachSnapshot{
+				{PID: 100, PPID: 50, TTY: "ttys017", Args: "claude bg-spare"},
+				{PID: 190, PPID: 1, TTY: "??", Args: server},
+				{PID: 200, PPID: 190, TTY: "ttys009", Args: "claude"},
+				{PID: 191, PPID: 50, TTY: "ttys001", Args: server},
+			}
+			log.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys001"}}
+		})
+
+		ginkgo.It("is reached through the terminal of the session that shows it", func() {
+			// The start of the transcript lies outside the part that is read.
+			end(userEntry(strings.Repeat("x", tabTranscriptTail)), continued(tabSessionID), `{"type":"cost-state"}`)
+			gomega.Expect(use()).To(gomega.Succeed())
+			gomega.Expect(log.calls).To(gomega.Equal([]string{
+				"read pane 7 escapes=true scrollback=0", `type socket /tmp/s.sock "hi"`,
+			}))
+		})
+
+		ginkgo.DescribeTable("gets no key when that session is not certain",
+			func(arrange func()) {
+				arrange()
+				gomega.Expect(use()).NotTo(gomega.Succeed())
+				gomega.Expect(log.calls).To(gomega.BeEmpty())
+			},
+			ginkgo.Entry("nobody shows it", func() {
+				end(continued(tabSessionID))
+				registry.entries = registry.entries[:1]
+			}),
+			ginkgo.Entry("its own terminal is a pane", func() {
+				registry.entries = registry.entries[:1]
+				log.panes = []PaneRecord{{PaneID: 7, TTYName: "/dev/ttys017"}}
+			}),
+			ginkgo.Entry("the process is gone", func() {
+				end(continued(tabSessionID))
+				snapshot = snapshot[:1]
+			}),
+			ginkgo.Entry("two sessions show it", func() {
+				end(continued(tabSessionID))
+				registry.entries = append(registry.entries,
+					RegistryEntry{PID: 300, SessionID: "33333333-2222-4333-8444-555555555555", ParkedJobID: "job"})
+				snapshot = append(snapshot, DtachProc{PID: 300, PPID: 50, TTY: "ttys002", Args: "claude"})
+			}),
+			ginkgo.Entry("it never continued", func() { end(userEntry("hello")) }),
+			ginkgo.Entry("it continues as another session", func() { end(continued("other")) }),
+			ginkgo.Entry("it was used again since", func() { end(continued(tabSessionID), userEntry("hello")) }),
+			ginkgo.Entry("it has no transcript", func() {}),
+		)
+	})
 })
 
 type fakeTabTerminalRegistry struct {
