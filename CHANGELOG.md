@@ -8,6 +8,11 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the program writers and their readers use the task's log file.** `park-event register` and `flagged-triage wake` write their record with `vault-cli log append` instead of the page's `# Progress` section; `VaultWaitPage.Log` (read through `WaitPageLog`) carries the log, `flaggedtriage` prefers its dated entries over the page, and `VaultAnchor`'s gate and card checks read the log's last line with the page as fallback; `agents/fleet-drive.md`, `docs/worker-session-states.md` and `commands/steps/fleet-triage-flagged.md` follow.
+- fix: **worker instructions name the task's log file.** `commands/worker-drive.md`, `commands/goal-loop.md` § Manager contract, `docs/attention-and-delegation.md`, `docs/role-mode-matrix.md` and `docs/parked-waits.md` write entries with `vault-cli log append` instead of the page's `# Progress` section.
+
 ## v0.611.4
 
 - fix: **the real attention-controller launchd label, and the board's and wrapper's helper jobs, stay operator-tier on `launchctl kickstart`.** `ownDaemonLabels` listed `com.bborbe.attention-controller`, but the running service's label is `com.github.bborbe.attention-controller` (`launchctl list`), so since #2397 the board's restart rated `manager` — against the operator decision of 2026-12-28. `pkg/permissiontier/deploy.go` now lists the real labels (`com.github.bborbe.attention-controller`, `…attention-approve-executor`, `…attention-sc2-versions`) and the older `com.bborbe.attention-controller`, and `ownDaemonLabelPrefixes` covers the helper jobs (`com.github.bborbe.attention-controller-*`, `com.github.bborbe.claude-wrapper-*`); `isOwnDaemonLabel` keeps them out of `isOtherOwnToolRestart`, so they stay `service-restart`/`operator`, while restarts of other own tools (`…vault-api`, `…git-ai-sync`, `…claude-code-router`) stay `manager`. `pkg/permissiontier/restart_tier_test.go` pins the real labels and the helper jobs; `docs/permission-allowlist.md` form row updated. Task: 66f576eb-6c73-458d-adf7-703f3b10f430
