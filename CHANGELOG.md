@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.606.1
+
+- **fix** — fb05036 build the sweep reader's table from the Go classifier rows, never a typed name or bucket list, bc2165b close the reader-render review findings — Session fallback, goal rows, fixture assertions
+
 ## v0.606.0
 
 - **feat** — 211d6d1 **the sweep's bucket record is written by the Go classifier instead of a model-typed list.** `manager-predispatch --write-buckets` no longer accepts a reader-supplied classification on stdin: it class
