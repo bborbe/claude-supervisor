@@ -43,6 +43,10 @@ type ClosableRow struct {
 // normally ends itself; this is the close for one that did not.
 const closableFinished = "finished"
 
+// NotAskedDetached is the log detail of a finished session closed without being asked
+// to run its own close first: with no terminal there is nothing to type into.
+const NotAskedDetached = "not asked: no terminal shows the session"
+
 // DetachedSessionReader reports which sessions run with no terminal attached.
 type DetachedSessionReader interface {
 	// Detached returns the session ids held by a dtach server that no terminal
@@ -273,6 +277,9 @@ func (t *FlaggedTick) closeHeldAndDeferredWith(ctx context.Context, snap Flagged
 			continue
 		}
 		result, detail := t.closeClosableRow(ctx, row)
+		if row.Reason == closableFinished && detail == "" {
+			detail = NotAskedDetached
+		}
 		t.logf(
 			"flagged-tick auto-close vault=%s kind=%s name=%s session=%s reason=%s result=%s detail=%q",
 			row.Vault, row.Kind, strconvQuote(row.Name), row.SessionID, row.Reason,
