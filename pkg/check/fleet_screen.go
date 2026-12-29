@@ -85,6 +85,9 @@ var fleetScreenBlockedCountRe = regexp.MustCompile(`(?m)^revived=\S+ · blocked=
 // fleetScreenDriveBlockedRe reads the drive payload header's "· <n> blocked ·" tally.
 var fleetScreenDriveBlockedRe = regexp.MustCompile(`· (\d+) blocked ·`)
 
+// fleetScreenDriveBlockRowRe is one blocked row's documented shape: <sid> · <name> · blocked.
+var fleetScreenDriveBlockRowRe = regexp.MustCompile(`^\S+ · .+ · blocked$`)
+
 // fleetScreenDriveBlockDocs are the docs that must name the digest's DRIVE BLOCKED block: the
 // delegate writes it, the manager reads it.
 var fleetScreenDriveBlockDocs = []string{
@@ -220,6 +223,7 @@ func fleetScreenStatic(root string, stdout, stderr io.Writer) int {
 	for _, rel := range fleetScreenDriveBlockDocs {
 		data, err := os.ReadFile(filepath.Join(root, rel))
 		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: cannot read: %v", rel, err))
 			continue
 		}
 		if !strings.Contains(string(data), fleetScreenDriveBlockHeading) {
@@ -382,6 +386,11 @@ func fleetScreenDigestBlock(renderPath, render string) []string {
 	}
 	if blocked == 0 && !block.none {
 		problems = append(problems, "digest DRIVE BLOCKED block has no explicit none (hand-back blocked=0)")
+	}
+	for _, row := range block.rows {
+		if !fleetScreenDriveBlockRowRe.MatchString(row) {
+			problems = append(problems, fmt.Sprintf("digest DRIVE BLOCKED row %q is not \"<sid> · <name> · blocked\"", row))
+		}
 	}
 	if len(block.rows) != blocked {
 		problems = append(problems, fmt.Sprintf(

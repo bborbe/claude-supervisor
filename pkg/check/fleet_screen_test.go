@@ -464,8 +464,39 @@ var _ = ginkgo.Describe("check fleet-screen", func() {
 		ginkgo.Entry("no readable tally with rows", "", "", "", oneRow, 1, "must print not-run"),
 		ginkgo.Entry("no readable tally with a not-run block", "", "", "", "  not-run\n", 0, ""),
 		ginkgo.Entry("not-run beside a real count", "revived=0 · blocked=1 · reaped=0", "", "", "  not-run\n"+oneRow, 1, "prints not-run"),
+		ginkgo.Entry("a row not in the documented shape", "revived=0 · blocked=1 · reaped=0", "", "", "  invented row without a verdict\n", 1, `is not "<sid> · <name> · blocked"`),
 		ginkgo.Entry("none beside a row", "revived=0 · blocked=1 · reaped=0", "", "", "  none\n"+oneRow, 1, "prints none beside"),
 	)
+
+	ginkgo.It("fails on a digest it cannot read", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		gomega.Expect(os.Mkdir(filepath.Join(dir, "r.digest"), 0o755)).To(gomega.Succeed())
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("cannot read the digest"))
+	})
+
+	ginkgo.It("ignores digest content after the DRIVE BLOCKED end marker", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		screen := fleetScreenWrite(dir, "r.screen", fleetScreenTestScreen)
+		render := fleetScreenWrite(dir, "r.render", fleetScreenTestRender)
+		fleetScreenWrite(dir, "r.round", "round=r · digest=…\nrevived=0 · blocked=1 · reaped=0\n")
+		fleetScreenWrite(dir, "r.digest", "DRIVE BLOCKED (drive leg verdicts — not the feed gates)\n"+oneRow+
+			"<!-- drive-blocked:end -->\nNEXT SECTION\n  bbbb2222 · invented other row · blocked\n")
+		_, stderr, code := b11RunArgs(runFleetScreen, "", []string{"--screen", screen, "--render", render})
+		gomega.Expect(code).To(gomega.Equal(0), stderr)
+	})
+
+	ginkgo.It("fails the static contract when a doc naming the DRIVE BLOCKED block is missing", func() {
+		root := ginkgo.GinkgoT().TempDir()
+		fleetScreenCopyDocs(root)
+		gomega.Expect(os.Remove(filepath.Join(root, "commands/steps/needs-input.md"))).To(gomega.Succeed())
+		_, stderr, code := b11RunArgs(runFleetScreen, root, nil)
+		gomega.Expect(code).NotTo(gomega.Equal(0))
+		gomega.Expect(stderr).To(gomega.ContainSubstring("commands/steps/needs-input.md"))
+	})
 
 	ginkgo.DescribeTable("fails the static contract when a doc drops the DRIVE BLOCKED block name", func(rel string) {
 		root := ginkgo.GinkgoT().TempDir()
