@@ -33,8 +33,8 @@ type WakeWiring struct {
 // NewWakeFunc builds the function `sweepgate` calls on a verdict change.
 //
 // It returns the ONE line the reference prints, so the sweep gate's log line keeps its
-// shape. `vault` is carried for context only, exactly as the reference does: the state
-// files carry the old vault name, so a vault filter would refuse every manager.
+// shape. `vault` decides which vault the subject's page is read from. It never filters the
+// manager: the state files carry the old vault name, so a filter would refuse every one.
 func NewWakeFunc(w WakeWiring) func(
 	ctx context.Context, subject, vault string,
 ) string {
@@ -50,7 +50,12 @@ func NewWakeFunc(w WakeWiring) func(
 	paneEscapes := NewPaneEscapesReader(w.WeztermBin)
 
 	return func(ctx context.Context, subject, vault string) string {
-		_ = vault
+		// The page is the subject's own vault's. The daemon's vault only fills in for a
+		// caller that names none.
+		stateVault := strings.TrimSpace(vault)
+		if stateVault == "" {
+			stateVault = w.Vault
+		}
 		liveIDs := func() (map[string]bool, bool) { return LiveSessionIDs(w.SessionsDir) }
 
 		run := RunWake(ctx, subject, "auto",
@@ -81,7 +86,7 @@ func NewWakeFunc(w WakeWiring) func(
 					return runWakeGuard(ctx, guardTimeout, pane, subjectState, paneEscapes)
 				},
 				ReadState: func(ctx context.Context, subject, branch string) string {
-					return wakeSubjectState(ctx, subject, branch, w.Vault)
+					return wakeSubjectState(ctx, subject, branch, stateVault)
 				},
 				TypeWake: func(ctx context.Context, pane, prompt string, dryRun bool) string {
 					return TypeWake(ctx, pane, prompt, dryRun, WakeWriteEffects{
@@ -92,6 +97,12 @@ func NewWakeFunc(w WakeWiring) func(
 			})
 		return run.Line
 	}
+}
+
+// WakeSubjectAsleep reports whether the wake guard would refuse this subject as
+// sleeping. The sweep gate folds it into its digest, so the end of a sleep is a change.
+func WakeSubjectAsleep(ctx context.Context, subject, branch, vault string) bool {
+	return wakeSubjectState(ctx, subject, branch, vault) == SubjectStateSleeping
 }
 
 // wakeSubjectState is the subject's `manager-liveness --state` word, or "" when the

@@ -122,6 +122,12 @@ therefore reads `claude-wrapper manager-liveness --state` before it types: a sto
 finished subject reads `STOPPED` and is answered `SKIP skip:stopped`, a sleeping one
 `SKIP skip:sleeping`.
 
+**The end of a sleep is a change.** A refused wake is not retried: the tick stores its digest
+before it wakes. The subject's own sleep (its `.sleeping` marker, or a future `defer_date` on
+its own page) is therefore part of the digest, read through the same function the guard uses
+(`WakeSubjectAsleep`). When the instant passes, the digest moves and the manager is woken once,
+whether or not a task row changed meanwhile.
+
 The tick never opens or resumes a session. An armed subject whose manager dies
 drops out at the next pass; reopening it stays with the flagged tick.
 

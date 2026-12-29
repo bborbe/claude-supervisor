@@ -34,4 +34,18 @@ var _ = ginkgo.Describe("wakeSubjectState", func() {
 		ginkgo.Entry("stood down", "status: in_progress\nrunning: false", VerdictSkipStopped),
 		ginkgo.Entry("in progress", "status: in_progress", VerdictWake),
 	)
+
+	ginkgo.DescribeTable("reads the subject's own date gate as asleep only while it is ahead",
+		func(frontmatter string, want bool) {
+			vault := ginkgo.GinkgoT().TempDir()
+			writeOpenPage(vault, openTopicTestFolder, "Some Topic", frontmatter)
+
+			gomega.Expect(WakeSubjectAsleep(ctx, "Some Topic", WakeValidBranchesTopic, vault)).
+				To(gomega.Equal(want))
+		},
+		ginkgo.Entry("future defer_date", "status: in_progress\ndefer_date: 2999-01-01", true),
+		ginkgo.Entry("past defer_date", "status: in_progress\ndefer_date: 2020-01-01", false),
+		ginkgo.Entry("no defer_date", "status: in_progress", false),
+		ginkgo.Entry("finished, future defer_date", "status: completed\ndefer_date: 2999-01-01", false),
+	)
 })
