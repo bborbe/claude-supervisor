@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.607.2
 
 - fix: **a due `defer_date` now wakes the manager: the sweep gate classifier gains the `defer due` transition.** `pkg/sweepgate/mode_classify.go` `classifyTask` gains `Deferred` (from `Task.Deferred`, set by `ApplyDeferred(now)`), `classifyState` copies it, and `ClassifyEvents` emits `defer due: <name>` when a row crosses from deferred to due — the sixth actionable transition, so a due `defer_date` lands `wake=WOKEN` instead of `progress-only wake=none`. The classify parity test compares the shared fields and asserts the Go-only `deferred` bit separately (the Python reference has no defer-date classification). Tests: `pkg/sweepgate/mode_classify_test.go` (`defer due` on a crossing; no event while still deferred). Task: 950a0c7c-252e-4ed2-8dcf-39433b873f35
 
