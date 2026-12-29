@@ -135,7 +135,10 @@ func (v *VaultPages) read(ctx context.Context, kind string, row pkg.VaultAPIRow)
 		Goals: linkNames(row.Goals), Topics: linkNames(row.Topics), Members: record.Members,
 		ApprovedAt: record.Approval.At, ApprovedBy: record.Approval.By,
 		ApprovedFor: record.Approval.For, ApprovedForItem: record.Approval.ForItem,
-		Body: record.Body,
+		ConfirmedItems: record.ConfirmedItems,
+		ConfirmCard:    record.ConfirmCard,
+		DeclinedKey:    record.DeclinedKey,
+		Body:           record.Body,
 	}, nil
 }
 
