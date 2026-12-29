@@ -78,8 +78,9 @@ const fleetScreenDriveBlockHeading = "DRIVE BLOCKED (drive leg verdicts — not 
 // fleetScreenDriveBlockEnd closes the block, matching the digest's other <!-- …:end --> markers.
 const fleetScreenDriveBlockEnd = "<!-- drive-blocked:end -->"
 
-// fleetScreenBlockedCountRe reads the hand-back's blocked=<n> from <round>.round.
-var fleetScreenBlockedCountRe = regexp.MustCompile(`(?m)^revived=\d+ · blocked=(\d+)`)
+// fleetScreenBlockedCountRe reads the hand-back's blocked=<n|not-run> from <round>.round. Any
+// count may be not-run on its own, so revived= is matched by position, not by value.
+var fleetScreenBlockedCountRe = regexp.MustCompile(`(?m)^revived=\S+ · blocked=(\S+)`)
 
 // fleetScreenDriveBlockedRe reads the drive payload header's "· <n> blocked ·" tally.
 var fleetScreenDriveBlockedRe = regexp.MustCompile(`· (\d+) blocked ·`)
@@ -342,45 +343,63 @@ func fleetScreenBoardIDs(base string) (map[string]bool, error) {
 }
 
 // fleetScreenDigestBlock validates the digest's DRIVE BLOCKED block against the hand-back's
-// blocked=<n>: the block must exist, its blocked-row count must equal n, and a zero count
-// must print an explicit none. The tally is read from the render's Drive-leg header (the
-// drive payload verbatim, whose header carries "· <n> blocked ·" — the same count the
-// delegate's hand-back carries), falling back to <round>.round's blocked=<n> and
-// <round>.drive. A round without a digest is left to the other checks.
+// blocked=<n>: the block must exist and be closed, its blocked-row count must equal n, and a
+// zero count must print an explicit none. A tally that is not-run, or that no source carries,
+// fails closed: the block must then print not-run, never rows or none that nothing backs. A
+// round without a digest is left to the other checks.
 func fleetScreenDigestBlock(renderPath, render string) []string {
 	base := strings.TrimSuffix(renderPath, ".render")
 	digestData, err := os.ReadFile(base + ".digest")
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
-		return nil
+		return []string{fmt.Sprintf("cannot read the digest: %v", err)}
 	}
-	roundData, _ := os.ReadFile(base + ".round")
-	driveData, _ := os.ReadFile(base + ".drive")
-	blocked, ok := fleetScreenDriveBlockedTally(render, string(roundData), string(driveData))
-	if !ok {
-		return nil
-	}
-	rows, none, found, closed := fleetScreenDriveBlockRows(string(digestData))
-	if !found {
+	block := fleetScreenParseDriveBlock(string(digestData))
+	if !block.found {
 		return []string{fmt.Sprintf("digest has no %q block", fleetScreenDriveBlockHeading)}
 	}
-	if !closed {
+	if !block.closed {
 		return []string{fmt.Sprintf("digest DRIVE BLOCKED block is not closed by %q", fleetScreenDriveBlockEnd)}
 	}
+	// Both files are optional sources: an unreadable one yields no tally, which fails closed.
+	roundData, _ := os.ReadFile(base + ".round")
+	driveData, _ := os.ReadFile(base + ".drive")
+	blocked, ok := fleetScreenDriveBlockedTally(string(roundData), render, string(driveData))
+	if !ok {
+		if !block.notRun || block.none || len(block.rows) > 0 {
+			return []string{"digest DRIVE BLOCKED block must print not-run and nothing else: the hand-back's blocked count is not-run or unreadable"}
+		}
+		return nil
+	}
 	problems := []string{}
-	if blocked == 0 && !none {
+	if block.notRun {
+		problems = append(problems, fmt.Sprintf("digest DRIVE BLOCKED block prints not-run, hand-back blocked=%d", blocked))
+	}
+	if block.none && len(block.rows) > 0 {
+		problems = append(problems, "digest DRIVE BLOCKED block prints none beside blocked rows")
+	}
+	if blocked == 0 && !block.none {
 		problems = append(problems, "digest DRIVE BLOCKED block has no explicit none (hand-back blocked=0)")
 	}
-	if len(rows) != blocked {
+	if len(block.rows) != blocked {
 		problems = append(problems, fmt.Sprintf(
-			"digest DRIVE BLOCKED has %d blocked row(s), hand-back blocked=%d", len(rows), blocked))
+			"digest DRIVE BLOCKED has %d blocked row(s), hand-back blocked=%d", len(block.rows), blocked))
 	}
 	return problems
 }
 
-// fleetScreenDriveBlockedTally reads the drive leg's blocked count from the render's
-// Drive-leg header (the drive payload verbatim), then <round>.round's blocked=<n>, then
-// <round>.drive's header.
-func fleetScreenDriveBlockedTally(render, roundText, driveText string) (int, bool) {
+// fleetScreenDriveBlockedTally reads the drive leg's blocked count from the first source that
+// carries it: the hand-back's blocked=<n> in <round>.round, then the render's Drive-leg header
+// (the drive payload verbatim), then <round>.drive's header. A hand-back of blocked=not-run is
+// final — a drive payload that landed after the hand-back does not override it — and reads,
+// like a round no source covers, as ok=false.
+func fleetScreenDriveBlockedTally(roundText, render, driveText string) (blocked int, ok bool) {
+	if m := fleetScreenBlockedCountRe.FindStringSubmatch(roundText); m != nil {
+		n, err := strconv.Atoi(m[1])
+		return n, err == nil
+	}
 	for _, text := range []string{render, driveText} {
 		for _, line := range strings.Split(text, "\n") {
 			t := strings.TrimSpace(line)
@@ -394,44 +413,38 @@ func fleetScreenDriveBlockedTally(render, roundText, driveText string) (int, boo
 			}
 		}
 	}
-	if m := fleetScreenBlockedCountRe.FindSubmatch([]byte(roundText)); m != nil {
-		if n, err := strconv.Atoi(string(m[1])); err == nil {
-			return n, true
-		}
-	}
 	return 0, false
 }
 
-// fleetScreenDriveBlockRows reads the DRIVE BLOCKED block's blocked rows, whether it prints
-// an explicit none, and whether the block exists at all. Lines starting with
-// "flagged-drive fallback:" are the fallback lines, not blocked rows. Only the end marker
-// closes the block — blank lines inside it are skipped — so closed is false when the marker
-// is missing and the rows cannot be told from whatever follows.
-func fleetScreenDriveBlockRows(digest string) (rows []string, none, found, closed bool) {
-	lines := strings.Split(digest, "\n")
-	start := -1
-	for i, line := range lines {
-		if strings.TrimSpace(line) == fleetScreenDriveBlockHeading {
-			start = i
-			break
-		}
-	}
-	if start < 0 {
-		return nil, false, false, false
-	}
-	for _, raw := range lines[start+1:] {
+// fleetScreenDriveBlock is the digest's parsed DRIVE BLOCKED block.
+type fleetScreenDriveBlock struct {
+	rows   []string // the blocked rows; "flagged-drive fallback:" lines are not rows
+	none   bool     // the block prints an explicit none
+	notRun bool     // the block prints not-run
+	found  bool     // the heading exists
+	closed bool     // the end marker follows it; without it the rows cannot be told from what follows
+}
+
+// fleetScreenParseDriveBlock reads the block from its heading to its end marker. Only the
+// marker closes the block — blank lines inside it are skipped.
+func fleetScreenParseDriveBlock(digest string) fleetScreenDriveBlock {
+	block := fleetScreenDriveBlock{}
+	for _, raw := range strings.Split(digest, "\n") {
 		line := strings.TrimSpace(raw)
-		if line == fleetScreenDriveBlockEnd {
-			return rows, none, true, true
+		switch {
+		case !block.found:
+			block.found = line == fleetScreenDriveBlockHeading
+		case line == fleetScreenDriveBlockEnd:
+			block.closed = true
+			return block
+		case line == "" || strings.HasPrefix(line, "flagged-drive fallback:"):
+		case line == "none":
+			block.none = true
+		case line == "not-run":
+			block.notRun = true
+		default:
+			block.rows = append(block.rows, line)
 		}
-		if line == "" || strings.HasPrefix(line, "flagged-drive fallback:") {
-			continue
-		}
-		if line == "none" {
-			none = true
-			continue
-		}
-		rows = append(rows, line)
 	}
-	return rows, none, true, false
+	return block
 }

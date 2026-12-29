@@ -37,7 +37,7 @@ manager never reads `<round>.render`. ⚠️ **The routed material for the manag
 `<round>.render` or the `parks=` file. ⚠️ **The drive leg's blocked rows and the flagged-drive
 fallback lines go into `<round>.digest` as well** — append a `DRIVE BLOCKED (drive leg verdicts — not the feed gates)` block (one short `<sid> · <name> · blocked` line per `· blocked` row of the drive
 payload, then any `flagged-drive fallback: <text>` lines, closed by `<!-- drive-blocked:end -->`;
-`  none` when the hand-back's `blocked=` is 0), its blocked-row count equal to the hand-back's
+`  none` when the hand-back's `blocked=` is 0, `  not-run` when it is `not-run`), its blocked-row count equal to the hand-back's
 `blocked=<n>` — the manager reads the blocked rows there and never `<round>.drive` or `<round>.render`.
 
 ⚠️ **Answering a park is split, and the split is by whose worker it is.** Row 5d — the
