@@ -62,6 +62,8 @@ const (
 	// ReasonUnreadable is a candidate whose page cannot be read, or a topic whose
 	// page cannot be read.
 	ReasonUnreadable Reason = "page-unreadable"
+	// ReasonNoCapacity is a request whose cap counts were not given.
+	ReasonNoCapacity Reason = "cap-not-given"
 )
 
 // Reasons lists every refusal reason the decision can return, in the order the
@@ -77,6 +79,7 @@ var Reasons = []Reason{
 	ReasonTopicCap,
 	ReasonManagerCap,
 	ReasonUnreadable,
+	ReasonNoCapacity,
 }
 
 // Capacity is the live counts and the per-topic ceiling a start is checked
@@ -154,7 +157,7 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 		request.Capacity.FleetLive == nil {
 		for _, candidate := range request.Candidates {
 			decision.Refused = append(decision.Refused,
-				Refusal{Name: candidate.Name, Reason: ReasonUnreadable})
+				Refusal{Name: candidate.Name, Reason: ReasonNoCapacity})
 		}
 		return decision
 	}
@@ -294,9 +297,9 @@ var (
 	// closesRe matches the list a `## Goals` entry names after `closes`:
 	// `closes G1`, `closes G1, G2`, `closes SC2 and G3` — the comma-separated
 	// multi-item form the topic pages use.
-	closesRe = regexp.MustCompile(`(?i)closes\s+((?:SC|G)\s*\d+[a-z]?(?:\s*(?:,|and|&)\s*(?:SC|G)\s*\d+[a-z]?)*)`)
+	closesRe = regexp.MustCompile(`(?i)closes\s+((?:SC|G)\s*\d+[a-z]?\b(?:\s*(?:,|and|&)\s*(?:SC|G)\s*\d+[a-z]?\b)*)`)
 	// closesItem extracts each label from the matched list.
-	closesItem = regexp.MustCompile(`(?i)(?:SC|G)\s*\d+[a-z]?`)
+	closesItem = regexp.MustCompile(`(?i)(?:SC|G)\s*\d+[a-z]?\b`)
 )
 
 // normaliseLabel folds a closing-item label to the form the two sides compare:

@@ -6,11 +6,23 @@ package topicstart
 
 import (
 	"context"
+	stderrors "errors"
+	"net"
 
 	"github.com/bborbe/errors"
 
 	"github.com/bborbe/claude-supervisor/pkg"
 )
+
+// isTimeout reports whether err is a timeout: the vault-api client's timeout
+// sentinel, a deadline, or a net timeout.
+func isTimeout(err error) bool {
+	if stderrors.Is(err, pkg.ErrVaultAPITimeout) || stderrors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	var netErr net.Error
+	return stderrors.As(err, &netErr) && netErr.Timeout()
+}
 
 // VaultReader is the part of the vault-api client this package reads.
 type VaultReader interface {
@@ -34,7 +46,7 @@ func (v *VaultPages) list(ctx context.Context, kind string) ([]pkg.VaultAPIRow, 
 		return rows, nil
 	}
 	rows, err := v.Reader.ListVaultFields(ctx, kind, v.Vault, nil)
-	if err != nil && ctx.Err() == nil {
+	if err != nil && ctx.Err() == nil && isTimeout(err) {
 		// The first read of a cold list can outlast the client's timeout; the
 		// second is answered from the service's warm index.
 		rows, err = v.Reader.ListVaultFields(ctx, kind, v.Vault, nil)
