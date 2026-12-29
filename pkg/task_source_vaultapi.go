@@ -62,6 +62,13 @@ func (s *VaultAPITaskSource) ListTasks(
 	for _, row := range rows {
 		tasks = append(tasks, sweepgate.TaskFromRow(taskRowFromAPIRow(row)))
 	}
+	// A task's log file, when one exists, is the change signal: the progress hash
+	// is the log's dated entry body and the change instant is the log file's own
+	// mtime. One directory listing covers the vault, so a row that carries the
+	// body-derived fields still gets the log-backed signal without a page read.
+	if err := ApplyTaskLogs(vaultPath, tasks); err != nil {
+		return nil, errors.Wrapf(ctx, err, "read task logs of vault %s", vault)
+	}
 	return tasks, nil
 }
 
@@ -84,10 +91,13 @@ var taskListFields = []string{
 // read 404 as "not found" would skip the row silently.
 //
 // Every typed field comes from the shallow row the list projection served
-// (`TaskFromRow`). The record endpoint is read for the body alone: the two
-// body-derived fields (`ProgressHash` and `Met`) are what a list row does not
-// carry, and they are computed from the body — the record endpoint's untyped
-// frontmatter map is never consulted.
+// (`TaskFromRow`). The record endpoint is read for the body alone when the list
+// row does not already carry the body-derived fields (`ProgressHash` and `Met`):
+// a list row that carries them needs no page read.
+//
+// A task's log file, when one exists, is the change signal: the progress hash is
+// the log's dated entry body and the change instant is the log file's own mtime,
+// so a worker that logs to its log file no longer looks unchanged on its page.
 func (s *VaultAPITaskSource) TaskByID(
 	ctx context.Context,
 	vaultPath string,
@@ -97,14 +107,26 @@ func (s *VaultAPITaskSource) TaskByID(
 	if err != nil {
 		return sweepgate.Task{}, false, err
 	}
-	page, err := s.Client.Page(ctx, "task", shallow.ID, vault)
-	if err != nil {
-		return sweepgate.Task{}, false, err
-	}
 	task := shallow
-	task.ProgressHash = sweepgate.ProgressHash(page.Body)
-	task.Met = sweepgate.CheckboxCount(page.Body, "")
-	task.BodyDerived = true
+	if !shallow.BodyDerived {
+		page, pageErr := s.Client.Page(ctx, "task", shallow.ID, vault)
+		if pageErr != nil {
+			return sweepgate.Task{}, false, pageErr
+		}
+		task.ProgressHash = sweepgate.ProgressHash(page.Body)
+		task.Met = sweepgate.CheckboxCount(page.Body, "")
+		task.BodyDerived = true
+	}
+	logContent, logMtime, hasLog, logErr := ReadTaskLogFile(vaultPath, shallow.Name)
+	if logErr != nil {
+		return sweepgate.Task{}, false, logErr
+	}
+	if hasLog {
+		task.ProgressHash = sweepgate.LogProgressHash(logContent)
+		if !logMtime.IsZero() {
+			task.Mtime = logMtime
+		}
+	}
 	return task, true, nil
 }
 
