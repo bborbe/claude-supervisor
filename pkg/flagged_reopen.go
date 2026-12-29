@@ -420,6 +420,18 @@ const readinessBelowBarFlagged = "- score < 7: do NOT post a card and do NOT sto
 	"Run the command below, carrying the probe's gap bullets as your first step, and work " +
 	"the gaps inside the task.\n\n"
 
+// readinessInFlightPhases are the task phases a reopened row has already moved
+// past planning in. A row at one of these phases passed planning and is
+// mid-work, so the readiness gate cannot change whether it runs — an
+// operator-flagged row is opened even below the 7/10 bar — and the gate is
+// skipped. Rows at `todo`, `planning`, an empty or an unreadable phase keep it
+// (fail closed).
+var readinessInFlightPhases = map[string]bool{
+	"execution":    true,
+	"ai_review":    true,
+	"human_review": true,
+}
+
 // readinessFirstStep is the gate a reopened task row runs before it starts.
 //
 // ⚠️ The reopen tick is model-free by construction (`specs/flagged-reopen-tick.md`:
@@ -439,6 +451,13 @@ const readinessBelowBarFlagged = "- score < 7: do NOT post a card and do NOT sto
 // consumed the turn. The stop was delivered; the card was not. The gate is therefore
 // the first thing the worker reads and the last word on whether the command runs.
 //
+// ⚠️ **A row already past planning is not gated.** A row at `execution`,
+// `ai_review` or `human_review` already passed planning and is mid-work, so the
+// gate cannot change whether it runs — the prompt is just the work command, which
+// both call sites append themselves (`workCommand` in `pkg/open_executor.go` and
+// `reopenPrompt` below). The function returns "" for those three phases; `todo`,
+// `planning`, an empty or an unreadable phase keep the gate unchanged.
+//
 // ⚠️ **An operator-flagged row is not gated.** The flag is the operator's own
 // approval, so the below-the-bar arm carries the gaps instead of carding and
 // stopping — see `readinessBelowBarFlagged`. The 2026-11-18 measurement above is
@@ -447,6 +466,9 @@ const readinessBelowBarFlagged = "- score < 7: do NOT post a card and do NOT sto
 //
 // The `/supervisor:open` branch does not carry this: it runs Gate 2 itself.
 func readinessFirstStep(row FlaggedRow) string {
+	if readinessInFlightPhases[strings.ToLower(strings.TrimSpace(row.Phase))] {
+		return ""
+	}
 	if ProvenanceClass(row.FlagSetBy) == ProvenanceOperator {
 		return readinessGatePreamble + readinessBelowBarFlagged
 	}
