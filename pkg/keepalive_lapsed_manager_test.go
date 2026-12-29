@@ -297,6 +297,27 @@ var _ = ginkgo.Describe("LapsedManagerProcedure", func() {
 		gomega.Expect(records).To(gomega.BeEmpty())
 	})
 
+	ginkgo.It("drops a restart deferral whose page finished while it waited", func() {
+		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
+		now := libtime.NewCurrentDateTime()
+		gomega.Expect(store.Add(ctx, PendingRecord{
+			SessionID: "s1", Kind: PendingKindRestartDeferral, CreatedAt: now.Now().Time(),
+		})).To(gomega.Succeed())
+
+		var lines []string
+		restarted, err := DrainRestartDeferrals(ctx, store,
+			func(context.Context, PendingRecord) error {
+				return &OpenRefusedError{Reason: OpenReasonPageFinished}
+			},
+			DefaultPendingRecordMaxAge, now, func(line string) { lines = append(lines, line) })
+
+		gomega.Expect(err).To(gomega.Not(gomega.HaveOccurred()))
+		gomega.Expect(restarted).To(gomega.BeZero())
+		gomega.Expect(strings.Join(lines, "\n")).To(gomega.ContainSubstring("reason=page-finished"))
+		records, _ := store.List(ctx)
+		gomega.Expect(records).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("keeps a restart deferral refreshed while the composer stays busy", func() {
 		store := NewPendingRecordDir(ginkgo.GinkgoT().TempDir())
 		now := libtime.NewCurrentDateTime()

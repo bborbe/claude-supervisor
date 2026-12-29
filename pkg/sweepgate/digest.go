@@ -5,6 +5,7 @@
 package sweepgate
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -110,6 +111,24 @@ func Digest(tasks []Task) string {
 		hash.Write([]byte(task.Name + "\n"))
 	}
 	return hex.EncodeToString(hash.Sum(nil))
+}
+
+// subjectDigest is the row digest plus the subject's own sleep.
+//
+// ⚠️ **The end of a sleep must be a change of its own.** The tick stores a digest
+// before it wakes, and the wake guard refuses a sleeping manager — so a change that
+// lands during a sleep is recorded as seen and wakes nobody. No row bit moves when the
+// subject's own instant passes, and the gate is the goal loop's only wake source:
+// without this the manager would stay silent until some later change.
+//
+// A subject that is awake keeps the plain row digest, so a stored one stays valid.
+func subjectDigest(ctx context.Context, cfg Config, branch string, tasks []Task) string {
+	digest := Digest(tasks)
+	if cfg.Asleep == nil || !cfg.Asleep(ctx, cfg.Subject, branch, cfg.Vault) {
+		return digest
+	}
+	sum := sha256.Sum256([]byte(digest + "|asleep"))
+	return hex.EncodeToString(sum[:])
 }
 
 // blockedByKey renders the declared blocker list order-insensitively, so a

@@ -181,6 +181,15 @@ func (d *TopicKeepaliveDecider) Decide(ctx context.Context) (TopicKeepaliveDecis
 	}
 
 	sessionID := strings.TrimSpace(row.SessionID)
+	// A finished page has no manager to keep. Its session closed itself, so an
+	// ABSENT reading below is the wanted state, not a lapse. This is decided before
+	// both probes: completing a page removes its `running` field, so the loop probe
+	// has no stand-down to report.
+	if status := strings.TrimSpace(row.Status); terminalTaskStatus(status) {
+		return topicDecision("leave", fmt.Sprintf(
+			"page is %s — a finished subject has no manager to keep", status,
+		), sessionID), nil
+	}
 	loop, loopDetail := d.loopState(ctx)
 	session := SessionVerdictNone
 	if sessionID != "" {

@@ -192,6 +192,7 @@ const secondFixtureFrame = `12:00 ✓ Second Topic — 10 tasks · 1 ⌛ · 1 �
   │       Delta Task                           │ —          │ ⏸️ blocked/hold                     │ —         │ —                 │
   │       Kappa Task                           │ —          │ 🚀 ready-to-start                  │ execution │ —                 │
   └────────────────────────────────────────────┴────────────┴────────────────────────────────────┴───────────┴───────────────────┘
+  HELD: 0 rendered · 0 held in store
   🚀 READY TO START: Alpha Task — start a session: /supervisor:open "Alpha Task"
   🚀 READY TO START: Eta Task — start a session: /supervisor:open "Eta Task"
   🚀 READY TO START: Gamma Task — start a session: /supervisor:open "Gamma Task"
