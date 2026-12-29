@@ -37,7 +37,7 @@ So does an answered question, a declined tool call, and a prompt queued during t
 | `busy-target` | not idle, including a running background shell |
 | `dirty-worktree` | the only session in a worktree with tracked changes |
 | `awaiting-answer`, `gate-held`, `gate-unanswerable` | an operator question is open: any closer verb but `nothing` and `later`, an open card, or cards that cannot be read. This includes a closer that only asks for the close |
-| `draft-in-composer` | text is typed but not sent, or the pane could not be read; checked right before the close |
+| `draft-in-composer` | text is typed but not sent, or the pane could not be read; checked once before the close, which then takes a few seconds |
 | `live-workers`, `liveness-unknown` | a manager's workers are live or cannot be counted |
 | `ask-failed` | the ask could not be typed, for example over a draft; retried next tick |
 | `idle-age-unknown`, `not-in-registry`, `registry-unreadable` | not enough evidence to close |

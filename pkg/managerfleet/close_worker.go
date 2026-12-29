@@ -322,6 +322,15 @@ func RunClose(
 		unanchored = unanchoredSession
 	}
 
+	// The checks above take several reads, and a turn may have started meanwhile.
+	if !dryRun && !selfClose {
+		if status := currentStatus(ctx, deps.RegistryDir, sessionID); status != "idle" {
+			return CloseVerdict{Token: TokenBusyTarget,
+				Detail:   fmt.Sprintf("session %s became %s while the close was checked", sessionID, orUnknown(status)),
+				ExitCode: 1}
+		}
+	}
+
 	// ⚠️ A `--self` close kills THIS process, so its marker must be written BEFORE
 	// the signal — nothing after it runs. It goes here, after every guard has passed,
 	// so a refusal returns before a false stand-down is recorded.
@@ -620,6 +629,19 @@ func heldReason(store, sessionID string) (string, bool) {
 		return reason, true
 	}
 	return "held", true
+}
+
+// currentStatus reads a session's registry status again, "" when it cannot be read.
+func currentStatus(ctx context.Context, registryDir, sessionID string) string {
+	entries, err := pkg.NewSessionRegistry(registryDir).Entries(ctx)
+	if err != nil {
+		return ""
+	}
+	entry, refusal := pkg.ResolveRestartTarget(sessionID, entries)
+	if refusal != "" {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(entry.Status))
 }
 
 // resolveTranscriptPath finds the session's live transcript, or "" when absent. A

@@ -354,6 +354,9 @@ func (f *FinishedCloser) RefuseTerminal(ctx context.Context, sessionID string) s
 		return TokenUnfinishedPage
 	}
 	transcript := resolveTranscriptPath(f.Deps.ProjectsDir, sessionID)
+	if transcript == "" {
+		return TokenIdleAgeUnknown
+	}
 	if token, _ := f.keepRefusal(ctx, live, entry, transcript); token != "" {
 		return token
 	}
@@ -416,7 +419,7 @@ func (f *FinishedCloser) keepRefusal(
 func (f *FinishedCloser) waitsForAnswer(ctx context.Context, sessionID, transcript string) string {
 	_, line := reapcloser.ClassifyTranscript(transcript)
 	if _, closer, found := strings.Cut(line, "👤 You:"); found {
-		closer = strings.Trim(closer, " `*")
+		closer = strings.Trim(NormalizeCloser(closer), " `*")
 		if closer != "" && !strings.HasPrefix(closer, "nothing") && !IsParkedVerb(closer) {
 			return "the session's last closer waits for the operator: " + closer
 		}

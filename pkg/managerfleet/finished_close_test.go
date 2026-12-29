@@ -587,6 +587,20 @@ var _ = ginkgo.Describe("FinishedCloser", func() {
 		gomega.Expect(refusal()).To(gomega.Equal(managerfleet.TokenUnfinishedPage))
 	})
 
+	ginkgo.It("refuses the terminal-task reaper a session without a readable transcript", func() {
+		f := newFinishedFixture("task", surfaceBg)
+		gomega.Expect(os.RemoveAll(filepath.Join(f.root, "projects"))).To(gomega.Succeed())
+		gomega.Expect(f.job.RefuseTerminal(context.Background(), finishedSID)).
+			To(gomega.Equal(managerfleet.TokenIdleAgeUnknown))
+	})
+
+	ginkgo.It("reads a closer padded with entities as nothing", func() {
+		f := newFinishedFixture("goal", surfaceBg)
+		f.transcript(0, assistantLine(f.start, "👤 You: &nbsp;&nbsp;nothing"))
+		f.tickAt(15)
+		gomega.Expect(f.closer.calls).To(gomega.HaveLen(1))
+	})
+
 	ginkgo.It("refuses the terminal-task reaper a tab, which must be asked first", func() {
 		f := newFinishedFixture("task", surfaceTab)
 		gomega.Expect(f.job.RefuseTerminal(context.Background(), finishedSID)).
@@ -603,7 +617,28 @@ var _ = ginkgo.Describe("FinishedCloser", func() {
 	})
 })
 
+// listerFunc runs a step while the close path counts the live workers.
+type listerFunc func()
+
+func (l listerFunc) LiveWorkers(context.Context, string) ([]string, bool) {
+	l()
+	return nil, true
+}
+
 var _ = ginkgo.Describe("the closer of a long-running daemon", func() {
+	ginkgo.It("does not end a session that started a turn while the checks ran", func() {
+		session := exec.Command("sleep", "30")
+		gomega.Expect(session.Start()).To(gomega.Succeed())
+		ginkgo.DeferCleanup(func() { _ = session.Process.Kill(); _ = session.Wait() })
+		f := newFinishedFixture("goal", surfaceBg)
+		f.pid = session.Process.Pid
+		f.register()
+		deps := f.job.Deps
+		deps.Lister = listerFunc(func() { f.status = "busy"; f.register() })
+		verdict := managerfleet.RunClose(context.Background(), deps, finishedSID, false, false)
+		gomega.Expect(verdict.Token).To(gomega.Equal(managerfleet.TokenBusyTarget))
+	})
+
 	// The anchor reads the index once. Before NewAnchor the daemon kept the first
 	// read for its whole life, so a page completed later was refused forever.
 	ginkgo.It("judges a page by its status at this close, not at the first one", func() {
