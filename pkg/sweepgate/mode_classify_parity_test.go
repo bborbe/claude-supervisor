@@ -234,7 +234,7 @@ func prepareTasks(ctx context.Context, vault, stateDir string) map[string]classi
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	prepared, err := Prepare(ctx, resolved)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
-	return classifyState(prepared.Tasks)
+	return classifyState(prepared.Tasks, nil)
 }
 
 func copyTasks(in map[string]classifyTask) map[string]classifyTask {
