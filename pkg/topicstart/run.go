@@ -79,6 +79,10 @@ func Run(
 		_, _ = fmt.Fprintf(errOut, "topic-start: %v\n", err)
 		return 2
 	}
+	if err := ctx.Err(); err != nil {
+		_, _ = fmt.Fprintf(errOut, "topic-start: cancelled: %v\n", err)
+		return 2
+	}
 	decision := Decider{
 		Pages:     &VaultPages{Reader: reader, Vault: *vault},
 		FleetSoft: fleetCeiling(ctx),

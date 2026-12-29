@@ -33,31 +33,51 @@ import (
 // DefaultPerTopic is the most goal managers one topic may run at once.
 const DefaultPerTopic = 3
 
+// Reason is the named reason one goal's manager is not started.
+type Reason string
+
 // Refusal reasons, printed verbatim in the round's table.
 const (
 	// ReasonOtherTopic is a goal this topic does not declare in its `## Goals`.
-	ReasonOtherTopic = "goal-of-another-topic"
+	ReasonOtherTopic Reason = "goal-of-another-topic"
 	// ReasonNoOpenItem is a declared goal whose entry names no open closing item
 	// of the topic, or names only closed ones.
-	ReasonNoOpenItem = "closes-no-open-item"
+	ReasonNoOpenItem Reason = "closes-no-open-item"
 	// ReasonNotApproved is a goal whose phase is not planning or execution.
-	ReasonNotApproved = "not-approved"
+	ReasonNotApproved Reason = "not-approved"
 	// ReasonParked is a goal held by a future defer date or an operator hold.
-	ReasonParked = "parked"
+	ReasonParked Reason = "parked"
 	// ReasonLiveManager is a goal a live goal manager already owns.
-	ReasonLiveManager = "live-manager"
+	ReasonLiveManager Reason = "live-manager"
 	// ReasonTerminal is a completed or aborted goal, which needs no manager.
-	ReasonTerminal = "goal-terminal"
+	ReasonTerminal Reason = "goal-terminal"
+	// ReasonDuplicateCandidate is a goal the request names more than once.
+	ReasonDuplicateCandidate Reason = "duplicate-candidate"
 	// ReasonTopicCap is a start refused because the topic already runs its
 	// DefaultPerTopic goal managers.
-	ReasonTopicCap = "topic-cap"
+	ReasonTopicCap Reason = "topic-cap"
 	// ReasonManagerCap is a start refused because the fleet's manager ceiling is
 	// reached.
-	ReasonManagerCap = "manager-cap"
+	ReasonManagerCap Reason = "manager-cap"
 	// ReasonUnreadable is a candidate whose page cannot be read, or a topic whose
 	// page cannot be read.
-	ReasonUnreadable = "page-unreadable"
+	ReasonUnreadable Reason = "page-unreadable"
 )
+
+// Reasons lists every refusal reason the decision can return, in the order the
+// checks run.
+var Reasons = []Reason{
+	ReasonOtherTopic,
+	ReasonNoOpenItem,
+	ReasonNotApproved,
+	ReasonParked,
+	ReasonLiveManager,
+	ReasonTerminal,
+	ReasonDuplicateCandidate,
+	ReasonTopicCap,
+	ReasonManagerCap,
+	ReasonUnreadable,
+}
 
 // Capacity is the live counts and the per-topic ceiling a start is checked
 // against. The topic pair is the per-topic bound; the fleet live count is
@@ -93,7 +113,7 @@ type Start struct {
 // Refusal is one goal whose manager is not started, with its named reason.
 type Refusal struct {
 	Name   string `json:"name"`
-	Reason string `json:"reason"`
+	Reason Reason `json:"reason"`
 }
 
 // Decision is the answer for one round.
@@ -154,12 +174,16 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 		topicSoft = DefaultPerTopic
 	}
 	started := 0
+	seen := map[string]bool{}
 	now := time.Now
 	if d.Now != nil {
 		now = d.Now
 	}
 	for _, candidate := range request.Candidates {
 		reason, item := d.judge(ctx, candidate, closes, open, now())
+		if reason == "" && seen[candidate.Name] {
+			reason = ReasonDuplicateCandidate
+		}
 		if reason == "" && topicLive+started >= topicSoft {
 			reason = ReasonTopicCap
 		}
@@ -171,6 +195,7 @@ func (d Decider) Decide(ctx context.Context, request Request) Decision {
 				Refusal{Name: candidate.Name, Reason: reason})
 			continue
 		}
+		seen[candidate.Name] = true
 		started++
 		decision.Start = append(decision.Start, Start{Name: candidate.Name, Item: item})
 	}
@@ -184,7 +209,7 @@ func (d Decider) judge(
 	closes map[string][]string,
 	open map[string]bool,
 	now time.Time,
-) (string, string) {
+) (Reason, string) {
 	labels, declared := closes[candidate.Name]
 	if !declared {
 		return ReasonOtherTopic, ""
@@ -266,7 +291,12 @@ var (
 	boxLine  = regexp.MustCompile(`^\s*[-*+]\s+\[(.)\]\s+(.*)$`)
 	boxLabel = regexp.MustCompile(`^\W*((?:SC|G)\s*\d+[a-z]?)\b`)
 	goalLink = regexp.MustCompile(`\[\[([^\]|#]+)`)
-	closesRe = regexp.MustCompile(`(?i)closes\s+((?:SC|G)\s*\d+[a-z]?)`)
+	// closesRe matches the list a `## Goals` entry names after `closes`:
+	// `closes G1`, `closes G1, G2`, `closes SC2 and G3` — the comma-separated
+	// multi-item form the topic pages use.
+	closesRe = regexp.MustCompile(`(?i)closes\s+((?:SC|G)\s*\d+[a-z]?(?:\s*(?:,|and|&)\s*(?:SC|G)\s*\d+[a-z]?)*)`)
+	// closesItem extracts each label from the matched list.
+	closesItem = regexp.MustCompile(`(?i)(?:SC|G)\s*\d+[a-z]?`)
 )
 
 // normaliseLabel folds a closing-item label to the form the two sides compare:
@@ -335,7 +365,9 @@ func declaredCloses(body string) map[string][]string {
 		}
 		var labels []string
 		for _, match := range closesRe.FindAllStringSubmatch(trimmed, -1) {
-			labels = append(labels, normaliseLabel(match[1]))
+			for _, item := range closesItem.FindAllString(match[1], -1) {
+				labels = append(labels, normaliseLabel(item))
+			}
 		}
 		if existing, seen := closes[name]; seen {
 			closes[name] = append(existing, labels...)
@@ -354,6 +386,10 @@ func ValidateRequest(ctx context.Context, request Request) error {
 	if request.Capacity.TopicLive == nil || request.Capacity.TopicSoft == nil ||
 		request.Capacity.FleetLive == nil {
 		return errors.New(ctx, "cap needs topic_live, topic_soft and fleet_live")
+	}
+	if *request.Capacity.TopicLive < 0 || *request.Capacity.TopicSoft < 0 ||
+		*request.Capacity.FleetLive < 0 {
+		return errors.New(ctx, "cap counts may not be negative")
 	}
 	for _, candidate := range request.Candidates {
 		if strings.TrimSpace(candidate.Name) == "" {

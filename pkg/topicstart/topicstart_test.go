@@ -59,6 +59,7 @@ const topicBody = `# Success Criteria
 ### Lever A — more goals
 
 - [[Goal Planning]] — ` + "`in_progress`" + ` (phase ` + "`planning`" + `) — closes G1
+- [[Goal Multi]] — ` + "`in_progress`" + ` (phase ` + "`execution`" + `) — closes SC1, G2
 
 ## Related
 
@@ -87,6 +88,7 @@ func pages() fakePages {
 		"goal/Goal Live":     {Status: "in_progress", Phase: "execution"},
 		"goal/Goal Terminal": {Status: "completed", Phase: "done"},
 		"goal/Goal Planning": {Status: "in_progress", Phase: "planning"},
+		"goal/Goal Multi":    {Status: "in_progress", Phase: "execution"},
 		"goal/Goal Outside":  {Status: "in_progress", Phase: "execution"},
 	}
 }
@@ -114,7 +116,7 @@ func decide(
 	})
 }
 
-func refusal(decision topicstart.Decision, name string) string {
+func refusal(decision topicstart.Decision, name string) topicstart.Reason {
 	for _, refused := range decision.Refused {
 		if refused.Name == name {
 			return refused.Reason
@@ -138,6 +140,24 @@ var _ = ginkgo.Describe("topic-start decide", func() {
 			topicstart.Candidate{Name: "Goal Planning"})
 		gomega.Expect(decision.Start).To(gomega.HaveLen(1))
 		gomega.Expect(decision.Start[0].Item).To(gomega.Equal("G1"))
+	})
+
+	ginkgo.It("starts a goal whose open closing item is not first in a comma-separated list", func() {
+		decision := decide(0, 3, 0, 10,
+			topicstart.Candidate{Name: "Goal Multi"})
+		gomega.Expect(decision.Start).To(gomega.HaveLen(1))
+		gomega.Expect(decision.Start[0].Name).To(gomega.Equal("Goal Multi"))
+		gomega.Expect(decision.Start[0].Item).To(gomega.Equal("G2"))
+	})
+
+	ginkgo.It("refuses a goal named twice in one request", func() {
+		decision := decide(0, 3, 0, 10,
+			topicstart.Candidate{Name: "Goal Open"},
+			topicstart.Candidate{Name: "Goal Open"})
+		gomega.Expect(decision.Start).To(gomega.HaveLen(1))
+		gomega.Expect(decision.Refused).To(gomega.HaveLen(1))
+		gomega.Expect(decision.Refused[0].Reason).
+			To(gomega.Equal(topicstart.ReasonDuplicateCandidate))
 	})
 
 	ginkgo.It("refuses a goal of another topic", func() {
@@ -267,6 +287,17 @@ var _ = ginkgo.Describe("topic-start decide CLI", func() {
 		code := topicstart.Run(
 			context.Background(), []string{"decide", "--vault", "v", "--topic", "Topic"},
 			nil, time.Now, strings.NewReader(`{"cap":{}}`), &out, &errOut)
+		gomega.Expect(code).To(gomega.Equal(2))
+		gomega.Expect(out.String()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("refuses a negative cap count", func() {
+		var out, errOut bytes.Buffer
+		code := topicstart.Run(
+			context.Background(), []string{"decide", "--vault", "v", "--topic", "Topic"},
+			nil, time.Now,
+			strings.NewReader(`{"cap":{"topic_live":-1,"topic_soft":3,"fleet_live":0},"candidates":[]}`),
+			&out, &errOut)
 		gomega.Expect(code).To(gomega.Equal(2))
 		gomega.Expect(out.String()).To(gomega.BeEmpty())
 	})
