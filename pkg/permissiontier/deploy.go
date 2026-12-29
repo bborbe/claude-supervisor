@@ -363,13 +363,26 @@ func ownDaemonUnsafeHeadForm(argv []string) string {
 		// variables (`if [ "$r" != "0" ]`).
 		return ""
 	}
-	if !unsafeBrewOperand(argv[0]) {
+	if !unsafeBrewOperand(argv[0]) || !hasInstallVerb(argv[1:]) {
 		return ""
 	}
 	if ownDaemonInstallForm(append([]string{"brew"}, argv[1:]...)) != "" {
 		return "unverifiable"
 	}
 	return ""
+}
+
+// hasInstallVerb reports whether args name a Homebrew install verb. An
+// expansion command word only fails closed when the rest could be an
+// own-daemon install (`$CMD install claude-wrapper`, `$CMD upgrade`); a glob
+// argument to find or grep has no install verb and stays manager.
+func hasInstallVerb(args []string) bool {
+	for _, arg := range args {
+		if brewInstallVerbs[arg] {
+			return true
+		}
+	}
+	return false
 }
 
 // ownDaemonExpandedForm runs the own-daemon checks over the clean argv — the

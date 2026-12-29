@@ -34,6 +34,8 @@ var _ = ginkgo.Describe("shell control forms with variable operands", func() {
 		ginkgo.Entry("if [[ ]] variable test", `if [[ "$r" != "0" ]]; then echo x; fi`),
 		ginkgo.Entry("if test variable test", `if test "$r" != "0"; then echo x; fi`),
 		ginkgo.Entry("case variable match", `case "$r" in 0) echo zero;; *) echo other;; esac`),
+		ginkgo.Entry("find with glob operands", `find . -name 'a*' -o -name 'b*'`),
+		ginkgo.Entry("for loop with [ ] body", `for f in a b; do [ -e "$f" ] && echo x; done`),
 	)
 
 	ginkgo.DescribeTable("own-daemon installs inside control forms stay operator",
