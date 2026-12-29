@@ -174,8 +174,9 @@ tier down. The sweep is the product; everything else is delegated.
    - **Sweep** — dispatch `supervisor:goal-sweep-reader` for the goal: tracked-set path, the
      topic's member goals, the `ListAgents` roster verbatim, vault root, mode `tick`, timestamp,
      `today` (ISO `YYYY-MM-DD`), the four verdict families, the park threshold and the
-     prior-snapshot path. It writes the rendered payload (`--write-payload`) and the per-bucket
-     classification (`--write-buckets`) to the gate's own paths. ⚠️ **The bucket vocabulary
+     prior-snapshot path. It writes the rendered payload (`--write-payload`) and runs
+     `--write-buckets`, which classifies the subject through the Go classifier and writes the
+     per-bucket classification to the gate's own paths. ⚠️ **The bucket vocabulary
      comes from the vault's `65 Runbooks/Manager Session.md`** — a vault without it cannot
      classify, and the reader refuses by name rather than falling back.
    - **Save** — `claude-wrapper manager-predispatch --vault "<vault-root>" --subject "<goal>" --save < /dev/null`,

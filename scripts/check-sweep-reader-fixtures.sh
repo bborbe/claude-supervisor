@@ -9,6 +9,12 @@
 # reads the bucket file it writes, and exits non-zero on any difference from the
 # settled expected bucket.
 #
+# ⚠️ `--write-buckets` now classifies the subject through pkg/sweepgate via
+# vault-api (on demand, for any subject), so this script starts a small fake
+# vault-api serving the scratch fixture vault and points VAULT_API_URL at it;
+# the classifier's own agreement with the settled buckets is also pinned by
+# pkg/sweepgate/reader_agreement_test.go.
+#
 # HOME is NOT overridden: the claude CLI needs the operator's auth under
 # ~/.claude. Every reader input is supplied in the prompt, and all reader state
 # (readings, bucket file, tracked set) lives under the isolated XDG dirs.
@@ -23,17 +29,30 @@ READER_TIMEOUT="${READER_TIMEOUT:-600}"
 SUBJECT="Sweep Reader Fixtures"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sweep-reader-fixtures.XXXXXX")"
-trap 'rm -rf "$WORK"' EXIT
+VAULT_API_PID=""
+trap 'kill "${VAULT_API_PID:-}" 2>/dev/null || true; rm -rf "$WORK"' EXIT
 
 export XDG_STATE_HOME="$WORK/state"
 export MANAGER_PREDISPATCH_STATE_DIR="$XDG_STATE_HOME/claude-supervisor/manager-predispatch"
+export SWEEP_GATE_FEED_DIR="$WORK/attention"
+export SWEEP_GATE_STORE_URL="http://127.0.0.1:1"
+export SWEEP_GATE_BASE="$WORK/loop"
 RECEIPTS="$XDG_STATE_HOME/claude-supervisor/manager-receipts"
 VAULT="$WORK/vault"
 # `manager-predispatch` refuses a vault root that holds neither `24 Goals` nor
 # `23 Topics`, and `--write-buckets` reads the vault's runbook for the declared
 # bucket set (`65 Runbooks/Manager Session.md`); the fixture vault carries both.
 mkdir -p "$VAULT/25 Tasks" "$VAULT/24 Goals" "$VAULT/23 Topics" "$VAULT/65 Runbooks" \
-  "$RECEIPTS" "$MANAGER_PREDISPATCH_STATE_DIR" "$WORK/bin"
+  "$RECEIPTS" "$MANAGER_PREDISPATCH_STATE_DIR" "$SWEEP_GATE_FEED_DIR" "$SWEEP_GATE_BASE" "$WORK/bin"
+
+cat > "$VAULT/24 Goals/Sweep Reader Fixtures.md" <<'GOAL'
+---
+page_type: goal
+status: in_progress
+phase: execution
+---
+# Tasks
+GOAL
 
 cat > "$VAULT/65 Runbooks/Manager Session.md" <<'RUNBOOK'
 # Manager Session (fixture)
@@ -49,6 +68,131 @@ RUNBOOK
 ( cd "$REPO_ROOT" && go build -o "$WORK/bin/claude-wrapper" . )
 export PATH="$WORK/bin:$PATH"
 
+# A minimal vault-api over the scratch vault, so `--write-buckets` can classify
+# the subject on demand through pkg/sweepgate (task/subject sources read the
+# index, not the filesystem). It serves only the routes the classifier reads.
+cat > "$WORK/fake_vault_api.py" <<'PY'
+import json, os, re, sys, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import unquote, urlparse, parse_qs
+
+VAULT_DIR, PORT_FILE = sys.argv[1], sys.argv[2]
+VAULT_NAME = os.path.basename(os.path.normpath(VAULT_DIR))
+FM = re.compile(r"(?s)^---\n(.*?)\n---")
+FOLDERS = {"task": "25 Tasks", "goal": "24 Goals", "topic": "23 Topics"}
+SEGMENTS = {"tasks": "task", "goals": "goal", "topics": "topic"}
+
+def scalar(block, key):
+    m = re.search(r"(?m)^" + re.escape(key) + r":\s*(.+)$", block)
+    return m.group(1).strip().strip("'\"") if m else ""
+
+def yaml_list(block, key):
+    out, collecting = [], False
+    for line in block.splitlines():
+        if re.match(r"^" + re.escape(key) + r":\s*$", line):
+            collecting = True
+            continue
+        if collecting:
+            m = re.match(r"^\s+-\s+(.*)$", line)
+            if m:
+                out.append(m.group(1).strip().strip("'\""))
+            elif line.strip() and not line.startswith(" "):
+                break
+    return out
+
+def pages(kind):
+    folder = os.path.join(VAULT_DIR, FOLDERS[kind])
+    try:
+        names = sorted(os.listdir(folder))
+    except OSError:
+        names = []
+    rows = []
+    for name in names:
+        if not name.endswith(".md"):
+            continue
+        path = os.path.join(folder, name)
+        text = open(path, encoding="utf-8").read()
+        m = FM.match(text)
+        block = m.group(1) if m else ""
+        title = name[:-3]
+        rows.append({
+            "id": title, "title": title, "path": FOLDERS[kind] + "/" + name,
+            "vault": VAULT_NAME, "status": scalar(block, "status"),
+            "phase": scalar(block, "phase"),
+            "flag": scalar(block, "flag").lower() in ("true", "yes", "on", "y"),
+            "flag_set_by": scalar(block, "flag_set_by"), "role": scalar(block, "role"),
+            "mode": scalar(block, "mode"),
+            "claude_session_id": scalar(block, "claude_session_id"),
+            "metrics_sessions": re.findall(r"(?m)^\s+-\s*session_id:\s*(\S+)$", block),
+            "goals": yaml_list(block, "goals"), "blocked_by": yaml_list(block, "blocked_by"),
+            "defer_date": scalar(block, "defer_date"),
+            "declared_wait": scalar(block, "declared_wait"),
+            "updated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(os.path.getmtime(path))),
+        })
+    return rows
+
+def page_body(kind, page_id):
+    path = os.path.join(VAULT_DIR, FOLDERS[kind], page_id + ".md")
+    if not os.path.isfile(path):
+        return None
+    return open(path, encoding="utf-8").read()
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        parts = [unquote(p) for p in parsed.path.split("/") if p]
+        if len(parts) < 3 or parts[0] != "api" or parts[1] != "v1":
+            self.send_error(404)
+            return
+        kind = SEGMENTS.get(parts[2])
+        if not kind:
+            self.send_error(404)
+            return
+        if len(parts) == 3:
+            vault = (parse_qs(parsed.query).get("vault") or [""])[0]
+            rows = pages(kind)
+            if vault:
+                rows = [r for r in rows if r["vault"] == vault]
+            self.reply({"items": rows})
+            return
+        if len(parts) == 4 and kind == "task":
+            page_id = parts[3]
+        elif len(parts) == 5 and kind != "task" and parts[4] == "content":
+            page_id = parts[3]
+        else:
+            self.send_error(404)
+            return
+        body = page_body(kind, page_id)
+        if body is None:
+            self.send_error(404)
+            return
+        payload = {"body": body}
+        if kind != "task" and "## Goals" in body:
+            goals = body.split("## Goals", 1)[1]
+            payload["members"] = re.findall(r"(?m)^\s*-\s*\[\[(.+?)\]\]", goals)
+        self.reply(payload)
+
+    def reply(self, payload):
+        data = json.dumps(payload).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+server = HTTPServer(("127.0.0.1", 0), Handler)
+open(PORT_FILE, "w").write(str(server.server_port))
+server.serve_forever()
+PY
+python3 "$WORK/fake_vault_api.py" "$VAULT" "$WORK/vault_api_port" &
+VAULT_API_PID=$!
+for _ in $(seq 1 50); do [ -s "$WORK/vault_api_port" ] && break; sleep 0.1; done
+VAULT_API_PORT="$(cat "$WORK/vault_api_port")"
+export VAULT_API_URL="http://127.0.0.1:${VAULT_API_PORT}/api/v1"
+
 write_page() {
   local path="$1" body="$2"
   printf '%s' "$body" > "$path"
@@ -58,6 +202,8 @@ write_page "$VAULT/25 Tasks/Orphaned Row.md" '---
 status: in_progress
 phase: execution
 claude_session_id: dead-session-0001
+goals:
+    - '"'"'[[Sweep Reader Fixtures]]'"'"'
 ---
 Tags: [[Task]]
 
@@ -70,6 +216,8 @@ write_page "$VAULT/25 Tasks/External Wait Row.md" '---
 status: in_progress
 phase: execution
 claude_session_id: ext-session-0001
+goals:
+    - '"'"'[[Sweep Reader Fixtures]]'"'"'
 ---
 Tags: [[Task]]
 
@@ -82,6 +230,8 @@ write_page "$VAULT/25 Tasks/Human Wait Row.md" '---
 status: in_progress
 phase: execution
 claude_session_id: gate-session-0001
+goals:
+    - '"'"'[[Sweep Reader Fixtures]]'"'"'
 ---
 Tags: [[Task]]
 
@@ -93,6 +243,8 @@ A row with an open gate the worker asked the human on. Expected bucket: waiting-
 write_page "$VAULT/25 Tasks/Document the Record in docs-record.md.md" '---
 status: completed
 phase: done
+goals:
+    - '"'"'[[Sweep Reader Fixtures]]'"'"'
 ---
 Tags: [[Task]]
 
@@ -104,6 +256,14 @@ A completed row whose title ends in .md. Expected bucket: done, keyed with ONE .
 TODAY="$(date +%Y-%m-%d)"
 NOW="$(date +%H:%M)"
 NOW_EPOCH="$(date +%s)"
+
+# Attention feed fixtures the Go classifier reads for the same two rows the
+# reader's prompt verdicts describe: an open permission gate for the human-wait
+# row and a Stop record declaring a machine wait for the external-wait row.
+printf '{"session_id":"gate-session-0001","item_id":"gate-1","kind":"permission","state":"open","detail":"Allow?","ts":%s}\n' \
+  "$NOW_EPOCH" > "$SWEEP_GATE_FEED_DIR/gate-session-0001.needs.json"
+printf '{"type":"open","item_id":"ext-stop-1","session_id":"ext-session-0001","kind":"status","event":"Stop","detail":"⏰ Ends: bot review","ts":%s}\n' \
+  "$NOW_EPOCH" > "$SWEEP_GATE_FEED_DIR/ext-session-0001.events.jsonl"
 
 # The readings file the reader must verify (input 16). Values mirror the verdict
 # maps passed in the prompt below.
@@ -149,7 +309,9 @@ Sweep the tracked set below in mode: snapshot. All inputs are supplied; do not p
 - topic member goals: none
 - declared-optional set: none
 
-Render the table and persist the classification with:
+Render the table and persist it with:
+  claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-payload
+Then run the classifier-backed bucket write (no stdin):
   claude-wrapper manager-predispatch --vault "$VAULT" --subject "$SUBJECT" --write-buckets
 EOF
 

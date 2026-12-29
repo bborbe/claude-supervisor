@@ -60,6 +60,12 @@ func bucketsPath(subject string) string {
 	return filepath.Join(stateDir(), slug(subject)+".buckets.json")
 }
 
+// classifierRowsPath is this tick's classifier output, written beside the bucket
+// record so the saved store can be compared against the classifier's own rows.
+func classifierRowsPath(subject string) string {
+	return filepath.Join(stateDir(), slug(subject)+".classifier-rows.json")
+}
+
 func verdictsPath(subject string) string {
 	return filepath.Join(stateDir(), slug(subject)+".verdicts.json")
 }
