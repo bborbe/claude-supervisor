@@ -525,7 +525,12 @@ func runSave(
 	}
 	bucketsMoved := bucketSets != nil && !jsonValuesEqual(bucketSets, result.payload.storedBucketSets)
 	digestMoved := !jsonValuesEqual(result.payload.storedDigest, result.payload.digest)
-	writeSnapshot := digestMoved || !pathExists(env.loopSnapshotPath(options.vault, options.subject))
+	// A bucket move is a change-wake tick too: the snapshot carries each row's
+	// bucket, and a liveness-driven bucket move does not move the digest, so
+	// without bucketsMoved here the snapshot would stay on the old bucket and
+	// the next tick's delta would keep reporting the same move.
+	writeSnapshot := digestMoved || bucketsMoved ||
+		!pathExists(env.loopSnapshotPath(options.vault, options.subject))
 	saved := result.changed || bucketsMoved || digestMoved
 	if saved {
 		if err := env.saveStored(
@@ -562,7 +567,13 @@ func runSave(
 		fmt.Fprintf(stdout, "SAVED no-change (%s)\n", result.reason)
 	}
 	if writeSnapshot {
-		if _, err := env.saveLoopSnapshot(options.vault, options.subject, result.payload.tracked, renderedAt); err != nil {
+		if _, err := env.saveLoopSnapshot(
+			options.vault,
+			options.subject,
+			result.payload.tracked,
+			env.classifierRowBuckets(options.subject),
+			renderedAt,
+		); err != nil {
 			fmt.Fprintf(stderr, "fail-open: could not write the loop snapshot (%s)\n", err.Error())
 			return exitChange
 		}

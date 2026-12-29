@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **the sweep reader's delta names a bucket move that happens with no task-file change.** The loop snapshot (`pkg/managerpredispatch/store.go` `snapshotTasks`) now records each task's `bucket` key from the classifier's own rows, and `manager-predispatch --bucket-delta --snapshot <path>` prints `bucket-delta: no change`, `bucket-delta: <task>: <old> → <new>`, or `bucket-delta: uncomputable` by comparing the prior snapshot's per-task bucket with this tick's classifier rows (`BucketMoves` / `RenderBucketDelta`). `agents/goal-sweep-reader.md` step 9 now takes the Delta line from that verdict and reads `no change` only when the bucket delta reads `no change`, so a liveness-only bucket move (`⚠️ ORPHANED` → `🔄 progressing`) can no longer sit beside a bare `no change`. `--save` rewrites the snapshot when the bucket sets moved as well as when the digest did. Tests: `pkg/managerpredispatch/bucket_delta_test.go`. Task: 5b56a026-ed77-48b3-9435-bd51f5f775bf
+
 ## v0.607.2
 
 - fix: **a due `defer_date` now wakes the manager: the sweep gate classifier gains the `defer due` transition.** `pkg/sweepgate/mode_classify.go` `classifyTask` gains `Deferred` (from `Task.Deferred`, set by `ApplyDeferred(now)`), `classifyState` copies it, and `ClassifyEvents` emits `defer due: <name>` when a row crosses from deferred to due — the sixth actionable transition, so a due `defer_date` lands `wake=WOKEN` instead of `progress-only wake=none`. The classify parity test compares the shared fields and asserts the Go-only `deferred` bit separately (the Python reference has no defer-date classification). Tests: `pkg/sweepgate/mode_classify_test.go` (`defer due` on a crossing; no event while still deferred). Task: 950a0c7c-252e-4ed2-8dcf-39433b873f35
