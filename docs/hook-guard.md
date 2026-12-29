@@ -172,6 +172,72 @@ Two rules that example earned:
   the unit table missed it because its `if` case returned early on a nested loop and
   never reached `Else`.
 
+## The operator's flag
+
+`OperatorFlagGuard` protects the flag the operator sets on a task, goal or topic. On
+2026-12-27 a headless worker removed one 14 seconds after it was set, because it still
+followed an answer from the day before.
+
+| `vault-cli task\|goal\|topic` call | Passes when |
+|---|---|
+| removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at`, and it has not run headless since |
+| sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
+| the same with a field, value or vault the shell computes, or a flag write on a page it computes | never: the command has to be written out |
+| another field (`status`, `phase`, …) with a page the shell computes in quotes | always: a literal non-flag field cannot change a flag |
+| an operator flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
+| a direct `flag_set_by` / `flag_set_at` write | never: the provenance is written only with the flag |
+
+`bash -c` and `eval` strings are read too, also behind wrappers such as `env`, `sudo`
+and `timeout`, and fish's `-C` / `--command`. Refused are: a page, field, value, vault or
+shell string the command computes; a write nested more than three shells deep; a shell
+fed on stdin (a heredoc, redirection or pipe, also on a compound command such as
+`{ bash; } <<EOF`, `-s`, or a `/dev/stdin` / `/dev/fd/N` script operand); a command the
+bash parser cannot read that names vault-cli or a flag field (zsh-only syntax); an
+unquoted pathname glob or brace expansion in a write's arguments, including one a
+variable expands to; an alias naming vault-cli or holding a
+computed value, also behind `command` or `builtin`; `xargs` running vault-cli (it appends
+its own arguments), or an `xargs` placeholder inside an `env -S` or `sudo -s` / `sudo -i`
+command string; `--config` on the write; and a write without `--vault` after a `cd`,
+`pushd` or `popd` (also through `command`, `builtin` or `eval`) or an `env -C` /
+`sudo -D` in the same command. A shell with a process-substitution
+script (`bash <(…)`, also `$SHELL <(…)`) is refused. `find -exec`, `source`, `.`, `ssh`,
+`docker` and `osascript` are refused when their arguments name vault-cli or a shell, and
+`find -exec` and `source`/`.`/`su`/`watch`/`ssh`/`docker`/`osascript` when an argument is
+computed. An ssh `-o ProxyCommand` or `-o LocalCommand` is read as the shell command it
+runs. An unquoted variable is split the
+way the shell splits it, so a command line held in one is seen; an empty expansion
+contributes nothing to its word (`fl${X}ag` with `X` empty is `flag`); a variable a
+subshell, branch, loop, prefix or indexed assignment, `read` (also `builtin read`),
+`unset`, `eval`, `source`, `mapfile`/`readarray`, `getopts`, `printf -v`, `let`,
+`((X=…))`/`X++`, a nameref (`declare -n`, `local -n`, `typeset -n`) or a shell function
+can change is treated as unknown. The page is read through the installed vault-cli: with
+`--vault` from that vault, and without it from every configured vault, because vault-cli
+runs a call without `--vault` over every configured vault; an operator flag in any of
+them counts. An interpreter one-liner whose inline code
+(`python3 -c`, `perl -e`, `php -r`, `awk` program) names vault-cli or is a computed
+value (`python3 -c "$CODE"`) is refused. A
+computed program is refused when it is a bare word, when its arguments look like a flag
+write or name vault-cli or a shell, when it carries a shell's command option (also fish's
+`-C`), or when an `eval` follows it.
+
+A flag that is not the operator's can be removed freely. The operator's board does not
+run this hook, and neither does a shell outside Claude Code; a command run inside any
+Claude Code session does. A refused session posts the command as an approval card with
+`attention-controller-approve-run`, which runs it outside the hook.
+
+**The proof is the transcript, never the caller.** `ReadOperatorInput` counts a written
+message (`origin.kind: human` with `promptSource` `typed`, `queued` or
+`suggestion_accepted`), one written while the session was busy (a `queued_command`
+attachment with a human origin) and an answered question. A slash command does not count
+although it is marked human, because the fleet starts its tabs with one. Nothing in a
+headless session (`entrypoint: sdk-cli`) counts. When Claude Code adds another
+`promptSource`, it does not count until it is added there.
+
+**What it does not see:** a direct edit of the page file, a script file that calls
+vault-cli, an HTTP call to vault-api, and a human record a session appends to its own
+transcript file by hand. In a tab, a newer message about something else counts too, and
+so does text the fleet types into the pane.
+
 ## Prove it
 
 ```bash

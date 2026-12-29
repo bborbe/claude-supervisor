@@ -355,13 +355,60 @@ var xargsValueFlags = map[string]bool{
 // claude-wrapper` hides `$CMD` behind the wrapper's value flag — and the
 // remaining words read like an own-daemon install if the word were brew.
 func ownDaemonUnsafeHeadForm(argv []string) string {
-	if len(argv) == 0 || !unsafeBrewOperand(argv[0]) {
+	if len(argv) == 0 || envPattern.MatchString(argv[0]) || !couldBeBrewHead(argv[0]) {
 		return ""
 	}
 	if ownDaemonInstallForm(append([]string{"brew"}, argv[1:]...)) != "" {
 		return "unverifiable"
 	}
 	return ""
+}
+
+// findExecTokens are find's action flags that introduce a command word.
+var findExecTokens = map[string]bool{
+	"-exec": true, "-execdir": true, "-ok": true, "-okdir": true,
+}
+
+// findExecCommandAt reports whether argv[i] is the command word find runs
+// after -exec/-execdir/-ok/-okdir, rather than a path/name operand of find.
+func findExecCommandAt(argv []string, i int) bool {
+	return i > 0 && findExecTokens[argv[i-1]]
+}
+
+// couldBeBrewHead reports whether a command word could resolve to `brew`: a
+// literal `brew` basename (a path may carry expansions), an expansion, a
+// bracket pattern (`[!x]rew`, `[[:alpha:]]rew`) or a `*`/`?` glob that matches
+// `brew` (`br?w`, `bre*`, `*`). The literal `[`/`[[` test commands (also with
+// a path) and a literal different basename (`ast-grep-runner.sh`) are not brew
+// candidates, and a glob that cannot match `brew` (`a*`, `*.md`) is not one
+// either.
+func couldBeBrewHead(head string) bool {
+	base := path.Base(head)
+	if base == "[" || base == "[[" {
+		return false
+	}
+	if base == "brew" {
+		return true
+	}
+	if strings.ContainsAny(base, "$`") || strings.Contains(base, "__SUBST__") {
+		return true
+	}
+	if strings.Contains(base, "[") {
+		// Any bracket pattern whose literal prefix before the first glob or
+		// bracket metacharacter is a prefix of `brew` could expand to brew
+		// (`[!x]rew`, `[[:alpha:]]rew`, `br[eo]w`, `?r[e]w`, `br*[w]`); a
+		// jq/glob expression like `.jobs[]` cannot.
+		idx := strings.IndexAny(base, "*?[")
+		return strings.HasPrefix("brew", base[:idx])
+	}
+	if !strings.ContainsAny(base, "*?") {
+		return false
+	}
+	ok, err := path.Match(base, "brew")
+	if err != nil {
+		return true
+	}
+	return ok
 }
 
 // ownDaemonExpandedForm runs the own-daemon checks over the clean argv — the
@@ -417,8 +464,9 @@ func ownDaemonExpandedForm(argv []string, depth int) string {
 			if form := ownDaemonInstallForm(argv[i:]); form != "" {
 				return form
 			}
-			if form := ownDaemonUnsafeHeadForm(argv[i:]); form != "" {
-				return form
+			if (base != "find" || findExecCommandAt(argv, i)) &&
+				ownDaemonUnsafeHeadForm(argv[i:]) != "" {
+				return "unverifiable"
 			}
 			if cmd, ok := xargsCommand(argv[i:]); ok {
 				if form := ownDaemonInstallForm(cmd); form != "" {
