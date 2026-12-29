@@ -26,6 +26,8 @@ const (
 		`"promptSource":"suggestion_accepted","message":{"content":"unflag it"}}`
 	busyRecord = `{"type":"attachment","timestamp":"%s","entrypoint":"cli","attachment":` +
 		`{"type":"queued_command","prompt":"unflag it","origin":{"kind":"human"}}}`
+	busyPathRecord = `{"type":"attachment","timestamp":"%s","entrypoint":"cli","attachment":` +
+		`{"type":"queued_command","prompt":"/tmp/x unflag it","origin":{"kind":"human"}}}`
 	answerRecord = `{"type":"user","timestamp":"%s","entrypoint":"cli","toolUseResult":` +
 		`{"questions":[{"question":"Unflag?"}],"answers":{"Unflag?":"Yes"}}}`
 
@@ -104,6 +106,7 @@ var _ = Describe("OperatorFlagGuard", func() {
 		Entry("typed ahead after the flag", aheadRecord, after, false),
 		Entry("suggestion accepted after the flag", acceptedRecord, after, false),
 		Entry("typed mid-turn after the flag", busyRecord, after, false),
+		Entry("a path typed mid-turn after the flag", busyPathRecord, after, false),
 		Entry("question answered after the flag", answerRecord, after, false),
 		Entry("typed before the flag", typedRecord, before, true),
 		Entry("question answered before the flag", answerRecord, before, true),
@@ -318,8 +321,16 @@ EOF`),
 		Entry("bash /dev/stdin without a redirect", `bash /dev/stdin`),
 		Entry("bash /dev/fd/N without a redirect", `bash /dev/fd/63`),
 		Entry("bash -s without stdin", `bash -s`),
-		Entry("computed page with a literal non-flag field", `vault-cli task set "$T" phase execution; grep flag x`),
+		Entry("quoted computed page with the flag field", `vault-cli task set "$T" flag false`),
 		Entry("unquoted computed page with a literal non-flag field", `vault-cli task set $T phase execution; grep flag x`),
+		Entry("computed interpreter inline code", `python3 -c "$CODE"`),
+		Entry("computed perl inline code", `perl -e "$CODE"`),
+		Entry("computed awk program", `awk "$PROG" /tmp/x`),
+		Entry("computed program then eval", `$CMD eval 'vault-cli task clear A flag'`),
+		Entry("computed program with a positional word then eval", `$CMD 5 eval 'vault-cli task clear A flag'`),
+		Entry("computed program then computed eval", `$CMD eval "$X"`),
+		Entry("computed program then fish -C", `$CMD -C 'vault-cli task clear A flag'`),
+		Entry("computed program then computed fish -C", `$CMD -C "$X"`),
 		Entry("computed program on an unparseable line", `$CLI task clear A flag &|`),
 		Entry("parse error naming only the flag field", `$CLI task clear A flag "`),
 		Entry("variable cleared in a subshell", `X=flag; ( X=""); vault-cli task clear A $X`),
@@ -420,6 +431,9 @@ EOF`),
 		Entry("python one-liner without vault-cli", `python3 -c 'print("hi")'`),
 		Entry("awk without vault-cli", `awk '{print $1}' /tmp/x`),
 		Entry("literal variable in a non-flag field", `X=phase; vault-cli task set A "$X" execution`),
+		Entry("quoted computed page with a literal non-flag field", `vault-cli task set "$T" phase execution`),
+		Entry("quoted computed page with a literal non-flag status field", `vault-cli task set "$T" status next`),
+		Entry("quoted computed page with a literal non-flag field and a reason", `vault-cli task set "$T" phase execution --reason "$R"`),
 		Entry("literal variable across a branch with no assignment", `X=phase; if true; then echo hi; fi; vault-cli task set A "$X" execution`),
 		Entry("unparseable command without vault-cli", `echo "unterminated`),
 		Entry("unparseable command without vault-cli or a flag field", `echo hi &|`),

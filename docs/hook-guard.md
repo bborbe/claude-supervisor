@@ -131,7 +131,8 @@ followed an answer from the day before.
 |---|---|
 | removes or overwrites a flag whose `flag_set_by` is `operator` or `legacy` | the operator wrote something in this session after `flag_set_at`, and it has not run headless since |
 | sets a flag `--by operator` or `--by legacy` | the operator wrote something in this session, and it has not run headless since |
-| the same with a page, field, value or vault the shell computes | never: the command has to be written out |
+| the same with a field, value or vault the shell computes, or a flag write on a page it computes | never: the command has to be written out |
+| another field (`status`, `phase`, …) with a page the shell computes in quotes | always: a literal non-flag field cannot change a flag |
 | an operator flag whose `flag_set_at` is missing or unreadable | never: no newer word can be shown against it |
 | a direct `flag_set_by` / `flag_set_at` write | never: the provenance is written only with the flag |
 
@@ -158,9 +159,11 @@ branch, loop, prefix or indexed assignment, `read` (also `builtin read`), `unset
 `local -n`, `typeset -n`) or a shell function can change is treated as unknown. The page
 is read through the installed vault-cli from the tool call's own cwd, so a write without
 `--vault` is checked in the vault it would target. An interpreter one-liner whose inline code
-(`python3 -c`, `perl -e`, `php -r`, `awk` program) names vault-cli is refused. A
+(`python3 -c`, `perl -e`, `php -r`, `awk` program) names vault-cli or is a computed
+value (`python3 -c "$CODE"`) is refused. A
 computed program is refused when it is a bare word, when its arguments look like a flag
-write or name vault-cli or a shell, or when it carries a shell's command option.
+write or name vault-cli or a shell, when it carries a shell's command option (also fish's
+`-C`), or when an `eval` follows it.
 
 A flag that is not the operator's can be removed freely. The operator's board does not
 run this hook, and neither does a shell outside Claude Code; a command run inside any

@@ -35,8 +35,34 @@ type FlagWrite struct {
 // vaultCLI is the program whose calls are read.
 const vaultCLI = "vault-cli"
 
-// unknownWord stands for a shell word whose value is not written in the command.
+// unknownWord stands for a shell word whose value is not written in the command
+// and which the shell can expand into several words (an unquoted expansion,
+// command substitution, glob or brace expansion).
 const unknownWord = "\x00"
+
+// quotedUnknownWord stands for a shell word whose value is not written in the
+// command but which is quoted: it cannot split, so the operands after it stay
+// where they are.
+const quotedUnknownWord = "\x01"
+
+// pureUnknownWord stands for a quoted word that is nothing but an expansion:
+// its whole value is computed, with no literal text around it.
+const pureUnknownWord = "\x02"
+
+// isUnknownWord reports a word whose value the command does not write out.
+func isUnknownWord(word string) bool {
+	return word == unknownWord || word == quotedUnknownWord || word == pureUnknownWord
+}
+
+// containsUnknown reports an unknown word in words.
+func containsUnknown(words []string) bool {
+	for _, w := range words {
+		if isUnknownWord(w) {
+			return true
+		}
+	}
+	return false
+}
 
 // flagWriteMaxDepth bounds how deep shell strings are followed. A write nested
 // deeper is refused, never skipped.
@@ -204,7 +230,7 @@ func flagWrites(command string, depth int) []FlagWrite {
 			if isAliasCall(words) && slices.ContainsFunc(
 				words[1:], func(w string) bool {
 					return strings.Contains(w, vaultCLI) || strings.Contains(w, "flag") ||
-						w == unknownWord
+						isUnknownWord(w)
 				},
 			) {
 				writes = append(writes, FlagWrite{Unresolved: true})
@@ -299,18 +325,76 @@ func argWords(word *syntax.Word, values map[string]string) []string {
 	if !hasUnquotedExpansion(word.Parts, false) {
 		value := partsValue(word.Parts, values, false)
 		if value == unknownWord {
-			return []string{unknownWord}
+			if wordSplits(word.Parts) {
+				return []string{unknownWord}
+			}
+			if pureExpansion(word.Parts) {
+				// The whole word is computed, with no literal text around it.
+				return []string{pureUnknownWord}
+			}
+			// A quoted expansion cannot split into several words: the word is
+			// unknown, but the operands after it stay where they are.
+			return []string{quotedUnknownWord}
 		}
 		return []string{value}
 	}
 	fields := partsFields(word.Parts, values)
 	for i, field := range fields {
-		if field != unknownWord && (hasBraceExpansion(field) || hasGlob(field)) {
+		if !isUnknownWord(field) && (hasBraceExpansion(field) || hasGlob(field)) {
 			// The shell globs or brace-expands the expanded text too.
 			fields[i] = unknownWord
 		}
 	}
 	return fields
+}
+
+// pureExpansion reports a word that is only expansions, with no literal text:
+// its entire value is computed.
+func pureExpansion(parts []syntax.WordPart) bool {
+	if len(parts) == 0 {
+		return false
+	}
+	for _, part := range parts {
+		switch typed := part.(type) {
+		case *syntax.Lit:
+			if unescape(typed.Value, false) != "" {
+				return false
+			}
+		case *syntax.SglQuoted:
+			if typed.Value != "" {
+				return false
+			}
+		case *syntax.DblQuoted:
+			if !pureExpansion(typed.Parts) {
+				return false
+			}
+		case *syntax.ParamExp, *syntax.CmdSubst, *syntax.ArithmExp:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// wordSplits reports a word the shell can expand into several words or match
+// several files: an unquoted expansion, command substitution, arithmetic
+// expansion or process substitution, or an unquoted glob or brace expansion.
+func wordSplits(parts []syntax.WordPart) bool {
+	for _, part := range parts {
+		switch typed := part.(type) {
+		case *syntax.Lit:
+			if hasBraceExpansion(typed.Value) || hasGlob(typed.Value) {
+				return true
+			}
+		case *syntax.DblQuoted, *syntax.SglQuoted:
+			// a quoted span never splits
+		default:
+			// any other unquoted part: assume it can split
+			_ = typed
+			return true
+		}
+	}
+	return false
 }
 
 // partsFields splits a word the way the shell does: an unquoted parameter
@@ -609,7 +693,7 @@ func wordsReadStdin(words []string, depth int, fedByPipe, sourceMentionsWrite bo
 		return true
 	}
 	if u.hasPayload {
-		if u.payload == unknownWord {
+		if isUnknownWord(u.payload) {
 			return true
 		}
 		return commandStringReadsStdin(u.payload, depth+1, fedByPipe, sourceMentionsWrite)
@@ -619,7 +703,7 @@ func wordsReadStdin(words []string, depth int, fedByPipe, sourceMentionsWrite bo
 		return true
 	}
 	base := path.Base(words[u.index])
-	programUnknown := words[u.index] == unknownWord
+	programUnknown := isUnknownWord(words[u.index])
 	if programUnknown {
 		if _, _, _, hasS := parseShellOptions(words[u.index+1:], false); hasS {
 			// `-s` names stdin as the script, whatever the pipe carried.
@@ -630,7 +714,7 @@ func wordsReadStdin(words []string, depth int, fedByPipe, sourceMentionsWrite bo
 		if len(words) < 2 {
 			return false
 		}
-		if slices.Contains(words[1:], unknownWord) {
+		if containsUnknown(words[1:]) {
 			return true
 		}
 		return commandStringReadsStdin(
@@ -727,7 +811,7 @@ func stmtMentionsWrite(stmt *syntax.Stmt, values map[string]string) bool {
 // unknown and so could stand for anything.
 func wordsMentionWrite(words []string) bool {
 	for _, word := range words {
-		if word == unknownWord || strings.Contains(word, vaultCLI) || strings.Contains(word, "flag") {
+		if isUnknownWord(word) || strings.Contains(word, vaultCLI) || strings.Contains(word, "flag") {
 			return true
 		}
 	}
@@ -799,7 +883,7 @@ func unwrap(words []string) unwrapped {
 				if next >= len(words) {
 					return unwrapped{index: -1}
 				}
-				if slices.Contains(words[next:], unknownWord) {
+				if containsUnknown(words[next:]) {
 					return unwrapped{unknown: true}
 				}
 				return unwrapped{
@@ -895,13 +979,13 @@ func skipEnv(words []string, j int) (int, string, bool, bool, bool) {
 			if j+1 >= len(words) {
 				return len(words), "", false, false, false
 			}
-			return 0, words[j+1], true, words[j+1] == unknownWord, j+2 < len(words)
+			return 0, words[j+1], true, isUnknownWord(words[j+1]), j+2 < len(words)
 		case strings.HasPrefix(w, "--split-string="):
 			payload := strings.TrimPrefix(w, "--split-string=")
-			return 0, payload, true, payload == unknownWord, j+1 < len(words)
+			return 0, payload, true, isUnknownWord(payload), j+1 < len(words)
 		case strings.HasPrefix(w, "-S") && len(w) > 2:
 			payload := w[2:]
-			return 0, payload, true, payload == unknownWord, j+1 < len(words)
+			return 0, payload, true, isUnknownWord(payload), j+1 < len(words)
 		case w == "-u" || w == "-C" || w == "--unset" || w == "--chdir":
 			j += 2
 		case strings.HasPrefix(w, "--"):
@@ -927,9 +1011,9 @@ func skipEnv(words []string, j int) (int, string, bool, bool, bool) {
 						if j+1 >= len(words) {
 							return len(words), "", false, false, false
 						}
-						return 0, words[j+1], true, words[j+1] == unknownWord, j+2 < len(words)
+						return 0, words[j+1], true, isUnknownWord(words[j+1]), j+2 < len(words)
 					}
-					return 0, payload, true, payload == unknownWord, j+1 < len(words)
+					return 0, payload, true, isUnknownWord(payload), j+1 < len(words)
 				case 'u', 'C':
 					if k == len(cluster)-1 {
 						j++ // its argument is the next word
@@ -1250,7 +1334,7 @@ func shellPayload(words []string) (string, payloadState) {
 		if len(words) < 2 {
 			return "", noPayload
 		}
-		if slices.Contains(words[1:], unknownWord) {
+		if containsUnknown(words[1:]) {
 			return "", unknownPayload
 		}
 		return strings.Join(words[1:], " "), literalPayload
@@ -1351,7 +1435,7 @@ func isStdinOperand(word string) bool {
 }
 
 func shellPayloadWord(word string) (string, payloadState, bool, bool) {
-	if word == unknownWord {
+	if isUnknownWord(word) {
 		return "", unknownPayload, true, false
 	}
 	return word, literalPayload, true, false
@@ -1365,7 +1449,7 @@ func callWrites(words []string, depth int) []FlagWrite {
 		return []FlagWrite{{Unresolved: true}}
 	}
 	if u.hasPayload {
-		if u.payload == unknownWord {
+		if isUnknownWord(u.payload) {
 			return []FlagWrite{{Unresolved: true}}
 		}
 		if u.viaXargs && hasXargsPlaceholder(words, u.payload) {
@@ -1380,6 +1464,9 @@ func callWrites(words []string, depth int) []FlagWrite {
 	}
 	rest := words[u.index:]
 	base := path.Base(rest[0])
+	if isUnknownWord(rest[0]) {
+		base = unknownWord
+	}
 	switch base {
 	case vaultCLI:
 		if u.viaXargs {
@@ -1431,7 +1518,8 @@ func callWrites(words []string, depth int) []FlagWrite {
 				}
 			}
 		}
-		if code, ok := interpreterCode(base, rest[1:]); ok && vaultCLIWord.MatchString(code) {
+		if code, ok := interpreterCode(base, rest[1:]); ok &&
+			(code == unknownWord || code == pureUnknownWord || vaultCLIWord.MatchString(code)) {
 			// An interpreter one-liner naming vault-cli can run a flag write the
 			// parser cannot read (`python3 -c`, `perl -e`, `awk system()`).
 			return []FlagWrite{{Unresolved: true}}
@@ -1439,11 +1527,11 @@ func callWrites(words []string, depth int) []FlagWrite {
 		if base == "find" {
 			// find runs a command only through -exec and its variants.
 			if slices.ContainsFunc(rest[1:], isFindExecFlag) &&
-				(mentionsRunnerCommand(rest[1:]) || slices.Contains(rest[1:], unknownWord)) {
+				(mentionsRunnerCommand(rest[1:]) || containsUnknown(rest[1:])) {
 				return []FlagWrite{{Unresolved: true}}
 			}
 		} else if commandRunners[base] && (mentionsRunnerCommand(rest[1:]) ||
-			slices.Contains(rest[1:], unknownWord)) {
+			containsUnknown(rest[1:])) {
 			return []FlagWrite{{Unresolved: true}}
 		} else if outOfProcessWrites(base, rest[1:]) {
 			return []FlagWrite{{Unresolved: true}}
@@ -1463,15 +1551,15 @@ func outOfProcessWrites(base string, args []string) bool {
 		if !ok {
 			return true
 		}
-		return len(remote) > 0 && (mentionsRunnerCommand(remote) || slices.Contains(remote, unknownWord))
+		return len(remote) > 0 && (mentionsRunnerCommand(remote) || containsUnknown(remote))
 	case "docker":
 		cmd, ok := dockerCommand(args)
 		if !ok {
 			return true
 		}
-		return len(cmd) > 0 && (mentionsRunnerCommand(cmd) || slices.Contains(cmd, unknownWord))
+		return len(cmd) > 0 && (mentionsRunnerCommand(cmd) || containsUnknown(cmd))
 	case "osascript":
-		return mentionsRunnerCommand(args) || slices.Contains(args, unknownWord)
+		return mentionsRunnerCommand(args) || containsUnknown(args)
 	}
 	return false
 }
@@ -1725,7 +1813,7 @@ func hasProcSubstShell(words []string, call *syntax.CallExpr) bool {
 	if u.index < 0 || u.index >= len(words) {
 		return false
 	}
-	if !shellPrograms[path.Base(words[u.index])] && words[u.index] != unknownWord {
+	if !shellPrograms[path.Base(words[u.index])] && !isUnknownWord(words[u.index]) {
 		return false
 	}
 	found := false
@@ -1825,19 +1913,33 @@ func unknownProgramWrites(words []string, depth int, viaXargs bool, whole []stri
 		return []FlagWrite{{Unresolved: true}}
 	}
 	next := path.Base(words[1])
-	if next == vaultCLI || shellPrograms[next] || words[1] == unknownWord {
+	if next == vaultCLI || shellPrograms[next] || isUnknownWord(words[1]) {
 		// The computed word can be empty, leaving the next word as the program.
 		return []FlagWrite{{Unresolved: true}}
 	}
-	// The program may be a shell: read its options the same way.
-	if payload, state, _, _ := parseShellOptions(words[1:], false); state != noPayload {
-		if state == unknownPayload {
-			return []FlagWrite{{Unresolved: true}}
+	if words[1] == "eval" {
+		// The computed word can be empty, leaving eval as the program.
+		if w := evalWords(words[2:], viaXargs, whole, depth); w != nil {
+			return w
 		}
-		if viaXargs && hasXargsPlaceholder(whole, payload) {
+	}
+	// The program may be a shell: read its options the same way. It is computed,
+	// so it may be a fish shell, whose -C carries a command string too.
+	shells := []bool{false}
+	if len(words) > 1 && shortFlagWord(words[1], 'C') {
+		shells = append(shells, true)
+	}
+	for _, fish := range shells {
+		payload, state, _, _ := parseShellOptions(words[1:], fish)
+		switch state {
+		case unknownPayload:
 			return []FlagWrite{{Unresolved: true}}
+		case literalPayload:
+			if viaXargs && hasXargsPlaceholder(whole, payload) {
+				return []FlagWrite{{Unresolved: true}}
+			}
+			return flagWrites(payload, depth+1)
 		}
-		return flagWrites(payload, depth+1)
 	}
 	// The computed word can be empty or a wrapper, leaving any later word as the
 	// program: read a shell or vault-cli word wherever it appears (`$CMD 5 bash -c …`).
@@ -1845,6 +1947,12 @@ func unknownProgramWrites(words []string, depth int, viaXargs bool, whole []stri
 		base := path.Base(words[i])
 		if base == vaultCLI {
 			return []FlagWrite{{Unresolved: true}}
+		}
+		if base == "eval" {
+			if w := evalWords(words[i+1:], viaXargs, whole, depth); w != nil {
+				return w
+			}
+			continue
 		}
 		if !shellPrograms[base] {
 			continue
@@ -1862,8 +1970,8 @@ func unknownProgramWrites(words []string, depth int, viaXargs bool, whole []stri
 	}
 	for i := 1; i+1 < len(words); i++ {
 		kind, verb := words[i], words[i+1]
-		kindMatch := kind == "task" || kind == "goal" || kind == "topic" || kind == unknownWord
-		verbMatch := verb == "set" || verb == "clear" || verb == unknownWord
+		kindMatch := kind == "task" || kind == "goal" || kind == "topic" || isUnknownWord(kind)
+		verbMatch := verb == "set" || verb == "clear" || isUnknownWord(verb)
 		if kindMatch && verbMatch {
 			return []FlagWrite{{Unresolved: true}}
 		}
@@ -1874,6 +1982,21 @@ func unknownProgramWrites(words []string, depth int, viaXargs bool, whole []stri
 		}
 	}
 	return nil
+}
+
+// evalWords reads the command string an eval call runs: its arguments joined.
+func evalWords(words []string, viaXargs bool, whole []string, depth int) []FlagWrite {
+	if len(words) == 0 {
+		return nil
+	}
+	if containsUnknown(words) {
+		return []FlagWrite{{Unresolved: true}}
+	}
+	payload := strings.Join(words, " ")
+	if viaXargs && hasXargsPlaceholder(whole, payload) {
+		return []FlagWrite{{Unresolved: true}}
+	}
+	return flagWrites(payload, depth+1)
 }
 
 // parseFlagWrite reads one vault-cli call.
@@ -1905,14 +2028,14 @@ func parseFlagWrite(words []string) (FlagWrite, bool) {
 				help = true
 			}
 		case "--vault":
-			write.Unresolved = write.Unresolved || value == unknownWord
+			write.Unresolved = write.Unresolved || isUnknownWord(value)
 			write.Globals = append(write.Globals, name, value)
 		case "--config":
 			// The provenance read would use this config too, and a config the
 			// command can write could point that read at another vault.
 			write.Unresolved = true
 		case "--by":
-			write.Unresolved = write.Unresolved || value == unknownWord
+			write.Unresolved = write.Unresolved || isUnknownWord(value)
 			write.By = value
 		}
 	}
@@ -1940,9 +2063,8 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 	write.Kind, write.Page = kind, operand(2)
 	switch kind {
 	case "task", "goal", "topic":
-	case unknownWord:
-		// An unquoted expansion can split into several words and shift every
-		// operand after it.
+	case unknownWord, quotedUnknownWord, pureUnknownWord:
+		// An expansion can stand for the kind: the call cannot be read.
 		write.Unresolved = true
 		return write, true
 	default:
@@ -1950,12 +2072,12 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 	}
 	switch verb {
 	case "set", "clear":
-	case unknownWord:
+	case unknownWord, quotedUnknownWord, pureUnknownWord:
 		// `task "$@"` in a wrapper function hides the verb and all that follows.
 		write.Unresolved = true
 		return write, true
 	case "":
-		if kind == unknownWord {
+		if isUnknownWord(kind) {
 			// `vault-cli $CMD` hides the kind and verb in one word.
 			write.Unresolved = true
 			return write, true
@@ -1969,8 +2091,21 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 		write.Unresolved = true
 		return write, true
 	}
+	if isUnknownWord(field) {
+		// The field is computed (a quoted expansion): it could be the flag.
+		write.Unresolved = true
+		return write, true
+	}
 	if !isFlagField(field) {
+		// A literal field that is not the flag or its provenance: this call
+		// cannot change a flag, whatever page it names.
 		return FlagWrite{}, false
+	}
+	if isUnknownWord(write.Page) {
+		// The page is computed (a quoted expansion): a flag write on it cannot be
+		// read, so it is refused.
+		write.Unresolved = true
+		return write, true
 	}
 	if field == "flag_set_by" || field == "flag_set_at" {
 		// The provenance is written only together with the flag (`--by`); a direct
@@ -1981,7 +2116,7 @@ func classifyFlagWrite(write FlagWrite, operands []string) (FlagWrite, bool) {
 	}
 	if verb == "set" {
 		value := operand(4)
-		write.Unresolved = write.Unresolved || value == unknownWord
+		write.Unresolved = write.Unresolved || isUnknownWord(value)
 		if isTruthy(value) {
 			// The repo's YAML truth sets for task, goal and topic flags.
 			write.AsOperator = isOperatorActor(write.By)

@@ -130,7 +130,8 @@ func (g *OperatorFlagGuard) evaluateWrite(
 	if err != nil {
 		return DenyDecision(fmt.Sprintf(
 			"Blocked: could not read who set the flag on %s %q, so a flag of the operator cannot "+
-				"be ruled out: %s", write.Kind, write.Page, firstLine(err.Error()),
+				"be ruled out: %s\n\n%s", write.Kind, write.Page, firstLine(err.Error()),
+			operatorFlagHandOver,
 		))
 	}
 	if !isOperatorActor(provenance.SetBy) {

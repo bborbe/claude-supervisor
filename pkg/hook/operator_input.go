@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -155,10 +156,15 @@ func isCommandMessage(content json.RawMessage) bool {
 	return strings.HasPrefix(strings.TrimSpace(text), "<command-")
 }
 
+// slashCommand matches a slash command word: `/name` or `/plugin:name`. A path
+// (`/tmp/x unflag it`) is not one, so a busy prompt holding a path counts as the
+// operator's word, as a typed one does.
+var slashCommand = regexp.MustCompile(`^/[A-Za-z][A-Za-z0-9:_-]*(\s|$)`)
+
 // isSlashPrompt reports a busy prompt that is a slash command or a command message.
 func isSlashPrompt(prompt string) bool {
 	trimmed := strings.TrimSpace(prompt)
-	return strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "<command-")
+	return slashCommand.MatchString(trimmed) || strings.HasPrefix(trimmed, "<command-")
 }
 
 // isWrittenPrompt reports a prompt that was typed, typed ahead, or accepted from a
