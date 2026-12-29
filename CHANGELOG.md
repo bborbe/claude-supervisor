@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **manager rounds write one entry to the subject's log file and never append to the page.** `commands/steps/round-tail.md` `noop: false` now says to write one entry with `vault-cli log append "<subject>" --text "..."` and reconcile only the page's current state, and `noop: true` writes no page and no log entry; `commands/steps/goal-closure.md` records the unevidenced-closure notice in the page's log file. `scripts/budget-baseline.json` raised `commands/steps/round-tail.md` 13305 → 13562. Task: 8158299d-9d9a-4d64-9977-f7b5ee3e2b01
+
 ## v0.607.3
 
 - **fix** — 6691414 skip the readiness gate on a flagged reopen when the task is already past planning
