@@ -57,17 +57,18 @@ inline citation on the same line. Never change the box's own text.
   running. Once nothing tracked can still produce evidence — every tracked task (goal tier) or
   member goal (topic tier) reads `completed`, `aborted`, `hold` or `backlog` — and boxes are still
   unevidenced, post
-  **one** notice, then record it on the page so later ticks do not re-post:
+  **one** notice, then record it in the page's log file so later ticks do not re-post:
   ```bash
   attention-ask post \
     --mechanism ack --dedup-key "closure-evidence-<page-slug>" \
     --payload "<page>: all tracked work is terminal but <n> closure box(es) have no evidence: <box texts>" \
     --producer-id "<your session id>" --producer-kind manager
   ```
-  Then append `- YYYY-MM-DD (loop): no evidence for <box texts> — notice <item_id>` to the page's
-  `# Progress`. Post again only when the set of unevidenced boxes differs from the last such
-  line. The operator ticks, rewords or files work on the page itself; the loop never reads an
-  answer.
+  Then write the line `(loop): no evidence for <box texts> — notice <item_id>` to the page's log
+  file with `vault-cli log append "<page>" --text "(loop): no evidence for <box texts> — notice <item_id>"`
+  — never to the page's `# Progress` section. Post again only when the set of unevidenced boxes
+  differs from the last such line. The operator ticks, rewords or files work on the page itself;
+  the loop never reads an answer.
 - **No tick on evidence you did not resolve this tick**, and no tick to make a close possible
   when the evidence is missing.
 
@@ -246,7 +247,7 @@ One line per page examined, and one for the round:
 ```
 closure: <page> — ticked <box> — evidence: <citation>   → resolved this tick
 closure: <page> — <n> unevidenced, work still running   → no notice yet
-closure: <page> — <n> unevidenced, all work terminal    → notice <item_id>, recorded in # Progress
+closure: <page> — <n> unevidenced, all work terminal    → notice <item_id>, recorded in the page's log file
 closure: <page> — <tier> complete → closed              → exit 0
 closure: <page> — <tier> complete → REFUSED: <the verb's own line> → left open
 ```
