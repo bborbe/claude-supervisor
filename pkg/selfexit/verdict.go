@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -39,7 +38,7 @@ func (d Deps) noPageReason(ctx context.Context, sid string, target terminal) (re
 		return "", fmt.Sprintf("no task, goal or topic carries claude_session_id %s and %s"+
 			" — nothing proves the work is finished", sid, why)
 	}
-	if why := d.holdRefusal(ctx, sid, target.panes); why != "" {
+	if why := sessionholds.HoldRefusal(ctx, d.Holds, sid, target.panes); why != "" {
 		return "", why
 	}
 	if why := worktreeRefusal(ctx, target); why != "" {
@@ -209,30 +208,6 @@ func (t *turn) readCloser(line string) {
 			t.done = state == "⚪ DONE"
 		}
 	}
-}
-
-// holdRefusal refuses a session the operator holds, by id or by the Hold window
-// its pane sits in. A hold that cannot be read refuses too.
-func (d Deps) holdRefusal(ctx context.Context, sid string, panes []string) string {
-	if err := sessionholds.Probe(ctx, d.Holds); err != nil {
-		return fmt.Sprintf("the hold store is unreadable (%v) — an operator hold cannot be ruled out", err)
-	}
-	// sessionholds reads a broken role map as "no Hold window".
-	raw, err := os.ReadFile(d.Holds.RoleMapPath)
-	if (err != nil && !os.IsNotExist(err)) || (err == nil && !json.Valid(raw)) {
-		return fmt.Sprintf("the role map %s is unreadable — an operator hold cannot be ruled out", d.Holds.RoleMapPath)
-	}
-	snapshot := sessionholds.NewSnapshot(d.Holds)
-	for _, name := range append([]string{sid}, panes...) {
-		switch verdict, reason := snapshot.State(ctx, name); verdict {
-		case sessionholds.NotHeld:
-		case sessionholds.Held:
-			return fmt.Sprintf("the operator holds this session (%s)", orNone(reason))
-		default:
-			return "the pane list is unreadable — an operator hold cannot be ruled out"
-		}
-	}
-	return ""
 }
 
 // worktreeRefusal refuses uncommitted work only this session can own: with another

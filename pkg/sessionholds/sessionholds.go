@@ -653,6 +653,35 @@ func Probe(ctx context.Context, deps Deps) error {
 	return nil
 }
 
+// HoldRefusal says why a session must not be ended: the operator holds it, by id or by
+// the Hold window one of its panes sits in, or a hold cannot be ruled out. "" means
+// there is no hold.
+func HoldRefusal(ctx context.Context, deps Deps, sessionID string, panes []string) string {
+	deps = deps.resolved()
+	if err := Probe(ctx, deps); err != nil {
+		return fmt.Sprintf("the hold store is unreadable (%v) — an operator hold cannot be ruled out", err)
+	}
+	// The snapshot reads a broken role map as "no Hold window".
+	raw, err := os.ReadFile(deps.RoleMapPath)
+	if (err != nil && !os.IsNotExist(err)) || (err == nil && !json.Valid(raw)) {
+		return fmt.Sprintf("the role map %s is unreadable — an operator hold cannot be ruled out", deps.RoleMapPath)
+	}
+	snapshot := NewSnapshot(deps)
+	for _, target := range append([]string{sessionID}, panes...) {
+		switch verdict, reason := snapshot.State(ctx, target); verdict {
+		case NotHeld:
+		case Held:
+			if reason == "" {
+				reason = "none"
+			}
+			return fmt.Sprintf("the operator holds this session (%s)", reason)
+		default:
+			return "the pane list is unreadable — an operator hold cannot be ruled out"
+		}
+	}
+	return ""
+}
+
 // resolve maps a session id or a pane id to a session id.
 func resolve(ctx context.Context, deps Deps, target string) (string, bool) {
 	if uuidShape.MatchString(target) {

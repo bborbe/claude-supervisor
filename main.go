@@ -1000,9 +1000,10 @@ func startLifecycleJobs(
 	vaults pkg.VaultLister,
 	attentionURL string,
 	vaultProbeInterval time.Duration,
+	finished *managerfleet.FinishedCloser,
 ) {
 	jobs := lifecycleJobs(
-		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval,
+		ctx, supervisor, now, registry, heartbeats, vaults, attentionURL, vaultProbeInterval, finished,
 	)
 	for _, job := range jobs {
 		go func(j interface {
@@ -1026,6 +1027,7 @@ func lifecycleJobs(
 	vaults pkg.VaultLister,
 	attentionURL string,
 	vaultProbeInterval time.Duration,
+	finished *managerfleet.FinishedCloser,
 ) []interface{ Run(context.Context) error } {
 	livenessJob := &pkg.ManagerLivenessJob{
 		Check:         pkg.NewLapseCheck(pkg.NewInProcessManagerLiveness()),
@@ -1079,13 +1081,13 @@ func lifecycleJobs(
 		jobs = append(jobs, probeJob)
 	}
 	// The one ReaperJob replaces IdleReaperJob and the round's four reap rows.
-	reaperJob, err := newReaperJob(ctx, supervisor, registry, heartbeats, vaults, now)
+	reaperJob, err := newReaperJob(ctx, supervisor, registry, heartbeats, vaults, now, finished)
 	if err != nil {
 		log.Printf("WARNING: reaper job assembly failed: %v", err)
 	} else {
 		jobs = append(jobs, reaperJob)
 	}
-	return jobs
+	return append(jobs, finished)
 }
 
 // warnIfDrainOverrunsExitTimeout names the invariant when an operator has raised
@@ -1543,6 +1545,7 @@ func startFleetFaces(
 	startTickJobs(
 		ctx, supervisor, keepalive, registry, heartbeats, vaults, tabs, rosterServer.Open,
 		stateDir, now, attentionURL, *vaultProbeIntervalFlag, clearResumeChurn(ticks),
+		newFinishedCloser(supervisor, heartbeats, registry, tabs, stopper, families, attentionURL, now),
 	)
 
 	startFleetPusherJobs(
