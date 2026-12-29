@@ -50,6 +50,8 @@ type wakeWorld struct {
 	logEntries []string
 	// failLog makes every log append exit 1.
 	failLog bool
+	// failTail makes every log tail exit 1.
+	failTail bool
 }
 
 // logPath is where the fake vault-cli keeps T's log file.
@@ -147,6 +149,9 @@ func (w *wakeWorld) logCLI(args ...string) (string, string, int, error) {
 		gomega.Expect(os.WriteFile(path, []byte("---\npage_type: log\n---\n\n"+w.logText()+"\n"), 0o600)).To(gomega.Succeed())
 		return path, "", 0, nil
 	case "tail":
+		if w.failTail {
+			return "", "tail read failed", 1, nil
+		}
 		return w.logText() + "\n", "", 0, nil
 	}
 	return "", "unknown log verb " + args[1], 1, nil
@@ -713,6 +718,17 @@ var _ = ginkgo.Describe("wake continues after a failure", func() {
 		w.write(strings.Replace(w.text(), "flag: true", "flag: yes", 1))
 		code, out, errOut := w.wake()
 		gomega.Expect(code).To(gomega.Equal(4), out+errOut)
+	})
+	ginkgo.It("keeps the continuation when the log tail cannot be read", func() {
+		w := newWake(past, "", wakeBody)
+		w.check()
+		gomega.Expect(os.WriteFile(w.file("outcomes"), []byte(`{"row":1,"checked_at":"2026-12-23T12:00:00Z",`+
+			`"page":"v/task/T","result":"started","entry":"- x"}`+"\n"), 0o600)).To(gomega.Succeed())
+		w.failTail = true
+		code, _, errOut := w.wake()
+		gomega.Expect(code).To(gomega.Equal(1))
+		gomega.Expect(errOut).To(gomega.ContainSubstring("check the log entry"))
+		gomega.Expect(w.logText()).To(gomega.BeEmpty())
 	})
 	ginkgo.It("keeps the continuation when the page cannot be read on a resume", func() {
 		w := failed()

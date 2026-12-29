@@ -168,9 +168,15 @@ func wake(ctx context.Context, req *wakeRequest, deps Deps) (wakeOutcome, error)
 	if err != nil {
 		return keepResume(req, none), errors.Wrap(ctx, err, "read page")
 	}
-	if req.resume != nil && req.resume.Result == resultStarted && !logHasEntry(ctx, park.VaultCLI, req.key, req.resume.Entry) {
-		// It was stopped before the log entry was written, so there is nothing to continue.
-		req.resume = nil
+	if req.resume != nil && req.resume.Result == resultStarted {
+		found, err := logHasEntry(ctx, park.VaultCLI, req.key, req.resume.Entry)
+		if err != nil {
+			return keepResume(req, none), errors.Wrap(ctx, err, "check the log entry")
+		}
+		if !found {
+			// It was stopped before the log entry was written, so there is nothing to continue.
+			req.resume = nil
+		}
 	}
 	var written wakeOutcome
 	var sessionID string
@@ -280,17 +286,25 @@ func appendWakeEntry(ctx context.Context, cli parkevent.VaultCLI, key Key, entry
 }
 
 // logHasEntry reports whether the page's log file carries the entry text, read
-// through `vault-cli log tail`.
-func logHasEntry(ctx context.Context, cli parkevent.VaultCLI, key Key, entry string) bool {
-	args := []string{"log", "tail", key.Name, "--lines", "5"}
+// through `vault-cli log tail`. A failed read is an error, never "absent": the
+// caller keeps its resume rather than writing a second entry.
+func logHasEntry(ctx context.Context, cli parkevent.VaultCLI, key Key, entry string) (bool, error) {
+	args := []string{"log", "tail", key.Name, "--lines", "100"}
 	if key.Vault != "" {
 		args = append(args, "--vault", key.Vault)
 	}
-	stdout, _, code, err := cli(ctx, args...)
-	if err != nil || code != 0 {
-		return false
+	stdout, stderr, code, err := cli(ctx, args...)
+	if err != nil {
+		return false, errors.Wrap(ctx, err, "read the log tail")
 	}
-	return strings.Contains(stdout, entry)
+	if code != 0 {
+		detail := strings.TrimSpace(stderr)
+		if detail == "" {
+			detail = "vault-cli failed"
+		}
+		return false, errors.New(ctx, "could not read the log tail: "+detail)
+	}
+	return strings.Contains(stdout, entry), nil
 }
 
 var errPageChanged = refusal{CouldNotVerify, "the page changed since it was checked"}

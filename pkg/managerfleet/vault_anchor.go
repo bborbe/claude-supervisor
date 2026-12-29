@@ -56,6 +56,7 @@ var cardIDPattern = regexp.MustCompile(`\b[0-9a-f]{32}\b`)
 // date.
 type anchorRow struct {
 	id         string
+	title      string
 	kind       string
 	vault      string
 	status     string
@@ -84,9 +85,9 @@ type anchorRow struct {
 // anchorFieldsLegacyByKind and keeps working until the build is upgraded. Only
 // that refusal retries: any other error is a fault and stays a failed read.
 var anchorFieldsByKind = map[string][]string{
-	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
-	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
-	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"task":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"goal":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
+	"topic": {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "card_id", "flag", "flag_set_by"},
 }
 
 // anchorFieldsLegacyByKind is the fallback projection for a vault-api that
@@ -99,9 +100,9 @@ var anchorFieldsByKind = map[string][]string{
 // projection carried those fields instead of refusing closes it previously
 // allowed.
 var anchorFieldsLegacyByKind = map[string][]string{
-	"task":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "flag", "flag_set_by"},
-	"goal":  {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
-	"topic": {"id", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
+	"task":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "flag", "flag_set_by"},
+	"goal":  {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
+	"topic": {"id", "title", "vault", "status", "claude_session_id", "defer_date", "running", "running_set", "flag", "flag_set_by"},
 }
 
 // VaultAnchor answers the close path's anchor questions from the vault API.
@@ -235,7 +236,7 @@ type waitPageLogReader interface {
 // the page's `# Progress` section.
 func (a *VaultAnchor) lastLine(ctx context.Context, row anchorRow, body string) string {
 	if reader, ok := a.Client.(waitPageLogReader); ok {
-		if content, found, err := reader.WaitPageLog(ctx, row.vault, row.kind, row.id); err == nil && found {
+		if content, found, err := reader.WaitPageLog(ctx, row.vault, row.kind, row.title); err == nil && found {
 			if tail := LastLogLine(content); tail != "" {
 				return tail
 			}
@@ -281,6 +282,7 @@ func (a *VaultAnchor) load(ctx context.Context) {
 				}
 				a.rows[row.SessionID] = anchorRow{
 					id:              row.ID,
+					title:           row.Title,
 					kind:            kind,
 					vault:           row.Vault,
 					status:          row.Status,
