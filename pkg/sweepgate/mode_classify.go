@@ -34,6 +34,16 @@ type classifyTask struct {
 	// sixth actionable transition (`defer due`), so a due defer_date wakes the
 	// manager instead of landing progress-only.
 	Deferred bool `json:"deferred"`
+	// Bucket is the sweep reader's per-task bucket KEY (`progressing`,
+	// `orphaned`, `waiting`, …), copied verbatim from the prior snapshot so the
+	// gate's rewrite does not erase the manager's last recorded bucket.
+	//
+	// ⚠️ Never read by ClassifyEvents and never recomputed here: the manager's
+	// `--save` is what advances the baseline, and a gate tick that recomputed
+	// the bucket would swallow a bucket move before the next `--bucket-delta`
+	// could report it. Empty when the prior snapshot carried none — the delta
+	// then reads uncomputable, never a false `no change`.
+	Bucket string `json:"bucket,omitempty"`
 }
 
 // classifySnapshot is one tick's recorded state, replayable from its diff.
@@ -157,7 +167,11 @@ func RunClassify(ctx context.Context, cfg Config, stdout, stderr io.Writer) int 
 		events = []string{"fail-open: " + reason}
 		saveErr = saveClassifySnapshot(ctx, path, writer, tasks, &reason, events)
 	} else {
-		tasks = classifyState(prepared.Tasks)
+		var prevTasks map[string]classifyTask
+		if prev != nil {
+			prevTasks = prev.Tasks
+		}
+		tasks = classifyState(prepared.Tasks, prevTasks)
 		if prev != nil {
 			events = ClassifyEvents(prev.Tasks, tasks)
 		}
@@ -183,12 +197,21 @@ func RunClassify(ctx context.Context, cfg Config, stdout, stderr io.Writer) int 
 }
 
 // classifyState reduces the enriched task set to the compared fields.
-func classifyState(tasks []Task) map[string]classifyTask {
+//
+// prev is the previous snapshot's task map (nil on a first run); each row's
+// bucket key is copied from it verbatim, never recomputed — the manager's
+// `--save` advances the bucket baseline, and a gate recompute would swallow a
+// move before the next `--bucket-delta` could report it.
+func classifyState(tasks []Task, prev map[string]classifyTask) map[string]classifyTask {
 	out := make(map[string]classifyTask, len(tasks))
 	for _, t := range tasks {
 		liveness := t.Liveness
 		if liveness == "" {
 			liveness = LivenessNone
+		}
+		var bucket string
+		if previous, ok := prev[t.Name]; ok {
+			bucket = previous.Bucket
 		}
 		out[t.Name] = classifyTask{
 			Status:       t.Status,
@@ -199,6 +222,7 @@ func classifyState(tasks []Task) map[string]classifyTask {
 			ProgressHash: t.ProgressHash,
 			Met:          t.Met,
 			Deferred:     t.Deferred,
+			Bucket:       bucket,
 		}
 	}
 	return out
