@@ -47,6 +47,8 @@ if [ -n "$fp" ] && [ -f "$STATE" ] && [ "$(cat "$STATE" 2>/dev/null)" = "$fp" ];
 fi
 
 # One check at a time; a lock whose owner is gone is stale and is taken over.
+# The pid is verified after writing and the EXIT trap removes the lock only when
+# this process still owns it, so two concurrent takeovers cannot both run.
 if ! mkdir "$LOCK" 2>/dev/null; then
   owner=$(cat "$LOCK/pid" 2>/dev/null || true)
   if [ -n "$owner" ] && kill -0 "$owner" 2>/dev/null; then
@@ -56,9 +58,17 @@ if ! mkdir "$LOCK" 2>/dev/null; then
   mkdir "$LOCK" 2>/dev/null || exit 0
 fi
 echo $$ > "$LOCK/pid"
-trap 'rm -rf "$LOCK"' EXIT
+if [ "$(cat "$LOCK/pid" 2>/dev/null)" != "$$" ]; then
+  exit 0
+fi
+trap 'if [ "$(cat "$LOCK/pid" 2>/dev/null)" = "$$" ]; then rm -rf "$LOCK"; fi' EXIT
 
 log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >> "$LOG"; }
+
+if [ ! -x "$GTIMEOUT" ]; then
+  log "gtimeout missing at $GTIMEOUT — cannot probe"
+  exit 1
+fi
 
 probe() {
   local out rc
@@ -87,10 +97,10 @@ while [ "$i" -lt "$PROBES" ]; do
   fi
 done
 
-if [ -n "$fp" ]; then
-  printf '%s' "$fp" > "$STATE"
-fi
 if [ "$bad" -lt 2 ]; then
+  if [ -n "$fp" ]; then
+    printf '%s' "$fp" > "$STATE"
+  fi
   log "healthy: hook answered after the install"
   exit 0
 fi
@@ -111,5 +121,11 @@ log "posting the reinstall card"
   --cmd 'brew reinstall --cask claude-wrapper' \
   --reason "claude-supervisor-hook gave no answer within 10 s, twice in a row, after the claude-wrapper install. Until this is fixed every tool call of every Claude session on this Mac waits behind the hook. Sample: $LOG_DIR/sample.txt. Log: $LOG" \
   --cwd "$LOG_DIR" --wait 60m >> "$LOG" 2>&1
-log "card done rc=$?"
+card_rc=$?
+log "card done rc=$card_rc"
+# Record the fingerprint only after the card was posted and answered; a failed
+# post must not suppress every later check until the binary changes.
+if [ "$card_rc" -eq 0 ] && [ -n "$fp" ]; then
+  printf '%s' "$fp" > "$STATE"
+fi
 exit 1
