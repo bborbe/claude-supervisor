@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **an agent's forced open no longer starts a task, goal or topic the operator stopped.** `decideOpenPark` accepts `force: true` over a park (`running: false`, a future `defer_date`, an unexpired `.sleeping`) only with the operator's authority: the operator's own session (session-ledger role `human`), the row's operator flag that keeps it running (`FlagKeepsRunning`), or `operator_card` naming an attention card the operator answered for this exact row (checked against the attention store). An agent's or a manager's bare force is refused with reason `parked`, the refusal names the card route (`attention-ask post`) and never advises force, and a refused open leaves the page untouched. The `open:` and `open forced over` log lines now carry `caller`, `force` and `park`/flag provenance. Task: 57c07c1b-34fe-47a6-96b3-dabaaff2430d
+
 ## v0.614.0
 
 - fix: **a flagged-drive row already opened is no longer listed again, so a row whose session exits at once is not reopened every round.** `flagged-blockers card --part routing|render` takes `--state-dir`: every `open` row already in `to-open.txt` or in the newest taken `to-open.txt.<UTC>` file when that file is no older than one round window (60 minutes) — the rows the previous round's tail took to open — is dropped from the routing list and from the render's open count, while the other actions are untouched; an older taken file is history and its rows are listed again, and the dropped rows are counted in the render (`already opened: N row(s) opened last round, not listed`). Step 3 of `commands/steps/flagged-drive.md` passes `--state-dir "$STATE_DIR"`. Measured 2026-12-29: a resumed row's session exited within ~20 s, the next round classified it `open` again and the tail reopened it. Task: dd71f4bc-76f1-4a53-a3fc-c88e8104a8f1

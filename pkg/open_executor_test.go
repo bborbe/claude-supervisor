@@ -118,6 +118,40 @@ func (f *fakeParkReader) Park(
 	return f.park, f.err
 }
 
+// fakeCallerRole answers a session's role from a fixed map and records lookups.
+type fakeCallerRole struct {
+	roles map[string]string
+	err   error
+	calls []string
+}
+
+func (f *fakeCallerRole) Role(_ context.Context, sessionID string) (string, error) {
+	f.calls = append(f.calls, sessionID)
+	if f.err != nil {
+		return "", f.err
+	}
+	return f.roles[sessionID], nil
+}
+
+// fakeOperatorCard answers whether a card was operator-answered for a row.
+type fakeOperatorCard struct {
+	answered map[string]bool
+	err      error
+	calls    []string
+}
+
+func (f *fakeOperatorCard) OperatorAnsweredForRow(
+	_ context.Context,
+	cardID string,
+	_ OpenRow,
+) (bool, error) {
+	f.calls = append(f.calls, cardID)
+	if f.err != nil {
+		return false, f.err
+	}
+	return f.answered[cardID], nil
+}
+
 // fakeTabOpener records every tab request and returns a fixed result.
 type fakeTabOpener struct {
 	requests []OpenTabRequest
@@ -200,6 +234,10 @@ type openExecutorFixture struct {
 	scripts   *fakeScriptRunner
 	logs      *logCapture
 	park      *fakeParkReader
+	// callerRole and operatorCard back the force-authority guard: a caller
+	// session's ledger role and whether an attention card was operator-answered.
+	callerRole   *fakeCallerRole
+	operatorCard *fakeOperatorCard
 	// answerPath is the in-process answer-path check the executor gates on. It
 	// PASSES by default so a spec about some other open decision is not refused
 	// by this one, and it counts its calls so a spec can assert the probe ran —
@@ -228,15 +266,17 @@ func newOpenExecutorFixture() *openExecutorFixture {
 			"Managers": {Chip: new("orange"), WindowID: new(14)},
 			"Hold":     {WindowID: new(2)},
 		}},
-		tabs:      &fakeTabClient{},
-		joiner:    &fakeJoiner{panes: map[int]string{}},
-		headless:  &fakeHeadlessOpener{},
-		tabOpener: &fakeTabOpener{},
-		runner:    &recordingCommandRunner{},
-		scripts:   openProbeScripts(),
-		logs:      &logCapture{},
-		park:      &fakeParkReader{},
-		pages:     &executorFakePages{dir: dir},
+		tabs:         &fakeTabClient{},
+		joiner:       &fakeJoiner{panes: map[int]string{}},
+		headless:     &fakeHeadlessOpener{},
+		tabOpener:    &fakeTabOpener{},
+		runner:       &recordingCommandRunner{},
+		scripts:      openProbeScripts(),
+		logs:         &logCapture{},
+		park:         &fakeParkReader{},
+		callerRole:   &fakeCallerRole{roles: map[string]string{}},
+		operatorCard: &fakeOperatorCard{answered: map[string]bool{}},
+		pages:        &executorFakePages{dir: dir},
 	}
 	f.answerPath = func(string) (bool, string) {
 		f.answerPathCall++
@@ -259,6 +299,8 @@ func (f *openExecutorFixture) deps() OpenExecutorDeps {
 		Runner:          f.runner,
 		Scripts:         f.scripts,
 		Park:            f.park,
+		CallerRole:      f.callerRole,
+		OperatorCard:    f.operatorCard,
 		AnswerPathCheck: f.answerPath,
 		Logf:            f.logs.logf,
 	}
@@ -642,10 +684,11 @@ var _ = ginkgo.Describe("OpenExecutor", func() {
 		// check without opening the verdict JSON.
 		gomega.Expect(f.logs.lines[0]).To(gomega.Equal(
 			"open: row=v1/task/A role=agent mode=headless branch=create path=headless window=none " +
-				"reason=- bind=stamped:" + openExecTestUUID(500),
+				"reason=- caller=caller-1 force=false park=- bind=stamped:" + openExecTestUUID(500),
 		))
 		gomega.Expect(f.logs.lines[1]).To(gomega.Equal(
-			"open: row=v1/task/H role=human mode=interactive branch=create path=tab window=12 reason=-",
+			"open: row=v1/task/H role=human mode=interactive branch=create path=tab window=12 reason=- " +
+				"caller=caller-1 force=false park=-",
 		))
 	})
 
@@ -867,10 +910,12 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
 	})
 
-	// SC3: a forced open proceeds and records the override in one log line.
+	// SC3: a forced open by the operator's own session proceeds and records the
+	// override with its provenance in one log line.
 	ginkgo.It("records a forced open's override in the log", func() {
 		f := newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
+		f.callerRole.roles["caller-1"] = RoleHuman
 		f.park.park = OpenPark{
 			Kind:    OpenParkSleeping,
 			Marker:  "topic--Tp.sleeping",
@@ -883,8 +928,104 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		gomega.Expect(verdicts).To(gomega.HaveLen(1))
 		gomega.Expect(verdicts[0].Branch).NotTo(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(verdicts[0].Message).To(gomega.ContainSubstring("topic--Tp.sleeping"))
-		gomega.Expect(f.logs.lines).To(gomega.ContainElement(
+		gomega.Expect(f.logs.lines).To(gomega.ContainElement(gomega.And(
 			gomega.ContainSubstring("open forced over"),
+			gomega.ContainSubstring("caller=caller-1"),
+			gomega.ContainSubstring("force=true"),
+		)))
+	})
+
+	// SC1/SC2: an agent's forced open over a park is refused for every kind, the
+	// page is byte-identical, nothing spawns, and the refusal names the card
+	// route — never force.
+	ginkgo.It("refuses an agent's forced open over a park for task, goal and topic", func() {
+		for _, tc := range []struct{ kind, folder, name string }{
+			{OpenKindTask, openTaskTestFolder, "T"},
+			{OpenKindGoal, openGoalTestFolder, "G"},
+			{OpenKindTopic, openTopicTestFolder, "Tp"},
+		} {
+			f := newOpenExecutorFixture()
+			writeOpenPage(f.dir, tc.folder, tc.name, "running: false")
+			path := filepath.Join(f.dir, tc.folder, tc.name+".md")
+			before, err := os.ReadFile(path)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			f.callerRole.roles["agent-session"] = RoleAgent
+			f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
+
+			verdicts := f.executor.OpenRequest(ctx, []OpenRow{
+				{Kind: tc.kind, Vault: "v1", Name: tc.name, Force: true},
+			}, "agent-session")
+
+			gomega.Expect(verdicts).To(gomega.HaveLen(1))
+			gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+			gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
+			gomega.Expect(verdicts[0].Message).To(gomega.ContainSubstring("attention-ask post"))
+			gomega.Expect(verdicts[0].Message).NotTo(gomega.ContainSubstring("force: true"))
+			gomega.Expect(f.headless.requests).To(gomega.BeEmpty())
+			gomega.Expect(f.tabOpener.requests).To(gomega.BeEmpty())
+			after, err := os.ReadFile(path)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(after).To(gomega.Equal(before))
+			gomega.Expect(f.logs.lines).To(gomega.ContainElement(gomega.And(
+				gomega.ContainSubstring("branch=refused"),
+				gomega.ContainSubstring("caller=agent-session"),
+				gomega.ContainSubstring("force=true"),
+				gomega.ContainSubstring("park=running"),
+			)))
+		}
+	})
+
+	// SC2: the operator's authority allows the force — an operator-flagged row,
+	// an operator-answered attention card for this row, or the operator's session.
+	ginkgo.It("allows a forced open with the operator's authority", func() {
+		for _, tc := range []struct {
+			name  string
+			setup func(f *openExecutorFixture) (caller string, card string)
+		}{
+			{"operator-flagged row", func(f *openExecutorFixture) (string, string) {
+				writeOpenPage(f.dir, openTaskTestFolder, "T",
+					"flag: true", "flag_set_by: operator", "status: in_progress")
+				return "agent-session", ""
+			}},
+			{"operator-answered card", func(f *openExecutorFixture) (string, string) {
+				writeOpenPage(f.dir, openTaskTestFolder, "T", "running: false")
+				f.operatorCard.answered["card-1"] = true
+				return "agent-session", "card-1"
+			}},
+			{"operator session", func(f *openExecutorFixture) (string, string) {
+				writeOpenPage(f.dir, openTaskTestFolder, "T", "running: false")
+				f.callerRole.roles["operator-session"] = RoleHuman
+				return "operator-session", ""
+			}},
+		} {
+			f := newOpenExecutorFixture()
+			caller, card := tc.setup(f)
+			f.callerRole.roles["agent-session"] = RoleAgent
+			f.park.park = OpenPark{Kind: OpenParkDefer, Marker: "defer_date", Instant: "2027-01-01"}
+			row := OpenRow{Kind: OpenKindTask, Vault: "v1", Name: "T", Force: true, OperatorCard: card}
+			verdicts := f.executor.OpenRequest(ctx, []OpenRow{row}, caller)
+			gomega.Expect(verdicts).To(gomega.HaveLen(1))
+			gomega.Expect(verdicts[0].Branch).NotTo(gomega.Equal(OpenBranchRefused), tc.name)
+			gomega.Expect(f.logs.lines).To(gomega.ContainElement(
+				gomega.ContainSubstring("open forced over"),
+			), tc.name)
+		}
+	})
+
+	// SC4: an operator-typed /supervisor:open (a request from the operator's own
+	// session, no force) still opens a stopped row.
+	ginkgo.It("still opens a stopped row for the operator session without force", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp", "running: false")
+		f.callerRole.roles["operator-session"] = RoleHuman
+		f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
+		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
+			{Kind: OpenKindTopic, Vault: "v1", Name: "Tp"},
+		}, "operator-session")
+		gomega.Expect(verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(verdicts[0].Branch).NotTo(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(f.logs.lines).To(gomega.ContainElement(
+			gomega.ContainSubstring("caller=operator-session"),
 		))
 	})
 

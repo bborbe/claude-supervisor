@@ -90,7 +90,7 @@ and is not new — `spawn_agent`'s resume path already produced it.
 `manager-mode-headless`, `bg-session`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
 `liveness-unreadable`, `answer-path`,
 `role-map-key-missing`, `hold-window`, `goal-loop-unsupported`, `target-unsupported`, `in-flight`,
-`spawn-refused`, `vault-mismatch`, `start-failed`, `page-finished`.
+`spawn-refused`, `vault-mismatch`, `start-failed`, `page-finished`, `parked`, `no-caller-session`.
 
 `daemon-unreadable` is the one token that is **not** a property of the row it answers: the daemon
 could not read its own vault (typically macOS Full-Disk-Access was revoked by a binary upgrade), so
@@ -99,10 +99,10 @@ every row would fail identically. It is returned **once for the whole batch** �
 Each verdict also writes one log line:
 
 ```
-open: row=<vault>/<kind>/<name> role=<r> mode=<m> branch=<b> path=<p> window=<id|none> reason=<reason|-> bind=<action>:<sid>
+open: row=<vault>/<kind>/<name> role=<r> mode=<m> branch=<b> path=<p> window=<id|none> reason=<reason|-> caller=<sid|tick|-> force=<true|false> park=<marker|-> bind=<action>:<sid>
 ```
 
-`bind=<action>:<sid>` carries the endpoint's own page write and names the session it bound, so a tick-driven open leaves an artifact a reader can check without the verdict JSON. It is omitted entirely when the verdict's `bind` is null — a row that bound nothing must never read as a failed write.
+`caller=` is the calling session id (`tick` for the daemon's own open, `-` when a request carried none), `force=` the row's force flag and `park=` the park marker the row carried (`-` when not parked). They let an audit tell an operator's open from an agent's and see the park a forced open went over. `bind=<action>:<sid>` carries the endpoint's own page write and names the session it bound, so a tick-driven open leaves an artifact a reader can check without the verdict JSON. It is omitted entirely when the verdict's `bind` is null — a row that bound nothing must never read as a failed write.
 
 ## Response
 
@@ -194,7 +194,19 @@ match wins:
 2. **the sleep** — a `.sleeping` marker naming a future instant.
 3. **the defer** — a `defer_date` that has not passed.
 
-`force: true` overrides any park, and an unreadable marker still fails closed.
+`force: true` overrides a park ONLY with the operator's authority. The daemon accepts a forced
+open when any one holds:
+
+- the calling session is the operator's own (its session-ledger `role` is `human`);
+- the row carries the operator flag that keeps it running (`FlagKeepsRunning`: `flag: true` set by
+  `operator` or `legacy`, on a non-terminal page);
+- the row names `operator_card: <item-id>` and the attention store reports that card was answered
+  by the operator and its payload or context names this exact row (name and vault).
+
+An agent's or a manager's bare `force: true` is refused with reason `parked`; the refusal names
+the card route (`attention-ask post`) and never advises force. An unreadable marker, an unreadable
+session ledger or an unreadable attention card fails closed. A refused forced open writes nothing
+to the page.
 
 ## Vault-family guard
 

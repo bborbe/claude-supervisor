@@ -67,6 +67,13 @@ type OpenExecutorDeps struct {
 	// leaves the guard off, which is only correct in a test that does not exercise
 	// the park path; the daemon always wires one.
 	Park ParkReader
+	// CallerRole resolves the calling session's role from the session ledger.
+	// Nil (or an unreadable ledger) means unknown — and an unknown caller is
+	// never the operator, so a forced open is refused.
+	CallerRole CallerRoleReader
+	// OperatorCard checks the attention card named on a row. Nil means no card
+	// can authorize a forced open.
+	OperatorCard OperatorCardChecker
 	// Scripts runs the answer-tier probe.
 	Scripts ScriptRunner
 	// AnswerPathCheck answers whether the caller has an answer path before a
@@ -193,6 +200,7 @@ func (e *openExecutor) openRow(
 			OpenReasonNoCallerSession,
 			"no X-Claude-Code-Session-Id header, so this row has no calling session to record as its spawner",
 		))
+		stampVerdictProvenance(&verdict, mode, callerSessionID, row, "")
 		return e.finish(verdict)
 	}
 	key := openRowKey(row)
@@ -202,6 +210,7 @@ func (e *openExecutor) openRow(
 			Reason:  OpenReasonInFlight,
 			Message: fmt.Sprintf("another open of %s is in progress in this daemon", key),
 		})
+		stampVerdictProvenance(&verdict, mode, callerSessionID, row, "")
 		return e.finish(verdict)
 	}
 	defer e.release(key)
@@ -213,6 +222,7 @@ func (e *openExecutor) openRow(
 			Reason:  OpenReasonRowUnreadable,
 			Message: fmt.Sprintf("vault %q is not configured", row.Vault),
 		})
+		stampVerdictProvenance(&verdict, mode, callerSessionID, row, "")
 		return e.finish(verdict)
 	}
 
@@ -224,11 +234,13 @@ func (e *openExecutor) openRow(
 	if err := RefuseForeignVault(ctx, e.deps.OwnVault, row.Vault, vault.Path); err != nil {
 		verdict := newOpenVerdict(row)
 		verdict.refuse(OpenRefusal{Reason: OpenReasonVaultMismatch, Message: err.Error()})
+		stampVerdictProvenance(&verdict, mode, callerSessionID, row, "")
 		return e.finish(verdict)
 	}
 
-	facts := e.openRowFacts(ctx, *vault, row, mode)
+	facts := e.openRowFacts(ctx, *vault, row, mode, callerSessionID)
 	decision := DecideOpen(facts)
+	stampVerdictProvenance(&decision.Verdict, mode, callerSessionID, row, facts.Park.Marker)
 	if refusal := refuseFinishedTick(mode, facts.Page, decision); refusal != nil {
 		verdict := decision.Verdict
 		verdict.refuse(*refusal)
@@ -237,6 +249,29 @@ func (e *openExecutor) openRow(
 	return e.finish(
 		e.applyOpenDecision(ctx, sideCtx, *vault, row, facts.Page, decision, mode, callerSessionID),
 	)
+}
+
+// openCallerLabel renders the calling session for the log line: the session id,
+// "tick" for the daemon's own open, or "-" when a request carried none.
+func openCallerLabel(mode openCallerMode, callerSessionID string) string {
+	if mode == openModeTick {
+		return "tick"
+	}
+	return strings.TrimSpace(callerSessionID)
+}
+
+// stampVerdictProvenance puts the caller, the force flag and the park marker on
+// the verdict so the one log line carries who asked for what.
+func stampVerdictProvenance(
+	verdict *OpenVerdict,
+	mode openCallerMode,
+	callerSessionID string,
+	row OpenRow,
+	park string,
+) {
+	verdict.Caller = openCallerLabel(mode, callerSessionID)
+	verdict.Force = row.Force
+	verdict.Park = park
 }
 
 // refuseFinishedTick refuses an open the DAEMON asked for when the page is
@@ -278,6 +313,7 @@ func (e *openExecutor) openRowFacts(
 	vault Vault,
 	row OpenRow,
 	mode openCallerMode,
+	callerSessionID string,
 ) OpenRowFacts {
 	page := OpenPage{}
 	if mode == openModeTick && row.Page != nil {
@@ -289,15 +325,52 @@ func (e *openExecutor) openRowFacts(
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
 	park, parkErr := e.park(ctx, row, page)
+	callerRole, cardAnswered := e.openCallerAuthority(ctx, row, mode, callerSessionID)
 	return OpenRowFacts{
-		Row:     row,
-		Page:    page,
-		Live:    live,
-		LiveErr: liveErr,
-		PaneFor: e.paneLookup(ctx, pids),
-		Park:    park,
-		ParkErr: parkErr,
+		Row:                  row,
+		Page:                 page,
+		Live:                 live,
+		LiveErr:              liveErr,
+		PaneFor:              e.paneLookup(ctx, pids),
+		Park:                 park,
+		ParkErr:              parkErr,
+		CallerRole:           callerRole,
+		OperatorCardAnswered: cardAnswered,
 	}
+}
+
+// openCallerAuthority resolves the caller's role from the session ledger and
+// whether the operator answered the attention card named on the row for this
+// exact row. The tick (daemon) has no caller and therefore no operator
+// authority; an unreadable ledger or store is never operator authority.
+func (e *openExecutor) openCallerAuthority(
+	ctx context.Context,
+	row OpenRow,
+	mode openCallerMode,
+	callerSessionID string,
+) (string, bool) {
+	if mode != openModeRequest || strings.TrimSpace(callerSessionID) == "" {
+		return "", false
+	}
+	role := ""
+	if e.deps.CallerRole != nil {
+		resolved, err := e.deps.CallerRole.Role(ctx, callerSessionID)
+		if err != nil {
+			e.logf("WARNING: open: caller role read failed for %s: %v", callerSessionID, err)
+		} else {
+			role = resolved
+		}
+	}
+	cardAnswered := false
+	if strings.TrimSpace(row.OperatorCard) != "" && e.deps.OperatorCard != nil {
+		ok, err := e.deps.OperatorCard.OperatorAnsweredForRow(ctx, row.OperatorCard, row)
+		if err != nil {
+			e.logf("WARNING: open: operator card check failed for %s: %v", row.OperatorCard, err)
+		} else {
+			cardAnswered = ok
+		}
+	}
+	return role, cardAnswered
 }
 
 // park reads the subject's park state. A nil reader leaves the guard off; a
@@ -381,7 +454,7 @@ func (e *openExecutor) applyOpenDecision(
 	mode openCallerMode,
 	callerSessionID string,
 ) OpenVerdict {
-	e.logParkOverride(row, decision.ParkOverride)
+	e.logParkOverride(row, decision.ParkOverride, mode, callerSessionID, page)
 	verdict := e.applyOpenBranch(
 		ctx, sideCtx, vault, row, page, decision, mode, callerSessionID,
 	)
@@ -720,11 +793,25 @@ func parkOverrideMessage(park OpenPark) string {
 // logParkOverride records a `force` open's override in one log line, so an open
 // that ignored a park is never silent — even when the row is then refused for
 // an unrelated reason and its verdict message carries that refusal instead.
-func (e *openExecutor) logParkOverride(row OpenRow, override *OpenPark) {
+// The line names the caller and the row's flag/card provenance, so an audit can
+// tell the operator's own open from an agent's.
+func (e *openExecutor) logParkOverride(
+	row OpenRow,
+	override *OpenPark,
+	mode openCallerMode,
+	callerSessionID string,
+	page OpenPage,
+) {
 	if override == nil {
 		return
 	}
-	e.logf("open forced over %q %q row=%q", override.Marker, override.Instant, openRowKey(row))
+	e.logf("open forced over %q %q row=%q caller=%s force=%t flag=%q flag_set_by=%q card=%q",
+		override.Marker, override.Instant, openRowKey(row),
+		openCallerLabel(mode, callerSessionID), row.Force,
+		strings.TrimSpace(page.Fields["flag"]),
+		strings.TrimSpace(page.Fields["flag_set_by"]),
+		strings.TrimSpace(row.OperatorCard),
+	)
 }
 
 // logf writes through the injected logger, or log.Printf when none is given.

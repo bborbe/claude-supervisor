@@ -54,9 +54,17 @@ func openToolDefinitions() []any {
 							"name":       stringProp("the page title"),
 							"first_step": stringProp("optional text typed before the work command"),
 							"force": boolProp(
-								"open the row even though its subject is parked " +
-									"(a `.stopped` or unexpired `.sleeping` marker, or a future " +
-									"`defer_date`); the override is recorded in the verdict and the log",
+								"open a parked row anyway (a stand-down `running: false`, " +
+									"an unexpired `.sleeping` marker, or a future `defer_date`) — " +
+									"accepted only with the operator's authority: the operator's own " +
+									"session, the row's operator flag that keeps it running, or " +
+									"`operator_card` naming an attention card the operator answered " +
+									"for this exact row. An agent's bare force is refused; post an " +
+									"attention card for the operator to answer instead",
+							),
+							"operator_card": stringProp(
+								"id of an attention card the operator answered for this exact row; " +
+									"checked against the attention store, never taken on trust",
 							),
 						},
 						"required": []string{"kind", "vault", "name"},

@@ -1873,6 +1873,8 @@ func mountOpenSurface(
 		Headless:        rosterServer,
 		Runner:          pkg.ExecCommandRunner{},
 		Park:            pkg.NewSweepGateParkReader("", now),
+		CallerRole:      pkg.NewHTTPCallerRoleReader("", nil),
+		OperatorCard:    pkg.NewHTTPOperatorCardChecker("", nil),
 		Scripts:         pkg.ExecScriptRunner{},
 		AnswerPathCheck: pkg.AnswerPathCheck,
 		Stall:           stalls,
