@@ -119,12 +119,19 @@ func workerQuestionDeps() workerquestion.Deps {
 				if err != nil {
 					return "", "", "poll-failed"
 				}
+				// ⚠️ An answered card can still read `state: open`: the store records the
+				// answer on the item and moves it to `answered` only when the answer-return
+				// path delivers it to the producer. The answer check comes BEFORE the state
+				// check so a polling hook sees the operator's answer — measured 2026-12-30:
+				// card 56547aee… was answered `opt-a` by the operator at 20:19:44Z while the
+				// hook was polling, and the hook still timed out at 20:20:25Z because
+				// `state: open` short-circuited the loop.
+				if item.AnsweredBy != "" || item.Answer != nil {
+					return pkg.DescribeAnswer(item.Answer), item.AnsweredBy, "answered"
+				}
 				if item.State == "open" {
 					time.Sleep(2 * time.Second)
 					continue
-				}
-				if item.AnsweredBy != "" || item.Answer != nil {
-					return pkg.DescribeAnswer(item.Answer), item.AnsweredBy, "answered"
 				}
 				// DECLINED / HIDDEN / FAILED — none is an answer.
 				return "", "", item.State

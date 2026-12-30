@@ -44,4 +44,23 @@ var _ = ginkgo.Describe("worker-question", func() {
 		gomega.Expect(gotBody["interrupt_class"]).To(gomega.Equal("pick"))
 		gomega.Expect(gotBody["options"]).To(gomega.HaveLen(2))
 	})
+
+	ginkgo.It("reads an answered card whose state is still open", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"item_id":"item-1","state":"open",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"opt-a"}}`))
+		}))
+		defer server.Close()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", server.URL)
+
+		deps := workerQuestionDeps()
+		answer, answerer, terminal := deps.Poll("item-1", time.Now().Add(10*time.Second))
+		// ⚠️ The store records the answer on the card and moves it to `answered` only when the
+		// answer-return path delivers it; a card the operator answered reads `state: open` with
+		// `answered_by` set. The poll must read the answer, not loop on the state.
+		gomega.Expect(terminal).To(gomega.Equal("answered"))
+		gomega.Expect(answerer).To(gomega.Equal("operator"))
+		gomega.Expect(answer).To(gomega.Equal("option: opt-a"))
+	})
 })
