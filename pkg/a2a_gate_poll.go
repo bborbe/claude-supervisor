@@ -7,6 +7,8 @@ package pkg
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -89,6 +91,9 @@ type gateCard struct {
 	agentID string
 	gateID  string
 	tool    string
+	// fingerprint identifies the gate instance (agent, gate id, tool, input) so
+	// a reused gate id cannot reuse this card.
+	fingerprint string
 	// rejected is set once an answer on this card was refused as not the
 	// operator's, so the refusal is logged once and the card is not re-raised.
 	rejected bool
@@ -287,9 +292,11 @@ func (p *GateAnswerPoll) allowlisted(tool string) bool {
 // raiseOperatorCard posts an operator-tier gate as a `permission` card on the
 // local attention board, so the operator is asked instead of the gate timing out.
 //
-// One card per (agent, gate, tool) triple: a gate already tracked is not posted
-// again, and the stable dedup key lets a re-post after a daemon restart re-use
-// the still-open card instead of minting a second one for the same gate.
+// One card per gate instance (agent, gate id, tool, input fingerprint): a gate
+// already tracked is not posted again, and the stable dedup key lets a re-post
+// after a daemon restart re-use the still-open card instead of minting a second
+// one for the same gate, while a restarted worker that reuses a gate id — even
+// for the same tool — gets a fresh card because its input fingerprint differs.
 // Without a store the gate stays pending.
 func (p *GateAnswerPoll) raiseOperatorCard(
 	ctx context.Context,
@@ -299,7 +306,8 @@ func (p *GateAnswerPoll) raiseOperatorCard(
 	if p.store == nil {
 		return
 	}
-	key := gateCardKey(agent.AgentID, item.ID, item.ToolName)
+	fingerprint := gateFingerprint(agent.AgentID, item)
+	key := gateCardKey(agent.AgentID, item.ID, fingerprint)
 	if _, ok := p.cards[key]; ok {
 		return
 	}
@@ -307,7 +315,7 @@ func (p *GateAnswerPoll) raiseOperatorCard(
 		ProducerID:      gateCardProducerID,
 		ProducerKind:    "session",
 		LivenessRef:     "owner:" + gateCardProducerID,
-		DedupKey:        gateCardDedupKey(key, item.ToolName),
+		DedupKey:        gateCardDedupKey(key),
 		InterruptClass:  "approve",
 		Payload:         gateCardPayload(item),
 		AnswerMechanism: "permission",
@@ -324,10 +332,11 @@ func (p *GateAnswerPoll) raiseOperatorCard(
 		p.cards = map[string]gateCard{}
 	}
 	p.cards[key] = gateCard{
-		cardID:  itemID,
-		agentID: agent.AgentID,
-		gateID:  item.ID,
-		tool:    item.ToolName,
+		cardID:      itemID,
+		agentID:     agent.AgentID,
+		gateID:      item.ID,
+		tool:        item.ToolName,
+		fingerprint: fingerprint,
 	}
 	log.Printf(
 		"gate-asked item=%s agent=%s tool=%s card=%s",
@@ -349,7 +358,7 @@ func (p *GateAnswerPoll) reconcileCards(
 	}
 	pending := make(map[string]string, len(items))
 	for _, item := range items {
-		pending[item.ID] = item.ToolName
+		pending[item.ID] = gateFingerprint(agent.AgentID, item)
 	}
 	for key, card := range p.cards {
 		if card.agentID != agent.AgentID {
@@ -358,10 +367,10 @@ func (p *GateAnswerPoll) reconcileCards(
 		if ctx.Err() != nil {
 			return
 		}
-		// A gate id the worker no longer lists, or one now naming a different
-		// tool (a restarted worker reusing a gate id), makes the card stale: it is
-		// withdrawn so it cannot release a gate it was not asked about.
-		if tool, ok := pending[card.gateID]; !ok || tool != card.tool {
+		// A gate id the worker no longer lists, or one whose gate instance
+		// changed (a restarted worker reusing a gate id), makes the card stale: it
+		// is withdrawn so it cannot release a gate it was not asked about.
+		if fingerprint, ok := pending[card.gateID]; !ok || fingerprint != card.fingerprint {
 			p.withdrawCard(ctx, key, card)
 			continue
 		}
@@ -416,7 +425,7 @@ func (p *GateAnswerPoll) settleCard(
 		if !card.rejected {
 			p.cards[key] = gateCard{
 				cardID: card.cardID, agentID: card.agentID, gateID: card.gateID,
-				tool: card.tool, rejected: true,
+				tool: card.tool, fingerprint: card.fingerprint, rejected: true,
 			}
 			log.Printf(
 				"gate-poll rejected operator card=%s item=%s agent=%s: the answer is not the operator's (arm=%q resolved_by=%q)",
@@ -539,19 +548,33 @@ func cardCarriesAnswer(item AttentionItem) bool {
 	}
 }
 
-// gateCardKey is the one key a posted card is tracked under: the (agent, gate,
-// tool) triple, so a gate id reused for a different tool is a different entry
-// and cannot reuse the older card.
-func gateCardKey(agentID, gateID, tool string) string {
-	return agentID + "/" + gateID + "/" + tool
+// gateFingerprint identifies one gate instance: the agent, the gate id, the
+// tool and a hash of the request's input preview. A daemon restart sees the
+// same pending gate and gets the same fingerprint (so the still-open card is
+// reused), while a restarted worker that reuses a gate id — even for the same
+// tool — is a different instance and cannot inherit the older card or a stale
+// operator answer. Only the hash is stored; the preview itself is never
+// published.
+func gateFingerprint(agentID string, item GatePermissionItem) string {
+	sum := sha256.Sum256([]byte(
+		agentID + "\x00" + item.ID + "\x00" + item.ToolName + "\x00" + item.InputPreview,
+	))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
-// gateCardDedupKey names the card for an (agent, gate, tool) triple: stable, so
-// a daemon restart re-uses the still-open card instead of minting a second one
-// for the same gate, and tool-qualified, so a restarted worker that reuses a
-// gate id for a different tool cannot inherit the older card.
-func gateCardDedupKey(key, tool string) string {
-	return "a2a-gate-" + key + "/" + tool
+// gateCardKey is the one key a posted card is tracked under: the gate instance
+// fingerprint, so a reused gate id is a different entry and cannot reuse the
+// older card.
+func gateCardKey(agentID, gateID, fingerprint string) string {
+	return agentID + "/" + gateID + "/" + fingerprint
+}
+
+// gateCardDedupKey names the card for one gate instance: stable across a daemon
+// restart (the same pending gate re-uses the still-open card) and instance-
+// bound, so a restarted worker that reuses a gate id cannot inherit the older
+// card.
+func gateCardDedupKey(key string) string {
+	return "a2a-gate-" + key
 }
 
 // gateCardPayload names the tool the operator is asked about and nothing else.

@@ -469,6 +469,29 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		gomega.Expect(store.posted()[1].Payload).To(gomega.ContainSubstring("Write"))
 	})
 
+	ginkgo.It("raises a fresh card when a gate id is reused for the same tool with a different input", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		gomega.Expect(store.posted()).To(gomega.HaveLen(1))
+
+		worker.mu.Lock()
+		worker.items = []GatePermissionItem{{
+			ID:           "p1",
+			ToolName:     "NotebookEdit",
+			InputPreview: `{"notebook_path":"/tmp/.ssh/other_key"}`,
+		}}
+		worker.mu.Unlock()
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(store.closedIDs()).To(gomega.Equal([]string{"card-1"}))
+		gomega.Expect(store.posted()).To(gomega.HaveLen(2))
+		gomega.Expect(store.posted()[0].DedupKey).NotTo(gomega.Equal(store.posted()[1].DedupKey))
+	})
+
 	ginkgo.It("forgets a card the store refuses to close (4xx) instead of retrying forever", func() {
 		worker := newGateTestWorker(operatorTierItem("p1"))
 		defer worker.close()
