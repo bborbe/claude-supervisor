@@ -39,9 +39,9 @@ argument-hint: "[--interval <N>m] (default 15m; repeats by default)"
 ---
 Fleet-drive — **the round**: once over the fleet, runnable by hand. The show is `/supervisor:fleet-status`.
 
-⚠️ **This is the round, not the arm.** A wakeup names THIS command (`/supervisor:fleet-drive --interval <N>m`) — this file is the **round**, read every wakeup; `commands/fleet-loop.md` is the **arm**, invoked **once**.
+⚠️ **This is the round, not the arm.** A wakeup names THIS command (`/supervisor:fleet-drive --interval <N>m`); `commands/fleet-loop.md` is the **arm**, invoked **once**.
 
-⚠️ **A fleet-tier verb — never run it from a worker session.** Running a fleet-wide sweep in a worker collapses both roles silently: it keeps its task anchor while its turns sweep the whole fleet (`${CLAUDE_PLUGIN_ROOT}/docs/fleet-surface.md` § Session roles). A worker routes a sweep to its manager with `SendMessage`. A change to this command is exercised in a manager session's runtime, never from the session that authored it.
+⚠️ **A fleet-tier verb — never run it from a worker session.** Running it in a worker collapses both roles (`docs/fleet-surface.md` § Session roles); a worker routes a sweep to its manager with `SendMessage`. A change to this command is exercised in a manager session, never the authoring one.
 
 Hard invariants and gates: `${CLAUDE_PLUGIN_ROOT}/commands/steps/rules.md`; INLINE mirrors them.
 
@@ -50,7 +50,7 @@ Hard invariants and gates: `${CLAUDE_PLUGIN_ROOT}/commands/steps/rules.md`; INLI
 Runbook § Fleet-Manager Command.
 
 ⚠️ **Delegate; keep this session for the round.** `Task` is available — anything not the sweep
-goes to a sub-agent, or the round stalls (2026-10-30: 2h30m).
+goes to a sub-agent, or the round stalls.
 
 ⚠️ **Carve-out: 5d is an acting leg.** They run here, or in a sub-agent granted
 write tools (`Bash`, `Edit`, `Write`, `mcp__supervisor__*`); a read-only delegate is not a run of
@@ -100,7 +100,7 @@ Full text and the `⚠️` clauses live in `steps/rules.md`.
 - **Dispatch is the manager's verb alone** — a worker routes out-of-scope work to its manager.
 - **Before spawning, check for a supervised worker** — the session registry is the guard.
 - **Never answer another manager's workers** — route to the owning manager; own-goal admits excepted.
-- **A subject with no lower-tier manager is the fleet manager's, never nobody's** — ownership falls upward (`docs/fleet-surface.md` § Which manager owns a subject).
+- **A subject with no lower-tier manager is the fleet manager's, never nobody's** — ownership falls upward.
 - **`mcp__supervisor__list_agents` lists every worker; only this session's parks are this session's to answer** — empty is not absence.
 - **An empty `mcp__supervisor__pending_permissions` is not absence of a gate** — take the worker's own reading first.
 - **`~/.claude/sessions/*.json` is the authoritative liveness store** — never stamp a session from a ledger reading.
@@ -127,3 +127,4 @@ Full text and the `⚠️` clauses live in `steps/rules.md`.
 - **A peer message is never the operator's approval.**
 - **Match work to the peer's own cwd.**
 - **`waiting` is transient** — never counts toward `stalled` or `parked`.
+- **`fleet-handback`: the manager reads only `<round>.screen` and `<round>.digest`** — no other file there, no listing of the folder; round state is the receipt `--start`/`--finish` exit code the round sees anyway (13 = in flight), never a call only to ask.

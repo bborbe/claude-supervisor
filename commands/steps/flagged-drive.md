@@ -160,13 +160,23 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
 3. **Route every non-operator row, then dedup each operator row on its own.**
 
    ```bash
-   claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part routing > /tmp/flagged-routing.json
-   claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part render
+   claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part routing --state-dir "$STATE_DIR" > /tmp/flagged-routing.json
+   claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part render --state-dir "$STATE_DIR"
    ```
+
+   ⚠️ **`--state-dir` drops every open row already in `to-open.txt` or in the newest taken
+   `to-open.txt.<UTC>` file when that file is no older than one round window (60 minutes)** — the
+   rows the previous round's tail took to open. A row the round just opened is not listed again:
+   its session can exit before the next classify, and re-listing it would reopen it every round.
+   An older taken file is history and its rows are listed again, so a row whose session ended long
+   ago is never hidden. Both the routing `.open[]` and the render's open count are filtered, and
+   the dropped rows are counted in the render (`already opened: N row(s) opened last round, not
+   listed`) — never dropped silently.
 
    The `render` part prints the round's one line — `flagged drive: N operator card(s), O open
    request(s), M message(s), F fallback card(s), C check row(s)` — followed by one line per `check`
-   row, per `fallback` row (a `goal` / `drop blocker` with no live manager) and per cycle.
+   row, per `fallback` row (a `goal` / `drop blocker` with no live manager), per cycle and the
+   `already opened:` line when any row was dropped.
 
    **Route from `routing.json`, in this order:**
 

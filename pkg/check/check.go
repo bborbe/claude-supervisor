@@ -44,6 +44,7 @@ var registry = map[string]Func{
 	"goal-closure-no-abort":    runGoalClosureNoAbort,
 	"goal-row-clause":          runGoalRowClause,
 	"handback-keys":            runHandbackKeys,
+	"handback-reads":           runHandbackReads,
 	"handback-size":            runHandbackSize,
 	"headless-reap-close":      runHeadlessReapClose,
 	"inflight-limb":            runInflightLimb,

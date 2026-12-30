@@ -16,7 +16,7 @@ and the escalation, and writing the render to `<round>.render` plus the one-scre
 `<round>.screen` (`claude-wrapper fleet-screen --round <round> --session <your session id>`) —
 persists the round, and returns the ≤ 1 KB verdict plus the artifact paths. You keep rows 1, 11,
 13, 14, 17 and 19: the re-arm, the operator questions, the watchers, the voice and the round
-tail, and you print `<round>.screen` **after** that tail and never read `<round>.render`. After
+tail, and you print `<round>.screen` **after** that tail. In `fleet-handback` the manager reads only `<round>.screen` and `<round>.digest` — no other file there, no listing of the folder — and never reads `<round>.render`. Whether a round is finished or still in flight is the exit code of the receipt calls the round makes anyway, never those files: `manager-receipt --start --branch fleet` exits 13 with `ABSORBED … in flight` while the previous round's delegate has not handed back and 0 once it has; `manager-receipt --finish` exits 13 while this round's delegate has not handed back. Never call either only to ask — neither is read-only, and no read-only probe exists. After
 the tail's `manager-receipt --check` (and `--debt`) runs, append its verdict lines to both files
 with `claude-wrapper fleet-screen --round <round> --append-tail <path to the file holding the captured check output>`, then
 print `<round>.screen`. The split, and why the manager no longer reads the step files, is

@@ -8,14 +8,16 @@ user-invocable: false
 
 When: every tick
 
-⚠️ **Gate this leg on the round's debt — chain it, do not merely read it.** A round that skipped a step owes it, and running the easier legs ahead of what it owes is exactly how the 2026-10-31 rounds came to read as whole ones:
+⚠️ **Runs in `supervisor:fleet-round`, never in the manager session** — `payload=` and `<round>.freeable` are the delegate's; the manager reads only `<round>.screen` and `<round>.digest` in `fleet-handback` — no other file there, no listing of the folder.
+
+⚠️ **Gate this leg on the round's debt — chain it, do not merely read it.** A round that skipped a step owes it; running easier legs first is how the 2026-10-31 rounds came to read as whole ones:
 
 ```bash
 claude-wrapper manager-receipt --debt --subject "Fleet Manager" --branch fleet \
   && <dispatch this leg>
 ```
 
-Exit **12** means a step is still owed: print the `debt:` lines, **skip this leg, and carry on with the round — the tail still runs.** ⚠️ **Never end the round here.** Both this gate and step 19's `--check` rewrite the debt, so a round that stops here wedges nothing — the next round that does its work pays it by passing. What it loses is the **verdict**: this gate prints the `debt:` lines and `output-shape.md` item 11 renders them, so the step *names* do reach the operator, but only the tail names *why* each step was skipped and only the full output shape puts that beside the round's own report. Skipping the leg costs one leg; ending the round costs the sweep, the digest and the reason. Exit **0** means no debt — run the leg. ⚠️ **Exit 2 is a third state, not a clear one:** the gate could not read or write the debt file (it prints nothing to stdout, only a reason to stderr). Skip the leg and print that reason — never treat 2 as "no debt".
+Exit **12** means a step is still owed: print the `debt:` lines, **skip this leg, and carry on with the round — the tail still runs.** ⚠️ **Never end the round here.** Both this gate and step 19's `--check` rewrite the debt, so a round that stops here wedges nothing — the next round that does its work pays it by passing. What it loses is the **verdict**: this gate prints the `debt:` lines and `output-shape.md` item 11 renders them, so the step *names* do reach the operator, but only the tail names *why* each step was skipped and only the full output shape puts that beside the round's own report. Exit **0** means no debt — run the leg. ⚠️ **Exit 2 is a third state, not a clear one:** the gate could not read or write the debt file (it prints nothing to stdout, only a reason to stderr). Skip the leg and print that reason — never treat 2 as "no debt".
 
 ⚠️ **`--debt` judges the round IN PROGRESS, not the previous round's verdict.** It re-reads the receipt and the `.arms` ring, so a round that has already swept its digest (row 2) is not blocked by a debt it has paid, and a round that skipped the sweep *is* blocked — which is the prevention this gate exists for. A file-only read would invert both: it would gate the round after the skip and never the round that skipped.
 

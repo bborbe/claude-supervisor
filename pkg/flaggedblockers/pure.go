@@ -301,6 +301,9 @@ type Plan struct {
 	Cycles      []Cycle   `json:"cycles"`
 	Slot        *Slot     `json:"slot"`
 	RowCard     bool      `json:"row_card,omitempty"`
+	// OpenedSkipped is the number of open rows dropped by DropOpenedOpen because they were
+	// already queued or opened in the previous round; 0 when none were dropped.
+	OpenedSkipped int `json:"-"`
 }
 
 // Blocker is one end-of-chain blocker.
@@ -831,6 +834,9 @@ func RenderLines(plan *Plan) []string {
 			intToString(len(r.Message)) + " message(s), " +
 			intToString(len(r.Fallback)) + " fallback card(s), " +
 			intToString(len(r.RenderOnly)) + " check row(s)",
+	}
+	if plan.OpenedSkipped > 0 {
+		lines = append(lines, "  already opened: "+intToString(plan.OpenedSkipped)+" row(s) opened last round, not listed")
 	}
 	for _, b := range r.RenderOnly {
 		lines = append(lines, "  check: "+b.Name+" — "+b.Why)
