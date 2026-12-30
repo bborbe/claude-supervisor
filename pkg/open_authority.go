@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -28,18 +27,9 @@ type OperatorCardChecker interface {
 	OperatorAnsweredForRow(ctx context.Context, cardID string, row OpenRow) (bool, error)
 }
 
-// DefaultAuthorityStoreURL is the attention store when ATTENTION_STORE_URL is
-// unset — the same default every other attention client in the repo uses.
+// DefaultAuthorityStoreURL is the attention store when no base URL is passed —
+// the same default every other attention client in the repo uses.
 const DefaultAuthorityStoreURL = "http://localhost:18080"
-
-// authorityStoreURL resolves the attention store base URL.
-func authorityStoreURL() string {
-	base := strings.TrimRight(os.Getenv("ATTENTION_STORE_URL"), "/")
-	if base == "" {
-		base = DefaultAuthorityStoreURL
-	}
-	return base
-}
 
 // HTTPCallerRoleReader reads a session's role from the session-ledger endpoint.
 type HTTPCallerRoleReader struct {
@@ -49,9 +39,9 @@ type HTTPCallerRoleReader struct {
 
 // NewHTTPCallerRoleReader builds a reader over the attention store's
 // session-ledger endpoint.
-func NewHTTPCallerRoleReader(baseURL string, client *http.Client) *HTTPCallerRoleReader {
+func NewHTTPCallerRoleReader(baseURL string, client *http.Client) CallerRoleReader {
 	if baseURL == "" {
-		baseURL = authorityStoreURL()
+		baseURL = DefaultAuthorityStoreURL
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
@@ -99,9 +89,9 @@ type HTTPOperatorCardChecker struct {
 }
 
 // NewHTTPOperatorCardChecker builds a checker over the attention store.
-func NewHTTPOperatorCardChecker(baseURL string, client *http.Client) *HTTPOperatorCardChecker {
+func NewHTTPOperatorCardChecker(baseURL string, client *http.Client) OperatorCardChecker {
 	if baseURL == "" {
-		baseURL = authorityStoreURL()
+		baseURL = DefaultAuthorityStoreURL
 	}
 	if client == nil {
 		client = &http.Client{Timeout: 5 * time.Second}
@@ -151,7 +141,7 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 	if strings.TrimSpace(item.AnsweredAt) == "" {
 		return false, nil
 	}
-	if strings.EqualFold(strings.TrimSpace(item.AnsweredBy), "operator") == false {
+	if !strings.EqualFold(strings.TrimSpace(item.AnsweredBy), "operator") {
 		return false, nil
 	}
 	if len(item.Answer) == 0 || string(item.Answer) == "null" {

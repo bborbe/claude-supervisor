@@ -1481,7 +1481,7 @@ func startFleetFaces(
 		vaultIndexCache,
 	)
 	openExecutor, stalls := mountOpenSurface(mux, rosterServer, tabs, registry, vaults,
-		caps, ledger, now, openPaths, families, tabSpawnDirectory, ownerResolver)
+		caps, ledger, attentionURL, now, openPaths, families, tabSpawnDirectory, ownerResolver)
 	mux.Handle("/supervisor/mcp", rosterServer)
 	mux.Handle("/api/1.0/reload-fleet", handler.ReloadFleet(rosterServer))
 	mux.Handle("/api/1.0/fleet-slash-command", handler.FleetSlashCommand(rosterServer))
@@ -1838,6 +1838,7 @@ func mountOpenSurface(
 	vaults pkg.VaultLister,
 	caps pkg.SpawnCaps,
 	ledger pkg.LedgerReader,
+	attentionURL string,
 	now libtime.CurrentDateTimeGetter,
 	paths openScriptPaths,
 	families []pkg.FamilyConfig,
@@ -1873,8 +1874,8 @@ func mountOpenSurface(
 		Headless:        rosterServer,
 		Runner:          pkg.ExecCommandRunner{},
 		Park:            pkg.NewSweepGateParkReader("", now),
-		CallerRole:      pkg.NewHTTPCallerRoleReader("", nil),
-		OperatorCard:    pkg.NewHTTPOperatorCardChecker("", nil),
+		CallerRole:      pkg.NewHTTPCallerRoleReader(attentionURL, nil),
+		OperatorCard:    pkg.NewHTTPOperatorCardChecker(attentionURL, nil),
 		Scripts:         pkg.ExecScriptRunner{},
 		AnswerPathCheck: pkg.AnswerPathCheck,
 		Stall:           stalls,
