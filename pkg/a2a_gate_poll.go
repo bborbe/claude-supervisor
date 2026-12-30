@@ -156,6 +156,7 @@ func (p *GateAnswerPoll) pollOnce(ctx context.Context) {
 // errors and an item the guard refuses must not stop the tick or crash the
 // daemon.
 func (p *GateAnswerPoll) pollAgents(ctx context.Context, agents []*a2a.Agent) {
+	live := make(map[string]bool, len(agents))
 	for _, agent := range agents {
 		if ctx.Err() != nil {
 			return
@@ -163,7 +164,27 @@ func (p *GateAnswerPoll) pollAgents(ctx context.Context, agents []*a2a.Agent) {
 		if agent == nil || agent.State == "stopped" || agent.A2AURL == "" {
 			continue
 		}
+		live[agent.AgentID] = true
 		p.pollAgent(ctx, agent)
+	}
+	p.reconcileGoneAgents(ctx, live)
+}
+
+// reconcileGoneAgents withdraws the operator cards of agents that are no longer
+// live in the roster (gone, or stopped), so a card for a gate nobody is waiting
+// on leaves the board and its tracking entry does not leak.
+func (p *GateAnswerPoll) reconcileGoneAgents(ctx context.Context, live map[string]bool) {
+	if p.store == nil {
+		return
+	}
+	for key, card := range p.cards {
+		if ctx.Err() != nil {
+			return
+		}
+		if live[card.agentID] {
+			continue
+		}
+		p.withdrawCard(ctx, key, card)
 	}
 }
 
@@ -273,7 +294,7 @@ func (p *GateAnswerPoll) raiseOperatorCard(
 	if p.store == nil {
 		return
 	}
-	key := gateCardKey(agent.AgentID, item.ID)
+	key := gateCardKey(agent.AgentID, item.ID, item.ToolName)
 	if _, ok := p.cards[key]; ok {
 		return
 	}
@@ -321,9 +342,9 @@ func (p *GateAnswerPoll) reconcileCards(
 	if p.store == nil {
 		return
 	}
-	pending := make(map[string]bool, len(items))
+	pending := make(map[string]string, len(items))
 	for _, item := range items {
-		pending[item.ID] = true
+		pending[item.ID] = item.ToolName
 	}
 	for key, card := range p.cards {
 		if card.agentID != agent.AgentID {
@@ -332,7 +353,10 @@ func (p *GateAnswerPoll) reconcileCards(
 		if ctx.Err() != nil {
 			return
 		}
-		if !pending[card.gateID] {
+		// A gate id the worker no longer lists, or one now naming a different
+		// tool (a restarted worker reusing a gate id), makes the card stale: it is
+		// withdrawn so it cannot release a gate it was not asked about.
+		if tool, ok := pending[card.gateID]; !ok || tool != card.tool {
 			p.withdrawCard(ctx, key, card)
 			continue
 		}
@@ -491,9 +515,11 @@ func cardCarriesAnswer(item AttentionItem) bool {
 	return strings.TrimSpace(item.AnsweredAt) != ""
 }
 
-// gateCardKey is the one key a posted card is tracked under.
-func gateCardKey(agentID, gateID string) string {
-	return agentID + "/" + gateID
+// gateCardKey is the one key a posted card is tracked under: the (agent, gate,
+// tool) triple, so a gate id reused for a different tool is a different entry
+// and cannot reuse the older card.
+func gateCardKey(agentID, gateID, tool string) string {
+	return agentID + "/" + gateID + "/" + tool
 }
 
 // gateCardDedupKey names the card for an (agent, gate, tool) triple: stable, so

@@ -426,4 +426,42 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		gomega.Expect(store.posted()).To(gomega.HaveLen(2))
 		gomega.Expect(store.posted()[0].DedupKey).To(gomega.Equal(store.posted()[1].DedupKey))
 	})
+
+	ginkgo.It("withdraws the card when its agent leaves the roster", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		gomega.Expect(store.posted()).To(gomega.HaveLen(1))
+
+		useRoster()
+		poll.pollOnce(ctx)
+
+		gomega.Expect(store.closedIDs()).To(gomega.Equal([]string{"card-1"}))
+		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("withdraws the old card when a gate id is reused for a different tool", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		gomega.Expect(store.posted()).To(gomega.HaveLen(1))
+
+		worker.mu.Lock()
+		worker.items = []GatePermissionItem{{
+			ID:           "p1",
+			ToolName:     "Write",
+			InputPreview: `{"file_path":"/Users/x/.ssh/id_rsa","content":"x"}`,
+		}}
+		worker.mu.Unlock()
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(store.closedIDs()).To(gomega.Equal([]string{"card-1"}))
+		gomega.Expect(store.posted()).To(gomega.HaveLen(2))
+		gomega.Expect(store.posted()[1].Payload).To(gomega.ContainSubstring("Write"))
+	})
 })
