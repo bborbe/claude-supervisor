@@ -94,11 +94,12 @@ You have no anchor of your own and no conversation. Every fact about the session
    ```bash
    vault-cli task get "<task>" status --output json          # frontmatter, one key at a time
    grep -nE '^\s*- \[[ /]\]' "<vault>/<tasks_dir>/<task>.md" # every open row, verbatim
-   sed -n '/^# Progress/,$p' "<vault>/<tasks_dir>/<task>.md" | tail -40  # what ALREADY happened
+   vault-cli log tail "<task>" --vault "<vault>"            # what ALREADY happened — the log file
+   sed -n '/^# Progress/,$p' "<vault>/<tasks_dir>/<task>.md" | tail -40  # … and the page's older entries
    ```
    `vault-cli task get` takes `<task-name> <key>` and returns ONE frontmatter field — it cannot dump sections; called with a name alone it fails with `accepts 2 arg(s), received 1`.
 
-   **Read the Progress log before rating any row — it is not optional and it is not the checkboxes.** Boxes say what is unticked; Progress says what was already *done*, and on a resumed, compacted or peer-shared task those two disagree routinely. Acting on the boxes alone is how a finished step gets repeated.
+   **Read the log file and `# Progress` before rating any row — it is not optional and it is not the checkboxes.** Boxes say what is unticked; Progress says what was already *done*, and on a resumed, compacted or peer-shared task those two disagree routinely. Acting on the boxes alone is how a finished step gets repeated.
 
    Every unchecked `[ ]` / `[/]` in Success Criteria, Tasks and Definition of Done is a row. Add rows for work the window's `moved` shows but the file does not yet record — that gap is itself a row, and it is almost always doable now.
 
