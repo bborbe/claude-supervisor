@@ -31,20 +31,22 @@ The card itself is bounded: `expires_at` is the poll budget plus a 60 s grace, s
 
 ## Fail-open, and the coverage signal
 
-Every failure exits 0 and leaves the operator's modal in place: a store that is down, an unreadable payload, a **wizard** (more than one question — the same handover rule `agents/gate-relay-send.md` applies to panes), a non-worker session, a kill switch, an answer that names no option.
+Every seam failure exits 0 and leaves the operator's modal in place: a store that is down, an unreadable payload, a **wizard** (more than one question — the same handover rule `agents/gate-relay-send.md` applies to panes), a non-worker session, a kill switch, an answer that names no option.
+
+⚠️ **The timeout is the one arm that fails closed.** A card that was posted and stayed unanswered for the full poll budget (1020 s — the whole route to the operator) refuses the question instead of letting the modal render: the hook exits 2 with `TimeoutRefusalMessage` on stderr — the same wording as the headless park's timeout denial in `pkg/supervisor.go` — so the worker reads a refusal, never an answer, and silence never becomes consent. The record's `reason` stays `no_covering_manager` (the coverage-gap count keeps seeing it) and its `decision` is `deny`. The store's other non-answer terminals (`DECLINED` / `HIDDEN` / `NOT_OPERATOR_ANSWERED`) still allow the modal.
 
 Two reasons are recorded distinctly so a count cannot hide a defect:
 
 | `reason` | Meaning |
 |---|---|
 | `manager-answered` | the deny was returned; this is a success |
-| `no_covering_manager` | the card was posted and nobody answered inside the timeout — **the coverage gap** SC8's tab-worker leg counts |
-| `answer-named-no-option` | a manager answered, but the text named none of the question's labels |
+| `no_covering_manager` | the card was posted and nobody answered inside the timeout — the question is REFUSED (decision `deny`) — **the coverage gap** SC8's tab-worker leg counts |
+| `answer-named-no-option` | a manager answered, but the text named none of the question's labels — the modal renders |
 | `not-a-worker` / `operator-session` | the spawn ledger does not prove a worker, or proves `role: human` — the modal rendered untouched |
 | `not-a-tab-session` | a headless worker, which has its own park path |
 | `ledger-unreadable` | the spawn ledger could not be read; unknown is not worker |
 | `invalid-session-id` | the session id is not path-safe, so it is never used as a file name |
-| `DECLINED` / `HIDDEN` / `NOT_OPERATOR_ANSWERED` | the store's own non-answer terminals |
+| `DECLINED` / `HIDDEN` / `NOT_OPERATOR_ANSWERED` | the store's own non-answer terminals — the modal renders |
 
 Records land in `~/.local/state/claude-supervisor/worker-question-router/<session_id>.jsonl`; `SUPERVISOR_WORKER_QUESTION_ROUTER_STATE_DIR` overrides the directory.
 
