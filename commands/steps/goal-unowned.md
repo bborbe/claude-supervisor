@@ -12,7 +12,7 @@ When: before declaring any member task unowned
 
    ⚠️ **Only when the `supervisor` tools are bound in THIS session.**
 
-   - Tools bound → call `mcp__supervisor__list_agents` before concluding a member task has no owner. Interactive workers also appear in the roster (prefixed `⚙`); headless ones never do.
+   - Tools bound → call `mcp__supervisor__list_agents` with `{"compact": true}` before concluding a member task has no owner — the compact read omits each row's `last_message` and keeps `label`, `session_id` and `session_status`, the fields the ownership join reads. Interactive workers appear in the roster prefixed `⚙`; headless workers appear too (the roster's mode column reports `interactive` for both, so it cannot tell them apart — read `~/.claude/sessions/<pid>.json` for liveness).
    - Tools **not** bound → say so in the verdict, explicitly: *"roster-only — the supervisor check could not be run in this session."* Never let it read as though the check ran.
 
    Advisory, never a gate on dispatch. Install and traps: the supervisor install guide.

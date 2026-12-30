@@ -40,7 +40,7 @@ No command in the arguments: print the table above and stop.
 
 - **Session ids**: use them as given — full ids only. A value that is not a full session id
   (a prefix, a title, a label) is not resolved here: print the live sessions from
-  `mcp__supervisor__list_agents` (`session_id` and label) and stop. Never guess.
+  `mcp__supervisor__list_agents` with `{"compact": true}` (`session_id` and label) and stop. Never guess.
 - **`--all`**: every live session.
 - **No target**: stop and say a target is required. This command never defaults to the
   whole fleet.
