@@ -125,6 +125,8 @@ func (s *supervisor) Adopt(ctx context.Context) (AdoptReport, error) {
 				record.Multiplexer.ServerPID,
 				nil,
 			)
+			//nolint:gosec // the watcher follows the child for its lifetime, not the request
+			go s.watchPTYState(record.ID, record.Cwd)
 			report.Adopted = append(report.Adopted, record.ID)
 			continue
 		}
