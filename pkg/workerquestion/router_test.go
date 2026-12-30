@@ -98,6 +98,14 @@ func lastReason(h *harness) string {
 	return reason
 }
 
+func lastDecision(h *harness) string {
+	if len(h.recorded) == 0 {
+		return ""
+	}
+	decision, _ := h.recorded[len(h.recorded)-1]["decision"].(string)
+	return decision
+}
+
 var _ = ginkgo.Describe("the router", func() {
 	ginkgo.It("denies with the question's own label when a manager answered", func() {
 		h := newHarness()
@@ -107,11 +115,16 @@ var _ = ginkgo.Describe("the router", func() {
 		gomega.Expect(h.markerCall).To(gomega.Equal([]string{"s1|supervisor:gate-answerer"}))
 	})
 
-	ginkgo.It("names the coverage gap when nobody answered in time", func() {
+	ginkgo.It("refuses the question when nobody answered in time", func() {
 		h := newHarness()
 		h.answer, h.terminal = "", "timeout"
-		gomega.Expect(workerquestion.Main(context.Background(), h.deps())).To(gomega.Equal(workerquestion.ExitAllow))
+		gomega.Expect(workerquestion.Main(context.Background(), h.deps())).To(gomega.Equal(workerquestion.ExitDeny))
 		gomega.Expect(lastReason(h)).To(gomega.Equal("no_covering_manager"))
+		gomega.Expect(lastDecision(h)).To(gomega.Equal("deny"))
+		gomega.Expect(h.stderr.String()).To(gomega.Equal(workerquestion.TimeoutRefusalMessage(workerquestion.DefaultTimeout)))
+		gomega.Expect(h.stderr.String()).To(gomega.ContainSubstring("not answered within 17m0s"))
+		gomega.Expect(h.stderr.String()).NotTo(gomega.ContainSubstring(workerquestion.RelayPrefix))
+		gomega.Expect(h.markerCall).To(gomega.BeEmpty())
 	})
 
 	ginkgo.It("keeps an unusable answer out of the coverage count", func() {
