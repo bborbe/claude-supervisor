@@ -227,6 +227,10 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		poll.pollOnce(ctx)
 
 		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+
+		// A rejected answer is not re-raised as a fresh card on the next tick.
+		poll.pollOnce(ctx)
+		gomega.Expect(store.posted()).To(gomega.HaveLen(1))
 	})
 
 	ginkgo.It("does not release a card whose client reported automation", func() {
@@ -239,6 +243,25 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		store.answerWith("card-1", func(item *AttentionItem) {
 			automated := true
 			item.AnsweredClient.Automation = &automated
+		})
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not release a card whose client is not a local browser", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow")
+		store.answerWith("card-1", func(item *AttentionItem) {
+			item.AnsweredClient = &AttentionAnsweredClient{
+				UserAgent:  "curl/8.4.0",
+				RemoteAddr: "10.0.0.5:4444",
+			}
 		})
 
 		poll.pollOnce(ctx)

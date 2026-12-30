@@ -188,8 +188,9 @@ type AttentionItem struct {
 	// every other mechanism. It is the store's own field, the one podattention.Judge
 	// reads; an answer on a permission card releases only with it AND ResolvedBy.
 	Decision string `json:"decision"`
-	// ResolvedBy names the answering arm. A non-empty value is a SESSION's
-	// resolution, never operator consent — the board's JavaScript never sends it.
+	// ResolvedBy is which session resolved the item: a non-empty value is a
+	// session's resolution (or a store-derived `invocation:` resolver), never
+	// operator consent. The operator's own board answer carries none.
 	ResolvedBy string `json:"resolved_by"`
 	// AnsweredClient is the store-written evidence of the answering client. It is
 	// the field that tells an operator's board click from a scripted one.

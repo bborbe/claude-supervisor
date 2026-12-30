@@ -89,6 +89,9 @@ type gateCard struct {
 	agentID string
 	gateID  string
 	tool    string
+	// rejected is set once an answer on this card was refused as not the
+	// operator's, so the refusal is logged once and the card is not re-raised.
+	rejected bool
 }
 
 // gateCardTTL is how long an operator card stays answerable — the worker's own
@@ -355,11 +358,27 @@ func (p *GateAnswerPoll) settleCard(
 	}
 	decision, ok := gateCardDecision(item)
 	if !ok {
-		// A card that closed without a verdict (expired, or withdrawn by someone
-		// else) is forgotten so the next tick raises a fresh one; the gate stays
-		// pending on the worker meanwhile.
-		if item.State != "open" {
+		if item.State == "open" {
+			return
+		}
+		// An answer that is not the operator's (a non-operator arm, a session's
+		// resolved_by, an automated client) does not release the gate, and the card
+		// stays tracked so the next tick does not mint a fresh one for the same
+		// gate. A card closed with no answer at all is forgotten, so the gate is
+		// raised again.
+		if item.Decision == "" {
 			delete(p.cards, key)
+			return
+		}
+		if !card.rejected {
+			p.cards[key] = gateCard{
+				cardID: card.cardID, agentID: card.agentID, gateID: card.gateID,
+				tool: card.tool, rejected: true,
+			}
+			log.Printf(
+				"gate-poll rejected operator card=%s item=%s agent=%s: the answer is not the operator's (arm=%q resolved_by=%q)",
+				card.cardID, card.gateID, agent.AgentID, item.AnsweredBy, item.ResolvedBy,
+			)
 		}
 		return
 	}
@@ -419,10 +438,9 @@ func gateCardDecision(item AttentionItem) (string, bool) {
 	if !operatorArm(item.AnsweredBy) {
 		return "", false
 	}
-	if item.AnsweredClient == nil {
-		return "", false
-	}
-	if item.AnsweredClient.Automation != nil && *item.AnsweredClient.Automation {
+	// The same client check the repo's operator-answer predicate applies: a
+	// browser user agent, a loopback remote address and no automation flag.
+	if !operatorClient(item.AnsweredClient) {
 		return "", false
 	}
 	return item.Decision, true
