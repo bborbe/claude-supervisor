@@ -119,14 +119,16 @@ func workerQuestionDeps() workerquestion.Deps {
 				if err != nil {
 					return "", "", "poll-failed"
 				}
-				// ⚠️ An answered card can still read `state: open`: the store records the
-				// answer on the item and moves it to `answered` only when the answer-return
-				// path delivers it to the producer. The answer check comes BEFORE the state
-				// check so a polling hook sees the operator's answer — measured 2026-12-30:
-				// card 56547aee… was answered `opt-a` by the operator at 20:19:44Z while the
-				// hook was polling, and the hook still timed out at 20:20:25Z because
-				// `state: open` short-circuited the loop.
-				if item.AnsweredBy != "" || item.Answer != nil {
+				// ⚠️ The repo's canonical HELD/reopened rule (answeredattribution.Classify,
+				// a2a_gate_poll.cardCarriesAnswer): an open card is a HELD answer only when
+				// the store recorded an answer (`answered_at`) and the delivery did not fail
+				// back (`answer_delivery: failed_returned` is a reopened card — still a live
+				// gate, never an answer); a closed card is an answer only when `answered_at`
+				// is set (a close is a clear, not an answer). Measured 2026-12-30: card
+				// 56547aee… was answered `opt-a` by the operator at 20:19:44Z while the hook
+				// was polling and the hook still timed out because `state: open`
+				// short-circuited the loop.
+				if cardCarriesAnswer(item) {
 					return pkg.DescribeAnswer(item.Answer), item.AnsweredBy, "answered"
 				}
 				if item.State == "open" {
@@ -143,6 +145,30 @@ func workerQuestionDeps() workerquestion.Deps {
 		Record: func(entry map[string]any) {
 			recordWorkerQuestion(stateDir, entry)
 		},
+	}
+}
+
+// cardCarriesAnswer mirrors the repo's canonical HELD/reopened rule
+// (`answeredattribution.Classify`, `a2a_gate_poll.cardCarriesAnswer`).
+//
+//   - `answered` — the answer was delivered; it is an answer.
+//   - `closed` — an answer only when `answered_at` is set: a close is a clear, not an answer.
+//   - `open` — a HELD answer when `answered_at` is set and the delivery did not fail back
+//     (`answer_delivery: failed_returned` is a reopened card — a live gate, never an answer).
+//   - anything else — not an answer.
+func cardCarriesAnswer(item pkg.AttentionItem) bool {
+	switch item.State {
+	case "answered":
+		return true
+	case "closed":
+		return strings.TrimSpace(item.AnsweredAt) != ""
+	case "open":
+		if item.AnswerDelivery == "failed_returned" {
+			return false
+		}
+		return strings.TrimSpace(item.AnsweredAt) != ""
+	default:
+		return false
 	}
 }
 
