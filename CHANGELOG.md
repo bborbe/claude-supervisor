@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.617.0
 
 - feat: **a wrapper-owned PTY session's `generating` / `idle` state is derived from its transcript's last turn marker.** A TUI child emits no stream-json event stream, so the session read `idle` for its whole life. `watchPTYState` follows the session transcript by session id (resolved from the spawn cwd, glob fallback) with an offset-aware scan over the whole file — not a 256 KB tail read, which missed a long turn's turn-start `user` entry at offset 945 — and folds the last marker among `user`, `assistant` and `system/turn_duration` into the session row: `user` / `assistant` → `generating`, `turn_duration` → `idle`, a partial trailing line read only once complete, a file that shrank re-read from zero. It starts for a spawned and for an adopted PTY child, never overwrites an exited child, and stops when the child exits. Change set: `pkg/pty_state.go`, `pkg/pty_spawn.go`, `pkg/adopt.go`, `pkg/pty_state_test.go`, `CHANGELOG.md`. Task: e2a11330-a7a4-45ef-855e-7c86bcf1ec65
 
