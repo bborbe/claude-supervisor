@@ -22,12 +22,13 @@ import (
 // fakeGateCardStore is the local attention board the poll raises an
 // operator-tier gate on. It records every card and lets a test answer one.
 type fakeGateCardStore struct {
-	mu      sync.Mutex
-	posts   []AttentionPostRequest
-	items   map[string]AttentionItem
-	closed  []string
-	nextID  int
-	postErr error
+	mu       sync.Mutex
+	posts    []AttentionPostRequest
+	items    map[string]AttentionItem
+	closed   []string
+	nextID   int
+	postErr  error
+	fetchErr error
 }
 
 func newFakeGateCardStore() *fakeGateCardStore {
@@ -53,6 +54,9 @@ func (f *fakeGateCardStore) Post(
 func (f *fakeGateCardStore) Fetch(_ context.Context, itemID string) (AttentionItem, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.fetchErr != nil {
+		return AttentionItem{}, f.fetchErr
+	}
 	return f.items[itemID], nil
 }
 
@@ -345,5 +349,81 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 
 		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
 		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("releases a held card (open with answered_at) on the operator's answer", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow")
+		store.answerWith("card-1", func(item *AttentionItem) {
+			item.State = "open"
+			item.AnsweredAt = "2026-12-30T19:00:00Z"
+		})
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.Equal([]gateAnswer{{
+			ID:      "p1",
+			Allow:   true,
+			Message: "answered on the attention board",
+		}}))
+	})
+
+	ginkgo.It("does not release a card reopened after a failed delivery", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow")
+		store.answerWith("card-1", func(item *AttentionItem) {
+			item.State = "open"
+			item.AnsweredAt = "2026-12-30T19:00:00Z"
+			item.AnswerDelivery = "failed_returned"
+		})
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("closes the card once its verdict is posted to the worker", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow")
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.HaveLen(1))
+		gomega.Expect(store.closedIDs()).To(gomega.Equal([]string{"card-1"}))
+	})
+
+	ginkgo.It("forgets a pruned card so the pending gate is raised again", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.mu.Lock()
+		store.fetchErr = &AttentionStoreError{Code: 404}
+		store.mu.Unlock()
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring("was pruned"))
+
+		store.mu.Lock()
+		store.fetchErr = nil
+		store.mu.Unlock()
+		poll.pollOnce(ctx)
+		gomega.Expect(store.posted()).To(gomega.HaveLen(2))
+		gomega.Expect(store.posted()[0].DedupKey).To(gomega.Equal(store.posted()[1].DedupKey))
 	})
 })

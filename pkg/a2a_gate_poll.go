@@ -261,9 +261,10 @@ func (p *GateAnswerPoll) allowlisted(tool string) bool {
 // raiseOperatorCard posts an operator-tier gate as a `permission` card on the
 // local attention board, so the operator is asked instead of the gate timing out.
 //
-// One card per (agent, gate) pair: a gate already tracked is not posted again,
-// and the dedup key names the pair so a re-post after a daemon restart cannot
-// mint a second card for the same gate. Without a store the gate stays pending.
+// One card per (agent, gate, tool) triple: a gate already tracked is not posted
+// again, and the stable dedup key lets a re-post after a daemon restart re-use
+// the still-open card instead of minting a second one for the same gate.
+// Without a store the gate stays pending.
 func (p *GateAnswerPoll) raiseOperatorCard(
 	ctx context.Context,
 	agent *a2a.Agent,
@@ -280,7 +281,7 @@ func (p *GateAnswerPoll) raiseOperatorCard(
 		ProducerID:      gateCardProducerID,
 		ProducerKind:    "session",
 		LivenessRef:     "owner:" + gateCardProducerID,
-		DedupKey:        gateCardDedupKey(key, p.now()),
+		DedupKey:        gateCardDedupKey(key, item.ToolName),
 		InterruptClass:  "approve",
 		Payload:         gateCardPayload(item),
 		AnswerMechanism: "permission",
@@ -350,6 +351,19 @@ func (p *GateAnswerPoll) settleCard(
 ) {
 	item, err := p.store.Fetch(ctx, card.cardID)
 	if err != nil {
+		// A pruned card (404) is gone for good: forget the entry so the next
+		// tick re-raises a card for the still-pending gate instead of retrying a
+		// dead card id every tick forever. Any other error is a store fault and
+		// the entry is kept for the next tick.
+		var storeErr *AttentionStoreError
+		if errors.As(err, &storeErr) && storeErr.Code == http.StatusNotFound {
+			delete(p.cards, key)
+			log.Printf(
+				"gate-poll operator card=%s item=%s agent=%s was pruned — forgotten",
+				card.cardID, card.gateID, agent.AgentID,
+			)
+			return
+		}
 		log.Printf(
 			"gate-poll fetch operator card=%s item=%s agent=%s failed: %v",
 			card.cardID, card.gateID, agent.AgentID, err,
@@ -395,6 +409,15 @@ func (p *GateAnswerPoll) settleCard(
 		return
 	}
 	delete(p.cards, key)
+	// The verdict has reached the worker; retire the card so the board does not
+	// keep an answered card for a gate that is already settled. A close failure
+	// is logged only — the release has already happened.
+	if err := p.store.Close(ctx, card.cardID); err != nil {
+		log.Printf(
+			"gate-poll close operator card=%s item=%s agent=%s after verdict failed: %v",
+			card.cardID, card.gateID, agent.AgentID, err,
+		)
+	}
 	log.Printf(
 		"gate-answered item=%s daemon=claude-wrapper-%d tool=%s allow=%t board=%s",
 		card.gateID, os.Getpid(), card.tool, allow, card.cardID,
@@ -422,11 +445,19 @@ func (p *GateAnswerPoll) withdrawCard(ctx context.Context, key string, card gate
 // It applies the repo's operator-answer model (pkg/open_authority.go): the arm
 // is an operator arm, `resolved_by` is EMPTY — a non-empty value is a session's
 // resolution, never operator consent, and the board's JavaScript never sends it
-// — and the store-written client carries no positive automation flag. Requiring
-// resolved_by would refuse the operator's own board click and let any arm
-// release an operator-tier gate.
+// — and the store-written client passes operatorClient (a browser user agent, a
+// loopback remote address and no automation flag). Requiring resolved_by would
+// refuse the operator's own board click and let any arm release an
+// operator-tier gate.
+//
+// The answer may be settled (`state: answered`) or HELD: the store keeps an
+// answered permission card open with `answered_at` set until a delivery arm
+// observes delivery, and this poll is the card's consumer, not a delivery arm
+// (pkg/answeredattribution/pure.go treats the held shape as an answer too). A
+// card reopened after a failed delivery (`answer_delivery: failed_returned`) is
+// a live gate again.
 func gateCardDecision(item AttentionItem) (string, bool) {
-	if item.State != "answered" {
+	if !cardCarriesAnswer(item) {
 		return "", false
 	}
 	if item.Decision != "allow" && item.Decision != "deny" {
@@ -438,12 +469,26 @@ func gateCardDecision(item AttentionItem) (string, bool) {
 	if !operatorArm(item.AnsweredBy) {
 		return "", false
 	}
-	// The same client check the repo's operator-answer predicate applies: a
-	// browser user agent, a loopback remote address and no automation flag.
 	if !operatorClient(item.AnsweredClient) {
 		return "", false
 	}
 	return item.Decision, true
+}
+
+// cardCarriesAnswer reports whether the card carries a recorded answer: settled
+// `answered`, or HELD — `state: open` with `answered_at` set and not reopened by
+// a failed delivery.
+func cardCarriesAnswer(item AttentionItem) bool {
+	if item.State == "answered" {
+		return true
+	}
+	if item.State != "open" {
+		return false
+	}
+	if item.AnswerDelivery == "failed_returned" {
+		return false
+	}
+	return strings.TrimSpace(item.AnsweredAt) != ""
 }
 
 // gateCardKey is the one key a posted card is tracked under.
@@ -451,11 +496,12 @@ func gateCardKey(agentID, gateID string) string {
 	return agentID + "/" + gateID
 }
 
-// gateCardDedupKey salts the pair with the post's own timestamp: a worker's gate
-// id is local to its process, so a restarted worker reusing one inside the card
-// TTL must not inherit an older open card.
-func gateCardDedupKey(key string, at time.Time) string {
-	return fmt.Sprintf("a2a-gate-%s-%d", key, at.UnixNano())
+// gateCardDedupKey names the card for an (agent, gate, tool) triple: stable, so
+// a daemon restart re-uses the still-open card instead of minting a second one
+// for the same gate, and tool-qualified, so a restarted worker that reuses a
+// gate id for a different tool cannot inherit the older card.
+func gateCardDedupKey(key, tool string) string {
+	return "a2a-gate-" + key + "/" + tool
 }
 
 // gateCardPayload names the tool the operator is asked about and nothing else.
