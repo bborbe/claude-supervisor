@@ -49,6 +49,8 @@ func NewHTTPOperatorCardChecker(baseURL string, client *http.Client) OperatorCar
 // kind, vault and name). Anything unreadable is false — the check fails closed.
 //
 // The answer must be the operator's own voice and carry the store's evidence:
+//   - the answer is a delivered one (`answer_delivery: delivered`) — a card
+//     reopened after a failed delivery still carries its old answer fields;
 //   - the answer's `answerer` is not `manager` (absent reads as the operator's);
 //   - `answered_by` is one of the operator arms (`operator`, or the board's
 //     `attention-board` arm — `answered_by` is a caller declaration, so it is
@@ -95,6 +97,7 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 		AnsweredAt     string          `json:"answered_at"`
 		AnsweredBy     string          `json:"answered_by"`
 		ResolvedBy     string          `json:"resolved_by"`
+		AnswerDelivery string          `json:"answer_delivery"`
 		AnsweredClient *struct {
 			UserAgent  string `json:"user_agent"`
 			RemoteAddr string `json:"remote_addr"`
@@ -110,6 +113,11 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 		return false, errors.Wrapf(ctx, err, "decode attention card")
 	}
 	if strings.TrimSpace(item.AnsweredAt) == "" {
+		return false, nil
+	}
+	// A card reopened after a failed delivery still carries its old answer
+	// fields; only an answer the store recorded as delivered counts.
+	if strings.TrimSpace(item.AnswerDelivery) != "delivered" {
 		return false, nil
 	}
 	if len(item.Answer) == 0 || string(item.Answer) == "null" {
@@ -199,10 +207,12 @@ func cardNamesRow(
 		if subject.Name != row.Name {
 			return false
 		}
-		if row.Vault != "" && subject.Vault != "" && subject.Vault != row.Vault {
+		// An absent subject vault or kind is not a wildcard: the subject must
+		// name the same vault and kind the row carries.
+		if row.Vault != "" && subject.Vault != row.Vault {
 			return false
 		}
-		if row.Kind != "" && subject.Kind != "" && subject.Kind != row.Kind {
+		if row.Kind != "" && subject.Kind != row.Kind {
 			return false
 		}
 		return true

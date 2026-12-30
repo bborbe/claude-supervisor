@@ -29,7 +29,7 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 	}
 
 	const boardAnswer = `{"payload":"open this row?","context":"",` +
-		`"answered_at":"2026-12-30T09:00:00Z","answered_by":"attention-board",` +
+		`"answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"attention-board",` +
 		`"answer":{"kind":"option","value":"yes","answerer":"operator"},` +
 		`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh) Chrome/159.0","remote_addr":"127.0.0.1:51848","automation":false},` +
 		`"subject":{"kind":"topic","vault":"private-personal","name":"Development Pipeline Throughput"}}`
@@ -42,7 +42,7 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 
 	ginkgo.It("accepts an operator arm with an exact obsidian link", func() {
 		body := `{"payload":"pick","context":"Task: [Development Pipeline Throughput](obsidian://open?vault=private-personal&file=23%20Topics%2FDevelopment%20Pipeline%20Throughput)",` +
-			`"answered_at":"2026-12-30T09:00:00Z","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+			`"answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
 			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:51848","automation":false}}`
 		ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -50,7 +50,7 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 	})
 
 	ginkgo.It("refuses a manager answerer", func() {
-		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 			`"answered_by":"operator","answer":{"kind":"option","value":"yes","answerer":"manager"},` +
 			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:51848","automation":false}}`
 		ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
@@ -59,7 +59,7 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 	})
 
 	ginkgo.It("refuses a CLI answer with a declared operator arm", func() {
-		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 			`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
 			`"answered_client":{"user_agent":"curl/8.7.1","remote_addr":"127.0.0.1:51848","automation":false}}`
 		ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
@@ -68,7 +68,7 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 	})
 
 	ginkgo.It("refuses an answer resolved by a session id", func() {
-		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 			`"answered_by":"operator","resolved_by":"11111111-1111-1111-1111-111111111111",` +
 			`"answer":{"kind":"option","value":"yes"},` +
 			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:51848","automation":false}}`
@@ -83,7 +83,7 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"10.0.0.5:1","automation":false}`,
 			`"answered_client":null`,
 		} {
-			body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` + client + `}`
 			ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -94,14 +94,14 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 	ginkgo.It("refuses a card for a longer-named row", func() {
 		bodies := []string{
 			`{"payload":"pick","context":"private-personal/topic/Development Pipeline Throughput Planning",` +
-				`"answered_at":"2026-12-30T09:00:00Z","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
-			`{"payload":"pick","context":"","answered_at":"2026-12-30T09:00:00Z","answered_by":"operator",` +
+			`{"payload":"pick","context":"","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"operator",` +
 				`"answer":{"kind":"option","value":"yes"},` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false},` +
 				`"subject":{"kind":"topic","vault":"private-personal","name":"Development Pipeline Throughput Planning"}}`,
 			`{"payload":"pick","context":"Development Pipeline Throughput Planning",` +
-				`"answered_at":"2026-12-30T09:00:00Z","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
 		}
 		for _, body := range bodies {
@@ -114,21 +114,38 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 	ginkgo.It("refuses an unanswered, declined, unknown or non-object answer", func() {
 		bodies := []string{
 			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_by":"operator"}`,
-			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 				`"answered_by":"operator","answer":{"kind":"option","value":"decline"},` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
-			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 				`"answered_by":"operator","answer":{"kind":"hidden","value":""},` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
-			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 				`"answered_by":"operator","answer":{"kind":"option","value":"nope, wait"},` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
-			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 				`"answered_by":"operator","answer":{"kind":"text","value":"yes"},` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
-			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
 				`"answered_by":"operator","answer":"yes",` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"failed_returned",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"failed_closed",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false},` +
+				`"subject":{"kind":"topic","vault":"","name":"Development Pipeline Throughput"}}`,
+			`{"payload":"pick","context":"","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false},` +
+				`"subject":{"kind":"","vault":"private-personal","name":"Development Pipeline Throughput"}}`,
 		}
 		for _, body := range bodies {
 			ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
