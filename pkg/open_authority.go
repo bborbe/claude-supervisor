@@ -115,7 +115,7 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 	if len(item.Answer) == 0 || string(item.Answer) == "null" {
 		return false, nil
 	}
-	if isDeclinedAnswer(item.Answer) {
+	if !isOperatorConsentAnswer(item.Answer) {
 		return false, nil
 	}
 	if answererOf(item.Answer) == "manager" {
@@ -283,9 +283,10 @@ func cardLinksRow(text string, row OpenRow) bool {
 	}
 }
 
-// isDeclinedAnswer reports an answer that refused the ask rather than granting
-// it (a skip, a decline or a hidden answer is never operator consent).
-func isDeclinedAnswer(raw json.RawMessage) bool {
+// isOperatorConsentAnswer reports whether the answer positively grants the ask.
+// It fails CLOSED: only a recognised consent shape counts, so an unknown answer
+// shape or a negative wording outside any list is never treated as consent.
+func isOperatorConsentAnswer(raw json.RawMessage) bool {
 	var answer struct {
 		Kind  string `json:"kind"`
 		Value string `json:"value"`
@@ -293,12 +294,13 @@ func isDeclinedAnswer(raw json.RawMessage) bool {
 	if err := json.Unmarshal(raw, &answer); err != nil {
 		return false
 	}
-	switch strings.ToLower(strings.TrimSpace(answer.Kind)) {
-	case "hidden", "decline", "declined", "skip", "dismiss", "dismissed":
-		return true
+	if strings.ToLower(strings.TrimSpace(answer.Kind)) != "option" {
+		return false
 	}
 	switch strings.ToLower(strings.TrimSpace(answer.Value)) {
-	case "decline", "declined", "skip", "not now", "no", "hidden":
+	case "yes", "open", "open it", "open now", "force", "force open",
+		"confirm", "confirmed", "approve", "approved", "go", "do it",
+		"run it", "ok", "okay":
 		return true
 	}
 	return false

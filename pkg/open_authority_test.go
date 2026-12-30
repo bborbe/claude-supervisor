@@ -111,7 +111,7 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 		}
 	})
 
-	ginkgo.It("refuses an unanswered, declined or hidden card", func() {
+	ginkgo.It("refuses an unanswered, declined, unknown or non-object answer", func() {
 		bodies := []string{
 			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_by":"operator"}`,
 			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
@@ -119,6 +119,15 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
 			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
 				`"answered_by":"operator","answer":{"kind":"hidden","value":""},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"nope, wait"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+				`"answered_by":"operator","answer":{"kind":"text","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+				`"answered_by":"operator","answer":"yes",` +
 				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
 		}
 		for _, body := range bodies {

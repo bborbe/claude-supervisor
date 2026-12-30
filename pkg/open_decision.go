@@ -144,10 +144,10 @@ type OpenRow struct {
 	Name      string `json:"name"`
 	FirstStep string `json:"first_step"`
 	// Force opens a parked row anyway. It is per-row and explicit: a caller must
-	// ask for it by name, and the open records the override. An agent or manager
-	// caller may force only when the row carries the operator's flag that keeps
-	// it running or when OperatorCard names an attention card the operator
-	// answered for this exact row; the operator's own session may always force.
+	// ask for it by name, and the open records the override. A caller may force
+	// only when the row carries the operator's flag that keeps it running or when
+	// OperatorCard names an attention card the operator answered for this exact
+	// row; no caller-supplied session identity is trusted.
 	Force bool `json:"force,omitempty"`
 	// OperatorCard is the attention card id the caller claims the operator
 	// answered for this row. It is not taken on trust: the executor reads the
@@ -382,12 +382,12 @@ func decideOpenPage(decision *OpenDecision, facts OpenRowFacts) bool {
 //
 // A subject carrying an unexpired `.sleeping`, a future `defer_date`, or a
 // stand-down (`running: false` not lifted by the operator's flag) is parked.
-// `force: true` on the row overrides the park ONLY when the caller has the
-// operator's authority: the operator's own session (ledger role human), the
-// row's operator flag that keeps it running (FlagKeepsRunning), or an
-// attention card the operator answered for this exact row. An agent's or a
-// manager's bare force is refused, and the refusal names the card route instead
-// of advising force. An unreadable marker refuses too: the guard fails closed.
+// `force: true` on the row overrides the park ONLY when the row carries the
+// operator's authority: the operator flag that keeps it running
+// (FlagKeepsRunning) or an attention card the operator answered for this exact
+// row. No caller-supplied session identity is trusted. A bare force is refused,
+// and the refusal names the card route instead of advising force. An unreadable
+// marker refuses too: the guard fails closed.
 func decideOpenPark(decision *OpenDecision, facts OpenRowFacts) bool {
 	if facts.ParkErr != nil {
 		return refuseOpen(decision, OpenReasonParked,

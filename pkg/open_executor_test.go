@@ -987,6 +987,23 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		}
 	})
 
+	// An unreadable card store fails closed: the card is never consent.
+	ginkgo.It("refuses a forced open when the card check errors", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTaskTestFolder, "T", "running: false")
+		f.operatorCard.err = stderrors.New("attention store unreachable")
+		f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
+		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
+			{Kind: OpenKindTask, Vault: "v1", Name: "T", Force: true, OperatorCard: "card-1"},
+		}, "agent-session")
+		gomega.Expect(verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(f.logs.lines).To(gomega.ContainElement(
+			gomega.ContainSubstring("operator card check failed"),
+		))
+	})
+
 	// No caller-supplied identity is trusted: a parked row is refused with no
 	// force too, and the refusal names the card route.
 	ginkgo.It("refuses a parked row without force and names the card route", func() {
