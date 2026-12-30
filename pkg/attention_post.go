@@ -188,9 +188,21 @@ type AttentionItem struct {
 	// every other mechanism. It is the store's own field, the one podattention.Judge
 	// reads; an answer on a permission card releases only with it AND ResolvedBy.
 	Decision string `json:"decision"`
-	// ResolvedBy names the answering arm. A permission card releases only when it
-	// is a non-empty string: a board click that names no arm releases nothing.
+	// ResolvedBy names the answering arm. A non-empty value is a SESSION's
+	// resolution, never operator consent — the board's JavaScript never sends it.
 	ResolvedBy string `json:"resolved_by"`
+	// AnsweredClient is the store-written evidence of the answering client. It is
+	// the field that tells an operator's board click from a scripted one.
+	AnsweredClient *AttentionAnsweredClient `json:"answered_client"`
+}
+
+// AttentionAnsweredClient is the store-written `answered_client` record. The
+// anonymous-struct alias matches the shape `operatorClient` reads, so the
+// operator-answer predicate is shared rather than re-derived.
+type AttentionAnsweredClient = struct {
+	UserAgent  string `json:"user_agent"`
+	RemoteAddr string `json:"remote_addr"`
+	Automation *bool  `json:"automation"`
 }
 
 // AttentionItemReader reads one card.

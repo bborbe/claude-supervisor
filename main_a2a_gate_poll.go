@@ -20,7 +20,11 @@ import (
 // is permissionTierGuard() — the ONE construction of the probe — so this arm
 // shares the answer-safety classification rather than re-deriving it.
 func startA2AGatePoll(ctx context.Context, manager *a2a.Manager, attentionURL string) {
-	poll := pkg.NewGateAnswerPoll(manager, permissionTierGuard(), pkg.NewGateCardStore(attentionURL, nil))
+	var store pkg.GateCardStore
+	if attentionURL != "" {
+		store = pkg.NewGateCardStore(attentionURL, nil)
+	}
+	poll := pkg.NewGateAnswerPoll(manager, permissionTierGuard(), store)
 	if err := poll.Run(ctx); err != nil && ctx.Err() == nil {
 		log.Printf("A2A gate poll stopped: %v", err)
 	}

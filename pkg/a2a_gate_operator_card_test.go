@@ -69,13 +69,27 @@ func (f *fakeGateCardStore) posted() []AttentionPostRequest {
 	return append([]AttentionPostRequest(nil), f.posts...)
 }
 
-func (f *fakeGateCardStore) answer(itemID, decision, resolvedBy string) {
+// answer records the operator's board answer: an operator arm, no resolved_by,
+// and a browser client that reports no automation.
+func (f *fakeGateCardStore) answer(itemID, decision string) {
+	automation := false
+	f.answerWith(itemID, func(item *AttentionItem) {
+		item.State = "answered"
+		item.Decision = decision
+		item.AnsweredBy = "operator"
+		item.AnsweredClient = &AttentionAnsweredClient{
+			UserAgent:  "Mozilla/5.0",
+			RemoteAddr: "127.0.0.1:52344",
+			Automation: &automation,
+		}
+	})
+}
+
+func (f *fakeGateCardStore) answerWith(itemID string, mutate func(*AttentionItem)) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	item := f.items[itemID]
-	item.State = "answered"
-	item.Decision = decision
-	item.ResolvedBy = resolvedBy
+	mutate(&item)
 	f.items[itemID] = item
 }
 
@@ -143,8 +157,10 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		gomega.Expect(posts).To(gomega.HaveLen(1))
 		gomega.Expect(posts[0].AnswerMechanism).To(gomega.Equal("permission"))
 		gomega.Expect(posts[0].InterruptClass).To(gomega.Equal("approve"))
+		gomega.Expect(posts[0].ProducerKind).To(gomega.Equal("session"))
 		gomega.Expect(posts[0].Payload).To(gomega.ContainSubstring("NotebookEdit"))
 		gomega.Expect(posts[0].Payload).NotTo(gomega.ContainSubstring(".ssh"))
+		gomega.Expect(posts[0].Payload).NotTo(gomega.ContainSubstring("edit a notebook"))
 		gomega.Expect(posts[0].ExpiresAt).NotTo(gomega.BeEmpty())
 		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring("gate-asked item=p1 agent=a1"))
 
@@ -159,7 +175,7 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		useRoster(worker.agent("a1"))
 
 		poll.pollOnce(ctx)
-		store.answer("card-1", "allow", "operator")
+		store.answer("card-1", "allow")
 
 		poll.pollOnce(ctx)
 
@@ -184,7 +200,7 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		useRoster(worker.agent("a1"))
 
 		poll.pollOnce(ctx)
-		store.answer("card-1", "deny", "operator")
+		store.answer("card-1", "deny")
 
 		poll.pollOnce(ctx)
 
@@ -195,13 +211,51 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		}}))
 	})
 
-	ginkgo.It("does not release a card that names no answering arm", func() {
+	ginkgo.It("does not release a card answered by a session (resolved_by set)", func() {
 		worker := newGateTestWorker(operatorTierItem("p1"))
 		defer worker.close()
 		useRoster(worker.agent("a1"))
 
 		poll.pollOnce(ctx)
-		store.answer("card-1", "allow", "")
+		store.answerWith("card-1", func(item *AttentionItem) {
+			item.State = "answered"
+			item.Decision = "allow"
+			item.AnsweredBy = "operator"
+			item.ResolvedBy = "some-session-id"
+		})
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not release a card whose client reported automation", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow")
+		store.answerWith("card-1", func(item *AttentionItem) {
+			automated := true
+			item.AnsweredClient.Automation = &automated
+		})
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not release a card answered by a non-operator arm", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow")
+		store.answerWith("card-1", func(item *AttentionItem) {
+			item.AnsweredBy = "supervisor:gate-answerer"
+		})
 
 		poll.pollOnce(ctx)
 

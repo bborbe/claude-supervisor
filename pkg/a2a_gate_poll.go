@@ -275,9 +275,9 @@ func (p *GateAnswerPoll) raiseOperatorCard(
 	}
 	itemID, err := p.store.Post(ctx, AttentionPostRequest{
 		ProducerID:      gateCardProducerID,
-		ProducerKind:    "agent",
+		ProducerKind:    "session",
 		LivenessRef:     "owner:" + gateCardProducerID,
-		DedupKey:        "a2a-gate-" + key,
+		DedupKey:        gateCardDedupKey(key, p.now()),
 		InterruptClass:  "approve",
 		Payload:         gateCardPayload(item),
 		AnswerMechanism: "permission",
@@ -398,10 +398,14 @@ func (p *GateAnswerPoll) withdrawCard(ctx context.Context, key string, card gate
 	)
 }
 
-// gateCardDecision reads the operator's verdict off a permission card. It
-// requires what the store requires of a releasing answer: state answered, a
-// decision of allow or deny, and a non-empty resolved_by — a board click that
-// names no arm releases nothing.
+// gateCardDecision reads the operator's verdict off a permission card.
+//
+// It applies the repo's operator-answer model (pkg/open_authority.go): the arm
+// is an operator arm, `resolved_by` is EMPTY — a non-empty value is a session's
+// resolution, never operator consent, and the board's JavaScript never sends it
+// — and the store-written client carries no positive automation flag. Requiring
+// resolved_by would refuse the operator's own board click and let any arm
+// release an operator-tier gate.
 func gateCardDecision(item AttentionItem) (string, bool) {
 	if item.State != "answered" {
 		return "", false
@@ -409,7 +413,16 @@ func gateCardDecision(item AttentionItem) (string, bool) {
 	if item.Decision != "allow" && item.Decision != "deny" {
 		return "", false
 	}
-	if strings.TrimSpace(item.ResolvedBy) == "" {
+	if strings.TrimSpace(item.ResolvedBy) != "" {
+		return "", false
+	}
+	if !operatorArm(item.AnsweredBy) {
+		return "", false
+	}
+	if item.AnsweredClient == nil {
+		return "", false
+	}
+	if item.AnsweredClient.Automation != nil && *item.AnsweredClient.Automation {
 		return "", false
 	}
 	return item.Decision, true
@@ -420,15 +433,19 @@ func gateCardKey(agentID, gateID string) string {
 	return agentID + "/" + gateID
 }
 
-// gateCardPayload names the tool the operator is asked about. It never carries
-// the request's input preview: the item is readable by anything holding the
-// store token, and the tool's input is not ours to publish.
+// gateCardDedupKey salts the pair with the post's own timestamp: a worker's gate
+// id is local to its process, so a restarted worker reusing one inside the card
+// TTL must not inherit an older open card.
+func gateCardDedupKey(key string, at time.Time) string {
+	return fmt.Sprintf("a2a-gate-%s-%d", key, at.UnixNano())
+}
+
+// gateCardPayload names the tool the operator is asked about and nothing else.
+// It never carries the request's input preview or the worker-supplied
+// description: the item is readable by anything holding the store token, and
+// the tool's input is not ours to publish.
 func gateCardPayload(item GatePermissionItem) string {
-	payload := fmt.Sprintf("Permission requested for tool %q", item.ToolName)
-	if item.Description != "" {
-		payload += ": " + item.Description
-	}
-	return payload
+	return fmt.Sprintf("Permission requested for tool %q", item.ToolName)
 }
 
 // listPending reads GET {origin}/permission.
