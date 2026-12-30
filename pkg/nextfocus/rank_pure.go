@@ -274,6 +274,12 @@ func RenderRank(result *RankResult) string {
 	if len(result.Overflow) > 0 {
 		lines = append(lines, fmt.Sprintf("  left for the next round (cap %d)", RankCap))
 	}
+	if len(result.Added) > 0 {
+		lines = append(lines, "Added to this week's plan:")
+		for _, row := range result.Added {
+			lines = append(lines, fmt.Sprintf("  - %s — %s", row.Name, row.Why))
+		}
+	}
 	if len(result.Proposed) > 0 {
 		lines = append(lines, "Proposed for this week's plan:")
 		for _, row := range result.Proposed {

@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **`next-focus` auto-adds a plan-gap `priority: 1` task to the weekly plan instead of proposing a card.** The operator's 2026-12-30 ruling ("add automatically", card `eee6a5f4d79cbec7df883ad7f4b694a1`) replaces the 2026-10-21 request for those cards: the script writes the `### N.` block (and the `## ✅ Picked` row when the note carries that table) itself and lists the rows under `Added to this week's plan:` in the block (`added[]` in `--json`); the firing-alert and blocked-goal proposals keep their cards. A row whose plan write is refused stays a proposal with a `note:`. `commands/steps/readings.md`, `commands/steps/output-shape.md`, `pkg/nextfocus/rank_build.go`, `rank_pure.go`, `rank_types.go`, `consume.go`, tests and `testdata/rank_golden.json`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
+
 ## v0.619.1
 
 - fix: **the `worker-question` hook now reads an operator's answer on a card the store still reports `state: open`.** The store records the answer on the item and moves it to `answered` only when the answer-return path delivers it — an answered card reads `state: open` with `answered_by` set — and the hook's poll loop short-circuited on `state: open`, so it never saw the answer. Measured 2026-12-30: card `56547aee…` was answered `opt-a` by the operator at 20:19:44Z while the hook was polling, and the hook still timed out at 20:20:25Z (`decision: deny`, `reason: no_covering_manager`). The poll now checks `answered_by` / `answer` before the state. `main_subcmd_worker_question_test.go` pins an answered-but-open card. Task: 4c25b6b3-3b69-4e43-97a3-09b490b2a302
