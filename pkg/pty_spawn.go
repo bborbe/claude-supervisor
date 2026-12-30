@@ -198,9 +198,10 @@ func validateMultiplexer(ctx context.Context, name string) error {
 //  4. the record is saved with the socket and server pid, and the child is
 //     registered in s.sessions so List/Get report it.
 //
-// The child has no stream-json event stream: state derivation from the
-// transcript is a separate follow-up (decision record 2026-12-15). Until it
-// lands the session reads StateIdle once the pane exists.
+// The child has no stream-json event stream: its generating/idle state is
+// derived from the transcript's last turn marker by watchPTYState (decision
+// record 2026-12-15). Until the transcript carries a marker the session reads
+// StateIdle once the pane exists.
 func (s *supervisor) spawnPTY(ctx context.Context, id string, options SpawnOptions) (*Session, error) {
 	if err := validateMultiplexer(ctx, options.Multiplexer); err != nil {
 		return nil, err
@@ -290,6 +291,8 @@ func (s *supervisor) spawnPTY(ctx context.Context, id string, options SpawnOptio
 	s.mutex.Unlock()
 	//nolint:gosec // the multiplexer outlives every request; there is no request ctx to inherit
 	go s.watchPTY(id, socket, sessionName, serverPID, server)
+	//nolint:gosec // the watcher follows the child for its lifetime, not the request
+	go s.watchPTYState(id, options.Cwd)
 	return c.snapshot(), nil
 }
 
