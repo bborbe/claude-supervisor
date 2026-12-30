@@ -44,4 +44,60 @@ var _ = ginkgo.Describe("worker-question", func() {
 		gomega.Expect(gotBody["interrupt_class"]).To(gomega.Equal("pick"))
 		gomega.Expect(gotBody["options"]).To(gomega.HaveLen(2))
 	})
+
+	ginkgo.It("reads a HELD answer on a card the store still reports open", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"item_id":"item-1","state":"open",` +
+				`"answered_at":"2026-12-30T20:19:44.923445Z",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"opt-a"}}`))
+		}))
+		defer server.Close()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", server.URL)
+
+		deps := workerQuestionDeps()
+		answer, answerer, terminal := deps.Poll("item-1", time.Now().Add(10*time.Second))
+		// ⚠️ The store records the answer on the card and moves it to `answered` only when the
+		// answer-return path delivers it; a HELD card reads `state: open` with `answered_at`
+		// set. The poll must read the answer, not loop on the state.
+		gomega.Expect(terminal).To(gomega.Equal("answered"))
+		gomega.Expect(answerer).To(gomega.Equal("operator"))
+		gomega.Expect(answer).To(gomega.Equal("option: opt-a"))
+	})
+
+	ginkgo.It("does not read a reopened card's stale answer fields as an answer", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"item_id":"item-1","state":"open",` +
+				`"answered_at":"2026-12-30T20:19:44.923445Z",` +
+				`"answer_delivery":"failed_returned",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"opt-a"}}`))
+		}))
+		defer server.Close()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", server.URL)
+
+		deps := workerQuestionDeps()
+		answer, answerer, terminal := deps.Poll("item-1", time.Now().Add(3*time.Second))
+		// ⚠️ `answer_delivery: failed_returned` is a reopened card — a live gate, never an
+		// answer (the repo's canonical HELD/reopened rule).
+		gomega.Expect(terminal).To(gomega.Equal("timeout"))
+		gomega.Expect(answer).To(gomega.BeEmpty())
+		gomega.Expect(answerer).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("does not read a close without answered_at as an answer", func() {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"item_id":"item-1","state":"closed"}`))
+		}))
+		defer server.Close()
+		ginkgo.GinkgoT().Setenv("ATTENTION_STORE_URL", server.URL)
+
+		deps := workerQuestionDeps()
+		answer, answerer, terminal := deps.Poll("item-1", time.Now().Add(5*time.Second))
+		// A close is a clear, not an answer.
+		gomega.Expect(terminal).To(gomega.Equal("closed"))
+		gomega.Expect(answer).To(gomega.BeEmpty())
+		gomega.Expect(answerer).To(gomega.BeEmpty())
+	})
 })
