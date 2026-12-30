@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- docs: `/supervisor:worker-drive` takes over the rules only the personal `/drive-task` command had: a criterion no mechanism can satisfy is a wrong criterion, not a blocker; a reword or a split that changes what "done" means needs the operator's yes (a word-for-word move into a follow-up task still runs without asking); never re-ask what the operator already answered or skipped unless the state changed; act on a board answer only when its card reads back and names this question; read the log file and `# Progress` before the boxes, on the short path too. `agents/worker-drive-reader.md` now reads the log file as well. `docs/manager-recommend.md` names `/unblock` instead of the archived `/goals-triage`.
+
 ## v0.619.1
 
 - fix: **the `worker-question` hook now reads an operator's answer on a card the store still reports `state: open`.** The store records the answer on the item and moves it to `answered` only when the answer-return path delivers it — an answered card reads `state: open` with `answered_by` set — and the hook's poll loop short-circuited on `state: open`, so it never saw the answer. Measured 2026-12-30: card `56547aee…` was answered `opt-a` by the operator at 20:19:44Z while the hook was polling, and the hook still timed out at 20:20:25Z (`decision: deny`, `reason: no_covering_manager`). The poll now checks `answered_by` / `answer` before the state. `main_subcmd_worker_question_test.go` pins an answered-but-open card. Task: 4c25b6b3-3b69-4e43-97a3-09b490b2a302

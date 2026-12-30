@@ -102,7 +102,7 @@ WIN=~/.claude/state/worker-drive-handback/<SID>.window.json; mkdir -p "${WIN%/*}
 claude-wrapper progress-window --session <SID> --anchor "<task file>" --coverage "$COV" [--claim '<json>'] --json > "$WIN"; echo "exit=$?"
 ```
 
-Exit 2 is `UNKNOWN`: name the stderr source, drive on. **`short_path: true` is the one live lever** — skip the reader and §1's inventory and drive the next open box; any other value only adds the ⏱ block (`block` field) to §8.
+Exit 2 is `UNKNOWN`: name the stderr source, drive on. **`short_path: true` is the one live lever** — skip the reader and §1's inventory, read the log file and `# Progress` yourself (§1), and drive the next open box; any other value only adds the ⏱ block (`block` field) to §8.
 
 ### Dispatch the read half
 
@@ -143,7 +143,7 @@ Task tool with:
 
 One row per closure box — `<box> | <driving subtask or none> | <evidence: measured(<source>) | asserted | none> | <proposal>` — plus a reconciliation line. ⚠️ **Read-only, and the only coverage implementation:** copy its ratings verbatim, never re-rate by eye, and never carry a local copy of this map into a manager command.
 
-**Then the read half** (§0b above) takes this output as its `coverage:` input. It builds the drive table — one row per open item: Open item · Evidence · Blocked by · Unlock lever · Owner · Now? — reading the Progress log before rating any row, and sorting `✅` first, cheapest-first. **The `Evidence` cell is read, never judged:** copied, never decided.
+**Then the read half** (§0b above) takes this output as its `coverage:` input. It builds the drive table — one row per open item: Open item · Evidence · Blocked by · Unlock lever · Owner · Now? — reading the task's log file and `# Progress` before the boxes (work recorded there with an open box is a missing tick, not open work: tick it, never redo it), and sorting `✅` first, cheapest-first. **The `Evidence` cell is read, never judged:** copied, never decided.
 
 **Zero `✅` rows is normally the strongest signal in this command** — a blocker is misdiagnosed (§3) or a criterion is unfinishable by construction (§5). Go there; do not park.
 
@@ -208,7 +208,7 @@ Both real levers in that session were found *after* the user pushed, never by th
 
 ⚠️ **Closing loses nothing — the reopen is automatic.** A flagged task is reopened by `flagged-tick` once its `defer_date` passes (the flag is the approval); an unflagged one by its manager.
 
-**One doable item voids the park.** A step runnable today (a reload, a re-trigger, a criterion to reword) is driven first, and the park is re-tested afterwards. This is the one exception to § Rules' *never end the session*: the anchor is deferred.
+**One doable item voids the park.** A step runnable today (a reload, a re-trigger, a criterion reword to ask for) is driven first, and the park is re-tested afterwards. This is the one exception to § Rules' *never end the session*: the anchor is deferred.
 
 ### Operator work found in the task — card or its own task
 
@@ -236,7 +236,9 @@ A fork means **different objective or different scope**. If the user would plaus
 
 At blocker count ≥ 3, audit the *remaining* criteria — a diagnosis alone never does this, and it is frequently the actual cause.
 
-Two axes. Both are cases where **the criterion is the bug**, not the session's speed.
+Two axes. Both are cases where **the criterion is the bug**, not the session's speed. A criterion that no mechanism can satisfy is a wrong criterion, not a blocker: say so and ask.
+
+**A reword, or a split that changes what "done" means, needs the operator's yes first** — an `approve:` on your own card. Only a split that moves the criterion's text word for word into a follow-up task runs without asking.
 
 ### Axis A — unfinishable by construction
 
@@ -254,11 +256,11 @@ Split: this task completes on what shipped (root cause + fix merged + gate signa
        The watch moves to a new task with a watcher and no session anchored to it.
 ```
 
-**First check whether the task was recently and explicitly resolved by someone else** — a status/phase change or Progress entry dated today by another actor, or a resolution the operator picked off `session-close`'s menu (complete / defer / hold / leave-open). If one exists, STOP: name the split, its reason, and the decision it would override, and let the operator choose. Ownership in `claude_session_id` grants write access, not authority to reverse a stated decision — a recorded ruling that is not restated here.
+**First check whether the task was recently and explicitly resolved by someone else** — a status/phase change or Progress entry dated today by another actor, or a resolution the operator picked off `session-close`'s menu (complete / defer / hold / leave-open). If one exists, STOP: name the split, its reason, and the decision it would override, and let the operator choose. Ownership in `claude_session_id` grants write access, not authority to reverse a stated decision.
 
-Observed 2026-09-11: a split was executed on a task the operator had resolved minutes earlier as "leave it open until Friday, no status change", chosen off a menu that offers no split option. The split was the better shape and was ratified when a peer session escalated — but "unless the user objects" is not consent when nobody was told, and in an unattended run nobody ever is.
+Observed 2026-09-11: a split was executed on a task the operator had resolved minutes earlier as "leave it open until Friday, no status change". The split was the better shape, but "unless the user objects" is not consent when nobody was told.
 
-Absent such a resolution, **execute the split** — creating the follow-up task, moving the criterion, and completing the original is mechanical work under §4, not a fork. The split must be visible in both files.
+Absent such a resolution, **execute a word-for-word split** — creating the follow-up task, moving the criterion, and completing the original is mechanical work under §4, not a fork. The split must be visible in both files.
 
 ### Never tick a moved criterion
 
@@ -289,7 +291,7 @@ Test each remaining criterion: **if this passed tomorrow, what would I actually 
 
 **Apply the test to your own replacement, before writing it.** The correction is a new criterion and fails the same way — ask "if my replacement passed tomorrow, what would I know?" Observed 2026-09-09: a 7-day Sentry-silence window was correctly rejected as unfalsifiable (the issue fires ~0.22/day, so 7 days expects ~1.5 events), and the 48h steady-state window written to replace it had the identical defect — it measured steady state for a defect that only fires on shutdown, against pods with 0 restarts. Both would have been ticked honestly. The second was caught an hour later, by which point it had been written into the task file and was one `/supervisor:worker-drive` run away from costing 27h of wall-clock wait.
 
-Correcting a criterion is a framing change: allowed when `claude_session_id` names this session, otherwise a log entry plus a `SendMessage` to the owner. Same rule and same precedence as § Peer safety above — the manager-side statement of both lives in `commands/goal-loop.md` § Manager contract.
+Correcting a criterion is a framing change: after the operator's yes, and only when `claude_session_id` names this session, otherwise a log entry plus a `SendMessage` to the owner. Same rule and same precedence as § Peer safety above — the manager-side statement of both lives in `commands/goal-loop.md` § Manager contract.
 
 ### The follow-up task must be well-formed
 
@@ -352,7 +354,7 @@ Two further shapes seen the same day, both wrong:
 - **A theme is not a goal.** One report emitted `🎯 Goal: [Leverage Autonomous Agents](…/21 Themes/…)`. A theme is the goal's ancestor, not a substitute for it. Never promote a theme, objective, or vision into the `🎯 Goal:` slot to avoid an empty line.
 - **Never write "none".** Another emitted `🎯 Goal: none linked — themes: a theme wikilink only`. When the task has no parent goal, **omit the line entirely** — an explicit "none" is the failure the rule names, not a compliant substitute for it. (`📌 Task:` is the opposite: it is never omitted; with no anchor it becomes `📌 No task anchor — <reason>`.)
 
-Measured across the 93 `/supervisor:worker-drive` runs that loaded this file after the 2026-09-05 fix (sampled 2026-09-07, chronological, no skipping): naming the shapes cut them but did not eliminate them. Both goal-slot shapes recurred — 2 literal `none`, 2 theme-promotions, 4/93 total — and the original whole-panel omission is now the dominant residual at 8/93, concentrated in short runs and mid-drive turns that ended without a closer.
+Measured 2026-09-07 over 93 runs: both shapes still recurred (4/93), and the whole panel was missing in 8/93, mostly short runs.
 
 So treat the anchor block as the report's first composed lines — directly under the pasted ⏱ block — written before the body exists — not as a header appended once the report is finished. Every shape above is a variant of the same failure: the panel was composed last, and last is when it gets dropped or improvised. If a `/supervisor:worker-drive` turn ends at all — including one that stops early, hands back a wait, or reports no change — it ends with `📌`.
 
@@ -397,9 +399,9 @@ Short path (§0b): no `OPEN` table — `Next open box: <box>` instead.
 
 `PROBLEM:` is not decoration. A run can be accurate in every line and still leave the operator unable to say what the task is *for* — every other field in the shape reports state, and none restates purpose. Observed 2026-09-14: after hours of correct reports on one task, the operator asked *"what problem we try to solve"* and then *"u lost me"*. Write it in plain terms — no identifiers, no paths, no acceptance-criteria vocabulary: the sentence you would say out loud to someone who had never seen the task.
 
-**No answered-card watcher is armed: answers are pushed into this pane.** A `👤 You:` line is a real question: the `Stop` hook mints a board card for it — waiting verbs (`pick —`, `you run:`, `review:`) mint without `📣 Board:`, rule home `~/.claude/hooks/attention-log.py` — `producer_id` *this* session. When the operator answers, `attention-controller`'s delivery arm writes it into this pane on the store's write: one write, no poller, nothing to re-arm. That is why the answered-card `Monitor` is gone — a watcher would be a second reader of the same answer.
+**No answered-card watcher is armed: answers are pushed into this pane.** A `👤 You:` line is a real question: the `Stop` hook mints a board card for it — waiting verbs (`pick —`, `you run:`, `review:`) mint without `📣 Board:`, rule home `~/.claude/hooks/attention-log.py` — `producer_id` *this* session. When the operator answers, `attention-controller`'s delivery arm writes it into this pane on the store's write: one write, no poller, nothing to re-arm. A watcher would be a second reader.
 
-Do **not** arm a watcher when `👤 You:` reads `nothing` or `later (on …)`: the hook records those as `idle`, so there is no card. A manager's feed watcher is **not a second doorbell** — a raise vs an answer. Reading an answer's verdict — `ANSWERED:` releases; `NOT_OPERATOR_ANSWERED:`, `DECLINED:` and `HIDDEN` do not — still has one home, `pkg/answeredattribution`, for every path that quotes one.
+Do **not** arm a watcher when `👤 You:` reads `nothing` or `later (on …)`: the hook records those as `idle`, so there is no card. A manager's feed watcher is **not a second doorbell** — a raise vs an answer. Reading an answer's verdict — `ANSWERED:` releases; `NOT_OPERATOR_ANSWERED:`, `DECLINED:` and `HIDDEN` do not — still has one home, `pkg/answeredattribution`, for every path that quotes one. **Act on a board answer only when its card reads back (`attention-ask poll <item id>`) and that card names this question**; else it is unanswered.
 
 Then write the updated drive state. When a board answer is what the turn waits on, `⏰ Next:` names the card id — the push is the mechanism, the card is the observable.
 
@@ -412,7 +414,7 @@ Headline only: what changed and what stopped you.
 | Voice mode | What this command does |
 |---|---|
 | `on` / `narrate` | **Speak the verdict.** A verdict is an attention signal, spoken in every mode except `off` and `interview`. |
-| `interview` | **Speak questions, not answers — the verdict stays on screen.** The tts-mcp playbook is explicit — *"⚠️ `interview` speaks questions, not answers"* — and its own enablement table marks the **Answers** column ❌ for this mode. ⚠️ **This row listed `interview` as a speak-the-verdict mode until 2026-09-24**, contradicting the artifact that owns the question; a session following it spoke verdicts in a mode whose contract says answers are screen-only. |
+| `interview` | **Speak questions, not answers — the verdict stays on screen.** The tts-mcp playbook is explicit — *"⚠️ `interview` speaks questions, not answers"* — and its own enablement table marks the **Answers** column ❌ for this mode. |
 | `off`, or never invoked this session | Say nothing. Print one line under the panel: `🔇 voice off — /tts-mcp:voice narrate to hear verdicts` |
 | `mcp__tts__say` tool absent entirely | Skip silently, no hint. |
 
@@ -496,6 +498,7 @@ Every rule above still applies to the fallback text.
 
 - **A risky step gets the manager's advice, even mid-run, then its own card**: `docs/attention-and-delegation.md` § 8. **Rewording a criterion skips the manager**: an `approve:` on your own card.
 - **No second ask, none earlier in the run.** Except risky-step advice, a question waits for the close.
+- **Never re-ask what the operator already answered or skipped**, unless the state changed since — then name the change.
 - **Nothing to ask → no message and no modal.** An empty ask is an interruption, not a closer.
 - **One card per ask.** A waiting-verb closer mints its own; never add a `📣 Board:` line on top.
 - ⚠️ **Why a message here and a card on the manager tier.** A worker ends its turn on the answer; a manager round's next tick is a scheduled wakeup, so a modal there stalls its schedule (`commands/steps/manager-gates.md`).
