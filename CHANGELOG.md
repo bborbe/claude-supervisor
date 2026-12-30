@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a tab worker's question card is actually posted — the router sent `producer_kind: worker` and no `answer_mechanism`, and the store answered 400 to both.** The attention store accepts only `session` / `manager` / `agent` / `cron` / `dark-factory` as `producer_kind` (`unknown producerKind 'worker'`) and refuses `options` on any item whose `answer_mechanism` is not `message` (`options are only allowed on a message item`), so every `worker-question` post failed as `post-failed` and the router failed open to the modal — the timeout refusal could never be reached. `main_subcmd_worker_question.go` now posts `producer_kind: session` and `answer_mechanism: message`; `main_subcmd_worker_question_test.go` pins both fields against an httptest store. Task: 4c25b6b3-3b69-4e43-97a3-09b490b2a302
+
 ## v0.618.0
 
 - feat: **`list_agents` gains a `compact: true` argument that omits each row's `last_message`.** The ownership fields — `label`, `session_id`, `session_status` — are unchanged, so a caller that only asks "who owns this task" (the step-9 unowned-task guardrail, `commands/steps/goal-unowned.md`) reads the roster without the last assistant message that carried ~9,046 tokens in one measured call. The default `false` returns the full rows unchanged. Call sites that do not read `last_message` pass `compact: true` (`commands/steps/goal-unowned.md`, `commands/goal-answer.md`, `commands/slash.md`, `commands/steps/own-parks.md`, `agents/goal-wrangler.md`); `commands/fleet-workers.md` keeps the full read because it prints the last message. Task: 10e90617-7100-4ec0-a442-913cfc4798c7

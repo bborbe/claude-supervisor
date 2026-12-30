@@ -85,15 +85,22 @@ func workerQuestionDeps() workerquestion.Deps {
 			for _, label := range options {
 				built = append(built, pkg.AttentionOption{Label: label})
 			}
+			// ⚠️ `producer_kind` is one of the store's AvailableProducerKinds (session /
+			// manager / agent / cron / dark-factory) — "worker" is NOT one of them, and the
+			// store answered 400 to every post with it, so the question never reached a card.
+			// A worker session is a Claude Code session. `answer_mechanism: message` is what
+			// makes a pick card with options legal — the store refuses options on any other
+			// mechanism (`options are only allowed on a message item`).
 			itemID, err := poster.Post(context.Background(), pkg.AttentionPostRequest{
-				ProducerID:     sessionID,
-				ProducerKind:   "worker",
-				LivenessRef:    "owner:" + sessionID,
-				DedupKey:       workerquestion.DedupKey(sessionID, question, toolUseID, time.Now()),
-				InterruptClass: "pick",
-				Payload:        question,
-				Options:        built,
-				ExpiresAt:      workerquestion.CardExpiry(ttl, time.Now()),
+				ProducerID:      sessionID,
+				ProducerKind:    "session",
+				LivenessRef:     "owner:" + sessionID,
+				DedupKey:        workerquestion.DedupKey(sessionID, question, toolUseID, time.Now()),
+				InterruptClass:  "pick",
+				Payload:         question,
+				AnswerMechanism: "message",
+				Options:         built,
+				ExpiresAt:       workerquestion.CardExpiry(ttl, time.Now()),
 			})
 			if err != nil {
 				return "", err.Error()
