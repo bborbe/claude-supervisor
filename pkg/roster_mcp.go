@@ -431,7 +431,7 @@ func (s *RosterToolServer) invoke(
 	case ToolSetGoal:
 		return s.setGoal(ctx, args)
 	case ToolListAgents:
-		return s.listAgents(ctx)
+		return s.listAgents(ctx, args)
 	case ToolAgentStatus:
 		return s.agentStatus(ctx, args)
 	case ToolStopAgent:
@@ -1089,7 +1089,21 @@ func (s *RosterToolServer) readPushConfig(
 	return marshalJSON(ctx, result)
 }
 
-func (s *RosterToolServer) listAgents(ctx context.Context) (string, error) {
+// listAgentsArgs are the arguments list_agents accepts.
+type listAgentsArgs struct {
+	// Compact omits each row's last_message. The ownership fields — label,
+	// session_id, session_status — are kept, so a caller that only asks "who
+	// owns this task" pays for the roster without the last assistant message.
+	Compact bool `json:"compact"`
+}
+
+func (s *RosterToolServer) listAgents(ctx context.Context, args json.RawMessage) (string, error) {
+	var body listAgentsArgs
+	if len(args) > 0 {
+		if err := json.Unmarshal(args, &body); err != nil {
+			return "", errors.Wrapf(ctx, err, "decode arguments failed")
+		}
+	}
 	rows, err := s.Roster.List(ctx)
 	if err != nil {
 		return "", errors.Wrapf(ctx, err, "list agents failed")
@@ -1099,6 +1113,14 @@ func (s *RosterToolServer) listAgents(ctx context.Context) (string, error) {
 	// can see them is here.
 	combined := make([]any, 0, len(rows))
 	for _, row := range rows {
+		if body.Compact {
+			compact, err := compactAgentRow(ctx, row)
+			if err != nil {
+				return "", errors.Wrapf(ctx, err, "compact roster row %s failed", row.SessionID)
+			}
+			combined = append(combined, compact)
+			continue
+		}
 		combined = append(combined, row)
 	}
 	if s.A2A != nil {
@@ -1107,6 +1129,25 @@ func (s *RosterToolServer) listAgents(ctx context.Context) (string, error) {
 		}
 	}
 	return marshalJSON(ctx, combined)
+}
+
+// compactAgentRow is one roster row with its last_message field removed.
+//
+// The row is marshalled and decoded into a field map rather than rebuilt from a
+// second struct, so a field added to AgentRow later is carried here too and the
+// compact row can never drift from the full one. last_message is the whole
+// saving: every other field is kept.
+func compactAgentRow(ctx context.Context, row AgentRow) (map[string]json.RawMessage, error) {
+	encoded, err := json.Marshal(row)
+	if err != nil {
+		return nil, errors.Wrapf(ctx, err, "marshal roster row failed")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &fields); err != nil {
+		return nil, errors.Wrapf(ctx, err, "unmarshal roster row failed")
+	}
+	delete(fields, "last_message")
+	return fields, nil
 }
 
 type agentArgs struct {
@@ -2184,8 +2225,14 @@ func spawnToolDefinitions() []any {
 				"are waiting on input. Each row carries `current_tool_call` and "+
 				"`last_message`, so one sweep says what every worker is doing without a pane. "+
 				"Rows adopted from the ledger carry `rehydrated: true` — their status is a "+
-				"read-time value, not a live measurement.",
-			map[string]any{}),
+				"read-time value, not a live measurement. Pass `compact: true` to omit each "+
+				"row's `last_message` — for a caller that only joins on `label`, `session_id` "+
+				"and `session_status`, such as the ownership check; the default false returns "+
+				"the full rows.",
+			map[string]any{
+				"compact": boolProp("when true, omit every row's `last_message` (the ownership " +
+					"fields are unchanged); default false returns the full rows"),
+			}),
 		toolDef(ToolAgentStatus,
 			"One session: status, last assistant message, the current tool call, and its "+
 				"registry status. `current_tool_call` is the call the worker is inside right "+
