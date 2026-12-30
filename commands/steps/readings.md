@@ -112,7 +112,7 @@ Every tick runs `claude-wrapper service-guard --apply` and prints its lines. Unl
 
 ## The keeper-census reading
 
-Every tick runs `claude-wrapper keeper-census --vault "<vault>"` and prints its block. It is
+Every tick runs `claude-wrapper keeper-census --vault "<vault>" --no-card` and prints its block. `--no-card` is deliberate: the census card is a two-way acknowledge-only notice, so the block is the list the operator reads on request and no card is raised ([[Script-Raised Cards Stop Asking the Operator Two-Way Questions]]). It is
 the reading that asserts the fleet's invariant — **every live session has exactly one
 keeper** — against the contract in `docs/session-tiers.md` § Keep-alive, which is the single
 home of the rule set. It reads and never acts: it resumes nothing, closes nothing, adopts
