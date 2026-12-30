@@ -7,6 +7,7 @@ package workerquestion
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"time"
@@ -26,15 +27,20 @@ const RelayPrefix = "Manager answer, via supervisor: "
 const ExitDeny = 2
 
 // ExitAllow is every fail-open path: the operator's own modal renders exactly as it does today.
+// ⚠️ The timeout refusal is the ONE exception: a question nobody answered inside the poll budget
+// returns ExitDeny (see TimeoutRefusalMessage) — silence is never consent.
 const ExitAllow = 0
 
 // Deps are the seams the router needs, injected so every arm is testable without a store, a
 // subprocess or a clock.
 //
-// ⚠️ **Every seam fails open.** A store that is down, an unreadable ledger, a session with no
-// covering manager, a wizard, a kill switch, a parse error — each must end in ExitAllow. A hook
-// that failed closed on any of these would block every `AskUserQuestion` in every session that
-// loads the plugin, which is the one outcome worse than the defect.
+// ⚠️ **Every seam failure fails open.** A store that is down, an unreadable ledger, a session
+// with no covering manager, a wizard, a kill switch, a parse error — each must end in ExitAllow.
+// A hook that failed closed on any of these would block every `AskUserQuestion` in every session
+// that loads the plugin, which is the one outcome worse than the defect. The ONE path that fails
+// closed is the timeout: a card that was posted and stayed unanswered past the poll budget
+// refuses the question (ExitDeny) rather than letting the modal render as though the operator
+// had answered it.
 type Deps struct {
 	// Env reads an environment variable.
 	Env func(string) string
@@ -62,8 +68,9 @@ type Deps struct {
 //
 // The decision ladder is ordered so that every refusal is cheap and silent: kill switch, wrong
 // tool, no session, invalid id, not a worker, not a single question, no options, card failed.
-// Only a card that was posted AND answered with a label the question itself declared produces
-// ExitDeny.
+// Two arms produce ExitDeny: a card that was posted AND answered with a label the question
+// itself declared (the relay), and a card that was posted and NOT answered inside the poll
+// budget (the timeout refusal — silence never becomes consent).
 func Main(ctx context.Context, deps Deps) int {
 	_ = ctx
 	base := map[string]any{"ts": nowStamp(deps), "tool": ToolName}
@@ -133,21 +140,7 @@ func Main(ctx context.Context, deps Deps) int {
 	answer, answerer, terminal := deps.Poll(itemID, deps.Now().Add(timeout))
 	picked := PickOptions(answer, q.Options, q.Multi)
 	if len(picked) == 0 {
-		// `no_covering_manager` is the coverage-gap signal SC1 counts: the card was posted and
-		// nobody covered the worker. An answer that named no option is a DIFFERENT defect — a
-		// manager answered, but unusably — and is named apart so it cannot hide inside the
-		// coverage count.
-		reason := terminal
-		switch terminal {
-		case "answered":
-			reason = "answer-named-no-option"
-		case "timeout":
-			reason = "no_covering_manager"
-		}
-		deps.Record(withDecision(base, "allow", reason, map[string]any{
-			"item_id": itemID, "terminal": terminal, "answer": answer, "answerer": answerer,
-		}))
-		return ExitAllow
+		return noAnswer(deps, base, itemID, terminal, answer, answerer, timeout)
 	}
 
 	option := strings.Join(picked, ", ")
@@ -160,6 +153,59 @@ func Main(ctx context.Context, deps Deps) int {
 		_, _ = io.WriteString(deps.Stderr, RelayPrefix+option)
 	}
 	return ExitDeny
+}
+
+// noAnswer handles a poll that produced no pickable option and returns the hook's exit code.
+//
+// ⚠️ **The timeout is the one arm that fails closed.** The card was posted and nobody answered
+// inside the poll budget (1020 s, the full route to the operator). Allowing the modal here would
+// let the worker's question proceed as though it had been answered — the action it may not take
+// alone. The question is REFUSED instead, and the refusal names the timeout so the worker can
+// route it again. `no_covering_manager` stays the reason so the coverage-gap count still sees
+// this arm; the decision field is what changed (deny, not allow).
+//
+// Every other non-answer (the store's own terminals — declined / hidden / failed — or an answer
+// that named no option) still fails open: the modal renders untouched. An answer that named no
+// option is a DIFFERENT defect — a manager answered, but unusably — and is named apart so it
+// cannot hide inside the coverage count.
+func noAnswer(
+	deps Deps,
+	base map[string]any,
+	itemID, terminal, answer, answerer string,
+	timeout time.Duration,
+) int {
+	if terminal == "timeout" {
+		deps.Record(withDecision(base, "deny", "no_covering_manager", map[string]any{
+			"item_id": itemID, "terminal": terminal, "answer": answer, "answerer": answerer,
+		}))
+		if deps.Stderr != nil {
+			_, _ = io.WriteString(deps.Stderr, TimeoutRefusalMessage(timeout))
+		}
+		return ExitDeny
+	}
+	reason := terminal
+	if terminal == "answered" {
+		reason = "answer-named-no-option"
+	}
+	deps.Record(withDecision(base, "allow", reason, map[string]any{
+		"item_id": itemID, "terminal": terminal, "answer": answer, "answerer": answerer,
+	}))
+	return ExitAllow
+}
+
+// TimeoutRefusalMessage is the deny text a worker reads when its question went unanswered past
+// the poll budget. It mirrors the headless park's timeout denial (`pkg/supervisor.go`
+// timeoutDenialMessage) so a worker meets the same wording on both paths.
+//
+// ⚠️ It is NOT a relay: it carries no option and no RelayPrefix, so the worker's own rules
+// cannot read it as an answer — silence is a refusal, never consent.
+func TimeoutRefusalMessage(hold time.Duration) string {
+	return fmt.Sprintf(
+		"claude-wrapper: the question was escalated to your manager and not answered within %s; "+
+			"nothing was authorised. Route it to your manager (SendMessage) or have the manager "+
+			"answer the card, then retry.",
+		hold,
+	)
 }
 
 // withDecision merges the decision and reason onto the base entry, then the extras.
