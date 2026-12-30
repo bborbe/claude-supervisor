@@ -260,6 +260,7 @@ var _ = ginkgo.Describe("DecideOpen park arms", func() {
 			OpenParkStopped, "topic--echo-sky-run.stopped", "2026-11-30T12:08:21+0100", true,
 		)
 		facts.CallerRole = RoleHuman
+		facts.CallerLive = true
 		decision := DecideOpen(facts)
 		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
@@ -303,12 +304,25 @@ var _ = ginkgo.Describe("DecideOpen park arms", func() {
 		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
 	})
 
+	// The session id arrives in an unauthenticated header: a human role alone
+	// (no live session in the registry) is not operator authority.
+	ginkgo.It("refuses a human role whose session is not live", func() {
+		facts := parkedFacts(
+			OpenParkStopped, "running", "", true,
+		)
+		facts.CallerRole = RoleHuman
+		decision := DecideOpen(facts)
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
+	})
+
 	// SC4: the operator's own session opens a stopped row with no force.
 	ginkgo.It("opens a parked row for the operator session with no force", func() {
 		facts := parkedFacts(
 			OpenParkStopped, "running", "", false,
 		)
 		facts.CallerRole = RoleHuman
+		facts.CallerLive = true
 		decision := DecideOpen(facts)
 		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())

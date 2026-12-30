@@ -261,6 +261,11 @@ type OpenRowFacts struct {
 	// "human" is the operator's own session; "agent" and "manager" are not.
 	// Empty means unknown — and an unknown caller is never the operator.
 	CallerRole string
+	// CallerLive reports that the calling session is a live session in the
+	// harness registry (not a background one). The session id arrives in an
+	// unauthenticated header, so a ledger role alone is not enough: the caller
+	// session must also be a live interactive session right now.
+	CallerLive bool
 	// OperatorCardAnswered reports that the attention card named on the row was
 	// answered by the operator and names this exact row. It is decided by the
 	// executor against the attention store, never taken from the request.
@@ -403,7 +408,9 @@ func decideOpenPark(decision *OpenDecision, facts OpenRowFacts) bool {
 	}
 	// The operator's own session IS the operator's answer: an operator-typed
 	// /supervisor:open on a stopped row keeps working, with or without force.
-	if facts.CallerRole == RoleHuman {
+	// The session id arrives in an unauthenticated header, so the role alone is
+	// not trusted: the caller must also be a live interactive session.
+	if facts.CallerRole == RoleHuman && facts.CallerLive {
 		decision.ParkOverride = &park
 		return true
 	}
@@ -428,13 +435,13 @@ func decideOpenPark(decision *OpenDecision, facts OpenRowFacts) bool {
 
 // openForceAuthorized reports whether a `force: true` open may override the
 // park. Only the operator's authority counts:
-//   - the operator's own session (ledger role "human");
+//   - the operator's own session (ledger role "human", live in the registry);
 //   - the row's operator flag that keeps it running (FlagKeepsRunning);
 //   - an attention card the operator answered for this exact row.
 //
 // An agent's or a manager's claim in the request is never proof.
 func openForceAuthorized(facts OpenRowFacts) bool {
-	if facts.CallerRole == RoleHuman {
+	if facts.CallerRole == RoleHuman && facts.CallerLive {
 		return true
 	}
 	if flagKeepsRunning(facts.Page.Fields) {

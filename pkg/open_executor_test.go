@@ -916,6 +916,7 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		f := newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
 		f.callerRole.roles["caller-1"] = RoleHuman
+		f.registry.live = []RegistryEntry{{PID: 7, SessionID: "caller-1"}}
 		f.park.park = OpenPark{
 			Kind:    OpenParkSleeping,
 			Marker:  "topic--Tp.sleeping",
@@ -995,6 +996,7 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 			{"operator session", func(f *openExecutorFixture) (string, string) {
 				writeOpenPage(f.dir, openTaskTestFolder, "T", "running: false")
 				f.callerRole.roles["operator-session"] = RoleHuman
+				f.registry.live = []RegistryEntry{{PID: 7, SessionID: "operator-session"}}
 				return "operator-session", ""
 			}},
 		} {
@@ -1012,12 +1014,28 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		}
 	})
 
+	// The session id arrives in an unauthenticated header: a human ledger role
+	// without a live session in the registry is not operator authority.
+	ginkgo.It("refuses a human role whose session is not live", func() {
+		f := newOpenExecutorFixture()
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp", "running: false")
+		f.callerRole.roles["operator-session"] = RoleHuman
+		f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
+		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
+			{Kind: OpenKindTopic, Vault: "v1", Name: "Tp", Force: true},
+		}, "operator-session")
+		gomega.Expect(verdicts).To(gomega.HaveLen(1))
+		gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
+	})
+
 	// SC4: an operator-typed /supervisor:open (a request from the operator's own
 	// session, no force) still opens a stopped row.
 	ginkgo.It("still opens a stopped row for the operator session without force", func() {
 		f := newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTopicTestFolder, "Tp", "running: false")
 		f.callerRole.roles["operator-session"] = RoleHuman
+		f.registry.live = []RegistryEntry{{PID: 7, SessionID: "operator-session"}}
 		f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
 		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
 			{Kind: OpenKindTopic, Vault: "v1", Name: "Tp"},

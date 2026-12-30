@@ -197,11 +197,17 @@ match wins:
 `force: true` overrides a park ONLY with the operator's authority. The daemon accepts a forced
 open when any one holds:
 
-- the calling session is the operator's own (its session-ledger `role` is `human`);
+- the calling session is the operator's own: its session-ledger `role` is `human` AND it is a live
+  interactive session in the harness registry (the session id arrives in an unauthenticated
+  header, so the role alone is not trusted);
 - the row carries the operator flag that keeps it running (`FlagKeepsRunning`: `flag: true` set by
   `operator` or `legacy`, on a non-terminal page);
 - the row names `operator_card: <item-id>` and the attention store reports that card was answered
-  by the operator and its payload or context names this exact row (name and vault).
+  by the operator for this exact row: the answer's `answerer` is not `manager`, `answered_by` is
+  an operator arm (`operator` or `attention-board`), the store-written `answered_client` is
+  present, not automation, and loopback, and the card names this exact row — its `subject`
+  matches kind/vault/name exactly, or its payload/context carries an exact reference (a wikilink,
+  a `vault/kind/name` key, or an obsidian link whose vault and file match).
 
 An agent's or a manager's bare `force: true` is refused with reason `parked`; the refusal names
 the card route (`attention-ask post`) and never advises force. An unreadable marker, an unreadable

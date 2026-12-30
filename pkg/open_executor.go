@@ -325,7 +325,14 @@ func (e *openExecutor) openRowFacts(
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
 	park, parkErr := e.park(ctx, row, page)
-	callerRole, cardAnswered := e.openCallerAuthority(ctx, row, mode, callerSessionID)
+	// The authority lookups (session ledger, attention card) run only when the
+	// row is parked — an unparked row never asks who may force past a park.
+	callerRole, cardAnswered := "", false
+	if park.Kind != "" {
+		callerRole, cardAnswered = e.openCallerAuthority(ctx, row, mode, callerSessionID)
+	}
+	callerLive := mode == openModeRequest &&
+		openCallerIsLive(live, callerSessionID)
 	return OpenRowFacts{
 		Row:                  row,
 		Page:                 page,
@@ -335,8 +342,25 @@ func (e *openExecutor) openRowFacts(
 		Park:                 park,
 		ParkErr:              parkErr,
 		CallerRole:           callerRole,
+		CallerLive:           callerLive,
 		OperatorCardAnswered: cardAnswered,
 	}
+}
+
+// openCallerIsLive reports whether callerSessionID names a live, non-background
+// session in the harness registry. The session id arrives in an unauthenticated
+// header, so the human-role bypass requires this liveness check as well.
+func openCallerIsLive(live []OpenLiveEntry, callerSessionID string) bool {
+	id := strings.TrimSpace(callerSessionID)
+	if id == "" {
+		return false
+	}
+	for _, entry := range live {
+		if entry.SessionID == id && entry.Kind != "bg" {
+			return true
+		}
+	}
+	return false
 }
 
 // openCallerAuthority resolves the caller's role from the session ledger and
