@@ -1116,7 +1116,7 @@ func (s *RosterToolServer) listAgents(ctx context.Context, args json.RawMessage)
 		if body.Compact {
 			compact, err := compactAgentRow(ctx, row)
 			if err != nil {
-				return "", err
+				return "", errors.Wrapf(ctx, err, "compact roster row %s failed", row.SessionID)
 			}
 			combined = append(combined, compact)
 			continue
