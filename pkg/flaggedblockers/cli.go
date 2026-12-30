@@ -574,7 +574,7 @@ func loadPlan(path string) (*Plan, error) {
 }
 
 func runCard(argv []string, deps MainDeps) int {
-	flags, err := parseFlags(argv, map[string]bool{"plan": true, "part": true}, map[string][]string{
+	flags, err := parseFlags(argv, map[string]bool{"plan": true, "part": true, "state-dir": true}, map[string][]string{
 		"part": {"rowcards", "routing", "render", "checks"},
 	})
 	if err != nil {
@@ -588,6 +588,9 @@ func runCard(argv []string, deps MainDeps) int {
 	plan, err := loadPlan(flags["plan"])
 	if err != nil {
 		return 2
+	}
+	if stateDir := flags["state-dir"]; stateDir != "" {
+		plan = DropOpenedOpen(plan, OpenedRows(stateDir, deps.Now()))
 	}
 	switch flags["part"] {
 	case "rowcards":

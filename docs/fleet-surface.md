@@ -1081,7 +1081,11 @@ appear only when non-empty.
 `<round>.render` (the table above plus every output-shape item) stays on disk as the archive;
 the delegate writes the short form with `claude-wrapper fleet-screen --round <round>
 --session <manager session id>`, and the manager prints `<round>.screen` verbatim after its
-row 19 tail and never reads `<round>.render` into context.
+row 19 tail and never reads `<round>.render` into context. In `fleet-handback` the manager reads
+only `<round>.screen` and `<round>.digest` — no other file there, no listing of the folder;
+whether a round is finished or still in flight is the exit code of the `manager-receipt
+--start` / `--finish` calls the round makes anyway (13 = in flight) — never call them only to
+ask, neither is read-only.
 
 ## Session stamps
 
