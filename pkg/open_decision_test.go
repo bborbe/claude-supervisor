@@ -681,7 +681,7 @@ var _ = ginkgo.Describe("FormatOpenLogLine", func() {
 			Path:   OpenPathHeadless,
 		}
 		gomega.Expect(FormatOpenLogLine(verdict)).To(gomega.Equal(
-			"open: row=v/task/T role=agent mode=headless branch=resume path=headless window=none reason=-",
+			"open: row=v/task/T role=agent mode=headless branch=resume path=headless window=none reason=- caller=- force=false park=-",
 		))
 	})
 
@@ -697,7 +697,7 @@ var _ = ginkgo.Describe("FormatOpenLogLine", func() {
 			WindowID: new(12),
 		}
 		gomega.Expect(FormatOpenLogLine(verdict)).To(gomega.Equal(
-			"open: row=v/task/T role=human mode=interactive branch=create path=tab window=12 reason=-",
+			"open: row=v/task/T role=human mode=interactive branch=create path=tab window=12 reason=- caller=- force=false park=-",
 		))
 	})
 
@@ -711,7 +711,7 @@ var _ = ginkgo.Describe("FormatOpenLogLine", func() {
 			Reason: OpenReasonMissingRow,
 		}
 		gomega.Expect(FormatOpenLogLine(verdict)).To(gomega.Equal(
-			"open: row=v/task/T role=- mode=- branch=refused path=none window=none reason=missing-row",
+			"open: row=v/task/T role=- mode=- branch=refused path=none window=none reason=missing-row caller=- force=false park=-",
 		))
 	})
 
@@ -735,7 +735,7 @@ var _ = ginkgo.Describe("FormatOpenLogLine", func() {
 		}
 		gomega.Expect(FormatOpenLogLine(verdict)).To(gomega.Equal(
 			"open: row=v/goal/G role=manager mode=interactive branch=create path=tab " +
-				"window=none reason=- bind=stamped:sid-1",
+				"window=none reason=- caller=- force=false park=- bind=stamped:sid-1",
 		))
 	})
 

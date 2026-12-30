@@ -123,7 +123,7 @@ var openRemedies = map[string]string{
 	OpenReasonSpawnRefused:        "read the message, clear what refused (a slot, the launcher or the task state), then re-run",
 	OpenReasonVaultMismatch:       "open the row through a daemon serving its own vault family, then re-run",
 	OpenReasonNoCallerSession:     "pass this session's id in the X-Claude-Code-Session-Id header, then re-run",
-	OpenReasonParked:              "wait for the park to clear, or re-run with force: true to open it anyway",
+	OpenReasonParked:              "wait for the park to clear, or post an attention card for the operator to answer (attention-ask post), then re-run",
 	OpenReasonStartFailed:         "the tab is open but its first turn never ran — re-send the start command into that pane, or open the row again",
 	OpenReasonPageFinished:        "nothing to do: the page is finished; open it by hand with /supervisor:open, or set its status back to in_progress",
 }
@@ -144,8 +144,16 @@ type OpenRow struct {
 	Name      string `json:"name"`
 	FirstStep string `json:"first_step"`
 	// Force opens a parked row anyway. It is per-row and explicit: a caller must
-	// ask for it by name, and the open records the override.
+	// ask for it by name, and the open records the override. A caller may force
+	// only when the row carries the operator's flag that keeps it running or when
+	// OperatorCard names an attention card the operator answered for this exact
+	// row; no caller-supplied session identity is trusted.
 	Force bool `json:"force,omitempty"`
+	// OperatorCard is the attention card id the caller claims the operator
+	// answered for this row. It is not taken on trust: the executor reads the
+	// card from the attention store and accepts it only when it was answered by
+	// the operator and names this row.
+	OperatorCard string `json:"operator_card,omitempty"`
 	// Interactive and Headless are the caller's explicit mode override. Exactly
 	// one may be set; both is a refusal (override-conflict) and neither means no
 	// override. They are two booleans rather than one string so the endpoint can
@@ -195,6 +203,14 @@ type OpenVerdict struct {
 	Reason  string    `json:"reason"`
 	Remedy  string    `json:"remedy"`
 	Message string    `json:"message"`
+	// Caller, Force and Park are log-only provenance: the calling session id
+	// ("tick" for the daemon's own open, "-" when the caller passed none), the
+	// row's force flag, and the park marker the row carried. They ride the log
+	// line, never the JSON response, so an operator or an audit can tell who
+	// forced an open over which park.
+	Caller string `json:"-"`
+	Force  bool   `json:"-"`
+	Park   string `json:"-"`
 }
 
 // OpenRefusal is one named refusal: its reason token, the detail, the remedy.
@@ -241,6 +257,10 @@ type OpenRowFacts struct {
 	// read (the guard fails closed).
 	Park    OpenPark
 	ParkErr error
+	// OperatorCardAnswered reports that the attention card named on the row was
+	// answered by the operator and names this exact row. It is decided by the
+	// executor against the attention store, never taken from the request.
+	OperatorCardAnswered bool
 }
 
 // OpenDecision is DecideOpen's answer: the verdict so far plus what the
@@ -360,11 +380,14 @@ func decideOpenPage(decision *OpenDecision, facts OpenRowFacts) bool {
 // decideOpenPark refuses a parked subject before any role, mode or branch
 // decision — so no spawn or resume can happen behind a park.
 //
-// A subject carrying an unexpired `.sleeping` or a future `defer_date` is parked.
-// There is no `.stopped` stand-down any more: `running` replaced it, so a stopped
-// subject is one whose `running` was cleared. `force: true` on the row overrides it and
-// records the override; that is the one way past a park, and it is per-row and
-// explicit. An unreadable marker refuses too: the guard fails closed.
+// A subject carrying an unexpired `.sleeping`, a future `defer_date`, or a
+// stand-down (`running: false` not lifted by the operator's flag) is parked.
+// `force: true` on the row overrides the park ONLY when the row carries the
+// operator's authority: the operator flag that keeps it running
+// (FlagKeepsRunning) or an attention card the operator answered for this exact
+// row. No caller-supplied session identity is trusted. A bare force is refused,
+// and the refusal names the card route instead of advising force. An unreadable
+// marker refuses too: the guard fails closed.
 func decideOpenPark(decision *OpenDecision, facts OpenRowFacts) bool {
 	if facts.ParkErr != nil {
 		return refuseOpen(decision, OpenReasonParked,
@@ -375,13 +398,38 @@ func decideOpenPark(decision *OpenDecision, facts OpenRowFacts) bool {
 		return true
 	}
 	if facts.Row.Force {
-		decision.ParkOverride = &park
-		return true
+		if openForceAuthorized(facts) {
+			decision.ParkOverride = &park
+			return true
+		}
+		return refuseOpen(decision, OpenReasonParked, fmt.Sprintf(
+			"%q is parked: %s %s — an agent's force is not operator authority; "+
+				"post an attention card for the operator to answer this row (attention-ask post), "+
+				"or have the operator flag or open it",
+			facts.Row.Name, park.Marker, park.Instant,
+		))
 	}
 	return refuseOpen(decision, OpenReasonParked, fmt.Sprintf(
-		"%q is parked: %s %s — open it with force: true to override",
+		"%q is parked: %s %s — wait for the park to clear, or post an attention card "+
+			"for the operator to answer this row (attention-ask post)",
 		facts.Row.Name, park.Marker, park.Instant,
 	))
+}
+
+// openForceAuthorized reports whether a `force: true` open may override the
+// park. Only the operator's authority counts:
+//   - the row's operator flag that keeps it running (FlagKeepsRunning);
+//   - an attention card the operator answered for this exact row.
+//
+// A caller's claim in the request is never proof, and the calling session id
+// arrives in an unauthenticated header, so no caller-supplied identity is
+// trusted — the operator's own Start works because it writes `running: true`,
+// which lifts the stand-down before the open.
+func openForceAuthorized(facts OpenRowFacts) bool {
+	if flagKeepsRunning(facts.Page.Fields) {
+		return true
+	}
+	return facts.OperatorCardAnswered
 }
 
 // decideOpenRole implements § Decision order item 2.
@@ -801,7 +849,8 @@ func FormatOpenLogLine(verdict OpenVerdict) string {
 		window = strconv.Itoa(*verdict.WindowID)
 	}
 	line := fmt.Sprintf(
-		"open: row=%s/%s/%s role=%s mode=%s branch=%s path=%s window=%s reason=%s",
+		"open: row=%s/%s/%s role=%s mode=%s branch=%s path=%s window=%s reason=%s "+
+			"caller=%s force=%t park=%s",
 		verdict.Vault,
 		verdict.Kind,
 		verdict.Name,
@@ -811,6 +860,9 @@ func FormatOpenLogLine(verdict OpenVerdict) string {
 		dashIfEmpty(verdict.Path),
 		window,
 		dashIfEmpty(verdict.Reason),
+		dashIfEmpty(verdict.Caller),
+		verdict.Force,
+		dashIfEmpty(verdict.Park),
 	)
 	// `bind=<action>:<sid>` is the endpoint's own record of the page write it
 	// performed, and it NAMES the session. Without it a tick-driven open leaves no

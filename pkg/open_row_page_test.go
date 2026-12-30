@@ -67,7 +67,7 @@ var _ = ginkgo.Describe("the flagged row's OpenPage", func() {
 			Role: "agent", RawRole: "agent", Mode: "headless", Status: "in_progress",
 			Running: true, RunningSet: true, Path: "25 Tasks/T.md", PageCarried: true,
 		}
-		facts := exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row, true), openModeTick)
+		facts := exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row, true), openModeTick, "")
 		gomega.Expect(lister.listCalls).To(gomega.Equal(0))
 		gomega.Expect(facts.Page.Found).To(gomega.BeTrue())
 		gomega.Expect(facts.Page.Path).To(gomega.Equal("/tmp/v/25 Tasks/T.md"))
@@ -86,7 +86,7 @@ var _ = ginkgo.Describe("the flagged row's OpenPage", func() {
 			Kind: OpenKindTask, Vault: "v", Name: "T", Flag: true,
 			Path: "25 Tasks/T.md", PageCarried: true,
 		}
-		_ = exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row, true), openModeRequest)
+		_ = exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, openRowFor(row, true), openModeRequest, "")
 		gomega.Expect(lister.listCalls).To(gomega.Equal(1))
 	})
 
@@ -97,7 +97,7 @@ var _ = ginkgo.Describe("the flagged row's OpenPage", func() {
 		exec, ok := NewOpenExecutor(OpenExecutorDeps{Pages: lister}).(*openExecutor)
 		gomega.Expect(ok).To(gomega.BeTrue())
 		row := OpenRow{Kind: OpenKindTask, Vault: "v", Name: "T"}
-		facts := exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, row, openModeTick)
+		facts := exec.openRowFacts(ctx, Vault{Name: "v", Path: "/tmp/v"}, row, openModeTick, "")
 		gomega.Expect(lister.listCalls).To(gomega.Equal(1))
 		gomega.Expect(facts.Page.Found).To(gomega.BeTrue())
 	})

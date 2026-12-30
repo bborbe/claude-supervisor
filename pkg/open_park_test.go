@@ -255,13 +255,64 @@ var _ = ginkgo.Describe("DecideOpen park arms", func() {
 		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
 	})
 
-	ginkgo.It("opens a forced row and records the override", func() {
-		decision := DecideOpen(parkedFacts(
+	ginkgo.It("opens a forced row for an operator-flagged row and records the override", func() {
+		facts := parkedFacts(
 			OpenParkStopped, "topic--echo-sky-run.stopped", "2026-11-30T12:08:21+0100", true,
-		))
+		)
+		facts.Page.Fields = map[string]string{
+			"flag": "true", "flag_set_by": "operator", "status": "in_progress",
+		}
+		decision := DecideOpen(facts)
 		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
 		gomega.Expect(decision.ParkOverride.Marker).To(gomega.Equal("topic--echo-sky-run.stopped"))
+	})
+
+	// SC2: an agent's force is refused and the refusal names the card route,
+	// never force.
+	ginkgo.It("refuses an agent's forced open and names the card route", func() {
+		facts := parkedFacts(
+			OpenParkStopped, "topic--echo-sky-run.stopped", "2026-11-30T12:08:21+0100", true,
+		)
+		decision := DecideOpen(facts)
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(decision.Verdict.Message).To(gomega.ContainSubstring("attention-ask post"))
+		gomega.Expect(decision.Verdict.Message).NotTo(gomega.ContainSubstring("force: true"))
+		gomega.Expect(decision.ParkOverride).To(gomega.BeNil())
+	})
+
+	// SC2: the operator flag that keeps the row running, or an operator-answered
+	// card for this exact row, authorizes the force.
+	ginkgo.It("allows a forced open with the operator flag or an operator card", func() {
+		flagged := factsFor(OpenKindTopic, "Echo Sky Run", map[string]string{
+			"flag": "true", "flag_set_by": "operator", "status": "in_progress",
+		})
+		flagged.Row.Force = true
+		flagged.Park = OpenPark{Kind: OpenParkDefer, Marker: "defer_date", Instant: "2027-01-01"}
+		decision := DecideOpen(flagged)
+		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
+
+		card := parkedFacts(
+			OpenParkSleeping, "topic--echo-sky-run.sleeping", "2026-11-30T18:00:00+01:00", true,
+		)
+		card.OperatorCardAnswered = true
+		decision = DecideOpen(card)
+		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
+	})
+
+	// No caller-supplied identity is trusted: a parked row with no flag and no
+	// card is refused with no force too.
+	ginkgo.It("refuses a parked row with no authority and no force", func() {
+		facts := parkedFacts(
+			OpenParkStopped, "running", "", false,
+		)
+		decision := DecideOpen(facts)
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(decision.Verdict.Message).To(gomega.ContainSubstring("attention-ask post"))
 	})
 
 	ginkgo.It("opens an unparked subject unchanged", func() {
