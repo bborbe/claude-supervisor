@@ -16,12 +16,6 @@ import (
 	"github.com/bborbe/errors"
 )
 
-// CallerRoleReader resolves a calling session's role from the session ledger.
-// "human" is the operator's own session; "agent" and "manager" are not.
-type CallerRoleReader interface {
-	Role(ctx context.Context, sessionID string) (string, error)
-}
-
 // OperatorCardChecker answers whether an attention card was answered by the
 // operator AND names this exact row.
 type OperatorCardChecker interface {
@@ -31,56 +25,6 @@ type OperatorCardChecker interface {
 // DefaultAuthorityStoreURL is the attention store when no base URL is passed —
 // the same default every other attention client in the repo uses.
 const DefaultAuthorityStoreURL = "http://localhost:18080"
-
-// HTTPCallerRoleReader reads a session's role from the session-ledger endpoint.
-type HTTPCallerRoleReader struct {
-	BaseURL string
-	Client  *http.Client
-}
-
-// NewHTTPCallerRoleReader builds a reader over the attention store's
-// session-ledger endpoint.
-func NewHTTPCallerRoleReader(baseURL string, client *http.Client) CallerRoleReader {
-	if baseURL == "" {
-		baseURL = DefaultAuthorityStoreURL
-	}
-	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
-	}
-	return &HTTPCallerRoleReader{BaseURL: strings.TrimRight(baseURL, "/"), Client: client}
-}
-
-// Role reads one session row's role. An unknown session answers "" with no
-// error — an unknown caller is never the operator.
-func (r *HTTPCallerRoleReader) Role(ctx context.Context, sessionID string) (string, error) {
-	if strings.TrimSpace(sessionID) == "" {
-		return "", nil
-	}
-	endpoint := r.BaseURL + "/api/1.0/session-ledger/" + url.PathEscape(sessionID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "build session-ledger request")
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := r.Client.Do(req)
-	if err != nil {
-		return "", errors.Wrapf(ctx, err, "read session-ledger")
-	}
-	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode == http.StatusNotFound {
-		return "", nil
-	}
-	if resp.StatusCode != http.StatusOK {
-		return "", errors.Errorf(ctx, "session-ledger answered %d", resp.StatusCode)
-	}
-	var row struct {
-		Role string `json:"role"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&row); err != nil {
-		return "", errors.Wrapf(ctx, err, "decode session-ledger row")
-	}
-	return strings.TrimSpace(row.Role), nil
-}
 
 // HTTPOperatorCardChecker reads one attention card and answers whether the
 // operator answered it for this exact row.
@@ -109,10 +53,15 @@ func NewHTTPOperatorCardChecker(baseURL string, client *http.Client) OperatorCar
 //   - `answered_by` is one of the operator arms (`operator`, or the board's
 //     `attention-board` arm — `answered_by` is a caller declaration, so it is
 //     checked together with the store-written `answered_client`);
-//   - `answered_client` is present, not automation, and came from loopback;
+//   - `resolved_by`, when set, is an operator arm too (a session id is a
+//     manager's resolution, never operator consent);
+//   - `answered_client` is present, not automation, from loopback, and a
+//     browser user agent (the board is a web page — a CLI answer carries a CLI
+//     user agent);
 //   - the card names this exact row: its `subject` matches kind/vault/name
 //     exactly, or its payload/context carries an exact reference (a wikilink, a
-//     `vault/kind/name` key, or an obsidian link whose vault and file match).
+//     quoted/backticked `vault/kind/name` key, or an obsidian link whose vault
+//     and file match) — never a substring of a longer name.
 func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 	ctx context.Context,
 	cardID string,
@@ -145,6 +94,7 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 		Answer         json.RawMessage `json:"answer"`
 		AnsweredAt     string          `json:"answered_at"`
 		AnsweredBy     string          `json:"answered_by"`
+		ResolvedBy     string          `json:"resolved_by"`
 		AnsweredClient *struct {
 			UserAgent  string `json:"user_agent"`
 			RemoteAddr string `json:"remote_addr"`
@@ -174,6 +124,9 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 	if !operatorArm(item.AnsweredBy) {
 		return false, nil
 	}
+	if strings.TrimSpace(item.ResolvedBy) != "" && !operatorArm(item.ResolvedBy) {
+		return false, nil
+	}
 	if !operatorClient(item.AnsweredClient) {
 		return false, nil
 	}
@@ -183,8 +136,8 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 	return true, nil
 }
 
-// operatorArm reports whether answered_by is one of the operator arms the
-// store's operator-tier set names: `operator`, or an `attention-board` arm.
+// operatorArm reports whether an arm is one of the operator arms the store's
+// operator-tier set names: `operator`, or an `attention-board` arm.
 func operatorArm(arm string) bool {
 	trimmed := strings.TrimSpace(arm)
 	return strings.EqualFold(trimmed, "operator") ||
@@ -192,7 +145,8 @@ func operatorArm(arm string) bool {
 }
 
 // operatorClient reports whether the store-written answered_client proves a
-// real, local operator client: present, not automation, loopback remote address.
+// real, local, browser-based operator client: present, not automation, loopback
+// remote address, and a browser user agent.
 func operatorClient(client *struct {
 	UserAgent  string `json:"user_agent"`
 	RemoteAddr string `json:"remote_addr"`
@@ -202,6 +156,9 @@ func operatorClient(client *struct {
 		return false
 	}
 	if client.Automation != nil && *client.Automation {
+		return false
+	}
+	if !strings.Contains(client.UserAgent, "Mozilla/") {
 		return false
 	}
 	host, _, err := net.SplitHostPort(strings.TrimSpace(client.RemoteAddr))
@@ -255,10 +212,45 @@ func cardNamesRow(
 		return true
 	}
 	if row.Vault != "" && row.Kind != "" &&
-		strings.Contains(text, row.Vault+"/"+row.Kind+"/"+row.Name) {
+		containsExactRowKey(text, row.Vault+"/"+row.Kind+"/"+row.Name) {
 		return true
 	}
 	return cardLinksRow(text, row)
+}
+
+// containsExactRowKey reports whether text carries key as a whole reference: the
+// characters on both sides must be delimiters that cannot continue a row name.
+// Whitespace is NOT a delimiter — a longer name continues with a space
+// ("Name Planning" must not match "Name").
+func containsExactRowKey(text, key string) bool {
+	if key == "" {
+		return false
+	}
+	for from := 0; from <= len(text)-len(key); {
+		idx := strings.Index(text[from:], key)
+		if idx < 0 {
+			return false
+		}
+		start := from + idx
+		end := start + len(key)
+		beforeOK := start == 0 || isRowKeyDelimiter(text[start-1])
+		afterOK := end == len(text) || isRowKeyDelimiter(text[end])
+		if beforeOK && afterOK {
+			return true
+		}
+		from = start + 1
+	}
+	return false
+}
+
+// isRowKeyDelimiter reports whether b can delimit a whole row key without
+// continuing a row name.
+func isRowKeyDelimiter(b byte) bool {
+	switch b {
+	case '"', '\'', '`', '(', ')', '[', ']', '{', '}', '<', '>', ',', ';', ':', '|', '\n', '\t':
+		return true
+	}
+	return false
 }
 
 // cardLinksRow reports whether text carries an obsidian link naming this row's

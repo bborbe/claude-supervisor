@@ -255,12 +255,13 @@ var _ = ginkgo.Describe("DecideOpen park arms", func() {
 		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
 	})
 
-	ginkgo.It("opens a forced row for the operator session and records the override", func() {
+	ginkgo.It("opens a forced row for an operator-flagged row and records the override", func() {
 		facts := parkedFacts(
 			OpenParkStopped, "topic--echo-sky-run.stopped", "2026-11-30T12:08:21+0100", true,
 		)
-		facts.CallerRole = RoleHuman
-		facts.CallerLive = true
+		facts.Page.Fields = map[string]string{
+			"flag": "true", "flag_set_by": "operator", "status": "in_progress",
+		}
 		decision := DecideOpen(facts)
 		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
@@ -273,7 +274,6 @@ var _ = ginkgo.Describe("DecideOpen park arms", func() {
 		facts := parkedFacts(
 			OpenParkStopped, "topic--echo-sky-run.stopped", "2026-11-30T12:08:21+0100", true,
 		)
-		facts.CallerRole = RoleAgent
 		decision := DecideOpen(facts)
 		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
@@ -297,35 +297,22 @@ var _ = ginkgo.Describe("DecideOpen park arms", func() {
 		card := parkedFacts(
 			OpenParkSleeping, "topic--echo-sky-run.sleeping", "2026-11-30T18:00:00+01:00", true,
 		)
-		card.CallerRole = RoleAgent
 		card.OperatorCardAnswered = true
 		decision = DecideOpen(card)
 		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
 		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
 	})
 
-	// The session id arrives in an unauthenticated header: a human role alone
-	// (no live session in the registry) is not operator authority.
-	ginkgo.It("refuses a human role whose session is not live", func() {
-		facts := parkedFacts(
-			OpenParkStopped, "running", "", true,
-		)
-		facts.CallerRole = RoleHuman
-		decision := DecideOpen(facts)
-		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
-		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
-	})
-
-	// SC4: the operator's own session opens a stopped row with no force.
-	ginkgo.It("opens a parked row for the operator session with no force", func() {
+	// No caller-supplied identity is trusted: a parked row with no flag and no
+	// card is refused with no force too.
+	ginkgo.It("refuses a parked row with no authority and no force", func() {
 		facts := parkedFacts(
 			OpenParkStopped, "running", "", false,
 		)
-		facts.CallerRole = RoleHuman
-		facts.CallerLive = true
 		decision := DecideOpen(facts)
-		gomega.Expect(decision.Verdict.Branch).NotTo(gomega.Equal(OpenBranchRefused))
-		gomega.Expect(decision.ParkOverride).NotTo(gomega.BeNil())
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(decision.Verdict.Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(decision.Verdict.Message).To(gomega.ContainSubstring("attention-ask post"))
 	})
 
 	ginkgo.It("opens an unparked subject unchanged", func() {

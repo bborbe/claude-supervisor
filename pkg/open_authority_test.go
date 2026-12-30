@@ -8,136 +8,123 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
-	"testing"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
 )
 
-func TestOperatorCardCheckerTrustsOnlyOperatorEvidence(t *testing.T) {
+var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 	ctx := context.Background()
-	row := OpenRow{Kind: OpenKindTopic, Vault: "private-personal", Name: "Development Pipeline Throughput"}
-
-	cases := []struct {
-		name string
-		body string
-		want bool
-	}{
-		{
-			name: "board answer with exact subject",
-			body: `{"payload":"open this row?","context":"","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"attention-board","answer":{"kind":"option","value":"yes","answerer":"operator"},` +
-				`"answered_client":{"remote_addr":"127.0.0.1:51848","automation":false},` +
-				`"subject":{"kind":"topic","vault":"private-personal","name":"Development Pipeline Throughput"}}`,
-			want: true,
-		},
-		{
-			name: "operator arm with obsidian link",
-			body: `{"payload":"pick","context":"Task: [Development Pipeline Throughput](obsidian://open?vault=private-personal&file=23%20Topics%2FDevelopment%20Pipeline%20Throughput)",` +
-				`"answered_at":"2026-12-30T09:00:00Z","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
-				`"answered_client":{"remote_addr":"127.0.0.1:51848","automation":false}}`,
-			want: true,
-		},
-		{
-			name: "manager answerer is never operator consent",
-			body: `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"operator","answer":{"kind":"option","value":"yes","answerer":"manager"},` +
-				`"answered_client":{"remote_addr":"127.0.0.1:51848","automation":false}}`,
-			want: false,
-		},
-		{
-			name: "declared non-operator arm",
-			body: `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"gate-answerer","answer":{"kind":"option","value":"yes"},` +
-				`"answered_client":{"remote_addr":"127.0.0.1:51848","automation":false}}`,
-			want: false,
-		},
-		{
-			name: "automation client is not the operator",
-			body: `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
-				`"answered_client":{"remote_addr":"127.0.0.1:51848","automation":true}}`,
-			want: false,
-		},
-		{
-			name: "non-loopback client is not the operator board",
-			body: `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
-				`"answered_client":{"remote_addr":"10.0.0.5:51848","automation":false}}`,
-			want: false,
-		},
-		{
-			name: "missing answered_client fails closed",
-			body: `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"operator","answer":{"kind":"option","value":"yes"}}`,
-			want: false,
-		},
-		{
-			name: "subject names a different row",
-			body: `{"payload":"pick","context":"","answered_at":"2026-12-30T09:00:00Z","answered_by":"operator",` +
-				`"answer":{"kind":"option","value":"yes"},"answered_client":{"remote_addr":"127.0.0.1:1","automation":false},` +
-				`"subject":{"kind":"topic","vault":"private-personal","name":"Development Pipeline Throughput Planning"}}`,
-			want: false,
-		},
-		{
-			name: "substring of a longer row name is not a match",
-			body: `{"payload":"pick","context":"Development Pipeline Throughput Planning","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
-				`"answered_client":{"remote_addr":"127.0.0.1:1","automation":false}}`,
-			want: false,
-		},
-		{
-			name: "unanswered card",
-			body: `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_by":"operator"}`,
-			want: false,
-		},
-		{
-			name: "declined answer",
-			body: `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
-				`"answered_by":"operator","answer":{"kind":"option","value":"decline"},` +
-				`"answered_client":{"remote_addr":"127.0.0.1:1","automation":false}}`,
-			want: false,
-		},
+	row := OpenRow{
+		Kind: OpenKindTopic, Vault: "private-personal",
+		Name: "Development Pipeline Throughput",
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte(tc.body))
-			}))
-			defer server.Close()
-			checker := NewHTTPOperatorCardChecker(server.URL, nil)
-			got, err := checker.OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if got != tc.want {
-				t.Fatalf("got %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
 
-func TestCallerRoleReaderReadsLedgerRole(t *testing.T) {
-	ctx := context.Background()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/1.0/session-ledger/sid-human":
-			_, _ = w.Write([]byte(`{"session_id":"sid-human","role":"human"}`))
-		case "/api/1.0/session-ledger/sid-missing":
-			w.WriteHeader(http.StatusNotFound)
-		default:
-			w.WriteHeader(http.StatusInternalServerError)
+	card := func(body string) OperatorCardChecker {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(body))
+		}))
+		ginkgo.DeferCleanup(server.Close)
+		return NewHTTPOperatorCardChecker(server.URL, nil)
+	}
+
+	const boardAnswer = `{"payload":"open this row?","context":"",` +
+		`"answered_at":"2026-12-30T09:00:00Z","answered_by":"attention-board",` +
+		`"answer":{"kind":"option","value":"yes","answerer":"operator"},` +
+		`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh) Chrome/159.0","remote_addr":"127.0.0.1:51848","automation":false},` +
+		`"subject":{"kind":"topic","vault":"private-personal","name":"Development Pipeline Throughput"}}`
+
+	ginkgo.It("accepts an operator board answer for the exact row", func() {
+		ok, err := card(boardAnswer).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("accepts an operator arm with an exact obsidian link", func() {
+		body := `{"payload":"pick","context":"Task: [Development Pipeline Throughput](obsidian://open?vault=private-personal&file=23%20Topics%2FDevelopment%20Pipeline%20Throughput)",` +
+			`"answered_at":"2026-12-30T09:00:00Z","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:51848","automation":false}}`
+		ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ok).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("refuses a manager answerer", func() {
+		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`"answered_by":"operator","answer":{"kind":"option","value":"yes","answerer":"manager"},` +
+			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:51848","automation":false}}`
+		ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses a CLI answer with a declared operator arm", func() {
+		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+			`"answered_client":{"user_agent":"curl/8.7.1","remote_addr":"127.0.0.1:51848","automation":false}}`
+		ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses an answer resolved by a session id", func() {
+		body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+			`"answered_by":"operator","resolved_by":"11111111-1111-1111-1111-111111111111",` +
+			`"answer":{"kind":"option","value":"yes"},` +
+			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:51848","automation":false}}`
+		ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(ok).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("refuses an automation client, a non-loopback client and a missing client", func() {
+		for _, client := range []string{
+			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":true}`,
+			`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"10.0.0.5:1","automation":false}`,
+			`"answered_client":null`,
+		} {
+			body := `{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` + client + `}`
+			ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(ok).To(gomega.BeFalse(), client)
 		}
-	}))
-	defer server.Close()
-	reader := NewHTTPCallerRoleReader(server.URL, nil)
+	})
 
-	role, err := reader.Role(ctx, "sid-human")
-	if err != nil || role != "human" {
-		t.Fatalf("human: got role=%q err=%v", role, err)
-	}
-	role, err = reader.Role(ctx, "sid-missing")
-	if err != nil || role != "" {
-		t.Fatalf("missing: got role=%q err=%v", role, err)
-	}
-	if _, err := reader.Role(ctx, "sid-error"); err == nil {
-		t.Fatalf("error: want error on non-200")
-	}
-}
+	ginkgo.It("refuses a card for a longer-named row", func() {
+		bodies := []string{
+			`{"payload":"pick","context":"private-personal/topic/Development Pipeline Throughput Planning",` +
+				`"answered_at":"2026-12-30T09:00:00Z","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"","answered_at":"2026-12-30T09:00:00Z","answered_by":"operator",` +
+				`"answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false},` +
+				`"subject":{"kind":"topic","vault":"private-personal","name":"Development Pipeline Throughput Planning"}}`,
+			`{"payload":"pick","context":"Development Pipeline Throughput Planning",` +
+				`"answered_at":"2026-12-30T09:00:00Z","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+		}
+		for _, body := range bodies {
+			ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(ok).To(gomega.BeFalse(), body)
+		}
+	})
+
+	ginkgo.It("refuses an unanswered, declined or hidden card", func() {
+		bodies := []string{
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_by":"operator"}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"decline"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z",` +
+				`"answered_by":"operator","answer":{"kind":"hidden","value":""},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+		}
+		for _, body := range bodies {
+			ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(ok).To(gomega.BeFalse(), body)
+		}
+	})
+})

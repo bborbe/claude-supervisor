@@ -67,10 +67,6 @@ type OpenExecutorDeps struct {
 	// leaves the guard off, which is only correct in a test that does not exercise
 	// the park path; the daemon always wires one.
 	Park ParkReader
-	// CallerRole resolves the calling session's role from the session ledger.
-	// Nil (or an unreadable ledger) means unknown — and an unknown caller is
-	// never the operator, so a forced open is refused.
-	CallerRole CallerRoleReader
 	// OperatorCard checks the attention card named on a row. Nil means no card
 	// can authorize a forced open.
 	OperatorCard OperatorCardChecker
@@ -329,14 +325,12 @@ func (e *openExecutor) openRowFacts(
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
 	park, parkErr := e.park(ctx, row, page)
-	// The authority lookups (session ledger, attention card) run only when the
-	// row is parked — an unparked row never asks who may force past a park.
-	callerRole, cardAnswered := "", false
+	// The attention-card lookup runs only when the row is parked — an unparked
+	// row never asks who may force past a park.
+	cardAnswered := false
 	if park.Kind != "" {
-		callerRole, cardAnswered = e.openCallerAuthority(ctx, row, mode, callerSessionID)
+		cardAnswered = e.operatorCardAnswered(ctx, row, mode, callerSessionID)
 	}
-	callerLive := mode == openModeRequest &&
-		openCallerIsLive(live, callerSessionID)
 	return OpenRowFacts{
 		Row:                  row,
 		Page:                 page,
@@ -345,60 +339,33 @@ func (e *openExecutor) openRowFacts(
 		PaneFor:              e.paneLookup(ctx, pids),
 		Park:                 park,
 		ParkErr:              parkErr,
-		CallerRole:           callerRole,
-		CallerLive:           callerLive,
 		OperatorCardAnswered: cardAnswered,
 	}
 }
 
-// openCallerIsLive reports whether callerSessionID names a live, non-background
-// session in the harness registry. The session id arrives in an unauthenticated
-// header, so the human-role bypass requires this liveness check as well.
-func openCallerIsLive(live []OpenLiveEntry, callerSessionID string) bool {
-	id := strings.TrimSpace(callerSessionID)
-	if id == "" {
-		return false
-	}
-	for _, entry := range live {
-		if entry.SessionID == id && entry.Kind != "bg" {
-			return true
-		}
-	}
-	return false
-}
-
-// openCallerAuthority resolves the caller's role from the session ledger and
-// whether the operator answered the attention card named on the row for this
-// exact row. The tick (daemon) has no caller and therefore no operator
-// authority; an unreadable ledger or store is never operator authority.
-func (e *openExecutor) openCallerAuthority(
+// operatorCardAnswered reports whether the attention card named on the row was
+// answered by the operator for this exact row. The tick (daemon) has no caller
+// and therefore no card authority; an unreadable store is never operator
+// authority. No caller-supplied identity is trusted — the session id arrives in
+// an unauthenticated header.
+func (e *openExecutor) operatorCardAnswered(
 	ctx context.Context,
 	row OpenRow,
 	mode openCallerMode,
 	callerSessionID string,
-) (string, bool) {
+) bool {
 	if mode != openModeRequest || strings.TrimSpace(callerSessionID) == "" {
-		return "", false
+		return false
 	}
-	role := ""
-	if e.deps.CallerRole != nil {
-		resolved, err := e.deps.CallerRole.Role(ctx, callerSessionID)
-		if err != nil {
-			e.logf("WARNING: open: caller role read failed for %s: %v", callerSessionID, err)
-		} else {
-			role = resolved
-		}
+	if strings.TrimSpace(row.OperatorCard) == "" || e.deps.OperatorCard == nil {
+		return false
 	}
-	cardAnswered := false
-	if strings.TrimSpace(row.OperatorCard) != "" && e.deps.OperatorCard != nil {
-		ok, err := e.deps.OperatorCard.OperatorAnsweredForRow(ctx, row.OperatorCard, row)
-		if err != nil {
-			e.logf("WARNING: open: operator card check failed for %s: %v", row.OperatorCard, err)
-		} else {
-			cardAnswered = ok
-		}
+	ok, err := e.deps.OperatorCard.OperatorAnsweredForRow(ctx, row.OperatorCard, row)
+	if err != nil {
+		e.logf("WARNING: open: operator card check failed for %s: %v", row.OperatorCard, err)
+		return false
 	}
-	return role, cardAnswered
+	return ok
 }
 
 // park reads the subject's park state. A nil reader leaves the guard off; a

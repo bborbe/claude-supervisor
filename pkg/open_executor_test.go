@@ -118,21 +118,6 @@ func (f *fakeParkReader) Park(
 	return f.park, f.err
 }
 
-// fakeCallerRole answers a session's role from a fixed map and records lookups.
-type fakeCallerRole struct {
-	roles map[string]string
-	err   error
-	calls []string
-}
-
-func (f *fakeCallerRole) Role(_ context.Context, sessionID string) (string, error) {
-	f.calls = append(f.calls, sessionID)
-	if f.err != nil {
-		return "", f.err
-	}
-	return f.roles[sessionID], nil
-}
-
 // fakeOperatorCard answers whether a card was operator-answered for a row.
 type fakeOperatorCard struct {
 	answered map[string]bool
@@ -234,9 +219,8 @@ type openExecutorFixture struct {
 	scripts   *fakeScriptRunner
 	logs      *logCapture
 	park      *fakeParkReader
-	// callerRole and operatorCard back the force-authority guard: a caller
-	// session's ledger role and whether an attention card was operator-answered.
-	callerRole   *fakeCallerRole
+	// operatorCard backs the force-authority guard: whether an attention card
+	// was operator-answered for the row.
 	operatorCard *fakeOperatorCard
 	// answerPath is the in-process answer-path check the executor gates on. It
 	// PASSES by default so a spec about some other open decision is not refused
@@ -274,7 +258,6 @@ func newOpenExecutorFixture() *openExecutorFixture {
 		scripts:      openProbeScripts(),
 		logs:         &logCapture{},
 		park:         &fakeParkReader{},
-		callerRole:   &fakeCallerRole{roles: map[string]string{}},
 		operatorCard: &fakeOperatorCard{answered: map[string]bool{}},
 		pages:        &executorFakePages{dir: dir},
 	}
@@ -299,7 +282,6 @@ func (f *openExecutorFixture) deps() OpenExecutorDeps {
 		Runner:          f.runner,
 		Scripts:         f.scripts,
 		Park:            f.park,
-		CallerRole:      f.callerRole,
 		OperatorCard:    f.operatorCard,
 		AnswerPathCheck: f.answerPath,
 		Logf:            f.logs.logf,
@@ -914,9 +896,8 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 	// override with its provenance in one log line.
 	ginkgo.It("records a forced open's override in the log", func() {
 		f := newOpenExecutorFixture()
-		writeOpenPage(f.dir, openTopicTestFolder, "Tp")
-		f.callerRole.roles["caller-1"] = RoleHuman
-		f.registry.live = []RegistryEntry{{PID: 7, SessionID: "caller-1"}}
+		writeOpenPage(f.dir, openTopicTestFolder, "Tp",
+			"flag: true", "flag_set_by: operator", "status: in_progress")
 		f.park.park = OpenPark{
 			Kind:    OpenParkSleeping,
 			Marker:  "topic--Tp.sleeping",
@@ -950,7 +931,6 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 			path := filepath.Join(f.dir, tc.folder, tc.name+".md")
 			before, err := os.ReadFile(path)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			f.callerRole.roles["agent-session"] = RoleAgent
 			f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
 
 			verdicts := f.executor.OpenRequest(ctx, []OpenRow{
@@ -993,16 +973,9 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 				f.operatorCard.answered["card-1"] = true
 				return "agent-session", "card-1"
 			}},
-			{"operator session", func(f *openExecutorFixture) (string, string) {
-				writeOpenPage(f.dir, openTaskTestFolder, "T", "running: false")
-				f.callerRole.roles["operator-session"] = RoleHuman
-				f.registry.live = []RegistryEntry{{PID: 7, SessionID: "operator-session"}}
-				return "operator-session", ""
-			}},
 		} {
 			f := newOpenExecutorFixture()
 			caller, card := tc.setup(f)
-			f.callerRole.roles["agent-session"] = RoleAgent
 			f.park.park = OpenPark{Kind: OpenParkDefer, Marker: "defer_date", Instant: "2027-01-01"}
 			row := OpenRow{Kind: OpenKindTask, Vault: "v1", Name: "T", Force: true, OperatorCard: card}
 			verdicts := f.executor.OpenRequest(ctx, []OpenRow{row}, caller)
@@ -1014,37 +987,20 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		}
 	})
 
-	// The session id arrives in an unauthenticated header: a human ledger role
-	// without a live session in the registry is not operator authority.
-	ginkgo.It("refuses a human role whose session is not live", func() {
+	// No caller-supplied identity is trusted: a parked row is refused with no
+	// force too, and the refusal names the card route.
+	ginkgo.It("refuses a parked row without force and names the card route", func() {
 		f := newOpenExecutorFixture()
 		writeOpenPage(f.dir, openTopicTestFolder, "Tp", "running: false")
-		f.callerRole.roles["operator-session"] = RoleHuman
-		f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
-		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
-			{Kind: OpenKindTopic, Vault: "v1", Name: "Tp", Force: true},
-		}, "operator-session")
-		gomega.Expect(verdicts).To(gomega.HaveLen(1))
-		gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
-		gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
-	})
-
-	// SC4: an operator-typed /supervisor:open (a request from the operator's own
-	// session, no force) still opens a stopped row.
-	ginkgo.It("still opens a stopped row for the operator session without force", func() {
-		f := newOpenExecutorFixture()
-		writeOpenPage(f.dir, openTopicTestFolder, "Tp", "running: false")
-		f.callerRole.roles["operator-session"] = RoleHuman
-		f.registry.live = []RegistryEntry{{PID: 7, SessionID: "operator-session"}}
 		f.park.park = OpenPark{Kind: OpenParkStopped, Marker: "running"}
 		verdicts := f.executor.OpenRequest(ctx, []OpenRow{
 			{Kind: OpenKindTopic, Vault: "v1", Name: "Tp"},
-		}, "operator-session")
+		}, "any-session")
 		gomega.Expect(verdicts).To(gomega.HaveLen(1))
-		gomega.Expect(verdicts[0].Branch).NotTo(gomega.Equal(OpenBranchRefused))
-		gomega.Expect(f.logs.lines).To(gomega.ContainElement(
-			gomega.ContainSubstring("caller=operator-session"),
-		))
+		gomega.Expect(verdicts[0].Branch).To(gomega.Equal(OpenBranchRefused))
+		gomega.Expect(verdicts[0].Reason).To(gomega.Equal(OpenReasonParked))
+		gomega.Expect(verdicts[0].Message).To(gomega.ContainSubstring("attention-ask post"))
+		gomega.Expect(verdicts[0].Message).NotTo(gomega.ContainSubstring("force: true"))
 	})
 
 	// SC1: the guard is wired, not just unit-tested. This drives the real
