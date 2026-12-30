@@ -29,6 +29,7 @@ type fakeGateCardStore struct {
 	nextID   int
 	postErr  error
 	fetchErr error
+	closeErr error
 }
 
 func newFakeGateCardStore() *fakeGateCardStore {
@@ -63,6 +64,9 @@ func (f *fakeGateCardStore) Fetch(_ context.Context, itemID string) (AttentionIt
 func (f *fakeGateCardStore) Close(_ context.Context, itemID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.closeErr != nil {
+		return f.closeErr
+	}
 	f.closed = append(f.closed, itemID)
 	return nil
 }
@@ -127,7 +131,7 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 			ID:           id,
 			ToolName:     "NotebookEdit",
 			Description:  "edit a notebook",
-			InputPreview: `{"notebook_path":"/Users/x/.ssh/id_rsa"}`,
+			InputPreview: `{"notebook_path":"/tmp/.ssh/id_rsa"}`,
 		}
 	}
 
@@ -454,7 +458,7 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		worker.items = []GatePermissionItem{{
 			ID:           "p1",
 			ToolName:     "Write",
-			InputPreview: `{"file_path":"/Users/x/.ssh/id_rsa","content":"x"}`,
+			InputPreview: `{"file_path":"/tmp/.ssh/id_rsa","content":"x"}`,
 		}}
 		worker.mu.Unlock()
 
@@ -463,5 +467,24 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		gomega.Expect(store.closedIDs()).To(gomega.Equal([]string{"card-1"}))
 		gomega.Expect(store.posted()).To(gomega.HaveLen(2))
 		gomega.Expect(store.posted()[1].Payload).To(gomega.ContainSubstring("Write"))
+	})
+
+	ginkgo.It("forgets a card the store refuses to close (4xx) instead of retrying forever", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		worker.mu.Lock()
+		worker.items = nil
+		worker.mu.Unlock()
+		store.mu.Lock()
+		store.closeErr = &AttentionStoreError{Code: 409}
+		store.mu.Unlock()
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring("refused 409 — forgotten"))
 	})
 })

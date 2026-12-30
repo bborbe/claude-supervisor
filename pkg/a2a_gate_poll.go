@@ -449,8 +449,22 @@ func (p *GateAnswerPoll) settleCard(
 }
 
 // withdrawCard closes a card whose gate is no longer pending on the worker.
+//
+// A 4xx close answer will not change on a retry — the card is already gone, or
+// it holds an answer the store refuses to close arm-lessly — so the tracking
+// entry is forgotten rather than retried every tick forever (the card still
+// expires on its own TTL). A transient fault keeps the entry for the next tick.
 func (p *GateAnswerPoll) withdrawCard(ctx context.Context, key string, card gateCard) {
 	if err := p.store.Close(ctx, card.cardID); err != nil {
+		var storeErr *AttentionStoreError
+		if errors.As(err, &storeErr) && storeErr.Code >= 400 && storeErr.Code < 500 {
+			delete(p.cards, key)
+			log.Printf(
+				"gate-poll close operator card=%s item=%s agent=%s refused %d — forgotten",
+				card.cardID, card.gateID, card.agentID, storeErr.Code,
+			)
+			return
+		}
 		log.Printf(
 			"gate-poll close operator card=%s item=%s agent=%s failed: %v",
 			card.cardID, card.gateID, card.agentID, err,
