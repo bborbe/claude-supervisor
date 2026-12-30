@@ -240,7 +240,11 @@ func (e *openExecutor) openRow(
 
 	facts := e.openRowFacts(ctx, *vault, row, mode, callerSessionID)
 	decision := DecideOpen(facts)
-	stampVerdictProvenance(&decision.Verdict, mode, callerSessionID, row, facts.Park.Marker)
+	parkMarker := facts.Park.Marker
+	if facts.ParkErr != nil {
+		parkMarker = "unreadable"
+	}
+	stampVerdictProvenance(&decision.Verdict, mode, callerSessionID, row, parkMarker)
 	if refusal := refuseFinishedTick(mode, facts.Page, decision); refusal != nil {
 		verdict := decision.Verdict
 		verdict.refuse(*refusal)
