@@ -325,10 +325,10 @@ func (e *openExecutor) openRowFacts(
 	entries, liveErr := e.liveEntries(ctx)
 	live, pids := openLiveFacts(entries)
 	park, parkErr := e.park(ctx, row, page)
-	// The attention-card lookup runs only when the row is parked — an unparked
-	// row never asks who may force past a park.
+	// The attention-card lookup runs only when the row is parked AND forces — an
+	// unparked or non-forced row never asks who may force past a park.
 	cardAnswered := false
-	if park.Kind != "" {
+	if park.Kind != "" && row.Force {
 		cardAnswered = e.operatorCardAnswered(ctx, row, mode, callerSessionID)
 	}
 	return OpenRowFacts{

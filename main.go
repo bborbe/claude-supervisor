@@ -836,6 +836,17 @@ func openCardsFromURL(attentionURL string) pkg.OpenCardReader {
 	return pkg.NewBoardOpenCards(pkg.NewBoardStore(attentionURL, nil))
 }
 
+// operatorCardChecker builds the operator-card checker over the attention
+// store. An empty URL returns nil — the same empty-disables convention as the
+// other attention clients — so the card authority is off rather than silently
+// pointing at localhost.
+func operatorCardChecker(attentionURL string) pkg.OperatorCardChecker {
+	if strings.TrimSpace(attentionURL) == "" {
+		return nil
+	}
+	return pkg.NewHTTPOperatorCardChecker(attentionURL, nil)
+}
+
 // boardStoreFromURL builds the attention-store writer a manager's answer uses to
 // close the card it settled. An empty URL returns nil, which the answer path
 // treats as "no store" rather than an unreadable one — the same distinction
@@ -1874,7 +1885,7 @@ func mountOpenSurface(
 		Headless:        rosterServer,
 		Runner:          pkg.ExecCommandRunner{},
 		Park:            pkg.NewSweepGateParkReader("", now),
-		OperatorCard:    pkg.NewHTTPOperatorCardChecker(attentionURL, nil),
+		OperatorCard:    operatorCardChecker(attentionURL),
 		Scripts:         pkg.ExecScriptRunner{},
 		AnswerPathCheck: pkg.AnswerPathCheck,
 		Stall:           stalls,

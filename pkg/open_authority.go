@@ -61,9 +61,11 @@ func NewHTTPOperatorCardChecker(baseURL string, client *http.Client) OperatorCar
 //     browser user agent (the board is a web page — a CLI answer carries a CLI
 //     user agent);
 //   - the card names this exact row: its `subject` matches kind/vault/name
-//     exactly, or its payload/context carries an exact reference (a wikilink, a
-//     quoted/backticked `vault/kind/name` key, or an obsidian link whose vault
-//     and file match) — never a substring of a longer name.
+//     exactly (an absent vault or kind is not a wildcard), or its payload/context
+//     carries an exact reference — a quoted/backticked `vault/kind/name` key, or
+//     an obsidian link whose vault matches and whose file is the row's kind
+//     folder plus its exact name — never a bare name or a substring of a longer
+//     name.
 func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 	ctx context.Context,
 	cardID string,
@@ -132,7 +134,9 @@ func (c *HTTPOperatorCardChecker) OperatorAnsweredForRow(
 	if !operatorArm(item.AnsweredBy) {
 		return false, nil
 	}
-	if strings.TrimSpace(item.ResolvedBy) != "" && !operatorArm(item.ResolvedBy) {
+	// resolved_by is a session id, never an arm: any non-empty value is a
+	// session's resolution, not operator consent.
+	if strings.TrimSpace(item.ResolvedBy) != "" {
 		return false, nil
 	}
 	if !operatorClient(item.AnsweredClient) {
@@ -218,9 +222,6 @@ func cardNamesRow(
 		return true
 	}
 	text := payload + "\n" + context
-	if strings.Contains(text, "[["+row.Name+"]]") {
-		return true
-	}
 	if row.Vault != "" && row.Kind != "" &&
 		containsExactRowKey(text, row.Vault+"/"+row.Kind+"/"+row.Name) {
 		return true
@@ -263,8 +264,9 @@ func isRowKeyDelimiter(b byte) bool {
 	return false
 }
 
-// cardLinksRow reports whether text carries an obsidian link naming this row's
-// vault and file (the file path decoded must end with the row's name).
+// cardLinksRow reports whether text carries an obsidian link naming this row:
+// the vault must match and the decoded file path must be the row's kind folder
+// plus the row's exact name — a bare name or another kind's folder never matches.
 func cardLinksRow(text string, row OpenRow) bool {
 	const prefix = "obsidian://open?"
 	for rest := text; ; {
@@ -282,7 +284,7 @@ func cardLinksRow(text string, row OpenRow) bool {
 		if err == nil {
 			vault := values.Get("vault")
 			file := values.Get("file")
-			if vault == row.Vault && (file == row.Name || strings.HasSuffix(file, "/"+row.Name)) {
+			if vault == row.Vault && fileNamesKindRow(file, row) {
 				return true
 			}
 		}
@@ -291,6 +293,30 @@ func cardLinksRow(text string, row OpenRow) bool {
 		}
 		rest = rest[end:]
 	}
+}
+
+// fileNamesKindRow reports whether the decoded vault file path is exactly the
+// row's kind folder plus the row's name.
+func fileNamesKindRow(file string, row OpenRow) bool {
+	slash := strings.LastIndex(file, "/")
+	if slash < 0 {
+		return false
+	}
+	dir, base := file[:slash], file[slash+1:]
+	if base != row.Name {
+		return false
+	}
+	for _, entry := range kindDirs {
+		if entry.Kind != row.Kind {
+			continue
+		}
+		for _, dirName := range entry.Dirs {
+			if dir == dirName {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // isOperatorConsentAnswer reports whether the answer positively grants the ask.

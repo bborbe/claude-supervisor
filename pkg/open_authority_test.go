@@ -111,6 +111,28 @@ var _ = ginkgo.Describe("HTTPOperatorCardChecker", func() {
 		}
 	})
 
+	ginkgo.It("refuses a reference that does not bind vault and kind", func() {
+		bodies := []string{
+			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered",` +
+				`"answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"Task: [Development Pipeline Throughput](obsidian://open?vault=other-vault&file=23%20Topics%2FDevelopment%20Pipeline%20Throughput)",` +
+				`"answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"Task: [Development Pipeline Throughput](obsidian://open?vault=private-personal&file=24%20Goals%2FDevelopment%20Pipeline%20Throughput)",` +
+				`"answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+			`{"payload":"pick","context":"Task: [Development Pipeline Throughput](obsidian://open?vault=private-personal&file=Development%20Pipeline%20Throughput)",` +
+				`"answered_at":"2026-12-30T09:00:00Z","answer_delivery":"delivered","answered_by":"operator","answer":{"kind":"option","value":"yes"},` +
+				`"answered_client":{"user_agent":"Mozilla/5.0 (Macintosh)","remote_addr":"127.0.0.1:1","automation":false}}`,
+		}
+		for _, body := range bodies {
+			ok, err := card(body).OperatorAnsweredForRow(ctx, "0123456789abcdef0123456789abcdef", row)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(ok).To(gomega.BeFalse(), body)
+		}
+	})
+
 	ginkgo.It("refuses an unanswered, declined, unknown or non-object answer", func() {
 		bodies := []string{
 			`{"payload":"pick","context":"[[Development Pipeline Throughput]]","answered_by":"operator"}`,

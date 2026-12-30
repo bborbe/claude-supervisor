@@ -204,11 +204,12 @@ open when any one holds:
   — a card reopened after a failed delivery still carries its old answer fields) and a positive
   consent option (a recognised yes label — the check fails closed, so an unknown or negative
   wording is never consent); its `answerer` is not `manager`; `answered_by` is an operator arm
-  (`operator` or `attention-board`) and `resolved_by`, when set, is one too; the store-written
-  `answered_client` is present, not automation, loopback, and a browser user agent; and the card
-  names this exact row — its `subject` matches kind/vault/name exactly (an absent vault or kind is
-  not a wildcard), or its payload/context carries an exact reference (a wikilink, a quoted
-  `vault/kind/name` key, or an obsidian link whose vault and file match), never a substring of a
+  (`operator` or `attention-board`) and `resolved_by` is empty (a session id is never operator
+  consent); the store-written `answered_client` is present, not automation, loopback, and a
+  browser user agent; and the card names this exact row — its `subject` matches kind/vault/name
+  exactly (an absent vault or kind is not a wildcard), or its payload/context carries an exact
+  reference: a quoted `vault/kind/name` key, or an obsidian link whose vault matches and whose
+  file is the row's kind folder plus its exact name — never a bare name or a substring of a
   longer name.
 
 No caller-supplied identity is trusted: the session id arrives in an unauthenticated header, so

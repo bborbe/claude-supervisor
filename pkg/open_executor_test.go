@@ -956,8 +956,8 @@ var _ = ginkgo.Describe("OpenExecutor park gate", func() {
 		}
 	})
 
-	// SC2: the operator's authority allows the force — an operator-flagged row,
-	// an operator-answered attention card for this row, or the operator's session.
+	// SC2: the operator's authority allows the force — an operator-flagged row
+	// or an operator-answered attention card for this row.
 	ginkgo.It("allows a forced open with the operator's authority", func() {
 		for _, tc := range []struct {
 			name  string
