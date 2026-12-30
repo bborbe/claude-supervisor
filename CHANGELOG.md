@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.616.0
 
 - fix: **an unanswered worker question fails closed — silence is never consent.** A tab worker's `AskUserQuestion` posted as an attention card and left unanswered past the 1020 s poll budget (`worker_question_seconds`) was allowed through: the hook exited 0, the modal rendered, and the worker carried on as though the question had been answered. It now exits 2 with `TimeoutRefusalMessage` on stderr — the same wording as the headless park's timeout denial (`pkg/supervisor.go` `timeoutDenialMessage`) — so the action is refused and the worker can route it to its manager and retry; the audit record keeps `reason: no_covering_manager` with `decision: deny`. Every other seam failure (store down, unreadable ledger, wizard, kill switch, answer naming no option) still fails open. `docs/worker-question-routing.md` § Fail-open and `docs/escalation-boundary.md` state the boundary. Task: 4c25b6b3-3b69-4e43-97a3-09b490b2a302
 
