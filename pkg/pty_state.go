@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -34,6 +36,7 @@ type ptyTranscriptState struct {
 	offset    int64
 	state     State
 	ticks     int
+	registry  SessionRegistry
 }
 
 // poll scans the transcript from its last offset and returns the derived state
@@ -47,10 +50,7 @@ type ptyTranscriptState struct {
 func (w *ptyTranscriptState) poll(ctx context.Context) (State, bool) {
 	if w.path == "" {
 		w.ticks++
-		if w.ticks%ptyStateLocateEvery != 1 {
-			return w.state, false
-		}
-		w.path = tabTranscriptPathForCwd(w.cwd, w.sessionID)
+		w.path = w.locate(ctx)
 		if w.path == "" {
 			return w.state, false
 		}
@@ -68,6 +68,55 @@ func (w *ptyTranscriptState) poll(ctx context.Context) (State, bool) {
 	changed := state != "" && state != w.state
 	w.state = state
 	return w.state, changed
+}
+
+// locate finds the session's transcript.
+//
+// The spawn cwd is only a hint: on macOS `/tmp` is a symlink to `/private/tmp`,
+// so the projects slug is built from the resolved path, and a launcher `cd`s
+// into its own vault after spawn — the session registry records the directory
+// the child actually runs in. Both direct stats are cheap and run every tick;
+// the glob over the whole projects tree is the throttled fallback for a
+// transcript neither names.
+func (w *ptyTranscriptState) locate(ctx context.Context) string {
+	dir := tabProjectsDir()
+	if dir == "" {
+		return ""
+	}
+	if path := ptyTranscriptAt(dir, w.cwd, w.sessionID); path != "" {
+		return path
+	}
+	if resolved, err := filepath.EvalSymlinks(w.cwd); err == nil && resolved != w.cwd {
+		if path := ptyTranscriptAt(dir, resolved, w.sessionID); path != "" {
+			return path
+		}
+	}
+	if w.registry == nil {
+		w.registry = NewSessionRegistry("")
+	}
+	if cwd, err := w.registry.Cwd(ctx, w.sessionID); err == nil && cwd != nil && *cwd != "" {
+		if path := ptyTranscriptAt(dir, *cwd, w.sessionID); path != "" {
+			return path
+		}
+	}
+	if w.ticks%ptyStateLocateEvery != 1 {
+		return ""
+	}
+	return tabTranscriptPathForCwd(w.cwd, w.sessionID)
+}
+
+// ptyTranscriptAt returns the transcript path under the projects directory for
+// cwd's slug, or "" when it does not exist.
+func ptyTranscriptAt(projectsDir, cwd, sessionID string) string {
+	if projectsDir == "" || cwd == "" || !tabSafeSessionID(sessionID) {
+		return ""
+	}
+	slug := strings.NewReplacer("/", "-", ".", "-").Replace(cwd)
+	path := filepath.Join(projectsDir, slug, sessionID+".jsonl")
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		return path
+	}
+	return ""
 }
 
 // scanTranscriptTurnMarker reads the complete JSONL lines of path from offset on

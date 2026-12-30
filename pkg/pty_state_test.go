@@ -159,6 +159,40 @@ var _ = ginkgo.Describe("PTY transcript state", func() {
 			gomega.Expect(changed).To(gomega.BeFalse())
 			gomega.Expect(state).To(gomega.Equal(State("")))
 		})
+
+		ginkgo.It("finds the transcript under the resolved cwd slug (the /tmp symlink)", func() {
+			real := ginkgo.GinkgoT().TempDir()
+			link := filepath.Join(ginkgo.GinkgoT().TempDir(), "link")
+			gomega.Expect(os.Symlink(real, link)).To(gomega.Succeed())
+			transcript := ptyTranscriptPath(projects, real, tabSessionID)
+			appendEntries(transcript, userEntry("hello"))
+			w := &ptyTranscriptState{sessionID: tabSessionID, cwd: link}
+
+			state, changed := w.poll(ctx)
+			gomega.Expect(changed).To(gomega.BeTrue())
+			gomega.Expect(state).To(gomega.Equal(StateGenerating))
+		})
+
+		ginkgo.It("finds the transcript at the cwd the session registry records", func() {
+			registryDir := ginkgo.GinkgoT().TempDir()
+			otherCwd := "/elsewhere/vault"
+			transcript := ptyTranscriptPath(projects, otherCwd, tabSessionID)
+			appendEntries(transcript, userEntry("hello"))
+			gomega.Expect(os.WriteFile(
+				filepath.Join(registryDir, "4242.json"),
+				[]byte(`{"pid":4242,"sessionId":"`+tabSessionID+`","cwd":"`+otherCwd+`","status":"idle"}`),
+				0o600,
+			)).To(gomega.Succeed())
+			w := &ptyTranscriptState{
+				sessionID: tabSessionID,
+				cwd:       "/nonexistent/cwd",
+				registry:  NewSessionRegistry(registryDir),
+			}
+
+			state, changed := w.poll(ctx)
+			gomega.Expect(changed).To(gomega.BeTrue())
+			gomega.Expect(state).To(gomega.Equal(StateGenerating))
+		})
 	})
 
 	ginkgo.Describe("applyTranscriptState", func() {
