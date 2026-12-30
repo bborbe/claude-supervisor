@@ -109,8 +109,12 @@ func scanTranscriptTurnMarker(
 	}
 	reader := bufio.NewReaderSize(file, 64*1024)
 	for {
-		if ctx.Err() != nil {
-			return offset, state, ctx.Err()
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				return offset, state, ctx.Err()
+			default:
+			}
 		}
 		line, readErr := reader.ReadBytes('\n')
 		if readErr == io.EOF {
@@ -147,16 +151,16 @@ func scanTranscriptTurnMarker(
 // record 2026-12-15). The watcher stops when the child exits or the daemon
 // context ends.
 func (s *supervisor) watchPTYState(id string, cwd string) {
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	w := &ptyTranscriptState{sessionID: id, cwd: cwd}
 	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(ptyStatePollInterval):
+		if s.ctx != nil {
+			select {
+			case <-s.ctx.Done():
+				return
+			case <-time.After(ptyStatePollInterval):
+			}
+		} else {
+			time.Sleep(ptyStatePollInterval)
 		}
 		s.mutex.RLock()
 		c := s.sessions[id]
@@ -167,7 +171,7 @@ func (s *supervisor) watchPTYState(id string, cwd string) {
 		if c.snapshot().State == StateExited {
 			return
 		}
-		state, changed := w.poll(ctx)
+		state, changed := w.poll(s.ctx)
 		if !changed {
 			continue
 		}
