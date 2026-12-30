@@ -237,6 +237,11 @@ func (p *GateAnswerPoll) answerItem(
 			"gate-poll skipped item=%s agent=%s tool=%s: %s",
 			item.ID, agent.AgentID, item.ToolName, refusal,
 		)
+		// A gate whose tool name is empty cannot be classified at all: there is
+		// nothing to ask the operator about, so it stays pending on the worker.
+		if strings.TrimSpace(item.ToolName) == "" {
+			return
+		}
 		// The operator-tier gate is raised on the local attention board: the
 		// guard refuses a manager answer, and without a card the gate would sit
 		// on the worker's route until its own deadline denied it.
@@ -514,19 +519,24 @@ func gateCardDecision(item AttentionItem) (string, bool) {
 }
 
 // cardCarriesAnswer reports whether the card carries a recorded answer: settled
-// `answered`, or HELD — `state: open` with `answered_at` set and not reopened by
-// a failed delivery.
+// `answered`, HELD — `state: open` with `answered_at` set and not reopened by a
+// failed delivery — or answered and later CLOSED (a close with `answered_at`
+// set still carries its answer; a close with no answer is a clear, not an
+// answer).
 func cardCarriesAnswer(item AttentionItem) bool {
-	if item.State == "answered" {
+	switch item.State {
+	case "answered":
 		return true
-	}
-	if item.State != "open" {
+	case "closed":
+		return strings.TrimSpace(item.AnsweredAt) != ""
+	case "open":
+		if item.AnswerDelivery == "failed_returned" {
+			return false
+		}
+		return strings.TrimSpace(item.AnsweredAt) != ""
+	default:
 		return false
 	}
-	if item.AnswerDelivery == "failed_returned" {
-		return false
-	}
-	return strings.TrimSpace(item.AnsweredAt) != ""
 }
 
 // gateCardKey is the one key a posted card is tracked under: the (agent, gate,

@@ -487,4 +487,36 @@ var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
 		gomega.Expect(poll.cards).To(gomega.BeEmpty())
 		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring("refused 409 — forgotten"))
 	})
+
+	ginkgo.It("releases a card answered and later closed", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow")
+		store.answerWith("card-1", func(item *AttentionItem) {
+			item.State = "closed"
+			item.AnsweredAt = "2026-12-30T19:00:00Z"
+		})
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("raises no card for a gate whose tool name is empty", func() {
+		worker := newGateTestWorker(GatePermissionItem{
+			ID:           "p1",
+			ToolName:     "",
+			InputPreview: `{}`,
+		})
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(store.posted()).To(gomega.BeEmpty())
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+	})
 })
