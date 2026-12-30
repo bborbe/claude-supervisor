@@ -35,6 +35,59 @@ func rosterForServer() *RosterToolServer {
 	}
 }
 
+// compactTranscripts is a TranscriptReader returning one fixed state for every
+// session — enough to give a roster row a last_message.
+type compactTranscripts struct {
+	state *TranscriptState
+}
+
+func (c *compactTranscripts) State(
+	context.Context,
+	string,
+	*string,
+) (*TranscriptState, error) {
+	return c.state, nil
+}
+
+func (c *compactTranscripts) Answered(
+	context.Context,
+	string,
+	*string,
+	string,
+) (bool, error) {
+	return false, nil
+}
+
+// compactRegistry is a SessionRegistry listing the entries it was given.
+type compactRegistry struct {
+	entries []RegistryEntry
+}
+
+func (c *compactRegistry) Status(context.Context, string) (*string, error) { return nil, nil }
+
+func (c *compactRegistry) Cwd(context.Context, string) (*string, error) { return nil, nil }
+
+func (c *compactRegistry) Live(context.Context) ([]RegistryEntry, error) {
+	return c.entries, nil
+}
+
+func (c *compactRegistry) Entries(context.Context) ([]RegistryEntry, error) {
+	return c.entries, nil
+}
+
+func (c *compactRegistry) Named(context.Context, string) ([]string, error) { return nil, nil }
+
+func (c *compactRegistry) NamesForSession(
+	context.Context,
+	string,
+) ([]string, error) {
+	return nil, nil
+}
+
+func (c *compactRegistry) Location(context.Context, string) (string, error) {
+	return "", nil
+}
+
 // postRPC sends one JSON-RPC body, with the session header when given.
 func postRPC(
 	server *RosterToolServer,
@@ -250,6 +303,45 @@ var _ = ginkgo.Describe("RosterToolServer", func() {
 		gomega.Expect(recorder.Code).To(gomega.Equal(http.StatusOK))
 		gomega.Expect(recorder.Body.String()).To(gomega.ContainSubstring("foreignsession01"))
 		gomega.Expect(recorder.Body.String()).To(gomega.ContainSubstring(`\"rehydrated\":true`))
+	})
+
+	ginkgo.It("omits last_message in compact mode and keeps the ownership fields", func() {
+		server := rosterForServer()
+		lastMessage := "a full closer panel that no ownership join reads"
+		// A registry entry gives the row its cwd, and the transcript reader gives
+		// it a last_message — without one the field is null and the assertions
+		// below could not tell an omitted field from an absent value.
+		server.Roster = NewRoster(
+			server.Supervisor,
+			&rosterLedger{rows: []LedgerRow{
+				{SessionID: "foreignsession01", AgentID: "agent_1", Label: "elsewhere"},
+			}},
+			&rosterLiveness{live: map[string]struct{}{"foreignsession01": {}}},
+			&compactTranscripts{state: &TranscriptState{LastMessage: &lastMessage}},
+			&compactRegistry{entries: []RegistryEntry{
+				{SessionID: "own-session", Status: "busy", Cwd: "/tmp"},
+			}},
+		)
+
+		full := postRPC(
+			server,
+			`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}`,
+			"caller-session",
+		)
+		gomega.Expect(full.Body.String()).To(gomega.ContainSubstring(`\"last_message\":\"` + lastMessage))
+		gomega.Expect(full.Body.String()).To(gomega.ContainSubstring(`\"session_id\":\"own-session\"`))
+
+		compact := postRPC(
+			server,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_agents","arguments":{"compact":true}}}`,
+			"caller-session",
+		)
+		gomega.Expect(compact.Body.String()).NotTo(gomega.ContainSubstring("last_message"))
+		// The fields the step-9 ownership guardrail joins on are carried: the
+		// session id, the label and the registry status.
+		gomega.Expect(compact.Body.String()).To(gomega.ContainSubstring(`\"session_id\":\"own-session\"`))
+		gomega.Expect(compact.Body.String()).To(gomega.ContainSubstring(`\"label\"`))
+		gomega.Expect(compact.Body.String()).To(gomega.ContainSubstring(`\"session_status\":\"busy\"`))
 	})
 
 	ginkgo.It("refuses stop_agent on a session this wrapper did not spawn", func() {
