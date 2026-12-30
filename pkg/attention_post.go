@@ -184,6 +184,51 @@ type AttentionItem struct {
 	AnsweredBy string `json:"answered_by"`
 	// Answer is the single-question content: `{kind, value, values}`.
 	Answer map[string]any `json:"answer"`
+	// Decision is a `permission` card's verdict — `allow` or `deny` — and empty on
+	// every other mechanism. It is the store's own field, the one podattention.Judge
+	// reads; the gate poll releases on it together with the operator-answer
+	// predicate in gateCardDecision.
+	Decision string `json:"decision"`
+	// ResolvedBy is which session resolved the item: a non-empty value is a
+	// session's resolution (or a store-derived `invocation:` resolver), never
+	// operator consent. The operator's own board answer carries none.
+	ResolvedBy string `json:"resolved_by"`
+	// AnsweredAt is when the answer was recorded. A permission card the store
+	// HOLDS stays `state: open` with this set until a delivery arm observes
+	// delivery, so an answer may exist while the state is still open.
+	AnsweredAt string `json:"answered_at"`
+	// AnswerDelivery is the store's delivery fate for the answer. `failed_returned`
+	// means the card was reopened after a failed delivery — a live gate again.
+	AnswerDelivery string `json:"answer_delivery"`
+	// AnsweredClient is the store-written evidence of the answering client. It is
+	// the field that tells an operator's board click from a scripted one.
+	AnsweredClient *AttentionAnsweredClient `json:"answered_client"`
+}
+
+// AttentionStoreError is a non-2xx answer from the attention store. The status
+// code is carried so a caller can tell a pruned card (404) from a store fault.
+type AttentionStoreError struct {
+	Code int
+	// Op is the trailing phrase the error message carries ("to close"), empty for
+	// a plain read or write.
+	Op string
+}
+
+// Error renders the store's refusal.
+func (e *AttentionStoreError) Error() string {
+	if e.Op == "" {
+		return "attention store answered " + strconv.Itoa(e.Code)
+	}
+	return "attention store answered " + strconv.Itoa(e.Code) + " " + e.Op
+}
+
+// AttentionAnsweredClient is the store-written `answered_client` record. The
+// anonymous-struct alias matches the shape `operatorClient` reads, so the
+// operator-answer predicate is shared rather than re-derived.
+type AttentionAnsweredClient = struct {
+	UserAgent  string `json:"user_agent"`
+	RemoteAddr string `json:"remote_addr"`
+	Automation *bool  `json:"automation"`
 }
 
 // AttentionItemReader reads one card.
@@ -193,6 +238,24 @@ type AttentionItem struct {
 // own answer.
 type AttentionItemReader interface {
 	Fetch(ctx context.Context, itemID string) (AttentionItem, error)
+}
+
+// GateCardStore is the local attention board seen by the A2A gate poll: it posts a
+// `permission` card, reads the operator's verdict back and withdraws a card whose
+// gate is gone. One value serves all three — the same store client the poster and
+// closer already are.
+type GateCardStore interface {
+	AttentionPoster
+	AttentionItemReader
+	AttentionCloser
+}
+
+// NewGateCardStore returns the local attention store as a GateCardStore.
+func NewGateCardStore(baseURL string, client *http.Client) GateCardStore {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	return &attentionPoster{baseURL: strings.TrimRight(baseURL, "/"), client: client}
 }
 
 // Fetch reads one card: GET /api/1.0/attention/{itemID}.
@@ -210,7 +273,7 @@ func (p *attentionPoster) Fetch(ctx context.Context, itemID string) (AttentionIt
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode >= http.StatusMultipleChoices {
 		_, _ = io.Copy(io.Discard, resp.Body)
-		return AttentionItem{}, errors.Errorf(ctx, "attention store answered %d", resp.StatusCode)
+		return AttentionItem{}, &AttentionStoreError{Code: resp.StatusCode}
 	}
 	var item AttentionItem
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&item); err != nil {
@@ -304,7 +367,7 @@ func (p *attentionPoster) closeCard(ctx context.Context, itemID string, body []b
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, resp.Body)
 	if resp.StatusCode >= http.StatusMultipleChoices {
-		return errors.Errorf(ctx, "attention store answered %d to close", resp.StatusCode)
+		return &AttentionStoreError{Code: resp.StatusCode, Op: "to close"}
 	}
 	return nil
 }
