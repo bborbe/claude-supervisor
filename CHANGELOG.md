@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.619.2
 
 - docs: `/supervisor:worker-drive` takes over the rules only the personal `/drive-task` command had: a criterion no mechanism can satisfy is a wrong criterion, not a blocker; a reword or a split that changes what "done" means needs the operator's yes (a word-for-word move into a follow-up task still runs without asking); never re-ask what the operator already answered or skipped unless the state changed; act on a board answer only when its card reads back and names this question; read the log file and `# Progress` before the boxes, on the short path too. `agents/worker-drive-reader.md` now reads the log file as well. `docs/manager-recommend.md` names `/unblock` instead of the archived `/goals-triage`.
 
