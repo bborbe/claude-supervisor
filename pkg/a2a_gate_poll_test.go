@@ -97,7 +97,7 @@ var _ = ginkgo.Describe("GateAnswerPoll", func() {
 		manager = a2a.NewManager(nil, nil, a2a.Config{
 			GateAnswerAllowlist: []string{"Write"},
 		})
-		poll = NewGateAnswerPoll(manager, PermissionTierGuard{})
+		poll = NewGateAnswerPoll(manager, PermissionTierGuard{}, nil)
 		logBuffer = &bytes.Buffer{}
 		originalLog = log.Writer()
 		log.SetOutput(logBuffer)

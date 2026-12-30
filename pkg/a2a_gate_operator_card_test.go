@@ -1,0 +1,272 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log"
+	"strconv"
+	"sync"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+
+	"github.com/bborbe/claude-supervisor/pkg/a2a"
+)
+
+// fakeGateCardStore is the local attention board the poll raises an
+// operator-tier gate on. It records every card and lets a test answer one.
+type fakeGateCardStore struct {
+	mu      sync.Mutex
+	posts   []AttentionPostRequest
+	items   map[string]AttentionItem
+	closed  []string
+	nextID  int
+	postErr error
+}
+
+func newFakeGateCardStore() *fakeGateCardStore {
+	return &fakeGateCardStore{items: map[string]AttentionItem{}}
+}
+
+func (f *fakeGateCardStore) Post(
+	_ context.Context,
+	request AttentionPostRequest,
+) (string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.postErr != nil {
+		return "", f.postErr
+	}
+	f.posts = append(f.posts, request)
+	f.nextID++
+	id := "card-" + strconv.Itoa(f.nextID)
+	f.items[id] = AttentionItem{ItemID: id, State: "open"}
+	return id, nil
+}
+
+func (f *fakeGateCardStore) Fetch(_ context.Context, itemID string) (AttentionItem, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.items[itemID], nil
+}
+
+func (f *fakeGateCardStore) Close(_ context.Context, itemID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.closed = append(f.closed, itemID)
+	return nil
+}
+
+func (f *fakeGateCardStore) posted() []AttentionPostRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]AttentionPostRequest(nil), f.posts...)
+}
+
+func (f *fakeGateCardStore) answer(itemID, decision, resolvedBy string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	item := f.items[itemID]
+	item.State = "answered"
+	item.Decision = decision
+	item.ResolvedBy = resolvedBy
+	f.items[itemID] = item
+}
+
+func (f *fakeGateCardStore) closeItem(itemID string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	item := f.items[itemID]
+	item.State = "closed"
+	f.items[itemID] = item
+}
+
+func (f *fakeGateCardStore) closedIDs() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.closed...)
+}
+
+var _ = ginkgo.Describe("GateAnswerPoll operator-tier card", func() {
+	var (
+		ctx       context.Context
+		store     *fakeGateCardStore
+		poll      *GateAnswerPoll
+		logBuffer *bytes.Buffer
+		origLog   io.Writer
+	)
+
+	// operatorTierItem is the guard's operator verdict: a secret path is an
+	// operator form of NotebookEdit, not its benign /tmp form.
+	operatorTierItem := func(id string) GatePermissionItem {
+		return GatePermissionItem{
+			ID:           id,
+			ToolName:     "NotebookEdit",
+			Description:  "edit a notebook",
+			InputPreview: `{"notebook_path":"/Users/x/.ssh/id_rsa"}`,
+		}
+	}
+
+	ginkgo.BeforeEach(func() {
+		ctx = context.Background()
+		store = newFakeGateCardStore()
+		manager := a2a.NewManager(nil, nil, a2a.Config{GateAnswerAllowlist: []string{"Write"}})
+		poll = NewGateAnswerPoll(manager, PermissionTierGuard{}, store)
+		logBuffer = &bytes.Buffer{}
+		origLog = log.Writer()
+		log.SetOutput(logBuffer)
+	})
+
+	ginkgo.AfterEach(func() {
+		log.SetOutput(origLog)
+	})
+
+	useRoster := func(agents ...*a2a.Agent) {
+		poll.listAgents = func() []*a2a.Agent { return agents }
+	}
+
+	ginkgo.It("raises an operator-tier gate on the board and posts nothing to the worker", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+		posts := store.posted()
+		gomega.Expect(posts).To(gomega.HaveLen(1))
+		gomega.Expect(posts[0].AnswerMechanism).To(gomega.Equal("permission"))
+		gomega.Expect(posts[0].InterruptClass).To(gomega.Equal("approve"))
+		gomega.Expect(posts[0].Payload).To(gomega.ContainSubstring("NotebookEdit"))
+		gomega.Expect(posts[0].Payload).NotTo(gomega.ContainSubstring(".ssh"))
+		gomega.Expect(posts[0].ExpiresAt).NotTo(gomega.BeEmpty())
+		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring("gate-asked item=p1 agent=a1"))
+
+		// A second tick does not mint a second card for the same gate.
+		poll.pollOnce(ctx)
+		gomega.Expect(store.posted()).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("posts the operator's allow verdict back to the worker", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow", "operator")
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.Equal([]gateAnswer{{
+			ID:      "p1",
+			Allow:   true,
+			Message: "answered on the attention board",
+		}}))
+		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring(
+			"gate-answered item=p1 daemon=claude-wrapper-", // prefix; pid follows
+		))
+		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring("tool=NotebookEdit allow=true board=card-1"))
+
+		// The settled card is forgotten, so a later tick posts nothing more.
+		poll.pollOnce(ctx)
+		gomega.Expect(worker.answered()).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("posts the operator's deny verdict back to the worker", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "deny", "operator")
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.Equal([]gateAnswer{{
+			ID:      "p1",
+			Allow:   false,
+			Message: "answered on the attention board",
+		}}))
+	})
+
+	ginkgo.It("does not release a card that names no answering arm", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.answer("card-1", "allow", "")
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("forgets a card that closed without a verdict", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		store.closeItem("card-1")
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("withdraws the card when the gate leaves the worker's pending list", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+		worker.mu.Lock()
+		worker.items = nil
+		worker.mu.Unlock()
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(store.closedIDs()).To(gomega.Equal([]string{"card-1"}))
+		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("keeps the gate pending when the board post fails and retries next tick", func() {
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+		store.postErr = errors.New("store down")
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+		gomega.Expect(logBuffer.String()).To(gomega.ContainSubstring("post operator card"))
+
+		store.mu.Lock()
+		store.postErr = nil
+		store.mu.Unlock()
+		poll.pollOnce(ctx)
+		gomega.Expect(store.posted()).To(gomega.HaveLen(1))
+	})
+
+	ginkgo.It("leaves an operator-tier gate pending with no board wired", func() {
+		poll.store = nil
+		worker := newGateTestWorker(operatorTierItem("p1"))
+		defer worker.close()
+		useRoster(worker.agent("a1"))
+
+		poll.pollOnce(ctx)
+
+		gomega.Expect(worker.answered()).To(gomega.BeEmpty())
+		gomega.Expect(poll.cards).To(gomega.BeEmpty())
+	})
+})

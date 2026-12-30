@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -59,6 +60,11 @@ type gateAnswer struct {
 // classification here would be the two-counters defect this repo refuses
 // everywhere else. A tool the guard refuses, or cannot classify, is left
 // pending: the poll never pre-empts an operator-tier gate.
+//
+// An operator-tier gate is raised on the local attention board as a `permission`
+// card, and the operator's answer on that card is posted back to the worker's
+// `/permission` route. Without a store the poll keeps the older behaviour: the
+// item is left pending and the worker's own deadline denies it.
 type GateAnswerPoll struct {
 	manager *a2a.Manager
 	guard   PermissionTierGuard
@@ -67,16 +73,48 @@ type GateAnswerPoll struct {
 	// manager call so a test can drive the poll with a fixed roster; production
 	// always reads Manager.List.
 	listAgents func() []*a2a.Agent
+	// store is the local attention board an operator-tier gate is raised on. Nil
+	// means no board is wired: nothing is posted and the item stays pending.
+	store GateCardStore
+	// cards is the operator card posted for each pending gate, keyed by
+	// agentID + "/" + gate item id.
+	cards map[string]gateCard
+	// now is the clock the card's expiry is computed from; nil means time.Now.
+	now func() time.Time
 }
+
+// gateCard is one posted operator card for a worker's pending gate.
+type gateCard struct {
+	cardID  string
+	agentID string
+	gateID  string
+	tool    string
+}
+
+// gateCardTTL is how long an operator card stays answerable — the worker's own
+// decision timeout (900 s), so the card and the gate end together.
+const gateCardTTL = 900 * time.Second
+
+// gateCardProducerID names the daemon on the cards it raises. One producer keeps
+// the board's producer column legible, and the dedup key carries the pair.
+const gateCardProducerID = "claude-wrapper-gate-poll"
 
 // NewGateAnswerPoll builds the poll. The manager supplies both the roster and
 // the gateAnswerAllowlist; the guard is the one constructed by
-// permissionTierGuard() in main.go.
-func NewGateAnswerPoll(manager *a2a.Manager, guard PermissionTierGuard) *GateAnswerPoll {
+// permissionTierGuard() in main.go. store is the local attention board an
+// operator-tier gate is raised on; nil leaves such a gate pending.
+func NewGateAnswerPoll(
+	manager *a2a.Manager,
+	guard PermissionTierGuard,
+	store GateCardStore,
+) *GateAnswerPoll {
 	poll := &GateAnswerPoll{
 		manager: manager,
 		guard:   guard,
 		client:  &http.Client{Timeout: gateHTTPTimeout},
+		store:   store,
+		cards:   map[string]gateCard{},
+		now:     time.Now,
 	}
 	if manager != nil {
 		poll.listAgents = manager.List
@@ -144,6 +182,7 @@ func (p *GateAnswerPoll) pollAgent(ctx context.Context, agent *a2a.Agent) {
 		}
 		p.answerItem(ctx, origin, agent, item)
 	}
+	p.reconcileCards(ctx, origin, agent, items)
 }
 
 // answerItem decides and posts one verdict, or leaves the item pending.
@@ -174,6 +213,10 @@ func (p *GateAnswerPoll) answerItem(
 			"gate-poll skipped item=%s agent=%s tool=%s: %s",
 			item.ID, agent.AgentID, item.ToolName, refusal,
 		)
+		// The operator-tier gate is raised on the local attention board: the
+		// guard refuses a manager answer, and without a card the gate would sit
+		// on the worker's route until its own deadline denied it.
+		p.raiseOperatorCard(ctx, agent, item)
 		return
 	}
 	allow := p.allowlisted(item.ToolName)
@@ -210,6 +253,182 @@ func (p *GateAnswerPoll) allowlisted(tool string) bool {
 		}
 	}
 	return false
+}
+
+// raiseOperatorCard posts an operator-tier gate as a `permission` card on the
+// local attention board, so the operator is asked instead of the gate timing out.
+//
+// One card per (agent, gate) pair: a gate already tracked is not posted again,
+// and the dedup key names the pair so a re-post after a daemon restart cannot
+// mint a second card for the same gate. Without a store the gate stays pending.
+func (p *GateAnswerPoll) raiseOperatorCard(
+	ctx context.Context,
+	agent *a2a.Agent,
+	item GatePermissionItem,
+) {
+	if p.store == nil {
+		return
+	}
+	key := gateCardKey(agent.AgentID, item.ID)
+	if _, ok := p.cards[key]; ok {
+		return
+	}
+	itemID, err := p.store.Post(ctx, AttentionPostRequest{
+		ProducerID:      gateCardProducerID,
+		ProducerKind:    "agent",
+		LivenessRef:     "owner:" + gateCardProducerID,
+		DedupKey:        "a2a-gate-" + key,
+		InterruptClass:  "approve",
+		Payload:         gateCardPayload(item),
+		AnswerMechanism: "permission",
+		ExpiresAt:       p.now().Add(gateCardTTL).UTC().Format(time.RFC3339),
+	})
+	if err != nil {
+		log.Printf(
+			"gate-poll post operator card for item=%s agent=%s failed: %v",
+			item.ID, agent.AgentID, err,
+		)
+		return
+	}
+	if p.cards == nil {
+		p.cards = map[string]gateCard{}
+	}
+	p.cards[key] = gateCard{
+		cardID:  itemID,
+		agentID: agent.AgentID,
+		gateID:  item.ID,
+		tool:    item.ToolName,
+	}
+	log.Printf(
+		"gate-asked item=%s agent=%s tool=%s card=%s",
+		item.ID, agent.AgentID, item.ToolName, itemID,
+	)
+}
+
+// reconcileCards settles the operator cards posted for this worker: an answered
+// card's verdict is posted to the worker's /permission route, and a card whose
+// gate has left the worker's pending list is withdrawn.
+func (p *GateAnswerPoll) reconcileCards(
+	ctx context.Context,
+	origin string,
+	agent *a2a.Agent,
+	items []GatePermissionItem,
+) {
+	if p.store == nil {
+		return
+	}
+	pending := make(map[string]bool, len(items))
+	for _, item := range items {
+		pending[item.ID] = true
+	}
+	for key, card := range p.cards {
+		if card.agentID != agent.AgentID {
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if !pending[card.gateID] {
+			p.withdrawCard(ctx, key, card)
+			continue
+		}
+		p.settleCard(ctx, origin, agent, key, card)
+	}
+}
+
+// settleCard reads one posted card and posts its verdict, or forgets a card the
+// store has already closed without one.
+func (p *GateAnswerPoll) settleCard(
+	ctx context.Context,
+	origin string,
+	agent *a2a.Agent,
+	key string,
+	card gateCard,
+) {
+	item, err := p.store.Fetch(ctx, card.cardID)
+	if err != nil {
+		log.Printf(
+			"gate-poll fetch operator card=%s item=%s agent=%s failed: %v",
+			card.cardID, card.gateID, agent.AgentID, err,
+		)
+		return
+	}
+	decision, ok := gateCardDecision(item)
+	if !ok {
+		// A card that closed without a verdict (expired, or withdrawn by someone
+		// else) is forgotten so the next tick raises a fresh one; the gate stays
+		// pending on the worker meanwhile.
+		if item.State != "open" {
+			delete(p.cards, key)
+		}
+		return
+	}
+	allow := decision == "allow"
+	if err := p.postAnswer(ctx, origin, agent.Token, gateAnswer{
+		ID:      card.gateID,
+		Allow:   allow,
+		Message: "answered on the attention board",
+	}); err != nil {
+		log.Printf(
+			"gate-poll POST %s/permission for item=%s agent=%s failed: %v",
+			origin, card.gateID, agent.AgentID, err,
+		)
+		return
+	}
+	delete(p.cards, key)
+	log.Printf(
+		"gate-answered item=%s daemon=claude-wrapper-%d tool=%s allow=%t board=%s",
+		card.gateID, os.Getpid(), card.tool, allow, card.cardID,
+	)
+}
+
+// withdrawCard closes a card whose gate is no longer pending on the worker.
+func (p *GateAnswerPoll) withdrawCard(ctx context.Context, key string, card gateCard) {
+	if err := p.store.Close(ctx, card.cardID); err != nil {
+		log.Printf(
+			"gate-poll close operator card=%s item=%s agent=%s failed: %v",
+			card.cardID, card.gateID, card.agentID, err,
+		)
+		return
+	}
+	delete(p.cards, key)
+	log.Printf(
+		"gate-withdrew card=%s item=%s agent=%s",
+		card.cardID, card.gateID, card.agentID,
+	)
+}
+
+// gateCardDecision reads the operator's verdict off a permission card. It
+// requires what the store requires of a releasing answer: state answered, a
+// decision of allow or deny, and a non-empty resolved_by — a board click that
+// names no arm releases nothing.
+func gateCardDecision(item AttentionItem) (string, bool) {
+	if item.State != "answered" {
+		return "", false
+	}
+	if item.Decision != "allow" && item.Decision != "deny" {
+		return "", false
+	}
+	if strings.TrimSpace(item.ResolvedBy) == "" {
+		return "", false
+	}
+	return item.Decision, true
+}
+
+// gateCardKey is the one key a posted card is tracked under.
+func gateCardKey(agentID, gateID string) string {
+	return agentID + "/" + gateID
+}
+
+// gateCardPayload names the tool the operator is asked about. It never carries
+// the request's input preview: the item is readable by anything holding the
+// store token, and the tool's input is not ours to publish.
+func gateCardPayload(item GatePermissionItem) string {
+	payload := fmt.Sprintf("Permission requested for tool %q", item.ToolName)
+	if item.Description != "" {
+		payload += ": " + item.Description
+	}
+	return payload
 }
 
 // listPending reads GET {origin}/permission.

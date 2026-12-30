@@ -184,6 +184,13 @@ type AttentionItem struct {
 	AnsweredBy string `json:"answered_by"`
 	// Answer is the single-question content: `{kind, value, values}`.
 	Answer map[string]any `json:"answer"`
+	// Decision is a `permission` card's verdict — `allow` or `deny` — and empty on
+	// every other mechanism. It is the store's own field, the one podattention.Judge
+	// reads; an answer on a permission card releases only with it AND ResolvedBy.
+	Decision string `json:"decision"`
+	// ResolvedBy names the answering arm. A permission card releases only when it
+	// is a non-empty string: a board click that names no arm releases nothing.
+	ResolvedBy string `json:"resolved_by"`
 }
 
 // AttentionItemReader reads one card.
@@ -193,6 +200,24 @@ type AttentionItem struct {
 // own answer.
 type AttentionItemReader interface {
 	Fetch(ctx context.Context, itemID string) (AttentionItem, error)
+}
+
+// GateCardStore is the local attention board seen by the A2A gate poll: it posts a
+// `permission` card, reads the operator's verdict back and withdraws a card whose
+// gate is gone. One value serves all three — the same store client the poster and
+// closer already are.
+type GateCardStore interface {
+	AttentionPoster
+	AttentionItemReader
+	AttentionCloser
+}
+
+// NewGateCardStore returns the local attention store as a GateCardStore.
+func NewGateCardStore(baseURL string, client *http.Client) GateCardStore {
+	if client == nil {
+		client = &http.Client{Timeout: 10 * time.Second}
+	}
+	return &attentionPoster{baseURL: strings.TrimRight(baseURL, "/"), client: client}
 }
 
 // Fetch reads one card: GET /api/1.0/attention/{itemID}.
