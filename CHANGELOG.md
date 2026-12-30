@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.618.0
 
 - feat: **`list_agents` gains a `compact: true` argument that omits each row's `last_message`.** The ownership fields — `label`, `session_id`, `session_status` — are unchanged, so a caller that only asks "who owns this task" (the step-9 unowned-task guardrail, `commands/steps/goal-unowned.md`) reads the roster without the last assistant message that carried ~9,046 tokens in one measured call. The default `false` returns the full rows unchanged. Call sites that do not read `last_message` pass `compact: true` (`commands/steps/goal-unowned.md`, `commands/goal-answer.md`, `commands/slash.md`, `commands/steps/own-parks.md`, `agents/goal-wrangler.md`); `commands/fleet-workers.md` keeps the full read because it prints the last message. Task: 10e90617-7100-4ec0-a442-913cfc4798c7
 
