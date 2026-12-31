@@ -12,13 +12,14 @@ When: every tick — after the flagged batch card
 single card listing all of them, 21 rows on 2026-12-04, of which only 8 were the operator's call:
 a free-text reply over seven kinds of row, and a blast radius the board derived from one quoted
 task title. Each row now goes to whoever owns it, and the operator gets one small card per
-`approve` / `decide` row with selectable options.
+`approve` row with selectable options; a `decide` row is two-way and the round starts it itself.
 
 The step reads the census, sorts every unclaimed blocker into one action, and routes it:
 
 | Kind | Goes to | How |
 |---|---|---|
-| `approve`, `decide` | the operator | one card each, with options — the only operator cards |
+| `approve` | the operator | one card each, with options — the only operator cards |
+| `decide` | the round tail | set `status: in_progress`, then `to-open.txt` — the fleet tier's `start now`; two-way, no card |
 | `open` | the round tail | `to-open.txt`, opened under the standing spawn mandate — no card |
 | `goal`, `drop blocker` | that row's manager | one `SendMessage`; **escalated to the Fleet Manager** when no manager is live — never an operator card |
 | `needs manager` | the Fleet Manager | one `SendMessage` — the row's own subjects resolve no live manager, so no approval can land and there is no operator card to post |
@@ -73,7 +74,7 @@ One per listed blocker, chosen by `claude-wrapper flagged-blockers` (`action_for
 | `needs manager` | an unflagged task at `phase: todo` with no `approved_at`, whose manager subjects (`managed_by`, then each `goals:` entry, `(no goal)` when it has neither) **all resolve no live manager** | one `SendMessage` to the Fleet Manager; **never an operator card** — `vault-cli task approve` refuses such a row under `require_manager_on_approve`, so an `approve and open` card would spend the answer on nothing |
 | `open` | an approved task with no live session, not `progress-stalled`, not deferred | opened by the tail from `to-open.txt` — **no card, no answer needed** |
 | `parked` | a row whose `defer_date` is still in the future, which would otherwise be `open` or `approve` | nothing — no card, no open, no message; one `parked: <name> — deferred until <date>` line in the render |
-| `decide` | a task at `hold`, `backlog` or `next`, or one parked at `ai_review` / `human_review` | one operator card (`start now` / `leave as <its status or review phase>`); on `start now` → status `in_progress`, then opened by the tail |
+| `decide` | a task at `hold`, `backlog` or `next`, or one parked at `ai_review` / `human_review` | the fleet tier decides — two-way: the round sets `status: in_progress` and opens it via `to-open.txt` (`.decide[]`); **no operator card** |
 | `goal` | a goal page | one `SendMessage` to its own manager; **escalated to the Fleet Manager** when no manager is live — never an operator card |
 | `drop blocker` | an `aborted` task | one `SendMessage` to the managers of the rows it holds; **escalated to the Fleet Manager** when none is live — never an operator card |
 | `approval card` | a flagged task awaiting approval | nothing — `flagged-batch-card.md` owns it |
@@ -182,6 +183,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
 
    - `.open[]` — append each to `$STATE_DIR/to-open.txt` as `<vault>|<name>`. The round tail opens
      them. No card, and no answer needed: this is the standing spawn mandate.
+   - `.decide[]` — a two-way `decide` row the fleet tier starts itself: `vault-cli --vault <vault> task set <name> status in_progress`, then append `<vault>|<name>` to `$STATE_DIR/to-open.txt`. **No operator card.** Undo: set the status back and close the session.
    - `.message[]` — one `mcp__supervisor__send_agent_message` per row, to **every** session in its
      `to[]`, naming the row, its action and what it frees. A `goal` row goes to that goal's own
      manager; a `drop blocker` row goes to the managers of the rows it holds, because they own the
@@ -240,7 +242,7 @@ Each `exit 0` below ends that invocation, i.e. this step, never the round.
    row whose card was answered is asked again only if it is still a blocker. There is no set key
    and no set file: a changed set no longer re-asks every row.
 
-4. **Post ONE card per `approve` / `decide` row.**
+4. **Post ONE card per `approve` row.**
 
    ```bash
    claude-wrapper flagged-blockers card --plan /tmp/flagged-plan.json --part rowcards > /tmp/flagged-rowcards.jsonl
