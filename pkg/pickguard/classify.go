@@ -219,6 +219,25 @@ func pickOptions(payload string) []string {
 	return out
 }
 
+var firstOptionRe = regexp.MustCompile(`(^|\s)1\.\s`)
+
+// pickQuestionText returns the part of a pick payload that is not an option —
+// the question text before the first numbered option. Empty for a payload that
+// is only the option list.
+func pickQuestionText(payload string) string {
+	raw := strings.ToLower(strings.ReplaceAll(payload, "\n", " "))
+	raw = strings.TrimSpace(raw)
+	if !strings.HasPrefix(raw, "pick — ") && !strings.HasPrefix(raw, "pick any — ") {
+		return ""
+	}
+	body := pickPrefixRe.ReplaceAllString(raw, "")
+	loc := firstOptionRe.FindStringIndex(body)
+	if loc == nil {
+		return ""
+	}
+	return strings.TrimSpace(body[:loc[0]])
+}
+
 // classifyText runs the ordered class rules over one normalized text.
 func classifyText(l, d string) Class {
 	// content / taste (Echo Sky Run) — only for a content question, never for a
@@ -368,6 +387,14 @@ func Classify(payload, dedupKey string) Class {
 	l := Normalize(payload)
 	d := strings.ToLower(dedupKey)
 	if opts := pickOptions(payload); len(opts) > 0 {
+		// The question text outside the option list is checked first: a
+		// protected or one-way question lets the card through even when every
+		// option is two-way.
+		if question := pickQuestionText(payload); question != "" {
+			if class := classifyText(question, d); class != ClassUncertain && !IsTwoWay(class) {
+				return class
+			}
+		}
 		// A pick menu is classified by its non-generic options. Every option is
 		// checked before the card is stopped: any option naming a protected or
 		// one-way class lets the card through, and an option that stays uncertain

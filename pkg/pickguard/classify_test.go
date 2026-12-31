@@ -198,6 +198,12 @@ var _ = Describe("Classify — precedence and pick options", func() {
 		Expect(d.Allow).To(BeTrue())
 	})
 
+	It("lets a protected question text through even when every option is two-way", func() {
+		d := Decide("pick — Change the wording of SC2? 1. start the task · 2. raise a task", "")
+		Expect(d.Class).To(Equal(ClassCriteriaWording))
+		Expect(d.Allow).To(BeTrue())
+	})
+
 	It("ignores a generic option beside a two-way one", func() {
 		d := Decide("pick — 1. start the task · 2. not now", "")
 		Expect(d.Class).To(Equal(ClassStartSession))

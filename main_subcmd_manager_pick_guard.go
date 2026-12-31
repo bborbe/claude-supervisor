@@ -10,9 +10,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/bborbe/claude-supervisor/pkg/pickguard"
+	"github.com/bborbe/claude-supervisor/pkg/statehome"
 )
 
 // `claude-wrapper manager-pick-guard` — the two-way door check for a
@@ -44,7 +46,7 @@ func runManagerPickGuard(argv []string) int {
 }
 
 func managerPickGuardRun(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var payload, dedupKey string
+	var payload, dedupKey, sessionID, site string
 	batch := false
 	for i := 0; i < len(argv); i++ {
 		switch argv[i] {
@@ -84,17 +86,54 @@ func managerPickGuardRun(argv []string, stdin io.Reader, stdout, stderr io.Write
 		if dedupKey == "" {
 			dedupKey = record.DedupKey
 		}
+		sessionID = record.SessionID
+		site = record.Site
 	}
 	if strings.TrimSpace(payload) == "" {
-		fmt.Fprintln(stderr, "usage: claude-wrapper manager-pick-guard < stdin JSON {payload, dedup_key} (or --payload <text> [--dedup-key <key>])")
+		fmt.Fprintln(stderr, "usage: claude-wrapper manager-pick-guard < stdin JSON {payload, dedup_key, session_id, site} (or --payload <text> [--dedup-key <key>])")
 		return 2
 	}
-	return writeDecisionJSON(stdout, pickguard.Decide(payload, dedupKey))
+	decision := pickguard.Decide(payload, dedupKey)
+	if !decision.Allow {
+		// The stop log: one append-only line per stopped card, written here so
+		// neither posting site can forget it. --batch never writes it (a dry run
+		// would fill it), and a --force post never reaches this check. A failed
+		// write warns and never blocks or changes the verdict.
+		record := pickguard.StopRecord{
+			SessionID: sessionID,
+			Site:      site,
+			Class:     decision.Class,
+			DedupKey:  dedupKey,
+			Question:  payload,
+		}
+		if err := pickguard.AppendStop(pickGuardStopLogPath(), record); err != nil {
+			fmt.Fprintf(stderr, "manager-pick-guard: stop log write failed (%v) — card still stopped\n", err)
+		}
+	}
+	return writeDecisionJSON(stdout, decision)
 }
 
 type pickGuardBatchRecord struct {
-	Payload  string `json:"payload"`
-	DedupKey string `json:"dedup_key"`
+	Payload   string `json:"payload"`
+	DedupKey  string `json:"dedup_key"`
+	SessionID string `json:"session_id"`
+	Site      string `json:"site"`
+}
+
+// pickGuardStopLogPath is the stop log: one append-only JSONL file shared by
+// both posting sites. SUPERVISOR_MANAGER_PICK_GUARD_STOP_LOG overrides it.
+func pickGuardStopLogPath() string {
+	if value := strings.TrimSpace(os.Getenv("SUPERVISOR_MANAGER_PICK_GUARD_STOP_LOG")); value != "" {
+		return value
+	}
+	if dir := statehome.ServiceStateDir("manager-pick-guard"); dir != "" {
+		return filepath.Join(dir, "stops.jsonl")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return filepath.Join(".local", "state", "claude-supervisor", "manager-pick-guard", "stops.jsonl")
+	}
+	return filepath.Join(home, ".local", "state", "claude-supervisor", "manager-pick-guard", "stops.jsonl")
 }
 
 func runManagerPickGuardBatch(stdin io.Reader, stdout, stderr io.Writer) int {
