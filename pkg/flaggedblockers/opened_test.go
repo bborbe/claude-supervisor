@@ -114,4 +114,27 @@ var _ = Describe("flagged-blockers card drops rows already opened", func() {
 		Expect(code).To(Equal(0))
 		Expect(openNames(out)).To(Equal([]string{"Alpha", "Beta"}))
 	})
+
+	It("drops a decide row already queued or opened last round, and counts it", func() {
+		dir := GinkgoT().TempDir()
+		state := GinkgoT().TempDir()
+		raw, err := json.Marshal(map[string]any{"blockers": []any{
+			map[string]any{"vault": "v", "name": "Alpha", "action": "decide", "status": "hold", "why": "status hold; nothing is running it", "frees": []any{}},
+			map[string]any{"vault": "v", "name": "Beta", "action": "decide", "status": "next", "why": "status next; nothing is running it", "frees": []any{}},
+		}})
+		Expect(err).To(BeNil())
+		planPath := filepath.Join(dir, "decide-plan.json")
+		Expect(os.WriteFile(planPath, raw, 0o600)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(state, "to-open.txt"), []byte("v|Alpha\n"), 0o600)).To(Succeed())
+
+		out, code := card("--plan", planPath, "--part", "routing", "--state-dir", state)
+		Expect(code).To(Equal(0))
+		Expect(out).To(ContainSubstring(`"name": "Beta"`))
+		Expect(out).NotTo(ContainSubstring(`"name": "Alpha"`))
+
+		out, code = card("--plan", planPath, "--part", "render", "--state-dir", state)
+		Expect(code).To(Equal(0))
+		Expect(out).To(ContainSubstring("0 operator card(s), 0 open request(s), 1 decide row(s)"))
+		Expect(out).To(ContainSubstring("already opened: 1 row(s) opened last round, not listed"))
+	})
 })

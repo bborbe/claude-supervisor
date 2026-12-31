@@ -839,6 +839,7 @@ func RenderLines(plan *Plan) []string {
 	lines := []string{
 		"flagged drive: " + intToString(len(RowCards(plan))) + " operator card(s), " +
 			intToString(len(r.Open)) + " open request(s), " +
+			intToString(len(r.Decide)) + " decide row(s), " +
 			intToString(len(r.Message)) + " message(s), " +
 			intToString(len(r.Fallback)) + " fallback card(s), " +
 			intToString(len(r.RenderOnly)) + " check row(s)",

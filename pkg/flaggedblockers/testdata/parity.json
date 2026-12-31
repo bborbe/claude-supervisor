@@ -413,7 +413,7 @@
   "render_lines": [
     {
       "out": [
-        "flagged drive: 1 operator card(s), 0 open request(s), 0 message(s), 0 fallback card(s), 0 check row(s)",
+        "flagged drive: 1 operator card(s), 0 open request(s), 2 decide row(s), 0 message(s), 0 fallback card(s), 0 check row(s)",
         "  cycle, no action: A -> B -> A"
       ]
     }
