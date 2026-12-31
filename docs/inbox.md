@@ -84,6 +84,7 @@ has its own `result`.
 | `closed_at` | when it reached a terminal state |
 | `expires_at` | the deadline for staying `accepted` |
 | `write_started_at`, `submitted_at`, `transcript_offset` | tab sessions only: how far the delivery got, see § The delivery |
+| `clear_started_at`, `cleared_at` | tab sessions only: when the daemon began taking the item's typed text out of the input box again after the item ended without a submit, and when the box was free of it |
 | `reason` | free text, present when the state alone does not explain the item |
 
 A slash command must be on the same allowlist `run_slash_command` uses
@@ -301,13 +302,34 @@ yet holds back the later ones of the same session, never those of another.
    answer would not count as one. Typing stops when a prompt opens between two
    pieces.
 5. Read the screen until the input box holds exactly the text. If it holds
-   anything else, stop: no Enter, nothing deleted.
+   anything else, stop: no Enter, nothing deleted. The slash-command list Claude
+   Code draws under the box while a command is typed is part of the composer, not
+   output below it: the box still counts as live and the command is submitted with
+   the list open.
 6. Save the item with `submitted_at`, then press Enter. Enter is sometimes
    swallowed: when the box still holds exactly the text 3 seconds later, and the
    transcript does not show it, press it again, three times at most.
 7. Read the transcript from the saved size until it holds the message.
 
 A save that fails stops the delivery before the key press it was meant to record.
+
+An item that ends without a submit after it typed its text — `unproven`, or
+expired — takes that text out of the input box again, one backspace per
+character, and records `cleared_at`. Text left in the box reads as a person's
+draft: the box is not empty, so no later message is typed into the session. This
+runs before the next queued item is delivered, not only on an empty queue: a
+queued answer behind the leftover text would wait and expire.
+
+Only the text the item typed is removed: the whole text when the box holds
+exactly that, or the prefix left by a removal that stopped halfway — that prefix
+is only continued when `clear_started_at` shows a removal of this item's own
+started. The comparison follows the same wrapping rules as `holds`: a long text
+wraps over several rows and the one space a terminal drops where it wraps is
+allowed for. A person's draft, a dialog or another message's text is left alone;
+text that cannot be proven to be the item's own is not deleted, the item stays
+uncleared and a warning is logged. `cleared_at` is recorded only once the box
+really is free of the text: a removal that failed or did not finish is tried
+again on the next sweep.
 
 | Wait | Length | When it is over |
 |---|---|---|

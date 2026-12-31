@@ -37,6 +37,17 @@ type fakeTab struct {
 	menu       bool
 	// busy makes a submitted message go into the queue.
 	busy bool
+	// list draws the slash-command list under the box while the box holds a slash
+	// command.
+	list bool
+	// shortClear removes only half of a backspace burst: a removal that stops
+	// halfway.
+	shortClear bool
+	// wrap draws the box text over rows of this many runes, the way a terminal
+	// wraps a long line.
+	wrap int
+	// notLive draws the box without its rule and panel under it.
+	notLive bool
 	// keys is every key press received, one entry per call.
 	keys []string
 	// The ways a real session fails.
@@ -68,7 +79,44 @@ func (f *fakeTab) Screen(ctx context.Context) (string, error) {
 	if f.menu {
 		return "Do you want to proceed?\n❯ 1. Yes\n  2. No\n", nil
 	}
-	return "output\n❯" + composerNBSP + strings.ReplaceAll(f.box, "\n", "\n  ") + "\n" + composerPanel, nil
+	if f.list && strings.HasPrefix(f.box, "/") {
+		// Claude Code opens its slash-command list under the input box while a
+		// command is typed; captured from pane 244 on 2026-12-31.
+		return "output\n❯" + composerNBSP + f.box + "\n" + composerListPanel, nil
+	}
+	if f.notLive {
+		// A screen where the input box is not at the bottom: the box is drawn,
+		// but its rule and panel are not under it.
+		return "output\n❯" + composerNBSP + wrapBox(f.box, f.wrap) + "\nstill writing output\n", nil
+	}
+	return "output\n❯" + composerNBSP + wrapBox(f.box, f.wrap) + "\n" + composerPanel, nil
+}
+
+// wrapBox draws the box text the way Claude Code wraps it: at most width runes a
+// row, broken at a space, and the space it wraps at is not drawn — the one space
+// a terminal drops where it wraps.
+func wrapBox(text string, width int) string {
+	if width <= 0 {
+		return strings.ReplaceAll(text, "\n", "\n  ")
+	}
+	runes := []rune(text)
+	var rows []string
+	for len(runes) > width {
+		cut := width
+		for i := width; i > 0; i-- {
+			if runes[i] == ' ' {
+				cut = i
+				break
+			}
+		}
+		rows = append(rows, string(runes[:cut]))
+		runes = runes[cut:]
+		for len(runes) > 0 && runes[0] == ' ' {
+			runes = runes[1:]
+		}
+	}
+	rows = append(rows, string(runes))
+	return strings.Join(rows, "\n  ")
 }
 
 func (f *fakeTab) Type(_ context.Context, text string) error {
@@ -80,7 +128,25 @@ func (f *fakeTab) Type(_ context.Context, text string) error {
 	}
 	if text != enterKey {
 		if !f.losesText {
-			f.box += text
+			deletes := 0
+			for _, r := range text {
+				if r == rune(backspaceKey[0]) {
+					deletes++
+				}
+			}
+			if f.shortClear && deletes > 0 {
+				deletes /= 2
+				text = strings.Repeat(backspaceKey, deletes)
+			}
+			for _, r := range text {
+				if r == rune(backspaceKey[0]) {
+					if runes := []rune(f.box); len(runes) > 0 {
+						f.box = string(runes[:len(runes)-1])
+					}
+					continue
+				}
+				f.box += string(r)
+			}
 		}
 		if f.afterText != nil {
 			f.afterText(f)
@@ -515,6 +581,211 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 	ginkgo.It("delivers a slash command", func() {
 		item := f.enqueue("/model opus")
 		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+	})
+
+	ginkgo.It("delivers a slash command with the command list open", func() {
+		// Measured 2026-12-31: `/compact` typed into pane 269 opened Claude Code's
+		// command list under the box, the box stopped reading live, and the command
+		// stood in the input line unsent.
+		f.tab.set(func(tab *fakeTab) { tab.list = true })
+		item := f.enqueue("/compact")
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"/compact", enterKey}))
+	})
+
+	ginkgo.It("takes a typed command out of the input line when the item expires", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("/compact")
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(AcceptedInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("clears the leftover text before delivering the next queued item", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		leftover := f.enqueue("/compact")
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		f.advance(61 * time.Minute)
+
+		// An operator answer is queued behind the leftover text, before anything
+		// cleared it: the box must be freed first, or the answer expires too.
+		f.tab.set(func(tab *fakeTab) {
+			tab.notLive = false
+			tab.afterText = nil
+		})
+		answer := f.enqueue("Operator answer, via attention board: confirm [xyz]")
+		gomega.Expect(f.item(leftover.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.item(answer.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("retries the removal when the box still holds part of the text", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+			tab.shortClear = true
+		})
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		f.sweep()
+		// The removal stopped halfway: the box holds a prefix of the item's text.
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/com"))
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("clears a long wrapped item once it is typed", func() {
+		wake := "attention gate: 3bcb151c3a8737fb4f06ecd0f493d167 target=\"fleet\" class=\"routine\": " +
+			"Flagged row held as progress-stalled: The Sweep Reader's Delta Covers Task Files Only"
+		f.tab.set(func(tab *fakeTab) {
+			tab.wrap = 40
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue(wake)
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(AcceptedInboxItemState))
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("finishes removing a long wrapped item that stopped halfway", func() {
+		answer := "Operator answer, via attention board: confirm [8e1cf01dfdfb859811672ec09a0a18ce] — " +
+			"the sweep reader delta covers task files only, so a bucket can move beside a new one"
+		f.tab.set(func(tab *fakeTab) {
+			tab.wrap = 40
+			tab.shortClear = true
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue(answer)
+		f.advance(61 * time.Minute)
+		f.sweep()
+		// The removal stopped halfway: the box still holds a wrapped prefix.
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).NotTo(gomega.BeEmpty())
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("finishes a removal that stopped right after a word", func() {
+		// Half the text is gone and the box ends on a space the terminal does not
+		// draw: "hello " is drawn as "hello".
+		f.tab.set(func(tab *fakeTab) {
+			tab.shortClear = true
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("hello world!")
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("hello "))
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("leaves a draft typed after the person submitted the item by hand", func() {
+		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
+		item := f.enqueue("/compact")
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+
+		// The person presses Enter by hand: the command runs and the box empties.
+		f.tab.set(func(tab *fakeTab) {
+			tab.notLive = false
+			tab.afterText = nil
+			tab.box = ""
+			appendEntries(tab.transcript, commandEntry("/compact", ""))
+		})
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+
+		// The turn the command started ends: the item reads ran.
+		appendEntries(f.tab.transcript, turnEndEntry)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(RanInboxItemState))
+
+		// A draft typed afterwards that happens to be a prefix of the old text.
+		f.tab.set(func(tab *fakeTab) { tab.box = "/com" })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/com"))
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+
+		// The queue is not blocked: once the box is free the next item is delivered.
+		f.tab.set(func(tab *fakeTab) { tab.box = "" })
+		next := f.enqueue("hello")
+		gomega.Expect(f.item(next.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+	})
+
+	ginkgo.It("clears the leftover once the session lock is free", func() {
+		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		release, ok := f.locks.TryAcquire(tabSessionID)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		f.sweep()
+		// Another writer holds the session: the text is left for the next sweep.
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		release()
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("deletes nothing when the box holds text that is not provably the item's own", func() {
+		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = true })
+		f.sweep()
+		// A removal of ours started; the box then holds text that is no prefix of
+		// the item's text.
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false; tab.box = "hello" })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("hello"))
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+	})
+
+	ginkgo.It("does not mark the text cleared when the removal failed", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		f.tab.set(func(tab *fakeTab) { tab.typeError = stderrors.New("terminal gone") })
+		f.sweep()
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		f.tab.set(func(tab *fakeTab) { tab.typeError = nil })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("leaves a draft that is not the item's text in the input line", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("/compact")
+		f.tab.set(func(tab *fakeTab) { tab.box = "/compact and more" })
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact and more"))
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
 	})
 
 	ginkgo.DescribeTable("ends unproven when the transcript never shows the message",
@@ -1053,7 +1324,10 @@ var _ = ginkgo.Describe("TabInbox after a restart", func() {
 		f.tab.set(func(tab *fakeTab) { tab.menu = false })
 		f.sweep()
 		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
-		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello"}))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{
+			"hello", strings.Repeat(backspaceKey, len("hello")),
+		}))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
 	})
 })
 

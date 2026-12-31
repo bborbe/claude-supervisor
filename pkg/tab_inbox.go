@@ -96,6 +96,10 @@ const tabInboxRetention = 7 * 24 * time.Hour
 // with the text the TUI swallows it.
 const enterKeyPress = "\r"
 
+// backspaceKey deletes one character of the input box. It takes typed text that
+// was never submitted back out of the box.
+const backspaceKey = "\x7f"
+
 // tabPieceRunes is how much text is typed at once. Claude Code 2.1.358 took bursts
 // of 64, 150 and 400 characters as typing and the 1911 of a whole message as a paste.
 const tabPieceRunes = 150
@@ -564,6 +568,13 @@ func (q *tabQueue) another(ctx context.Context) bool {
 func (t *tabInbox) work(ctx context.Context, queue *tabQueue) {
 	t.follow(ctx, queue)
 	for ctx.Err() == nil {
+		// ⚠️ Leftover text from an item that ended without a submit is taken out
+		// BEFORE the next item, not only on an empty queue: the box is not empty
+		// while the text is there, so a queued answer behind it would wait and
+		// expire (measured 2026-12-31).
+		if !t.clearLeftover(ctx, queue) {
+			return
+		}
 		item, ok := queue.next()
 		if !ok {
 			return
@@ -617,6 +628,77 @@ func (q *tabQueue) next() (InboxItem, bool) {
 		}
 	}
 	return InboxItem{}, false
+}
+
+// leftover returns the oldest item that ended unproven after it typed its text,
+// so the text can be taken out of the input box.
+//
+// ⚠️ Only `unproven` can be leftover text. A `ran` item was proven in the
+// transcript: its text was submitted — by the inbox or by the person pressing
+// Enter at the keyboard, which leaves `submitted_at` empty — and the box is
+// already free of it. Treating that item as leftover would read the person's
+// next draft as its own and block the queue. `expired` was never typed and
+// `session-ended` has no box left.
+func (q *tabQueue) leftover() (InboxItem, bool) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	for _, item := range q.items {
+		if item.State == UnprovenInboxItemState && item.WriteStartedAt != nil &&
+			item.SubmittedAt == nil && item.ClearedAt == nil {
+			return item, true
+		}
+	}
+	return InboxItem{}, false
+}
+
+// clearLeftover takes the typed text of an item that ended without a submit out
+// of the input box. An unsent command left there reads as a person's draft and
+// holds back every later message of the session.
+// It reports whether there is no leftover text left to clear: false when the
+// session is locked, the box could not be read, or the removal failed or did not
+// finish. ⚠️ cleared_at is recorded only when the removal really happened, so a
+// failed or partial removal is tried again instead of reading as cleared.
+func (t *tabInbox) clearLeftover(ctx context.Context, queue *tabQueue) bool {
+	item, ok := queue.leftover()
+	if !ok {
+		return true
+	}
+	release, ok := t.locks.TryAcquire(queue.sessionID)
+	if !ok {
+		return false
+	}
+	defer release()
+	delivery := &tabDelivery{inbox: t, queue: queue, item: item}
+	if !delivery.leave(ctx) {
+		return false
+	}
+	now := t.now.Now()
+	if err := t.stamp(ctx, queue, item.ID, func(item *InboxItem) {
+		item.ClearedAt = now.Ptr()
+	}); err != nil {
+		glog.Warningf("recording the cleared text of inbox item %s failed: %v", item.ID, err)
+		return false
+	}
+	return true
+}
+
+// stamp changes one item in place, whatever its state: a leftover item is
+// already terminal, so the ordinary change path refuses it.
+func (t *tabInbox) stamp(
+	ctx context.Context,
+	queue *tabQueue,
+	itemID string,
+	change func(item *InboxItem),
+) error {
+	return t.update(ctx, queue, func(items []InboxItem) ([]InboxItem, bool, error) {
+		for index := range items {
+			if items[index].ID == itemID {
+				change(&items[index])
+				return items, true, nil
+			}
+		}
+		return items, false, nil
+	})
 }
 
 // follow looks up what became of the delivered items.

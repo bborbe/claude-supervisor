@@ -21,6 +21,33 @@ const composerPanel = "───────────────────
 	"  model ████\n" +
 	"  ⏵⏵ auto mode on · 5 background tasks\n"
 
+// composerListPanel is the slash-command list Claude Code draws under the input
+// box, captured from pane 244 on 2026-12-31 while `/compact` stood in the box
+// unsent (23 rows under the rule, more than the 12 a status panel may have).
+const composerListPanel = "───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────" + "\n" +
+	"  ❯ /compact                                       Free up context by summarizing the conversation so far" + "\n" +
+	"    /vault-cli:prepare-compact                     (vault-cli) Pre-compaction checkpoint — sync vault progress," + "\n" +
+	"                                                   surface live background state, write a resume block" + "\n" +
+	"    /vault-cli:post-compact                        (vault-cli) Post-compaction verification — read the session" + "\n" +
+	"                                                   checkpoint, verify carry-over items, re-arm watchers, surface nex…" + "\n" +
+	"    /vault-cli:complete-task                       (vault-cli) Mark task as complete (normal or recurring)" + "\n" +
+	"    /vault-cli:complete-goal                       (vault-cli) Mark a goal as complete — the vault-cli verb is the" + "\n" +
+	"                                                   single gate" + "\n" +
+	"    /complete-week                                 Complete current week summary (review only) (project)" + "\n" +
+	"    /anthropic-skills:computer-use                 Read this skill before the first step of any request to do" + "\n" +
+	"                                                   something in an app on the person's own computer (Notes, Finder, …" + "\n" +
+	"    /autocompact                                   Set how full the context gets before auto-summarizing" + "\n" +
+	"    /complete-day                                  Complete the current day with evening reset, reflection, and" + "\n" +
+	"                                                   tomorrow planning (project)" + "\n" +
+	"    /complete-month                                Complete last month summary (review only) (project)" + "\n" +
+	"    /complete-quarter                              Complete last quarter summary (review only) (project)" + "\n" +
+	"    /complete-year                                 Complete last year summary (review only) (project)" + "\n" +
+	"    /strategy-hypo-complete                        Mark hypothesis complete after verifying signal finder and config" + "\n" +
+	"                                                   are committed (user)" + "\n" +
+	"    /supervisor:slash                              (supervisor) Run one allowlisted slash command in other sessions —" + "\n" +
+	"                                                   `/reload-plugins`, `/compact`, `/mcp reconnect &lt;server&gt;`, `…" + "\n" +
+	"    /trading-daily-summary                         Get compact daily trading summary for live accounts with P/L and" + "\n"
+
 // The captured screens in this table come from live Claude Code panes; the
 // comments name the failure each one produced before its rule existed.
 var _ = ginkgo.Describe("observeComposer", func() {
@@ -99,6 +126,10 @@ var _ = ginkgo.Describe("observeComposer", func() {
 			"❯ fix\x1b[2m the test that\n  fails on Mondays\x1b[0m\n"+composerPanel, true),
 		ginkgo.Entry("a dim suggestion over two rows without the box's rule",
 			"❯"+composerNBSP+"\x1b[2mfix the test that\n  fails on Mondays\x1b[0m\noutput\n", false),
+		ginkgo.Entry("the slash-command list under the box",
+			"output\n❯ /compact\n"+composerListPanel, true),
+		ginkgo.Entry("a command list whose descriptions wrap",
+			"output\n❯ /vault-cli:prepare-compact\n"+composerListPanel, true),
 		ginkgo.Entry("above the status panel", "output\n❯ \n"+composerPanel, true),
 		ginkgo.Entry("a long wrapped draft above the status panel",
 			"output\n❯ one\n"+strings.Repeat("  more\n", 14)+composerPanel, true),
