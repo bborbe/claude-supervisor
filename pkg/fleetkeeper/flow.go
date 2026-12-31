@@ -163,12 +163,10 @@ func (s *run) actOnAnswer(sid, condition, item string, now float64) {
 		episodes[condition] = ep
 		// Posted only once the marker that suppresses the NEXT post is on disk.
 		if s.saveEpisodes(episodes) && firstNotice {
-			s.notify("fleet-keeper-resume-held-"+item,
-				fmt.Sprintf("You answered '%s' for the fleet manager (session %s). "+
-					"Not run yet: %s. The keeper waits at most %d min from "+
-					"your answer for that to clear, then drops it unrun.",
-					ResumeOption, short(sid), why, ResumeDeferMax/60),
-				[]string{"acknowledge"}, "")
+			s.logLine(fmt.Sprintf("You answered '%s' for the fleet manager (session %s). "+
+				"Not run yet: %s. The keeper waits at most %d min from "+
+				"your answer for that to clear, then drops it unrun.",
+				ResumeOption, short(sid), why, ResumeDeferMax/60), now)
 		}
 		return
 	}
@@ -184,11 +182,9 @@ func (s *run) actOnAnswer(sid, condition, item string, now float64) {
 			reason = fmt.Sprintf("%s, still after %ds", why, int(now-seen))
 		}
 		s.logLine(fmt.Sprintf("resume answer for %s consumed UNRUN — %s", short(sid), reason), now)
-		s.notify("fleet-keeper-resume-dropped-"+item,
-			fmt.Sprintf("Your '%s' for the fleet manager (session %s) was NOT run and "+
-				"is now used up: %s. If it is still dead, the next card asks again.",
-				ResumeOption, short(sid), reason),
-			[]string{"acknowledge"}, "")
+		s.logLine(fmt.Sprintf("Your '%s' for the fleet manager (session %s) was NOT run and "+
+			"is now used up: %s. If it is still dead, the next card asks again.",
+			ResumeOption, short(sid), reason), now)
 		return
 	}
 	done, detail := s.resumeAbsentSession(sid)
@@ -204,7 +200,7 @@ func (s *run) actOnAnswer(sid, condition, item string, now float64) {
 			"re-arm its loop (/supervisor:fleet-loop) — a dead session's jobs died with it.",
 			short(sid), detail)
 	}
-	s.notify("fleet-keeper-resumed-"+item, payload, []string{"acknowledge"}, "")
+	s.logLine(payload, now)
 }
 
 // restartFreshSession kills a LAPSED fleet manager and starts a fresh one. The
@@ -300,7 +296,7 @@ func (s *run) actOnFreshAnswer(sid string, lapse record, now float64) {
 		payload = fmt.Sprintf("Restarted the fleet manager fresh on your answer (old session %s): %s. "+
 			"The new session's first turn arms /supervisor:fleet-loop.", short(sid), detail)
 	}
-	s.notify("fleet-keeper-fresh-"+item, payload, []string{"acknowledge"}, "")
+	s.logLine(payload, now)
 }
 
 // raiseOnce posts ONE card per episode of condition (re-raised once per day of the
@@ -380,9 +376,9 @@ func (s *run) main(ledger string, now float64) int {
 	}
 
 	if state == "unknown" {
-		item := s.raiseOnce("unknown", "The fleet keeper cannot read the digest ledger, so it cannot tell whether the "+
-			"fleet round is running. It is NOT treating that as healthy.", now, detail, []string{"acknowledge"})
-		s.report("cannot-tell", fmt.Sprintf("%s — reported, never treated as fine%s", detail, card(item)), now)
+		s.logLine("The fleet keeper cannot read the digest ledger, so it cannot tell whether the "+
+			"fleet round is running. It is NOT treating that as healthy.", now)
+		s.report("cannot-tell", fmt.Sprintf("%s — reported, never treated as fine", detail), now)
 		return 1
 	}
 
@@ -403,11 +399,10 @@ func (s *run) main(ledger string, now float64) int {
 		live = s.liveness(sid)
 	}
 	if live == "UNKNOWN" || live == "AMBIGUOUS" || live == "MALFORMED" {
-		// An undecidable probe is never death — but it IS a fault, carded at once.
-		s.raiseOnce("liveness-unknown", fmt.Sprintf("The fleet round is stale and the liveness probe for the fleet manager (session "+
-			"%s) answers %s, so the keeper cannot tell whether the session is alive.", short(sid), live),
-			now, detail, []string{"acknowledge"})
-		s.logLine(fmt.Sprintf("liveness %s for %s — carded; lapse timing continues", live, short(sid)), now)
+		// An undecidable probe is never death — but it IS a fault: logged, no card.
+		s.logLine(fmt.Sprintf("The fleet round is stale and the liveness probe for the fleet manager (session "+
+			"%s) answers %s, so the keeper cannot tell whether the session is alive.", short(sid), live), now)
+		s.logLine(fmt.Sprintf("liveness %s for %s — logged; lapse timing continues", live, short(sid)), now)
 	}
 	if live == "ABSENT" {
 		freshLapse := s.loadLapse()

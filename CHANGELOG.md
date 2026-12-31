@@ -11,6 +11,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - fix: **a `decide` flagged-blocker row is the fleet tier's decision, not an operator card.** `OperatorKinds` now holds only `approve` (the operator's `phase: todo` approval), and `Route` emits the `decide` rows in a new `.decide[]` list: the round sets `status: in_progress` and opens the row via `to-open.txt` — two-way (a vault edit + a session start), no card. `pkg/flaggedblockers/pure.go`, `commands/steps/flagged-drive.md`, `pkg/flaggedblockers/testdata/parity.json`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
+- fix: **the fleet-keeper's acknowledge-only notices are log lines, not operator cards.** The fresh-restart/resume failure notices (`fleet-keeper-fresh-…`, `fleet-keeper-resumed-…`, `fleet-keeper-resume-held-…`, `fleet-keeper-resume-dropped-…`), the unreadable-digest-ledger notice and the unknown-liveness notice are two-way (acknowledge-only: no action follows an answer), so the keeper writes them to its own log/report and raises no card; the two one-way cards stay (`fleet-keeper-lapse-…` with `restart fresh`, `absent-…` with `resume it`). `pkg/fleetkeeper/flow.go`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
 
 ## v0.619.3
 
