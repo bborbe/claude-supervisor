@@ -48,6 +48,7 @@ func runManagerPickGuard(argv []string) int {
 func managerPickGuardRun(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var payload, dedupKey, sessionID, site string
 	batch := false
+	guardOnly := false
 	for i := 0; i < len(argv); i++ {
 		switch argv[i] {
 		case "--payload":
@@ -66,6 +67,8 @@ func managerPickGuardRun(argv []string, stdin io.Reader, stdout, stderr io.Write
 			i++
 		case "--batch":
 			batch = true
+		case "--guard-only":
+			guardOnly = true
 		default:
 			fmt.Fprintf(stderr, "manager-pick-guard: unknown argument %q\n", argv[i])
 			return 2
@@ -73,6 +76,23 @@ func managerPickGuardRun(argv []string, stdin io.Reader, stdout, stderr io.Write
 	}
 	if batch {
 		return runManagerPickGuardBatch(stdin, stdout, stderr)
+	}
+	if guardOnly {
+		var record pickGuardBatchRecord
+		if err := json.NewDecoder(stdin).Decode(&record); err != nil {
+			fmt.Fprintf(stderr, "manager-pick-guard: %v\n", err)
+			return 2
+		}
+		class := pickguard.MechanicalProtected(record.Payload)
+		encoder := json.NewEncoder(stdout)
+		if err := encoder.Encode(map[string]any{
+			"protected": class != "",
+			"class":     class,
+			"ask":       pickguard.AskText(record.Payload),
+		}); err != nil {
+			return 2
+		}
+		return 0
 	}
 	if strings.TrimSpace(payload) == "" {
 		// No --payload: read one JSON object from stdin, so card text never

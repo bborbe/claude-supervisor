@@ -210,3 +210,39 @@ var _ = Describe("Classify — precedence and pick options", func() {
 		Expect(d.Allow).To(BeFalse())
 	})
 })
+
+var _ = Describe("Classify — general two-way rules", func() {
+	It("stops an apply-the-page-fixes question", func() {
+		d := Decide("Apply the page fixes to the goal page now?", "")
+		Expect(d.Class).To(Equal(ClassApplyPageEdits))
+		Expect(d.Allow).To(BeFalse())
+	})
+
+	It("passes a similar protected card about the page fixes", func() {
+		d := Decide("Approve the task that applies the page fixes?", "")
+		Expect(d.Allow).To(BeTrue())
+	})
+
+	It("stops a session parked on a wait that has ended", func() {
+		d := Decide("Session 1234 is parked on a wait that has ended.", "")
+		Expect(d.Class).To(Equal(ClassCloseDeferRetire))
+		Expect(d.Allow).To(BeFalse())
+	})
+
+	It("passes a similar protected card about a wait", func() {
+		d := Decide("Reword SC3 so a wait that has ended counts as done?", "")
+		Expect(d.Class).To(Equal(ClassCriteriaWording))
+		Expect(d.Allow).To(BeTrue())
+	})
+
+	It("stops a refused restart of a topic manager", func() {
+		d := Decide("The restart of the topic manager was refused again — which way forward?", "")
+		Expect(d.Class).To(Equal(ClassStartSession))
+		Expect(d.Allow).To(BeFalse())
+	})
+
+	It("passes a similar protected card about a restart", func() {
+		d := Decide("Approve the task that restarts the topic manager?", "")
+		Expect(d.Allow).To(BeTrue())
+	})
+})

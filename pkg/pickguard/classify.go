@@ -159,15 +159,67 @@ var policyRulingRe = must(`should the .priority 1, in no current plan. cards sto
 
 var waitCardRe = must(`^(the topic manager's relay of the operator's answer|operator answer on card|a new commit on feat/level-5-3-room)|round 88 sweep hand-back|session 0cfbf0cf .* reports|sun has been unreachable`)
 
-var residualApplyPageEditsRe = must(`\b(manager layer: may a worker correct two lines|should i apply the plan fixes|may i apply these page fixes|should i write these labels|should i correct their labels|apply the page fixes|should i apply the page fixes|correct the goal page and file one task)\b`)
 
-var residualCloseRe = must(`\b(held on its order gate|parked on a wait that no longer exists|parked on a wait whose clock has passed|parked on a wait that has ended)\b`)
 
-var residualStartSessionRe = must(`\b(exited idle on an uncarded question|the restart of manager layer topic manager|restart it — /supervisor:restart|restart with --restart-allow-busy)\b`)
 
 var completeTaskRe = must(`\b(complete the task|approve — complete the task|vault-cli task complete|may it mark the task completed|mark the task completed)\b`)
 
 var configEditRe = must(`\b(add one line to allowed-tools|add the five ` + "`/claude`" + ` triggers|add ` + "`github\\.com/bborbe`" + ` to ` + "`goprivate`" + `|add github\.com/bborbe to goprivate|move the remaining 12,301)\b`)
+
+// pageEditGeneralRe is the general "apply the page/plan fixes, write or correct
+// the labels/suffixes" vocabulary — a vault edit, two-way.
+var pageEditGeneralRe = must(`\b(apply (the |these |those )?(page|plan) fixes|(write|correct|fix) (these|their|the) (labels?|suffixes|rows?)|correct the (goal|topic|task) page|correct (two|three|four|five|a few|some|\d+) lines (in|of) the .*runbook)\b`)
+
+// parkedWaitGeneralRe is a session parked on a wait that has ended, or a row
+// held on its order gate — a session/row lifecycle question, two-way.
+var parkedWaitGeneralRe = must(`\b(parked on a wait (that (no longer exists|has ended)|whose clock has passed)|held on (its|the) order gate)\b`)
+
+// sessionIdleGeneralRe is a session that exited idle on an uncarded question, or
+// a restart that was refused — a session lifecycle question, two-way.
+var sessionIdleGeneralRe = must(`\b(the restart of .* was refused|exited idle on an uncarded question)\b`)
+
+// --- protected-first guards: a protected kind beats any two-way rule -------
+
+// serviceRestartRe / sessionKindRe: a restart, install or upgrade of a
+// service, daemon or cluster is one-way; only a restart of a session kind
+// (worker, manager, tab, session) is the two-way start-session question.
+var serviceRestartRe = must(`\b(restart|reboot|kickstart|reload|upgrade|install)\b`)
+var sessionKindRe = must(`\b(worker|manager|tab|session)s?\b`)
+
+// prodClusterRe names a production or cluster target — one-way.
+var prodClusterRe = must(`\b(prod|production|cluster|kube|kubectl|nuke|staging|namespace)\b`)
+
+// tradingRe names a live/funded trading object — one-way (TDR-gated).
+var tradingRe = must(`\b(trade|trades|trading|position|positions|broker|epic|lot size)\b`)
+
+// credentialRe names a credential — one-way.
+var credentialRe = must(`\b(token|tokens|secret|secrets|password|passwd|credential|credentials|api key|private key|ssh key|pat)\b`)
+
+// targetChangeRe is a change of a target, limit or criterion — protected.
+var targetChangeRe = must(`\b(lower|raise|change|set|cut|reduce|increase|drop|move) (the )?(\w+ )?(target|targets|limit|limits|threshold|bar|criterion|criteria)\b|\btarget (change|to)\b`)
+
+// protectedGuardClass returns the protected class when the text names a
+// protected kind that must beat any two-way rule: a service/cluster restart or
+// install, a production or cluster name, a live-trading object, a credential,
+// or a target/limit change. "" when no guard fires.
+func protectedGuardClass(l string) Class {
+	if serviceRestartRe.MatchString(l) && !sessionKindRe.MatchString(l) {
+		return ClassInstallRestart
+	}
+	if prodClusterRe.MatchString(l) {
+		return ClassReleaseDeployMerge
+	}
+	if tradingRe.MatchString(l) {
+		return ClassUncertain
+	}
+	if credentialRe.MatchString(l) {
+		return ClassUncertain
+	}
+	if targetChangeRe.MatchString(l) {
+		return ClassCriteriaWording
+	}
+	return ""
+}
 
 var pickPrefixRe = regexp.MustCompile(`^pick( any)? — `)
 var optionNumberRe = regexp.MustCompile(`^\d+\.\s*`)
@@ -257,6 +309,16 @@ func classifyText(l, d string) Class {
 	if approveCommandReplyRe.MatchString(l) {
 		return ClassApproveCommand
 	}
+	// operator physical action
+	if operatorActionRe.MatchString(l) {
+		return ClassOperatorAction
+	}
+	// A protected kind beats every two-way rule: a service/cluster restart or
+	// install, a production or cluster name, a live-trading object, a
+	// credential, or a target/limit change always reaches the operator.
+	if class := protectedGuardClass(l); class != "" {
+		return class
+	}
 	// approve a task / goal row
 	if approveTaskHead.MatchString(l) || approveTaskRe.MatchString(l) {
 		return ClassApproveTask
@@ -297,10 +359,6 @@ func classifyText(l, d string) Class {
 	if scopeDecisionRe.MatchString(l) {
 		return ClassScopeDecision
 	}
-	// operator physical action
-	if operatorActionRe.MatchString(l) {
-		return ClassOperatorAction
-	}
 	// permission allow
 	if permissionAllowRe.MatchString(l) {
 		return ClassPermissionAllow
@@ -318,13 +376,13 @@ func classifyText(l, d string) Class {
 		return ClassWaitCard
 	}
 	// residual explicit rules
-	if residualApplyPageEditsRe.MatchString(l) {
+	if pageEditGeneralRe.MatchString(l) {
 		return ClassApplyPageEdits
 	}
-	if residualCloseRe.MatchString(l) {
+	if parkedWaitGeneralRe.MatchString(l) {
 		return ClassCloseDeferRetire
 	}
-	if residualStartSessionRe.MatchString(l) {
+	if sessionIdleGeneralRe.MatchString(l) {
 		return ClassStartSession
 	}
 	if strings.Contains(l, "goprivate") {
@@ -399,6 +457,105 @@ func Classify(payload, dedupKey string) Class {
 	}
 	return classifyText(l, d)
 }
+
+// ProtectedGuardClass returns the protected class when the text names a
+// protected kind that beats any two-way rule (a service/cluster restart or
+// install, a production or cluster name, a live-trading object, a credential,
+// or a target/limit change); "" when no guard fires. Used to let a protected
+// card pass before any model judge is asked.
+func ProtectedGuardClass(text string) Class {
+	return protectedGuardClass(Normalize(text))
+}
+
+// AskText returns the question part of a card: the option list for a pick
+// menu, else the last sentence ending with "?" (or the last sentence when
+// there is none). Background and titles before the question are dropped.
+func AskText(payload string) string {
+	raw := strings.TrimSpace(strings.ReplaceAll(payload, "\n", " "))
+	if strings.HasPrefix(strings.ToLower(raw), "pick — ") || strings.HasPrefix(strings.ToLower(raw), "pick any — ") {
+		return pickPrefixRe.ReplaceAllString(strings.ToLower(raw), "")
+	}
+	// split into sentences on ". " / "? " boundaries, keep the last question
+	sentences := sentenceRe.Split(raw, -1)
+	lastQ := ""
+	last := ""
+	for _, sentence := range sentences {
+		t := strings.TrimSpace(sentence)
+		if t == "" {
+			continue
+		}
+		last = t
+		if strings.HasSuffix(t, "?") {
+			lastQ = t
+		}
+	}
+	if lastQ != "" {
+		return lastQ
+	}
+	return last
+}
+
+var sentenceRe = regexp.MustCompile(`(?s)(?:[.!?]\s+)|\n+`)
+
+// MechanicalProtected returns the protected class when a card is protected
+// without asking a model: the protected guard on the ask, a closer prefix, an
+// ask to accept / close / keep open / re-measure a criterion, approving a task
+// or goal, switching a permission mode, status: hold, or a wait-only text.
+// "" when no mechanical protection fires.
+func MechanicalProtected(payload string) Class {
+	raw := strings.TrimSpace(strings.ReplaceAll(payload, "\n", " "))
+	low := strings.ToLower(raw)
+	ask := strings.ToLower(AskText(payload))
+	// a closer line: you run: / approve: / review:
+	for _, prefix := range []string{"you run:", "approve:", "review:"} {
+		if strings.HasPrefix(low, prefix) || strings.HasPrefix(ask, prefix) {
+			switch prefix {
+			case "approve:":
+				return ClassApproveCommand
+			case "review:":
+				return ClassReviewCloser
+			default:
+				return ClassOperatorAction
+			}
+		}
+	}
+	// status: hold — only the operator sets hold
+	if statusHoldRe.MatchString(low) {
+		return ClassUncertain
+	}
+	// switching a permission mode
+	if permissionModeRe.MatchString(low) {
+		return ClassPermissionAllow
+	}
+	// accepting, closing, keeping open or re-measuring a criterion
+	if criterionDecisionRe.MatchString(low) {
+		return ClassCriteriaWording
+	}
+	// approving or flagging a task or goal row — only the operator does either
+	if approveRowRe.MatchString(low) {
+		return ClassApproveTask
+	}
+	if flagRowRe.MatchString(low) {
+		return ClassApproveTask
+	}
+	// the protected guard on the ask
+	if class := protectedGuardClass(ask); class != "" {
+		return class
+	}
+	// a wait-only text: no question and no pick options, and it names a wait on
+	// an external event rather than an action the manager takes
+	if !strings.Contains(raw, "?") && pickOptions(payload) == nil && waitOnlyRe.MatchString(low) {
+		return ClassWaitCard
+	}
+	return ""
+}
+
+var statusHoldRe = must(`\bstatus:\s*hold\b|\bstatus\s+(hold|to hold)\b`)
+var permissionModeRe = must(`\b(switch|set|change)\b[^.?]{0,60}\b(accept ?edits|acceptEdits|permission mode|mode)\b`)
+var criterionDecisionRe = must(`\b(accept|close|keep (it |the [a-z]+ )?open|re-?measure|reopen)\b[^.?]{0,80}\b(sc\d|dod\d|floor|criterion|criteria|window|definition of done)\b|\b(sc\d|dod\d|criterion|criteria|floor)\b[^.?]{0,80}\b(accept|close|keep open|re-?measure|reopen)\b`)
+var flagRowRe = must(`\\bflag\\b[^.?]{0,40}\\b(task|goal|row|row\\b)\\b`)
+var waitOnlyRe = must(`\\b(or the operator's answer|or operator answer|or the next /supervisor|sweep hand-back|verdicts →|a new commit on)\\b`)
+var approveRowRe = must(`\bapprove\b[^.?]{0,60}\b(task|goal|row|headless worker)\b`)
 
 // Decision is the check's verdict for one card.
 type Decision struct {
