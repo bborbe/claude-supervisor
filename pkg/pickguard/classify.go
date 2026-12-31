@@ -159,23 +159,11 @@ var policyRulingRe = must(`should the .priority 1, in no current plan. cards sto
 
 var waitCardRe = must(`^(the topic manager's relay of the operator's answer|operator answer on card|a new commit on feat/level-5-3-room)|round 88 sweep hand-back|session 0cfbf0cf .* reports|sun has been unreachable`)
 
-var residualApproveTaskRe = must(`\b(i clear ` + "`approved_by`" + `|goal approve .*auto-build docker images|is at phase: todo, status|approve the task "|approve and flag)\b`)
-
-var residualCriteriaRe = must(`\b(two changes to how we measure|may sc3 of the task .* be re-scoped|dod1 wants a quoted|the next box that can close is|sc4 \(24 h window after deploy\) is not met|add a probe and a floor|the live task event consumer: how should the 24-hour|what counts as you stepping in|one sentence in a success criterion|accept today's live evidence|sc3/dod1 of|sc3 of .* has one remaining difference|cut the openclaw sc2/sc3|cut the openclaw vault commit rate: sc2 and sc3 are not met|both stopping rules fired)\b`)
-
-var residualContentRe = must(`\b(best-run ghost for 1-1|sc4 of world 5|the ai test players found|in level 1-3 the echo|world 1's first criterion)\b`)
-
-var residualFloorRe = must(`\b(parked on the operator floor-acceptance|floor-acceptance decision)\b`)
-
 var residualApplyPageEditsRe = must(`\b(manager layer: may a worker correct two lines|should i apply the plan fixes|may i apply these page fixes|should i write these labels|should i correct their labels|apply the page fixes|should i apply the page fixes|correct the goal page and file one task)\b`)
 
 var residualCloseRe = must(`\b(held on its order gate|parked on a wait that no longer exists|parked on a wait whose clock has passed|parked on a wait that has ended)\b`)
 
 var residualStartSessionRe = must(`\b(exited idle on an uncarded question|the restart of manager layer topic manager|restart it — /supervisor:restart|restart with --restart-allow-busy)\b`)
-
-var residualReleaseRe = must(`\b(dod5 prod deploy|may my worker release attention-controller by hand|may i have attention-controller released by hand|release tag e6f73a5 is blocked|build and upload both images from the laptop)\b`)
-
-var residualScopeRe = must(`\b(work that needs me reaches me and then continues — sc2 probe design|work that needs me reaches me and then continues — the e2e/sc2 probe call|cluster pr reviews fail at posting with lock_check_lost)\b`)
 
 var completeTaskRe = must(`\b(complete the task|approve — complete the task|vault-cli task complete|may it mark the task completed|mark the task completed)\b`)
 
@@ -330,18 +318,6 @@ func classifyText(l, d string) Class {
 		return ClassWaitCard
 	}
 	// residual explicit rules
-	if residualApproveTaskRe.MatchString(l) {
-		return ClassApproveTask
-	}
-	if residualCriteriaRe.MatchString(l) {
-		return ClassCriteriaWording
-	}
-	if residualContentRe.MatchString(l) {
-		return ClassContentTaste
-	}
-	if residualFloorRe.MatchString(l) {
-		return ClassFloorAcceptance
-	}
 	if residualApplyPageEditsRe.MatchString(l) {
 		return ClassApplyPageEdits
 	}
@@ -350,12 +326,6 @@ func classifyText(l, d string) Class {
 	}
 	if residualStartSessionRe.MatchString(l) {
 		return ClassStartSession
-	}
-	if residualReleaseRe.MatchString(l) {
-		return ClassReleaseDeployMerge
-	}
-	if residualScopeRe.MatchString(l) {
-		return ClassScopeDecision
 	}
 	if strings.Contains(l, "goprivate") {
 		return ClassConfigEdit
