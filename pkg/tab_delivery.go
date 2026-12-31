@@ -363,9 +363,26 @@ func (d *tabDelivery) leave(ctx context.Context) bool {
 	box := observeComposer(screen)
 	remaining, ours := typedRemainder(box, d.item.Text)
 	if !ours {
-		// The box is empty or holds something else: none of this item's text is
-		// in it. A dialog or an unreadable screen says nothing yet.
-		return box.State == composerEmpty || box.State == composerText
+		switch {
+		case box.State == composerEmpty:
+			return true
+		case box.State == composerText && d.item.ClearStartedAt != nil:
+			// A removal of ours started, so part of what the box holds may be
+			// this item's text — but it cannot be proven to be. Nothing is
+			// deleted; the item stays uncleared and is tried again.
+			glog.Warningf(
+				"inbox item %s: the input box holds text that cannot be proven to be this item's own; nothing deleted",
+				d.item.ID,
+			)
+			return false
+		case box.State == composerText:
+			// A draft that is no prefix of the text: a person's, or a typing that
+			// stopped. Left alone.
+			return true
+		default:
+			// A dialog or an unreadable screen says nothing yet.
+			return false
+		}
 	}
 	if !box.holds(d.item.Text) && d.item.ClearStartedAt == nil {
 		// A prefix of the text with no removal of ours started: it may be a
@@ -409,11 +426,7 @@ func typedRemainder(box composerObservation, text string) (string, bool) {
 	if box.holds(text) {
 		return text, true
 	}
-	content := strings.Join(box.Rows, "")
-	if content != "" && strings.HasPrefix(text, content) {
-		return content, true
-	}
-	return "", false
+	return box.holdsPrefix(text)
 }
 
 // wait leaves the item for a later run and says why. It always returns false.

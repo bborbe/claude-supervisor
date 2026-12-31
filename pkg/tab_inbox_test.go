@@ -43,6 +43,9 @@ type fakeTab struct {
 	// shortClear removes only half of a backspace burst: a removal that stops
 	// halfway.
 	shortClear bool
+	// wrap draws the box text over rows of this many runes, the way a terminal
+	// wraps a long line.
+	wrap int
 	// notLive draws the box without its rule and panel under it.
 	notLive bool
 	// keys is every key press received, one entry per call.
@@ -84,9 +87,36 @@ func (f *fakeTab) Screen(ctx context.Context) (string, error) {
 	if f.notLive {
 		// A screen where the input box is not at the bottom: the box is drawn,
 		// but its rule and panel are not under it.
-		return "output\n❯" + composerNBSP + f.box + "\nstill writing output\n", nil
+		return "output\n❯" + composerNBSP + wrapBox(f.box, f.wrap) + "\nstill writing output\n", nil
 	}
-	return "output\n❯" + composerNBSP + strings.ReplaceAll(f.box, "\n", "\n  ") + "\n" + composerPanel, nil
+	return "output\n❯" + composerNBSP + wrapBox(f.box, f.wrap) + "\n" + composerPanel, nil
+}
+
+// wrapBox draws the box text the way Claude Code wraps it: at most width runes a
+// row, broken at a space, and the space it wraps at is not drawn — the one space
+// a terminal drops where it wraps.
+func wrapBox(text string, width int) string {
+	if width <= 0 {
+		return strings.ReplaceAll(text, "\n", "\n  ")
+	}
+	runes := []rune(text)
+	var rows []string
+	for len(runes) > width {
+		cut := width
+		for i := width; i > 0; i-- {
+			if runes[i] == ' ' {
+				cut = i
+				break
+			}
+		}
+		rows = append(rows, string(runes[:cut]))
+		runes = runes[cut:]
+		for len(runes) > 0 && runes[0] == ' ' {
+			runes = runes[1:]
+		}
+	}
+	rows = append(rows, string(runes))
+	return strings.Join(rows, "\n  ")
 }
 
 func (f *fakeTab) Type(_ context.Context, text string) error {
@@ -612,6 +642,56 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 		f.sweep()
 		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
 		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("clears a long wrapped item once it is typed", func() {
+		wake := "attention gate: 3bcb151c3a8737fb4f06ecd0f493d167 target=\"fleet\" class=\"routine\": " +
+			"Flagged row held as progress-stalled: The Sweep Reader's Delta Covers Task Files Only"
+		f.tab.set(func(tab *fakeTab) {
+			tab.wrap = 40
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue(wake)
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(AcceptedInboxItemState))
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("finishes removing a long wrapped item that stopped halfway", func() {
+		answer := "Operator answer, via attention board: confirm [8e1cf01dfdfb859811672ec09a0a18ce] — " +
+			"the sweep reader delta covers task files only, so a bucket can move beside a new one"
+		f.tab.set(func(tab *fakeTab) {
+			tab.wrap = 40
+			tab.shortClear = true
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue(answer)
+		f.advance(61 * time.Minute)
+		f.sweep()
+		// The removal stopped halfway: the box still holds a wrapped prefix.
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).NotTo(gomega.BeEmpty())
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("deletes nothing when the box holds text that is not provably the item's own", func() {
+		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = true })
+		f.sweep()
+		// A removal of ours started; the box then holds text that is no prefix of
+		// the item's text.
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false; tab.box = "hello" })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("hello"))
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
 	})
 
 	ginkgo.It("does not mark the text cleared when the removal failed", func() {

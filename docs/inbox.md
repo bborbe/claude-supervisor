@@ -323,9 +323,13 @@ queued answer behind the leftover text would wait and expire.
 Only the text the item typed is removed: the whole text when the box holds
 exactly that, or the prefix left by a removal that stopped halfway — that prefix
 is only continued when `clear_started_at` shows a removal of this item's own
-started. A person's draft, a dialog or another message's text is left alone.
-`cleared_at` is recorded only once the box really is free of the text: a removal
-that failed or did not finish is tried again on the next sweep.
+started. The comparison follows the same wrapping rules as `holds`: a long text
+wraps over several rows and the one space a terminal drops where it wraps is
+allowed for. A person's draft, a dialog or another message's text is left alone;
+text that cannot be proven to be the item's own is not deleted, the item stays
+uncleared and a warning is logged. `cleared_at` is recorded only once the box
+really is free of the text: a removal that failed or did not finish is tried
+again on the next sweep.
 
 | Wait | Length | When it is over |
 |---|---|---|

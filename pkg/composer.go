@@ -104,6 +104,39 @@ func (o composerObservation) holds(text string) bool {
 	return strings.TrimRight(rest, " \n") == ""
 }
 
+// holdsPrefix reports whether the box holds a non-empty prefix of text, drawn
+// with the same wrapping rules as holds: the rows are compared one by one, with
+// the one space a terminal drops where it wraps. It returns that prefix — what
+// the box still holds after a removal stopped halfway.
+func (o composerObservation) holdsPrefix(text string) (string, bool) {
+	if o.State != composerText {
+		return "", false
+	}
+	rest := text
+	for index, row := range o.Rows {
+		next, newLine := strings.CutPrefix(strings.TrimLeft(rest, " "), "\n")
+		switch {
+		case index > 0 && newLine:
+			rest = next
+			if row != "" {
+				rest = strings.TrimLeft(rest, " ")
+			}
+		case index > 0 && !strings.HasPrefix(rest, row):
+			rest = strings.TrimPrefix(rest, " ")
+		}
+		empty := row == "" || index > 0 && o.Rows[index-1] == ""
+		if empty && !newLine || !strings.HasPrefix(rest, row) {
+			return "", false
+		}
+		rest = rest[len(row):]
+	}
+	consumed := text[:len(text)-len(rest)]
+	if strings.TrimSpace(consumed) == "" {
+		return "", false
+	}
+	return consumed, true
+}
+
 // observeComposer classifies the input box on a captured screen. The capture must
 // carry its escape sequences: a suggestion differs from a draft only by being dim.
 //
