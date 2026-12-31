@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.619.5
+
+- **fix** — 65a8a73 decide rows are fleet-tier decisions, not cards, b44d03a count decide rows and dedup them as opened
+
 ## v0.619.4
 
 - fix: **a `decide` flagged-blocker row is the fleet tier's decision, not an operator card.** `OperatorKinds` now holds only `approve` (the operator's `phase: todo` approval), and `Route` emits the `decide` rows in a new `.decide[]` list: the round sets `status: in_progress` and opens the row via `to-open.txt` — two-way (a vault edit + a session start), no card. `pkg/flaggedblockers/pure.go`, `commands/steps/flagged-drive.md`, `pkg/flaggedblockers/testdata/parity.json`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
