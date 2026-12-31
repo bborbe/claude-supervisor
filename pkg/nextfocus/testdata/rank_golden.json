@@ -95,7 +95,7 @@
           "file": "<ROOT>/vault/60 Periodic Notes/Monthly/2026-10.md",
           "line": 6
         },
-        "why": "**Monthly item** — [[Monthly Goal]]",
+        "why": "**Monthly item** \u2014 [[Monthly Goal]]",
         "phase": "planning",
         "status": "in_progress",
         "needs_approval": false,
@@ -122,8 +122,17 @@
         "needs_approval": false,
         "action": "add to this week's plan",
         "card_key": "next-focus:vault:alert:kafkalaghigh-consumer-group-is-5000-behind-eff94ae5",
-        "payload": "'KafkaLagHigh - consumer group is 5000 behind — alert firing, in no current plan — prometheus-alerts.sh:1'"
-      },
+        "payload": "'KafkaLagHigh - consumer group is 5000 behind \u2014 alert firing, in no current plan \u2014 prometheus-alerts.sh:1'"
+      }
+    ],
+    "proposed_overflow": [],
+    "proposed_withheld": [],
+    "dismissed": [],
+    "notes": [
+      "weekly 2026-W43: # Explicitly Deferred (line 9) \u2014 4 name(s) excluded"
+    ],
+    "render": "Next focus (3/30)\n  1. Due Task \u2014 <ROOT>/vault/25 Tasks/Due Task.md \u2014 due today\n  2. Flagged Task \u2014 <ROOT>/vault/25 Tasks/Flagged Task.md \u2014 operator-flagged\n  3. Overdue Task \u2014 <ROOT>/vault/25 Tasks/Overdue Task.md \u2014 overdue since 2026-10-19\n  4. Weekly Task \u2014 <ROOT>/vault/60 Periodic Notes/Weekly/2026-W43.md:5 \u2014 Weekly first item\n  5. Monthly Goal \u2014 <ROOT>/vault/60 Periodic Notes/Monthly/2026-10.md:6 \u2014 **Monthly item** \u2014 [[Monthly Goal]]\n  left for the next round (cap 5)\nAdded to this week's plan:\n  - After The Section \u2014 priority: 1, in no current plan\n  - Unplanned P1 0 \u2014 priority: 1, in no current plan\n  - Unplanned P1 1 \u2014 priority: 1, in no current plan\n  - Unplanned P1 2 \u2014 priority: 1, in no current plan\n  - Unplanned P1 3 \u2014 priority: 1, in no current plan\nProposed for this week's plan:\n  - KafkaLagHigh - consumer group is 5000 behind \u2014 alert firing, in no current plan\n  note: weekly 2026-W43: # Explicitly Deferred (line 9) \u2014 4 name(s) excluded",
+    "added": [
       {
         "kind": "task",
         "name": "After The Section",
@@ -138,7 +147,7 @@
         "needs_approval": false,
         "action": "/supervisor:open 'After The Section'",
         "card_key": "next-focus:vault:task:after-the-section-8068f286",
-        "payload": "'After The Section — priority: 1, in no current plan — <ROOT>/vault/25 Tasks/After The Section.md:1'"
+        "payload": "'After The Section \u2014 priority: 1, in no current plan \u2014 <ROOT>/vault/25 Tasks/After The Section.md:1'"
       },
       {
         "kind": "task",
@@ -154,19 +163,56 @@
         "needs_approval": false,
         "action": "/supervisor:open 'Unplanned P1 0'",
         "card_key": "next-focus:vault:task:unplanned-p1-0-9f05cd52",
-        "payload": "'Unplanned P1 0 — priority: 1, in no current plan — <ROOT>/vault/25 Tasks/Unplanned P1 0.md:1'"
+        "payload": "'Unplanned P1 0 \u2014 priority: 1, in no current plan \u2014 <ROOT>/vault/25 Tasks/Unplanned P1 0.md:1'"
+      },
+      {
+        "kind": "task",
+        "name": "Unplanned P1 1",
+        "source": {
+          "period": "unplanned",
+          "file": "<ROOT>/vault/25 Tasks/Unplanned P1 1.md",
+          "line": 1
+        },
+        "why": "priority: 1, in no current plan",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Unplanned P1 1'",
+        "card_key": "next-focus:vault:task:unplanned-p1-1-9f6cc5fc",
+        "payload": "'Unplanned P1 1 \u2014 priority: 1, in no current plan \u2014 <ROOT>/vault/25 Tasks/Unplanned P1 1.md:1'"
+      },
+      {
+        "kind": "task",
+        "name": "Unplanned P1 2",
+        "source": {
+          "period": "unplanned",
+          "file": "<ROOT>/vault/25 Tasks/Unplanned P1 2.md",
+          "line": 1
+        },
+        "why": "priority: 1, in no current plan",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Unplanned P1 2'",
+        "card_key": "next-focus:vault:task:unplanned-p1-2-bc9774d8",
+        "payload": "'Unplanned P1 2 \u2014 priority: 1, in no current plan \u2014 <ROOT>/vault/25 Tasks/Unplanned P1 2.md:1'"
+      },
+      {
+        "kind": "task",
+        "name": "Unplanned P1 3",
+        "source": {
+          "period": "unplanned",
+          "file": "<ROOT>/vault/25 Tasks/Unplanned P1 3.md",
+          "line": 1
+        },
+        "why": "priority: 1, in no current plan",
+        "phase": "planning",
+        "status": "in_progress",
+        "needs_approval": false,
+        "action": "/supervisor:open 'Unplanned P1 3'",
+        "card_key": "next-focus:vault:task:unplanned-p1-3-ea78bac6",
+        "payload": "'Unplanned P1 3 \u2014 priority: 1, in no current plan \u2014 <ROOT>/vault/25 Tasks/Unplanned P1 3.md:1'"
       }
-    ],
-    "proposed_overflow": [
-      "Unplanned P1 1",
-      "Unplanned P1 2",
-      "Unplanned P1 3"
-    ],
-    "proposed_withheld": [],
-    "dismissed": [],
-    "notes": [
-      "weekly 2026-W43: # Explicitly Deferred (line 9) — 4 name(s) excluded"
-    ],
-    "render": "Next focus (3/30)\n  1. Due Task — <ROOT>/vault/25 Tasks/Due Task.md — due today\n  2. Flagged Task — <ROOT>/vault/25 Tasks/Flagged Task.md — operator-flagged\n  3. Overdue Task — <ROOT>/vault/25 Tasks/Overdue Task.md — overdue since 2026-10-19\n  4. Weekly Task — <ROOT>/vault/60 Periodic Notes/Weekly/2026-W43.md:5 — Weekly first item\n  5. Monthly Goal — <ROOT>/vault/60 Periodic Notes/Monthly/2026-10.md:6 — **Monthly item** — [[Monthly Goal]]\n  left for the next round (cap 5)\nProposed for this week's plan:\n  - KafkaLagHigh - consumer group is 5000 behind — alert firing, in no current plan\n  - After The Section — priority: 1, in no current plan\n  - Unplanned P1 0 — priority: 1, in no current plan\n  left for the next round (cap 3): Unplanned P1 1, Unplanned P1 2, Unplanned P1 3\n  note: weekly 2026-W43: # Explicitly Deferred (line 9) — 4 name(s) excluded"
+    ]
   }
 }

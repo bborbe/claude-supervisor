@@ -302,30 +302,37 @@ var _ = Describe("the next-focus ranking port", func() {
 	})
 
 	Describe("proposals", func() {
-		It("proposes a plan-absent task and never ranks it as a candidate", func() {
+		It("auto-adds a plan-absent priority-1 task to the weekly plan and never ranks it as a candidate", func() {
 			f := newRankFixture()
 			f.addP1(1)
 			result := f.run()
 			Expect(candidateNames(result.Candidates)).NotTo(ContainElement("Unplanned P1 0"))
-			Expect(candidateNames(result.Proposed)).To(ContainElement("Unplanned P1 0"))
+			Expect(candidateNames(result.Added)).To(ContainElement("Unplanned P1 0"))
+			Expect(candidateNames(result.Proposed)).NotTo(ContainElement("Unplanned P1 0"))
+			weekly, err := os.ReadFile(filepath.Join(f.vault, "60 Periodic Notes", "Weekly", rankWeek+".md"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(weekly)).To(ContainSubstring("### 3. 📌 Unplanned P1 0"))
+			Expect(string(weekly)).To(ContainSubstring("**Task:** [[Unplanned P1 0]]"))
 		})
 
-		It("caps proposals at three with distinct keys and names the overflow", func() {
+		It("auto-adds every plan-absent priority-1 task with distinct keys and no card", func() {
 			f := newRankFixture()
 			f.addP1(4)
 			result := f.run()
-			Expect(result.Proposed).To(HaveLen(3))
-			Expect(result.ProposedOverflow).To(HaveLen(1))
+			Expect(result.Added).To(HaveLen(4))
+			Expect(result.Proposed).To(BeEmpty())
+			Expect(result.ProposedOverflow).To(BeEmpty())
 			keys := map[string]bool{}
-			for _, row := range result.Proposed {
+			for _, row := range result.Added {
 				keys[row.CardKey] = true
 			}
-			Expect(keys).To(HaveLen(3))
+			Expect(keys).To(HaveLen(4))
 		})
 
 		It("keeps a card key stable across runs", func() {
 			f := newRankFixture()
-			f.addP1(1)
+			f.write("24 Goals/Blocked Goal.md", rankTask("Blocked Goal",
+				withTaskFields("status: hold", "blocked_by: Some Bug Task")))
 			Expect(f.run().Proposed[0].CardKey).To(Equal(f.run().Proposed[0].CardKey))
 		})
 
@@ -334,7 +341,7 @@ var _ = Describe("the next-focus ranking port", func() {
 			f.write("25 Tasks/A B.md", rankTask("A B", withTaskFields("priority: 1")))
 			f.write("25 Tasks/A-B.md", rankTask("A-B", withTaskFields("priority: 1")))
 			keys := map[string]string{}
-			for _, row := range f.run().Proposed {
+			for _, row := range f.run().Added {
 				keys[row.Name] = row.CardKey
 			}
 			Expect(keys).To(HaveKey("A B"))
@@ -368,13 +375,15 @@ var _ = Describe("the next-focus ranking port", func() {
 			}
 			f.write("24 Goals/Deferred Goal.md", rankTask("Deferred Goal",
 				withTaskFields("status: hold", "blocked_by: Some Bug Task")))
-			names := candidateNames(f.run().Proposed)
-			Expect(names).NotTo(ContainElement("Deferred One"))
-			Expect(names).NotTo(ContainElement("Deferred Two"))
-			Expect(names).NotTo(ContainElement("Deferred Three"))
-			Expect(names).NotTo(ContainElement("Deferred Goal"))
-			Expect(names).To(ContainElement("Unplanned P1 0"))
-			Expect(names).To(ContainElement("After The Section"))
+			result := f.run()
+			proposed := candidateNames(result.Proposed)
+			added := candidateNames(result.Added)
+			Expect(added).NotTo(ContainElement("Deferred One"))
+			Expect(added).NotTo(ContainElement("Deferred Two"))
+			Expect(added).NotTo(ContainElement("Deferred Three"))
+			Expect(proposed).NotTo(ContainElement("Deferred Goal"))
+			Expect(added).To(ContainElement("Unplanned P1 0"))
+			Expect(added).To(ContainElement("After The Section"))
 		})
 
 		It("names the deferred exclusion in the output with its count", func() {
@@ -415,9 +424,9 @@ var _ = Describe("the next-focus ranking port", func() {
 			f.write("60 Periodic Notes/Weekly/"+rankWeek+".md", rankWeeklyDeferredRule)
 			f.write("25 Tasks/Deferred One.md", rankTask("Deferred One", withTaskFields("priority: 1")))
 			f.write("25 Tasks/After The Rule.md", rankTask("After The Rule", withTaskFields("priority: 1")))
-			names := candidateNames(f.run().Proposed)
-			Expect(names).NotTo(ContainElement("Deferred One"))
-			Expect(names).To(ContainElement("After The Rule"))
+			result := f.run()
+			Expect(candidateNames(result.Added)).NotTo(ContainElement("Deferred One"))
+			Expect(candidateNames(result.Proposed)).To(ContainElement("After The Rule"))
 		})
 
 		It("resolves a deferred link regardless of filename case", func() {
@@ -426,6 +435,7 @@ var _ = Describe("the next-focus ranking port", func() {
 				rankWeekly+"\n# Explicitly Deferred\n\n- **[[deferred task]]** — link.\n")
 			f.write("25 Tasks/Deferred Task.md", rankTask("Deferred Task", withTaskFields("priority: 1")))
 			result := f.run()
+			Expect(candidateNames(result.Added)).NotTo(ContainElement("Deferred Task"))
 			Expect(candidateNames(result.Proposed)).NotTo(ContainElement("Deferred Task"))
 			for _, note := range result.Notes {
 				if strings.Contains(note, "# Explicitly Deferred") {
@@ -609,9 +619,10 @@ var _ = Describe("the next-focus ranking port", func() {
 				"echo 'KafkaLagHigh - consumer group is 5000 behind'\n")
 			result := f.run()
 			Expect(result.Alerts).To(Equal("firing"))
-			Expect(result.Proposed).To(HaveLen(3))
+			Expect(result.Proposed).To(HaveLen(1))
 			Expect(result.Proposed[0].Kind).To(Equal("alert"))
 			Expect(candidateNames(result.Proposed)).To(ContainElement("KafkaLagHigh - consumer group is 5000 behind"))
+			Expect(result.Added).To(HaveLen(4))
 		})
 
 		It("shell-quotes the proposal payload as one unexpanded word", func() {
@@ -619,7 +630,7 @@ var _ = Describe("the next-focus ranking port", func() {
 			hostile := `Evil " ; $(id) ` + "`whoami`" + ` Task`
 			path := f.write("25 Tasks/"+hostile+".md", rankTask(hostile, withTaskFields("priority: 1")))
 			var row nextfocus.RankCandidate
-			for _, candidate := range f.run().Proposed {
+			for _, candidate := range f.run().Added {
 				if candidate.Kind == "task" {
 					row = candidate
 				}
@@ -629,27 +640,25 @@ var _ = Describe("the next-focus ranking port", func() {
 				hostile+" — priority: 1, in no current plan — "+path+":1", "'", `'"'"'`) + "'"))
 		})
 
-		It("renders the proposals and the named overflow", func() {
+		It("renders the auto-added plan rows and keeps the alert proposal", func() {
 			f := newRankFixture()
 			f.addP1(4)
+			f.addAlerts("#!/bin/bash\necho 'total active alerts: 1'\n" +
+				"echo 'KafkaLagHigh - consumer group is 5000 behind'\n")
 			rc, stdout, stderr := f.runRaw("--vault", f.vault, "--tasks-dir", "25 Tasks",
 				"--now", rankDay, "--live", "3", "--target", "30")
 			Expect(rc).To(Equal(0), stderr)
+			Expect(stdout).To(ContainSubstring("Added to this week's plan:"))
+			Expect(stdout).To(ContainSubstring("  - Unplanned P1 3 — priority: 1, in no current plan"))
 			Expect(stdout).To(ContainSubstring("Proposed for this week's plan:"))
+			Expect(stdout).To(ContainSubstring("KafkaLagHigh - consumer group is 5000 behind"))
 			Expect(stdout).To(ContainSubstring("left for the next round (cap 5)"))
-			overflow := []string{}
-			for _, line := range strings.Split(stdout, "\n") {
-				if strings.HasPrefix(line, "  left for the next round (cap 3)") {
-					overflow = append(overflow, line)
-				}
-			}
-			Expect(overflow).To(HaveLen(1), stdout)
-			Expect(overflow[0]).To(ContainSubstring("Unplanned P1 3"))
 		})
 
 		It("carries the same rendered block in --json as the render path prints", func() {
 			f := newRankFixture()
-			f.addP1(4)
+			f.write("24 Goals/Blocked Goal.md", rankTask("Blocked Goal",
+				withTaskFields("status: hold", "blocked_by: Some Bug Task")))
 			result := f.run()
 			rc, stdout, stderr := f.runRaw("--vault", f.vault, "--tasks-dir", "25 Tasks",
 				"--now", rankDay, "--live", "3", "--target", "30")
@@ -966,6 +975,17 @@ var _ = Describe("the golden fixture captured from the Python reference", func()
 			Expect(normalise(got.Source.File)).To(Equal(want.Source.File))
 			Expect(got.Source.Line).To(Equal(want.Source.Line))
 		}
+		Expect(actual.Added).To(HaveLen(len(golden.Result.Added)))
+		for i, want := range golden.Result.Added {
+			got := actual.Added[i]
+			Expect(normalise(got.CardKey)).To(Equal(want.CardKey), "added[%d].card_key", i)
+			Expect(normalise(got.Payload)).To(Equal(want.Payload), "added[%d].payload", i)
+			Expect(got.Name).To(Equal(want.Name), "added[%d].name", i)
+			Expect(got.Why).To(Equal(want.Why), "added[%d].why", i)
+			Expect(got.Kind).To(Equal(want.Kind), "added[%d].kind", i)
+			Expect(normalise(got.Source.File)).To(Equal(want.Source.File))
+			Expect(got.Source.Line).To(Equal(want.Source.Line))
+		}
 		Expect(actual.Candidates).To(HaveLen(len(golden.Result.Candidates)))
 		for i, want := range golden.Result.Candidates {
 			got := actual.Candidates[i]
@@ -1031,6 +1051,12 @@ var _ = Describe("the port runs its own logic with no Python on PATH", func() {
 			Expect(normalise(got.Payload)).To(Equal(want.Payload), "proposed[%d].payload", i)
 			Expect(got.Name).To(Equal(want.Name), "proposed[%d].name", i)
 			Expect(got.Why).To(Equal(want.Why), "proposed[%d].why", i)
+		}
+		Expect(actual.Added).To(HaveLen(len(golden.Result.Added)))
+		for i, want := range golden.Result.Added {
+			got := actual.Added[i]
+			Expect(got.Name).To(Equal(want.Name), "added[%d].name", i)
+			Expect(got.Why).To(Equal(want.Why), "added[%d].why", i)
 		}
 	})
 })

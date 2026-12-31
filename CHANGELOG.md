@@ -11,6 +11,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 ## Unreleased
 
 - fix: **the fleet-keeper's acknowledge-only notices are log lines, not operator cards.** The fresh-restart/resume failure notices (`fleet-keeper-fresh-…`, `fleet-keeper-resumed-…`, `fleet-keeper-resume-held-…`, `fleet-keeper-resume-dropped-…`), the unreadable-digest-ledger notice and the unknown-liveness notice are two-way (acknowledge-only: no action follows an answer), so the keeper writes them to its own log/report and raises no card; the two one-way cards stay (`fleet-keeper-lapse-…` with `restart fresh`, `absent-…` with `resume it`). `pkg/fleetkeeper/flow.go`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
+
+## v0.619.3
+
+- **fix** — 003a1ca auto-add plan-gap P1 tasks in next-focus, cb99225 stop carding two-way step notices
+
+## v0.619.2
+
+- fix: **`next-focus` auto-adds a plan-gap `priority: 1` task to the weekly plan instead of proposing a card.** The operator's 2026-12-30 ruling ("add automatically", card `eee6a5f4d79cbec7df883ad7f4b694a1`) replaces the 2026-10-21 request for those cards: the script writes the `### N.` block (and the `## ✅ Picked` row when the note carries that table) itself and lists the rows under `Added to this week's plan:` in the block (`added[]` in `--json`); the firing-alert and blocked-goal proposals keep their cards. A row whose plan write is refused stays a proposal with a `note:`. `commands/steps/readings.md`, `commands/steps/output-shape.md`, `pkg/nextfocus/rank_build.go`, `rank_pure.go`, `rank_types.go`, `consume.go`, tests and `testdata/rank_golden.json`. Also stops carding three two-way step notices: the `unverifiable-<sid8>` row (`commands/steps/drive.md`), the keeper-census notice (`commands/steps/readings.md` runs `--no-card`), and the `drive-escalate` stale-wait card (`agents/fleet-drive.md` runs `--no-post`; the `STALE WAITS` block is the list the fleet manager reads). Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
 - docs: `/supervisor:worker-drive` takes over the rules only the personal `/drive-task` command had: a criterion no mechanism can satisfy is a wrong criterion, not a blocker; a reword or a split that changes what "done" means needs the operator's yes (a word-for-word move into a follow-up task still runs without asking); never re-ask what the operator already answered or skipped unless the state changed; act on a board answer only when its card reads back and names this question; read the log file and `# Progress` before the boxes, on the short path too. `agents/worker-drive-reader.md` now reads the log file as well. `docs/manager-recommend.md` names `/unblock` instead of the archived `/goals-triage`.
 
 ## v0.619.1
