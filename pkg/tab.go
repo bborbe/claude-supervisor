@@ -6,6 +6,8 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
+	stderrors "errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -199,9 +201,94 @@ func (t *tabClient) Text(ctx context.Context, paneID string) (string, error) {
 		ctx, t.bin, "cli", "get-text", "--escapes", "--pane-id", paneID, "--start-line", "-600",
 	).Output()
 	if err != nil {
+		// exec.Output captures the CLI's stderr in ExitError.Stderr. That stderr
+		// is the only place a `no such pane` or a mux failure says what went
+		// wrong, so surface it instead of reporting `exit status 1` alone
+		// (measured 2026-12-31: the wrapper logged only `exit status 1` for a
+		// pane that was already gone from the mux).
+		var exitErr *exec.ExitError
+		if stderrors.As(err, &exitErr) {
+			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+				return "", errors.Wrapf(ctx, err, "could not read pane %s: %s", paneID, stderr)
+			}
+		}
 		return "", errors.Wrapf(ctx, err, "could not read pane %s", paneID)
 	}
 	return string(output), nil
+}
+
+// Kill closes a pane this path opened and cannot use.
+//
+// The open path calls it on a pane that can never receive its start command
+// (the process ended, or the mux no longer knows the pane), so repeated failed
+// ticks do not pile one dead tab per attempt beside the next.
+func (t *tabClient) Kill(ctx context.Context, paneID string) error {
+	// #nosec G204 -- t.bin is the configured wezterm binary and paneID is an
+	// identifier WezTerm assigned to a pane this daemon opened.
+	if _, err := exec.CommandContext(
+		ctx, t.bin, "cli", "kill-pane", "--pane-id", paneID,
+	).Output(); err != nil {
+		var exitErr *exec.ExitError
+		if stderrors.As(err, &exitErr) {
+			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+				return errors.Wrapf(ctx, err, "could not close pane %s: %s", paneID, stderr)
+			}
+		}
+		return errors.Wrapf(ctx, err, "could not close pane %s", paneID)
+	}
+	return nil
+}
+
+// paneProcessProbe is the optional capability to ask whether a pane still has a
+// live process attached, so a screen-text match alone never declares a live
+// pane dead (and closes it).
+type paneProcessProbe interface {
+	PaneHasProcess(ctx context.Context, paneID string) (bool, error)
+}
+
+// PaneHasProcess reports whether the pane's tty still has a process attached.
+//
+// It reads `wezterm cli list --format json` for the pane's tty and `ps -t`. A
+// pane absent from the list has no process; a lookup that cannot be performed
+// reports alive (fail open) so an unreadable mux never closes a live pane.
+func (t *tabClient) PaneHasProcess(ctx context.Context, paneID string) (bool, error) {
+	output, err := exec.CommandContext(
+		ctx, t.bin, "cli", "list", "--format", "json",
+	).Output()
+	if err != nil {
+		return true, errors.Wrapf(ctx, err, "could not list panes")
+	}
+	var panes []struct {
+		PaneID  int    `json:"pane_id"`
+		TTYName string `json:"tty_name"`
+	}
+	if err := json.Unmarshal(output, &panes); err != nil {
+		return true, errors.Wrapf(ctx, err, "could not parse pane list")
+	}
+	found := false
+	tty := ""
+	for _, pane := range panes {
+		if strconv.Itoa(pane.PaneID) == paneID {
+			found = true
+			tty = pane.TTYName
+			break
+		}
+	}
+	if !found {
+		return false, nil
+	}
+	if tty == "" {
+		// Listed but no tty: cannot tell, so fail open (alive).
+		return true, nil
+	}
+	// #nosec G204 -- "ps" is a fixed binary and the tty is WezTerm's own name.
+	out, err := exec.CommandContext(
+		ctx, "ps", "-t", strings.TrimPrefix(tty, "/dev/"), "-o", "pid=",
+	).Output()
+	if err != nil {
+		return true, nil
+	}
+	return strings.TrimSpace(string(out)) != "", nil
 }
 
 // inheritedSessionVars are the session identity variables a pane must drop when
@@ -633,7 +720,128 @@ func sendWhenReady(
 	}
 }
 
+// PaneDeadError marks a pane that can never show a composer: its process has
+// ended and the terminal is holding the output (WezTerm exit_behavior="Hold"),
+// or the CLI reported a fatal error such as a --resume of a session whose
+// transcript is gone, or the mux no longer knows the pane.
+//
+// Distinct from ComposerBusyError: a busy composer is still booting and may
+// become ready, so the keep-alive path defers on it; a dead pane never will,
+// so the open path closes its tab rather than leaving it behind.
+type PaneDeadError struct {
+	// Detail names the pane and the screen line (or stderr) that proved it dead.
+	Detail string
+}
+
+// Error renders the dead pane with the evidence that named it.
+func (e *PaneDeadError) Error() string {
+	if e.Detail == "" {
+		return "pane dead"
+	}
+	return "pane dead: " + e.Detail
+}
+
+// deadPaneLine returns the visible screen line that proves the pane's process
+// ended, or "" while the pane may still draw a composer.
+//
+// The match is ANCHORED to the trimmed line and each pattern is a terminal
+// notice the CLI or the terminal itself prints — never a substring anywhere on
+// the 600-line screen. A live pane whose scrollback merely QUOTES one of these
+// phrases (a worker reading this code, a log line) must not be declared dead:
+// sendStartCommands closes a PaneDeadError pane, so a false positive would kill
+// a healthy tab. The shapes, measured 2026-12-31 01:50 on panes 248/249/251:
+//
+//   - "No conversation found with session ID: <id>" — the Claude CLI's fatal
+//     error for a --resume of a session whose transcript is gone.
+//   - "[EOF - dtach terminating]" — the launcher's dtach session ended.
+//   - `This message is shown because exit_behavior="Hold"` — WezTerm's held-pane
+//     notice, shown when config.exit_behavior = "Hold" holds a pane whose
+//     process exited.
+//   - `⚠️ Process "<cmd>" in domain "<d>" didn't exit cleanly` — WezTerm's
+//     notice for a non-zero exit.
+func deadPaneLine(screen string) string {
+	for _, raw := range strings.Split(StripANSI(screen), "\n") {
+		line := strings.TrimSpace(raw)
+		if line != "" && isDeadPaneNotice(line) {
+			return truncateScreenLine(line)
+		}
+	}
+	return ""
+}
+
+// isDeadPaneNotice reports whether one trimmed visible screen line is a terminal
+// notice that proves the pane's process ended.
+func isDeadPaneNotice(line string) bool {
+	switch {
+	case strings.HasPrefix(line, "No conversation found with session ID"):
+		return true
+	case strings.HasPrefix(line, "[EOF - dtach terminating]"):
+		return true
+	case strings.HasPrefix(line, "This message is shown because exit_behavior="):
+		return true
+	case strings.Contains(line, `" in domain "`) && strings.HasSuffix(line, "didn't exit cleanly"):
+		return true
+	}
+	return false
+}
+
+// screenExcerpt is the first non-empty visible line of the screen, so an error
+// can name what the pane actually showed.
+func screenExcerpt(screen string) string {
+	for _, raw := range strings.Split(StripANSI(screen), "\n") {
+		line := strings.TrimSpace(raw)
+		if line != "" {
+			return truncateScreenLine(line)
+		}
+	}
+	return ""
+}
+
+// truncateScreenLine bounds one screen line so a whole TUI row cannot flood the
+// log line the error becomes.
+func truncateScreenLine(line string) string {
+	const maxRunes = 200
+	runes := []rune(line)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "…"
+	}
+	return line
+}
+
+// paneIsDeadConfirmed asks the pane's process state when the transport can: a
+// screen-text match alone must not declare a live pane dead (and close it) just
+// because its scrollback quotes a notice. A TabClient without the probe keeps
+// the screen-text verdict.
+func paneIsDeadConfirmed(ctx context.Context, tabs TabClient, paneID string) bool {
+	probe, ok := tabs.(paneProcessProbe)
+	if !ok {
+		return true
+	}
+	alive, err := probe.PaneHasProcess(ctx, paneID)
+	if err != nil {
+		// Fail open: a lookup error must not declare the pane dead and close it.
+		return false
+	}
+	return !alive
+}
+
+// paneGoneMarker is the wezterm CLI's stderr when the mux no longer knows the
+// pane: `Error: no such pane 240` (measured 2026-12-31 01:50).
+const paneGoneMarker = "no such pane"
+
+// paneGoneReads is the number of consecutive `no such pane` reads before the
+// wait gives up: the pane the mux no longer knows stays gone, but one transient
+// read failure must not refuse a poll loop (docs/pane-reads.md: retry once
+// before refusing).
+const paneGoneReads = 2
+
 // waitComposerWith polls a pane until ready reports its composer accepting input.
+//
+// It fails fast on a pane that can never become ready: a screen whose process
+// has ended (deadPaneLine), or a pane the mux no longer knows (`no such pane`
+// on two consecutive reads). Waiting the full timeout on either burned a 60 s
+// start command on a pane that was already dead (measured 2026-12-31, panes
+// 240/245/248/249/251).
 func waitComposerWith(
 	ctx context.Context,
 	tabs TabClient,
@@ -644,10 +852,35 @@ func waitComposerWith(
 ) error {
 	deadline := now.Now().Time().Add(timeout)
 	var lastErr error
+	lastScreen := ""
+	goneReads := 0
 	for {
 		output, err := tabs.Text(ctx, paneID)
-		if err == nil && ready(output) {
-			return nil
+		if err == nil {
+			goneReads = 0
+			lastScreen = output
+			// A dead pane is checked BEFORE readiness: a held pane's last TUI frame
+			// can retain an empty composer line, and typing into a dead pane (and
+			// leaving its tab open) is the defect this fails fast on.
+			if line := deadPaneLine(output); line != "" && paneIsDeadConfirmed(ctx, tabs, paneID) {
+				return &PaneDeadError{Detail: fmt.Sprintf(
+					"pane %s ended before its composer appeared: %s", paneID, line,
+				)}
+			}
+			if ready(output) {
+				return nil
+			}
+		} else if strings.Contains(err.Error(), paneGoneMarker) {
+			goneReads++
+			if goneReads >= paneGoneReads {
+				return &PaneDeadError{Detail: fmt.Sprintf(
+					"pane %s is gone from the mux: %v", paneID, err,
+				)}
+			}
+		} else {
+			// Only CONSECUTIVE gone reads declare the pane gone: an unrelated
+			// transient error between them resets the count.
+			goneReads = 0
 		}
 		lastErr = err
 		if now.Now().Time().After(deadline) {
@@ -656,14 +889,16 @@ func waitComposerWith(
 					ctx, lastErr, "pane %s could not be read within %s", paneID, timeout,
 				)
 			}
-			return &ComposerBusyError{
-				Detail: fmt.Sprintf(
-					"pane %s showed no empty composer within %s, so nothing was typed — a "+
-						"message into a composer that is still booting is swallowed",
-					paneID,
-					timeout,
-				),
+			detail := fmt.Sprintf(
+				"pane %s showed no empty composer within %s, so nothing was typed — a "+
+					"message into a composer that is still booting is swallowed",
+				paneID,
+				timeout,
+			)
+			if excerpt := screenExcerpt(lastScreen); excerpt != "" {
+				detail += " (screen: " + excerpt + ")"
 			}
+			return &ComposerBusyError{Detail: detail}
 		}
 		select {
 		case <-ctx.Done():

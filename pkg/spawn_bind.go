@@ -50,6 +50,7 @@ func (s *RosterToolServer) bindSpawnedTask(
 	ctx context.Context,
 	body spawnAgentArgs,
 	sessionID string,
+	replaceSessionID string,
 ) (string, error) {
 	task := strings.TrimSpace(body.Task)
 	if task == "" {
@@ -86,8 +87,12 @@ func (s *RosterToolServer) bindSpawnedTask(
 	// same unowned task can both read empty and both stamp, and the later write
 	// wins. vault-cli offers no compare-and-set, so a fix belongs there, not in a
 	// second implementation here — mirroring its rule is the whole point.
+	// A page carrying the STALE id the open decision abandoned (no transcript) is
+	// overwritten: the open created a fresh session, and leaving the dead id in
+	// place would make the next tick create yet another worker beside this one.
 	action := OpenBindAppended
-	if owner == "" {
+	stale := strings.TrimSpace(replaceSessionID)
+	if owner == "" || (stale != "" && strings.TrimSpace(owner) == stale) {
 		if _, err := s.runVaultCLI(
 			ctx, vault, "task", "set", task, "claude_session_id", sessionID,
 		); err != nil {
@@ -160,7 +165,7 @@ func (s *RosterToolServer) bindForReply(
 	if strings.TrimSpace(body.Task) == "" {
 		return nil
 	}
-	action, err := s.bindSpawnedTask(ctx, body, sessionID)
+	action, err := s.bindSpawnedTask(ctx, body, sessionID, "")
 	if err != nil {
 		log.Printf(
 			"WARNING: bind task %q to spawned session %s failed: %v",

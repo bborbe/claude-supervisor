@@ -56,6 +56,10 @@ type OpenTabRequest struct {
 	Chip     string
 	// Resume is the recorded session id; empty on create.
 	Resume string
+	// ReplaceSessionID is the recorded session id the decision abandoned as
+	// having no transcript: the page bind overwrites this exact id with the new
+	// session's, so the next tick sees the live session instead of the dead id.
+	ReplaceSessionID string
 	// FirstStep is typed in front of a human row's work command.
 	FirstStep string
 	// TaskStatus is the task page's `status:`, for the terminal-task guard.
@@ -629,6 +633,12 @@ func goalLoopCommand(subject string) string {
 // never an error: the tab is open. The returned bool is the distinct
 // failed-to-start outcome the flagged tick reads — the tab opened, but its first
 // turn never ran, so the row must not be reported as opened.
+//
+// A pane that can never receive its command (PaneDeadError: its process ended,
+// or the mux no longer knows it) is closed, so repeated failed ticks leave at
+// most one tab instead of one dead tab per attempt (measured 2026-12-31: five
+// attempts left five tabs for one goal). A pane that is merely still booting is
+// left open — its remedy is a re-send into the same pane.
 func (o *openTabOpener) sendStartCommands(
 	ctx context.Context,
 	request OpenTabRequest,
@@ -639,9 +649,37 @@ func (o *openTabOpener) sendStartCommands(
 			ctx, o.tabs, paneID, command.text, o.now, command.wait,
 		); err != nil {
 			note := fmt.Sprintf("start command %q not sent: %v", command.text, err)
+			if o.closeDeadPane(ctx, paneID, err) {
+				note += " (the dead tab was closed)"
+			}
 			log.Printf("WARNING: open tab pane %s: start failed: %s", paneID, note)
 			return note, true
 		}
 	}
 	return "", false
+}
+
+// paneCloser is the optional capability to close a pane a failed open created.
+// A TabClient without it (test doubles) leaves the pane open, which is the
+// historical behaviour.
+type paneCloser interface {
+	Kill(ctx context.Context, paneID string) error
+}
+
+// closeDeadPane closes the pane a failed start left behind when that pane can
+// never receive its command. It reports whether the pane was closed.
+func (o *openTabOpener) closeDeadPane(ctx context.Context, paneID string, startErr error) bool {
+	var dead *PaneDeadError
+	if !errors.As(startErr, &dead) {
+		return false
+	}
+	closer, ok := o.tabs.(paneCloser)
+	if !ok {
+		return false
+	}
+	if err := closer.Kill(ctx, paneID); err != nil {
+		log.Printf("WARNING: open tab pane %s: could not close the dead tab: %v", paneID, err)
+		return false
+	}
+	return true
 }

@@ -240,7 +240,7 @@ var _ = ginkgo.Describe("RosterToolServer.spawnAgent binds the spawned session t
 	// this earlier (see roster_mcp_test.go), so this case pins the defence in depth
 	// on bindSpawnedTask itself rather than caller-visible spawn behaviour.
 	ginkgo.It("reports a failed bind when a task is named with no vault", func() {
-		action, err := server.bindSpawnedTask(ctx, spawnAgentArgs{Task: "Some Task"}, "s1")
+		action, err := server.bindSpawnedTask(ctx, spawnAgentArgs{Task: "Some Task"}, "s1", "")
 
 		gomega.Expect(action).To(gomega.BeEmpty())
 		gomega.Expect(err).NotTo(gomega.BeNil())
