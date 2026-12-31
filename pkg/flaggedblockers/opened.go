@@ -73,9 +73,9 @@ func newestTaken(stateDir string) (string, time.Time) {
 	return filepath.Join(stateDir, name), taken
 }
 
-// DropOpenedOpen removes every open row already queued or opened in the previous round,
-// so the round does not re-list a row it just opened, and records how many it dropped so
-// the render can count them.
+// DropOpenedOpen removes every open or decide row already queued or opened in the
+// previous round, so the round does not re-list or re-start a row it just opened, and
+// records how many it dropped so the render can count them.
 func DropOpenedOpen(plan *Plan, opened map[string]bool) *Plan {
 	if len(opened) == 0 {
 		return plan
@@ -84,7 +84,7 @@ func DropOpenedOpen(plan *Plan, opened map[string]bool) *Plan {
 	out.Blockers = make([]Blocker, 0, len(plan.Blockers))
 	dropped := 0
 	for _, b := range plan.Blockers {
-		if b.Action == "open" && opened[b.Vault+"|"+b.Name] {
+		if (b.Action == "open" || b.Action == "decide") && opened[b.Vault+"|"+b.Name] {
 			dropped++
 			continue
 		}

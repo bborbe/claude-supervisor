@@ -33,8 +33,11 @@ var Actions = []string{"approve", "needs manager", "open", "parked", "approval c
 // Acted are the two actions the round acts on.
 var Acted = []string{"approve", "open"}
 
-// OperatorKinds are the two actions that become an operator card.
-var OperatorKinds = []string{"approve", "decide"}
+// OperatorKinds is the one action that becomes an operator card. `decide` is
+// two-way (a vault edit + a session start the fleet tier can take and undo),
+// so it is routed as a fleet-tier decision — see Routing.Decide — and raises
+// no operator card ([[Script-Raised Cards Stop Asking the Operator Two-Way Questions]]).
+var OperatorKinds = []string{"approve"}
 
 var wikilinkPattern = regexp.MustCompile(`^\[\[(.*?)(?:\|.*)?\]\]$`)
 
@@ -755,13 +758,16 @@ type Routing struct {
 	Fallback   []FallbackRow   `json:"fallback"`
 	Silent     []SilentRow     `json:"silent"`
 	RenderOnly []RenderOnlyRow `json:"render_only"`
+	// Decide are the `decide` rows the fleet tier starts itself: set
+	// `status: in_progress` and open it. No operator card — two-way.
+	Decide []OpenRow `json:"decide"`
 }
 
 // Route returns the routing plan.
 func Route(plan *Plan) Routing {
 	out := Routing{
 		Open: []OpenRow{}, Message: []MessageRow{}, Fallback: []FallbackRow{},
-		Silent: []SilentRow{}, RenderOnly: []RenderOnlyRow{},
+		Silent: []SilentRow{}, RenderOnly: []RenderOnlyRow{}, Decide: []OpenRow{},
 	}
 	for _, b := range plan.Blockers {
 		if containsStr(OperatorKinds, b.Action) {
@@ -770,6 +776,8 @@ func Route(plan *Plan) Routing {
 		switch b.Action {
 		case "open":
 			out.Open = append(out.Open, OpenRow{Vault: b.Vault, Name: b.Name})
+		case "decide":
+			out.Decide = append(out.Decide, OpenRow{Vault: b.Vault, Name: b.Name})
 		case "goal", "drop blocker":
 			var targets []string
 			if b.Action == "goal" {
@@ -831,6 +839,7 @@ func RenderLines(plan *Plan) []string {
 	lines := []string{
 		"flagged drive: " + intToString(len(RowCards(plan))) + " operator card(s), " +
 			intToString(len(r.Open)) + " open request(s), " +
+			intToString(len(r.Decide)) + " decide row(s), " +
 			intToString(len(r.Message)) + " message(s), " +
 			intToString(len(r.Fallback)) + " fallback card(s), " +
 			intToString(len(r.RenderOnly)) + " check row(s)",

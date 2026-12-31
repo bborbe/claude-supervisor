@@ -12,8 +12,13 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - fix: **the open endpoint's start-command readiness check fails fast on a dead pane and closes its dead tab.** `pkg/tab.go` `tabClient.Text` now surfaces the `wezterm cli get-text` stderr (`Error: no such pane 240`) instead of `exit status 1` alone; `waitComposerWith` returns a `PaneDeadError` as soon as the screen shows the pane's process has ended (`No conversation found with session ID`, `[EOF - dtach terminating]`, WezTerm's held-pane notice) or the mux reports `no such pane` on two consecutive reads, and the `ComposerBusyError` timeout now carries a screen excerpt; `pkg/open_tab.go` `sendStartCommands` closes a dead pane with `kill-pane` so repeated failed ticks leave at most one tab and never two managers per goal. Task: 50a9ed9f-b223-497a-b9be-a212bd574f2a
 
+## v0.619.5
+
+- **fix** — 65a8a73 decide rows are fleet-tier decisions, not cards, b44d03a count decide rows and dedup them as opened
+
 ## v0.619.4
 
+- fix: **a `decide` flagged-blocker row is the fleet tier's decision, not an operator card.** `OperatorKinds` now holds only `approve` (the operator's `phase: todo` approval), and `Route` emits the `decide` rows in a new `.decide[]` list: the round sets `status: in_progress` and opens the row via `to-open.txt` — two-way (a vault edit + a session start), no card. `pkg/flaggedblockers/pure.go`, `commands/steps/flagged-drive.md`, `pkg/flaggedblockers/testdata/parity.json`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
 - fix: **the fleet-keeper's acknowledge-only notices are log lines, not operator cards.** The fresh-restart/resume failure notices (`fleet-keeper-fresh-…`, `fleet-keeper-resumed-…`, `fleet-keeper-resume-held-…`, `fleet-keeper-resume-dropped-…`), the unreadable-digest-ledger notice and the unknown-liveness notice are two-way (acknowledge-only: no action follows an answer), so the keeper writes them to its own log/report and raises no card; the two one-way cards stay (`fleet-keeper-lapse-…` with `restart fresh`, `absent-…` with `resume it`). `pkg/fleetkeeper/flow.go`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
 
 ## v0.619.3
