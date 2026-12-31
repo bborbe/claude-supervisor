@@ -508,6 +508,10 @@ type OpenHeadlessRequest struct {
 	Vault  string
 	Task   string
 	Resume string
+	// ReplaceSessionID is the recorded session id the decision abandoned as
+	// having no transcript: the bind overwrites this exact id with the new
+	// session's, so the next tick sees the live worker instead of the dead id.
+	ReplaceSessionID string
 	// Prompt is the opening turn: `<first_step>\n\n/vault-cli:work-on-task "<task>"`.
 	Prompt          string
 	Shipping        bool
@@ -615,7 +619,7 @@ func (s *RosterToolServer) bindOpenSession(
 	action, err := s.bindSpawnedTask(ctx, spawnAgentArgs{
 		Vault: request.Vault,
 		Task:  task,
-	}, sessionID)
+	}, sessionID, request.ReplaceSessionID)
 	if err != nil {
 		log.Printf(
 			"WARNING: open bind of task %q to session %s failed: %v",

@@ -614,14 +614,15 @@ func (e *openExecutor) openHeadlessRow(
 		return verdict
 	}
 	session, bind, err := e.deps.Headless.SpawnOpenHeadless(sideCtx, OpenHeadlessRequest{
-		Vault:           row.Vault,
-		Task:            row.Name,
-		Resume:          decision.Resume,
-		Prompt:          workCommand(row),
-		Shipping:        decision.Shipping,
-		OperatorNamed:   decision.OperatorNamed,
-		CallerSessionID: callerSessionIDFor(mode, callerSessionID),
-		ModeSource:      openModeSourceFor(mode),
+		Vault:            row.Vault,
+		Task:             row.Name,
+		Resume:           decision.Resume,
+		ReplaceSessionID: decision.StaleSessionID,
+		Prompt:           workCommand(row),
+		Shipping:         decision.Shipping,
+		OperatorNamed:    decision.OperatorNamed,
+		CallerSessionID:  callerSessionIDFor(mode, callerSessionID),
+		ModeSource:       openModeSourceFor(mode),
 	})
 	if err != nil {
 		verdict.refuse(OpenRefusal{Reason: OpenReasonSpawnRefused, Message: err.Error()})

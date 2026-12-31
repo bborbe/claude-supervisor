@@ -331,3 +331,20 @@ var _ = ginkgo.Describe("open executor stale-session fallback", func() {
 			"the stale id must reach the page bind so it is replaced by the new session")
 	})
 })
+
+var _ = ginkgo.Describe("dead pane markers are anchored, never substrings", func() {
+	ginkgo.It("does not call a live pane dead whose scrollback merely quotes a marker", func() {
+		screen := "worker read: No conversation found with session ID is what the CLI prints\n" +
+			"and the log said This message is shown because exit_behavior=\"Hold\" earlier\n" +
+			"❯ some typed text\n"
+		gomega.Expect(deadPaneLine(screen)).To(gomega.BeEmpty())
+		gomega.Expect(ComposerReady(screen)).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("still recognises the anchored notices", func() {
+		gomega.Expect(deadPaneLine("No conversation found with session ID: x\n")).NotTo(gomega.BeEmpty())
+		gomega.Expect(deadPaneLine("This message is shown because exit_behavior=\"Hold\"\n")).NotTo(gomega.BeEmpty())
+		gomega.Expect(deadPaneLine("[EOF - dtach terminating]\n")).NotTo(gomega.BeEmpty())
+		gomega.Expect(deadPaneLine("⚠️ Process \"bash -lc 'x'\" in domain \"local\" didn't exit cleanly\n")).NotTo(gomega.BeEmpty())
+	})
+})

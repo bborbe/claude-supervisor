@@ -227,6 +227,12 @@ func (t *tabClient) Kill(ctx context.Context, paneID string) error {
 	if _, err := exec.CommandContext(
 		ctx, t.bin, "cli", "kill-pane", "--pane-id", paneID,
 	).Output(); err != nil {
+		var exitErr *exec.ExitError
+		if stderrors.As(err, &exitErr) {
+			if stderr := strings.TrimSpace(string(exitErr.Stderr)); stderr != "" {
+				return errors.Wrapf(ctx, err, "could not close pane %s: %s", paneID, stderr)
+			}
+		}
 		return errors.Wrapf(ctx, err, "could not close pane %s", paneID)
 	}
 	return nil
@@ -682,37 +688,48 @@ func (e *PaneDeadError) Error() string {
 	return "pane dead: " + e.Detail
 }
 
-// deadPaneMarkers are the screen fragments a pane shows when its process has
-// ended and no composer will ever be drawn:
-//
-//   - "No conversation found with session ID" — the Claude CLI's fatal error for
-//     a --resume of a session whose transcript is gone (measured 2026-12-31
-//     01:50 on panes 248/249/251: the goal's claude_session_id 51fda443 had no
-//     transcript).
-//   - "[EOF - dtach terminating]" — the launcher's dtach session ended.
-//   - "This message is shown because" — WezTerm's held-pane notice, shown when
-//     config.exit_behavior = "Hold" holds a pane whose process exited.
-//   - "didn't exit cleanly" — WezTerm's notice for a non-zero exit.
-var deadPaneMarkers = []string{
-	"No conversation found with session ID",
-	"[EOF - dtach terminating]",
-	"This message is shown because",
-	"didn't exit cleanly",
-}
-
 // deadPaneLine returns the visible screen line that proves the pane's process
 // ended, or "" while the pane may still draw a composer.
+//
+// The match is ANCHORED to the trimmed line and each pattern is a terminal
+// notice the CLI or the terminal itself prints — never a substring anywhere on
+// the 600-line screen. A live pane whose scrollback merely QUOTES one of these
+// phrases (a worker reading this code, a log line) must not be declared dead:
+// sendStartCommands closes a PaneDeadError pane, so a false positive would kill
+// a healthy tab. The shapes, measured 2026-12-31 01:50 on panes 248/249/251:
+//
+//   - "No conversation found with session ID: <id>" — the Claude CLI's fatal
+//     error for a --resume of a session whose transcript is gone.
+//   - "[EOF - dtach terminating]" — the launcher's dtach session ended.
+//   - `This message is shown because exit_behavior="Hold"` — WezTerm's held-pane
+//     notice, shown when config.exit_behavior = "Hold" holds a pane whose
+//     process exited.
+//   - `⚠️ Process "<cmd>" in domain "<d>" didn't exit cleanly` — WezTerm's
+//     notice for a non-zero exit.
 func deadPaneLine(screen string) string {
-	visible := StripANSI(screen)
-	for _, marker := range deadPaneMarkers {
-		for _, raw := range strings.Split(visible, "\n") {
-			line := strings.TrimSpace(raw)
-			if strings.Contains(line, marker) {
-				return truncateScreenLine(line)
-			}
+	for _, raw := range strings.Split(StripANSI(screen), "\n") {
+		line := strings.TrimSpace(raw)
+		if line != "" && isDeadPaneNotice(line) {
+			return truncateScreenLine(line)
 		}
 	}
 	return ""
+}
+
+// isDeadPaneNotice reports whether one trimmed visible screen line is a terminal
+// notice that proves the pane's process ended.
+func isDeadPaneNotice(line string) bool {
+	switch {
+	case strings.HasPrefix(line, "No conversation found with session ID"):
+		return true
+	case strings.HasPrefix(line, "[EOF - dtach terminating]"):
+		return true
+	case strings.HasPrefix(line, "This message is shown because exit_behavior="):
+		return true
+	case strings.Contains(line, `" in domain "`) && strings.HasSuffix(line, "didn't exit cleanly"):
+		return true
+	}
+	return false
 }
 
 // screenExcerpt is the first non-empty visible line of the screen, so an error
@@ -787,6 +804,10 @@ func waitComposerWith(
 					"pane %s is gone from the mux: %v", paneID, err,
 				)}
 			}
+		} else {
+			// Only CONSECUTIVE gone reads declare the pane gone: an unrelated
+			// transient error between them resets the count.
+			goneReads = 0
 		}
 		lastErr = err
 		if now.Now().Time().After(deadline) {

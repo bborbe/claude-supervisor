@@ -124,6 +124,25 @@ var _ = ginkgo.Describe("RosterToolServer.SpawnOpenHeadless binds the opened ses
 		gomega.Expect(runner.calls).To(gomega.BeEmpty(), "a task-less open writes nothing")
 	})
 
+	ginkgo.It("stamps over the stale id the open decision abandoned", func() {
+		const staleID = "22222222-3333-4444-8555-666666666666"
+		runner.owner = staleID
+
+		_, bind, err := server.SpawnOpenHeadless(ctx, OpenHeadlessRequest{
+			Vault:            "test-vault",
+			Task:             "Some Task",
+			ReplaceSessionID: staleID,
+		})
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(bind).NotTo(gomega.BeNil())
+		gomega.Expect(bind.Action).To(gomega.Equal("stamped"),
+			"the stale id must be replaced so the next tick sees the live worker")
+		gomega.Expect(runner.calls).To(gomega.ContainElement(gomega.Equal([]string{
+			"vault-cli", "--vault", "test-vault", "task", "set", "Some Task", "claude_session_id", "s1",
+		})))
+	})
+
 	ginkgo.It("reports a failed bind without failing the open", func() {
 		runner.owner = ""
 		runner.errOn = map[string]error{"get": errors.New("vault-cli exploded")}
