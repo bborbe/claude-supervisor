@@ -664,6 +664,16 @@ func decideRecordedBranch(decision *OpenDecision, facts OpenRowFacts, recorded s
 	if !found {
 		if facts.TranscriptExists != nil && !facts.TranscriptExists(recorded) &&
 			rebindableOpenKind(verdict.Kind) {
+			// A goal may already have a live manager answering to its manager
+			// name while its page still carries a stale recorded id (the page
+			// bind failed or was skipped when that manager opened): jump to it
+			// rather than creating a duplicate.
+			if verdict.Kind == OpenKindGoal {
+				if _, found := liveEntryByManagerName(facts.Live, verdict.Name, verdict.Kind); found {
+					decideManagerBranch(decision, facts)
+					return
+				}
+			}
 			// A recorded id with no transcript can never resume: `claude --resume`
 			// exits at once with "No conversation found with session ID"
 			// (measured 2026-12-31: goal 51fda443 stayed manager-less through five

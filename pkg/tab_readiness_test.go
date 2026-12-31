@@ -385,3 +385,32 @@ var _ = ginkgo.Describe("a topic row keeps resume when its recorded session has 
 		gomega.Expect(decision.StaleSessionID).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("stale recorded session with a live goal manager", func() {
+	ginkgo.It("jumps to the live manager instead of creating a duplicate", func() {
+		const liveManager = "11111111-2222-4333-8444-555555555555"
+		facts := factsFor(OpenKindGoal, "G", map[string]string{"claude_session_id": openTestUUID})
+		facts.TranscriptExists = func(string) bool { return false }
+		facts.Live = []OpenLiveEntry{{PID: 9, SessionID: liveManager, Name: "g manager"}}
+		facts.PaneFor = func(int) string { return "p9" }
+
+		decision := DecideOpen(facts)
+
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchJump))
+		gomega.Expect(decision.Verdict.SessionID).To(gomega.Equal(liveManager))
+		gomega.Expect(decision.StaleSessionID).To(gomega.BeEmpty())
+	})
+})
+
+var _ = ginkgo.Describe("TranscriptExists fails open", func() {
+	ginkgo.It("reports true when the projects root cannot be read", func() {
+		missing := filepath.Join(ginkgo.GinkgoT().TempDir(), "missing")
+		gomega.Expect(transcriptExistsIn(missing, openTestUUID)).To(gomega.BeTrue(),
+			"a lookup that cannot be performed must keep the resume")
+	})
+
+	ginkgo.It("reports false only when the root is readable and the file is absent", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		gomega.Expect(transcriptExistsIn(dir, openTestUUID)).To(gomega.BeFalse())
+	})
+})

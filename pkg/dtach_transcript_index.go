@@ -127,6 +127,23 @@ func (c *dtachTranscriptCache) refresh(sub string) {
 // the Claude projects root. The open decision uses it to treat a recorded id
 // whose conversation is gone as never-opened and create fresh instead of
 // resuming it (`claude --resume` exits at once with "No conversation found").
+//
+// A lookup that cannot be performed (no home dir, an unreadable projects root)
+// reports TRUE: keeping the resume is the safe default, because creating fresh
+// beside a live conversation would start a duplicate and overwrite the
+// recorded id.
 func TranscriptExists(sessionID string) bool {
-	return dtachTranscriptPath(sessionID) != ""
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return true
+	}
+	return transcriptExistsIn(filepath.Join(home, ".claude", "projects"), sessionID)
+}
+
+// transcriptExistsIn is TranscriptExists against an explicit projects root.
+func transcriptExistsIn(projectsDir, sessionID string) bool {
+	if _, err := os.Stat(projectsDir); err != nil {
+		return true
+	}
+	return dtachTranscripts.pathIn(projectsDir, sessionID) != ""
 }
