@@ -146,3 +146,61 @@ var _ = Describe("Classify — protected kinds pass", func() {
 		Expect(d.Door).To(Equal(DoorProtected))
 	})
 })
+
+var _ = Describe("Classify — precedence and pick options", func() {
+	It("does not let a content-taste word swallow a start-session card", func() {
+		d := Decide("Start a headless session to repair the failing test?", "")
+		Expect(d.Class).To(Equal(ClassStartSession))
+		Expect(d.Allow).To(BeFalse())
+	})
+
+	It("does not let a content-taste word swallow a raise-task card", func() {
+		d := Decide("Raise \"Ship the nightly export\"?", "")
+		Expect(d.Class).To(Equal(ClassRaiseTask))
+		Expect(d.Allow).To(BeFalse())
+	})
+
+	It("does not read a card that only names Echo Sky Run as content-taste", func() {
+		d := Decide("Which of these new Echo Sky Run tasks may I create and start now?", "")
+		Expect(d.Class).To(Equal(ClassStartSession))
+		Expect(d.Allow).To(BeFalse())
+	})
+
+	It("keeps a content question about Echo Sky Run as content-taste", func() {
+		d := Decide("Echo Sky Run: shall I start the second round of repairs from the play-test findings?", "")
+		Expect(d.Class).To(Equal(ClassContentTaste))
+		Expect(d.Allow).To(BeTrue())
+	})
+
+	It("does not match 'the oxygen' as the ox", func() {
+		d := Decide("Is the oxygen level in the tank normal?", "")
+		Expect(d.Class).NotTo(Equal(ClassContentTaste))
+	})
+
+	It("stops a two-way option that is not option 1", func() {
+		d := Decide("pick — 1. leave it · 2. Raise \"Wire the nightly export\"?", "")
+		Expect(d.Class).To(Equal(ClassRaiseTask))
+		Expect(d.Allow).To(BeFalse())
+	})
+
+	It("lets the card through when a pick menu offers a protected option (two-way first)", func() {
+		d := Decide("pick — 1. start the task · 2. deploy to production", "")
+		Expect(d.Allow).To(BeTrue())
+	})
+
+	It("lets the card through when a pick menu offers a protected option (protected first)", func() {
+		d := Decide("pick — 1. deploy to production · 2. start the task", "")
+		Expect(d.Allow).To(BeTrue())
+	})
+
+	It("lets the card through when an option stays uncertain beside a two-way one", func() {
+		d := Decide("pick — 1. start the task · 2. ask the vendor", "")
+		Expect(d.Allow).To(BeTrue())
+	})
+
+	It("ignores a generic option beside a two-way one", func() {
+		d := Decide("pick — 1. start the task · 2. not now", "")
+		Expect(d.Class).To(Equal(ClassStartSession))
+		Expect(d.Allow).To(BeFalse())
+	})
+})
