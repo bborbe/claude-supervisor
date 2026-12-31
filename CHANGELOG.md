@@ -10,6 +10,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+- fix: **the fleet-keeper's acknowledge-only notices are log lines, not operator cards.** The fresh-restart/resume failure notices (`fleet-keeper-fresh-…`, `fleet-keeper-resumed-…`, `fleet-keeper-resume-held-…`, `fleet-keeper-resume-dropped-…`), the unreadable-digest-ledger notice and the unknown-liveness notice are two-way (acknowledge-only: no action follows an answer), so the keeper writes them to its own log/report and raises no card; the two one-way cards stay (`fleet-keeper-lapse-…` with `restart fresh`, `absent-…` with `resume it`). `pkg/fleetkeeper/flow.go`. Task: ec23ce5a-2a29-4304-9c6b-6a5aa1737ded
 - docs: `/supervisor:worker-drive` takes over the rules only the personal `/drive-task` command had: a criterion no mechanism can satisfy is a wrong criterion, not a blocker; a reword or a split that changes what "done" means needs the operator's yes (a word-for-word move into a follow-up task still runs without asking); never re-ask what the operator already answered or skipped unless the state changed; act on a board answer only when its card reads back and names this question; read the log file and `# Progress` before the boxes, on the short path too. `agents/worker-drive-reader.md` now reads the log file as well. `docs/manager-recommend.md` names `/unblock` instead of the archived `/goals-triage`.
 
 ## v0.619.1
