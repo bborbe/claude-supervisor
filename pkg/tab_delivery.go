@@ -336,39 +336,84 @@ func (d *tabDelivery) unproven(ctx context.Context, reason string) bool {
 }
 
 // leave takes the text this delivery typed out of the input box when the item
-// ended without a submit. A command left in the input line reads as a person's
-// draft: the box is not empty, so no later message is typed into the session
-// (measured 2026-12-31: one unsent `/compact` held back an operator answer and 12
-// gate wakes for 35 minutes).
+// ended without a submit, and reports whether the box is free of it.
 //
-// ⚠️ Only the text this delivery typed is removed, and only when the box holds
-// exactly that text: a person's draft, a dialog or another message's text is
-// left alone.
-func (d *tabDelivery) leave(ctx context.Context) {
+// A command left in the input line reads as a person's draft: the box is not
+// empty, so no later message is typed into the session (measured 2026-12-31: one
+// unsent `/compact` held back an operator answer and 12 gate wakes for 35
+// minutes).
+//
+// ⚠️ Only the text this delivery typed is removed: the whole text when the box
+// holds exactly that, or the prefix left when a removal stopped halfway. A
+// person's draft, a dialog or another message's text is left alone. false means
+// the box could not be read, the removal failed, or it did not finish — the
+// caller must not record the text as cleared then, and tries again later.
+func (d *tabDelivery) leave(ctx context.Context) bool {
 	if d.item.WriteStartedAt == nil || d.item.SubmittedAt != nil {
-		return
+		return true
 	}
 	terminal, err := d.inbox.terminals.Resolve(ctx, d.queue.sessionID)
 	if err != nil {
-		return
+		return false
 	}
 	screen, err := terminal.Screen(ctx)
 	if err != nil {
-		return
+		return false
 	}
 	box := observeComposer(screen)
-	if box.State != composerText || !box.holds(d.item.Text) {
-		return
+	remaining, ours := typedRemainder(box, d.item.Text)
+	if !ours {
+		// The box is empty or holds something else: none of this item's text is
+		// in it. A dialog or an unreadable screen says nothing yet.
+		return box.State == composerEmpty || box.State == composerText
 	}
-	backspaces := strings.Repeat(backspaceKey, utf8.RuneCountInString(d.item.Text))
+	if !box.holds(d.item.Text) && d.item.ClearStartedAt == nil {
+		// A prefix of the text with no removal of ours started: it may be a
+		// person's draft, or a typing that stopped halfway. Left alone.
+		return true
+	}
+	if d.item.ClearStartedAt == nil {
+		now := d.inbox.now.Now()
+		if err := d.inbox.stamp(ctx, d.queue, d.item.ID, func(item *InboxItem) {
+			item.ClearStartedAt = now.Ptr()
+		}); err != nil {
+			glog.Warningf("recording the clear start of inbox item %s failed: %v", d.item.ID, err)
+			return false
+		}
+		d.item.ClearStartedAt = now.Ptr()
+	}
+	backspaces := strings.Repeat(backspaceKey, utf8.RuneCountInString(remaining))
 	if err := terminal.Type(ctx, backspaces); err != nil {
 		glog.Warningf("clearing the typed text of inbox item %s failed: %v", d.item.ID, err)
-		return
+		return false
 	}
+	cleared := false
 	d.inbox.timing.poll(ctx, d.inbox.timing.Draw, func() bool {
 		screen, err := terminal.Screen(ctx)
-		return err == nil && observeComposer(screen).State == composerEmpty
+		if err != nil {
+			return false
+		}
+		cleared = observeComposer(screen).State == composerEmpty
+		return cleared
 	})
+	return cleared
+}
+
+// typedRemainder returns the part of text the input box still holds: the whole
+// text, or the non-empty prefix a removal that stopped halfway left behind. ok is
+// false when the box holds anything else.
+func typedRemainder(box composerObservation, text string) (string, bool) {
+	if box.State != composerText {
+		return "", false
+	}
+	if box.holds(text) {
+		return text, true
+	}
+	content := strings.Join(box.Rows, "")
+	if content != "" && strings.HasPrefix(text, content) {
+		return content, true
+	}
+	return "", false
 }
 
 // wait leaves the item for a later run and says why. It always returns false.

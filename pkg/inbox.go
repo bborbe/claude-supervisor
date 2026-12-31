@@ -148,6 +148,11 @@ type InboxItem struct {
 	// TranscriptOffset is where the search for the message starts: the
 	// transcript's size before typing, and once delivered the entry that proved it.
 	TranscriptOffset *int64 `json:"transcript_offset,omitempty"`
+	// ClearStartedAt is when the daemon began taking the text this item typed out
+	// of the input box again, after the item ended without a submit. It is on disk
+	// before the first backspace, so a prefix left by a removal that stopped
+	// halfway is known to be the item's own text and not a person's draft.
+	ClearStartedAt *libtime.DateTime `json:"clear_started_at,omitempty"`
 	// ClearedAt is when the text this item typed was taken out of the input box
 	// again after the item ended without a submit. An unsent command left in the
 	// box reads as a person's draft and holds back every later message.

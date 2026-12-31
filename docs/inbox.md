@@ -84,7 +84,7 @@ has its own `result`.
 | `closed_at` | when it reached a terminal state |
 | `expires_at` | the deadline for staying `accepted` |
 | `write_started_at`, `submitted_at`, `transcript_offset` | tab sessions only: how far the delivery got, see § The delivery |
-| `cleared_at` | tab sessions only: when the text this item typed was taken out of the input box again after the item ended without a submit |
+| `clear_started_at`, `cleared_at` | tab sessions only: when the daemon began taking the item's typed text out of the input box again after the item ended without a submit, and when the box was free of it |
 | `reason` | free text, present when the state alone does not explain the item |
 
 A slash command must be on the same allowlist `run_slash_command` uses
@@ -316,9 +316,16 @@ A save that fails stops the delivery before the key press it was meant to record
 An item that ends without a submit after it typed its text — `unproven`, or
 expired — takes that text out of the input box again, one backspace per
 character, and records `cleared_at`. Text left in the box reads as a person's
-draft: the box is not empty, so no later message is typed into the session. Only
-the text the item typed is removed, and only when the box holds exactly that
-text: a person's draft, a dialog or another message's text is left alone.
+draft: the box is not empty, so no later message is typed into the session. This
+runs before the next queued item is delivered, not only on an empty queue: a
+queued answer behind the leftover text would wait and expire.
+
+Only the text the item typed is removed: the whole text when the box holds
+exactly that, or the prefix left by a removal that stopped halfway — that prefix
+is only continued when `clear_started_at` shows a removal of this item's own
+started. A person's draft, a dialog or another message's text is left alone.
+`cleared_at` is recorded only once the box really is free of the text: a removal
+that failed or did not finish is tried again on the next sweep.
 
 | Wait | Length | When it is over |
 |---|---|---|

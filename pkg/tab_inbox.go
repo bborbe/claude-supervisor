@@ -568,9 +568,15 @@ func (q *tabQueue) another(ctx context.Context) bool {
 func (t *tabInbox) work(ctx context.Context, queue *tabQueue) {
 	t.follow(ctx, queue)
 	for ctx.Err() == nil {
+		// ⚠️ Leftover text from an item that ended without a submit is taken out
+		// BEFORE the next item, not only on an empty queue: the box is not empty
+		// while the text is there, so a queued answer behind it would wait and
+		// expire (measured 2026-12-31).
+		if !t.clearLeftover(ctx, queue) {
+			return
+		}
 		item, ok := queue.next()
 		if !ok {
-			t.clearLeftover(ctx, queue)
 			return
 		}
 		release, ok := t.locks.TryAcquire(queue.sessionID)
@@ -641,30 +647,51 @@ func (q *tabQueue) leftover() (InboxItem, bool) {
 // clearLeftover takes the typed text of an item that ended without a submit out
 // of the input box. An unsent command left there reads as a person's draft and
 // holds back every later message of the session.
-func (t *tabInbox) clearLeftover(ctx context.Context, queue *tabQueue) {
+// It reports whether there is no leftover text left to clear: false when the
+// session is locked, the box could not be read, or the removal failed or did not
+// finish. ⚠️ cleared_at is recorded only when the removal really happened, so a
+// failed or partial removal is tried again instead of reading as cleared.
+func (t *tabInbox) clearLeftover(ctx context.Context, queue *tabQueue) bool {
 	item, ok := queue.leftover()
 	if !ok {
-		return
+		return true
 	}
 	release, ok := t.locks.TryAcquire(queue.sessionID)
 	if !ok {
-		return
+		return false
 	}
 	defer release()
 	delivery := &tabDelivery{inbox: t, queue: queue, item: item}
-	delivery.leave(ctx)
+	if !delivery.leave(ctx) {
+		return false
+	}
 	now := t.now.Now()
-	if err := t.update(ctx, queue, func(items []InboxItem) ([]InboxItem, bool, error) {
+	if err := t.stamp(ctx, queue, item.ID, func(item *InboxItem) {
+		item.ClearedAt = now.Ptr()
+	}); err != nil {
+		glog.Warningf("recording the cleared text of inbox item %s failed: %v", item.ID, err)
+		return false
+	}
+	return true
+}
+
+// stamp changes one item in place, whatever its state: a leftover item is
+// already terminal, so the ordinary change path refuses it.
+func (t *tabInbox) stamp(
+	ctx context.Context,
+	queue *tabQueue,
+	itemID string,
+	change func(item *InboxItem),
+) error {
+	return t.update(ctx, queue, func(items []InboxItem) ([]InboxItem, bool, error) {
 		for index := range items {
-			if items[index].ID == item.ID && items[index].ClearedAt == nil {
-				items[index].ClearedAt = now.Ptr()
+			if items[index].ID == itemID {
+				change(&items[index])
 				return items, true, nil
 			}
 		}
 		return items, false, nil
-	}); err != nil {
-		glog.Warningf("recording the cleared text of inbox item %s failed: %v", item.ID, err)
-	}
+	})
 }
 
 // follow looks up what became of the delivered items.

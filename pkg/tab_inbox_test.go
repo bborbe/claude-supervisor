@@ -40,6 +40,9 @@ type fakeTab struct {
 	// list draws the slash-command list under the box while the box holds a slash
 	// command.
 	list bool
+	// shortClear removes only half of a backspace burst: a removal that stops
+	// halfway.
+	shortClear bool
 	// notLive draws the box without its rule and panel under it.
 	notLive bool
 	// keys is every key press received, one entry per call.
@@ -95,6 +98,16 @@ func (f *fakeTab) Type(_ context.Context, text string) error {
 	}
 	if text != enterKey {
 		if !f.losesText {
+			deletes := 0
+			for _, r := range text {
+				if r == rune(backspaceKey[0]) {
+					deletes++
+				}
+			}
+			if f.shortClear && deletes > 0 {
+				deletes /= 2
+				text = strings.Repeat(backspaceKey, deletes)
+			}
 			for _, r := range text {
 				if r == rune(backspaceKey[0]) {
 					if runes := []rune(f.box); len(runes) > 0 {
@@ -560,6 +573,59 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 		f.advance(61 * time.Minute)
 		f.sweep()
 		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("clears the leftover text before delivering the next queued item", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		leftover := f.enqueue("/compact")
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		f.advance(61 * time.Minute)
+
+		// An operator answer is queued behind the leftover text, before anything
+		// cleared it: the box must be freed first, or the answer expires too.
+		f.tab.set(func(tab *fakeTab) {
+			tab.notLive = false
+			tab.afterText = nil
+		})
+		answer := f.enqueue("Operator answer, via attention board: confirm [xyz]")
+		gomega.Expect(f.item(leftover.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.item(answer.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("retries the removal when the box still holds part of the text", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+			tab.shortClear = true
+		})
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		f.sweep()
+		// The removal stopped halfway: the box holds a prefix of the item's text.
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/com"))
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("does not mark the text cleared when the removal failed", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		f.tab.set(func(tab *fakeTab) { tab.typeError = stderrors.New("terminal gone") })
+		f.sweep()
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		f.tab.set(func(tab *fakeTab) { tab.typeError = nil })
+		f.sweep()
 		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
 		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
 	})
