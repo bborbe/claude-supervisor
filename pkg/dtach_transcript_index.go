@@ -142,7 +142,8 @@ func TranscriptExists(sessionID string) bool {
 
 // transcriptExistsIn is TranscriptExists against an explicit projects root.
 func transcriptExistsIn(projectsDir, sessionID string) bool {
-	if _, err := os.Stat(projectsDir); err != nil {
+	// ReadDir, not Stat: an existing-but-unreadable root must fail open too.
+	if _, err := os.ReadDir(projectsDir); err != nil {
 		return true
 	}
 	return dtachTranscripts.pathIn(projectsDir, sessionID) != ""

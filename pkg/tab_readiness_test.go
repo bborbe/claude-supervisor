@@ -414,3 +414,40 @@ var _ = ginkgo.Describe("TranscriptExists fails open", func() {
 		gomega.Expect(transcriptExistsIn(dir, openTestUUID)).To(gomega.BeFalse())
 	})
 })
+
+// probingDeadResumeTabClient is deadResumeTabClient with a process probe: the
+// screen shows the dead-resume notices while the probe reports whether a
+// process is still attached to the pane's tty.
+type probingDeadResumeTabClient struct {
+	deadResumeTabClient
+	alive bool
+}
+
+func (f *probingDeadResumeTabClient) PaneHasProcess(context.Context, string) (bool, error) {
+	return f.alive, nil
+}
+
+var _ = ginkgo.Describe("a dead-pane screen verdict is confirmed by the pane's process state", func() {
+	ginkgo.It("does not declare a live pane dead when its scrollback shows a line-initial marker", func() {
+		tabs := &probingDeadResumeTabClient{alive: true}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClockEvery(30*time.Second),
+			time.Minute,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(AsComposerBusy(err)).To(gomega.BeTrue(),
+			"a live pane with a quoted marker must time out as composer-busy, never be declared dead")
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("declares the pane dead when the probe reports no process", func() {
+		tabs := &probingDeadResumeTabClient{alive: false}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClockEvery(30*time.Second),
+			time.Minute,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("ended before its composer appeared"))
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty())
+	})
+})

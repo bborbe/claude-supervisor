@@ -6,6 +6,7 @@ package pkg
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"os"
@@ -236,6 +237,52 @@ func (t *tabClient) Kill(ctx context.Context, paneID string) error {
 		return errors.Wrapf(ctx, err, "could not close pane %s", paneID)
 	}
 	return nil
+}
+
+// paneProcessProbe is the optional capability to ask whether a pane still has a
+// live process attached, so a screen-text match alone never declares a live
+// pane dead (and closes it).
+type paneProcessProbe interface {
+	PaneHasProcess(ctx context.Context, paneID string) (bool, error)
+}
+
+// PaneHasProcess reports whether the pane's tty still has a process attached.
+//
+// It reads `wezterm cli list --format json` for the pane's tty and `ps -t`. A
+// pane absent from the list has no process; a lookup that cannot be performed
+// reports alive (fail open) so an unreadable mux never closes a live pane.
+func (t *tabClient) PaneHasProcess(ctx context.Context, paneID string) (bool, error) {
+	output, err := exec.CommandContext(
+		ctx, t.bin, "cli", "list", "--format", "json",
+	).Output()
+	if err != nil {
+		return true, errors.Wrapf(ctx, err, "could not list panes")
+	}
+	var panes []struct {
+		PaneID  int    `json:"pane_id"`
+		TTYName string `json:"tty_name"`
+	}
+	if err := json.Unmarshal(output, &panes); err != nil {
+		return true, errors.Wrapf(ctx, err, "could not parse pane list")
+	}
+	tty := ""
+	for _, pane := range panes {
+		if strconv.Itoa(pane.PaneID) == paneID {
+			tty = pane.TTYName
+			break
+		}
+	}
+	if tty == "" {
+		return false, nil
+	}
+	// #nosec G204 -- "ps" is a fixed binary and the tty is WezTerm's own name.
+	out, err := exec.CommandContext(
+		ctx, "ps", "-t", strings.TrimPrefix(tty, "/dev/"), "-o", "pid=",
+	).Output()
+	if err != nil {
+		return true, nil
+	}
+	return strings.TrimSpace(string(out)) != "", nil
 }
 
 // inheritedSessionVars are the session identity variables a pane must drop when
@@ -755,6 +802,22 @@ func truncateScreenLine(line string) string {
 	return line
 }
 
+// paneIsDeadConfirmed asks the pane's process state when the transport can: a
+// screen-text match alone must not declare a live pane dead (and close it) just
+// because its scrollback quotes a notice. A TabClient without the probe keeps
+// the screen-text verdict.
+func paneIsDeadConfirmed(ctx context.Context, tabs TabClient, paneID string) bool {
+	probe, ok := tabs.(paneProcessProbe)
+	if !ok {
+		return true
+	}
+	alive, err := probe.PaneHasProcess(ctx, paneID)
+	if err != nil {
+		return true
+	}
+	return !alive
+}
+
 // paneGoneMarker is the wezterm CLI's stderr when the mux no longer knows the
 // pane: `Error: no such pane 240` (measured 2026-12-31 01:50).
 const paneGoneMarker = "no such pane"
@@ -792,7 +855,7 @@ func waitComposerWith(
 			// A dead pane is checked BEFORE readiness: a held pane's last TUI frame
 			// can retain an empty composer line, and typing into a dead pane (and
 			// leaving its tab open) is the defect this fails fast on.
-			if line := deadPaneLine(output); line != "" {
+			if line := deadPaneLine(output); line != "" && paneIsDeadConfirmed(ctx, tabs, paneID) {
 				return &PaneDeadError{Detail: fmt.Sprintf(
 					"pane %s ended before its composer appeared: %s", paneID, line,
 				)}
