@@ -363,6 +363,7 @@ func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, tar
 	capPerObjective := CapPerObjective
 	proposedRows, proposedWithheld := Proposed(ctx, vault, board,
 		plannedKeys, alertsState, alertsLines, dismissedKeys, &capPerObjective)
+	proposedRows, addedRows := autoAddPlanGaps(ctx, vault, tasksDir, day, proposedRows, client, &notes)
 	proposed, proposedOverflow := splitProposals(proposedRows)
 	result := &RankResult{
 		AsOf:              day.Format("2006-01-02"),
@@ -374,6 +375,7 @@ func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, tar
 		ReservedRow:       reservedRowName(emitted, reservedIndex),
 		Candidates:        emitted,
 		Overflow:          overflowNames(ordered, emitted),
+		Added:             addedRows,
 		Proposed:          proposed,
 		ProposedOverflow:  proposedOverflow,
 		ProposedWithheld:  candidateNames(proposedWithheld),
@@ -386,6 +388,41 @@ func Build(ctx context.Context, vault, tasksDir string, day time.Time, live, tar
 
 func belowCap(live, target *int) bool {
 	return live != nil && target != nil && (*target == 0 || *live < *target)
+}
+
+// autoAddPlanGaps applies the operator's 2026-12-30 ruling ("add automatically",
+// card eee6a5f4d79cbec7df883ad7f4b694a1) to the plan-gap proposals about
+// priority: 1 tasks: the script writes each such task into the weekly plan itself
+// and reports it under `Added to this week's plan:` — no card is raised. The
+// firing-alert and blocked-goal proposals of the same script are not covered by
+// the ruling and keep their cards. A row whose plan write is refused (unreadable
+// weekly note, no page for the name) stays a proposal so the card path still
+// works, and the refusal is noted in the block.
+func autoAddPlanGaps(
+	ctx context.Context,
+	vault, tasksDir string,
+	day time.Time,
+	rows []RankCandidate,
+	client pkg.VaultAPIClient,
+	notes *[]string,
+) ([]RankCandidate, []RankCandidate) {
+	_ = ctx
+	state := vaultAPIPageState(client)
+	remaining := make([]RankCandidate, 0, len(rows))
+	added := make([]RankCandidate, 0)
+	for _, row := range rows {
+		if row.Kind != "task" || row.Why != "priority: 1, in no current plan" {
+			remaining = append(remaining, row)
+			continue
+		}
+		if _, _, err := AddToPlan(vault, tasksDir, row.Name, day, row.Why, state, true); err != nil {
+			*notes = append(*notes, fmt.Sprintf("auto-add %s: %v — left as a proposal", row.Name, err))
+			remaining = append(remaining, row)
+			continue
+		}
+		added = append(added, row)
+	}
+	return remaining, added
 }
 
 func dedupeRanked(rows []RankCandidate) []RankCandidate {

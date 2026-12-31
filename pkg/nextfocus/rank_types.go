@@ -74,6 +74,7 @@ type RankResult struct {
 	ReservedRow       *string          `json:"reserved_row"`
 	Candidates        []RankCandidate  `json:"candidates"`
 	Overflow          []string         `json:"overflow"`
+	Added             []RankCandidate  `json:"added"`
 	Proposed          []RankCandidate  `json:"proposed"`
 	ProposedOverflow  []string         `json:"proposed_overflow"`
 	ProposedWithheld  []string         `json:"proposed_withheld"`

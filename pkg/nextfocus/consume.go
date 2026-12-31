@@ -444,7 +444,7 @@ func rsplit(text, sep string, count int) []string {
 }
 
 // AddToPlan writes both weekly-note artifacts, idempotent by task name.
-func AddToPlan(vault, tasksDir, name string, day time.Time, whyText string, state PageState) (planDetail, []string, error) {
+func AddToPlan(vault, tasksDir, name string, day time.Time, whyText string, state PageState, automatic bool) (planDetail, []string, error) {
 	board := Board{Vault: vault, TasksDir: tasksDir}
 	weekly := PlanPath(vault, "weekly", IsoWeek(day))
 	text, reason := ReadText(weekly)
@@ -494,6 +494,10 @@ func AddToPlan(vault, tasksDir, name string, day time.Time, whyText string, stat
 	status, phase := taskState(board, name, state)
 	why := fmt.Sprintf("Added %s on the operator's answer — %s.", day.Format("2006-01-02"),
 		orDefault(whyText, "in no current plan"))
+	if automatic {
+		why = fmt.Sprintf("Added %s automatically — %s.", day.Format("2006-01-02"),
+			orDefault(whyText, "in no current plan"))
+	}
 	if status != "" || phase != "" {
 		var parts []string
 		if status != "" {
@@ -682,7 +686,7 @@ func ConsumeItems(items []HistoryItem, vault, tasksDir, dismissedDir, consumedDi
 				detail = planDetail{}
 			} else {
 				var extra []string
-				detail, extra, err = AddToPlan(vault, tasksDir, name, now, whyText, state)
+				detail, extra, err = AddToPlan(vault, tasksDir, name, now, whyText, state, false)
 				if err != nil {
 					var unresolvable *UnresolvableError
 					if errors.As(err, &unresolvable) {
