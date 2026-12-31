@@ -398,7 +398,6 @@ func (d *tabDelivery) leave(ctx context.Context) bool {
 			glog.Warningf("recording the clear start of inbox item %s failed: %v", d.item.ID, err)
 			return false
 		}
-		d.item.ClearStartedAt = now.Ptr()
 	}
 	backspaces := strings.Repeat(backspaceKey, utf8.RuneCountInString(remaining))
 	if err := terminal.Type(ctx, backspaces); err != nil {

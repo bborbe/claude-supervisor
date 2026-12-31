@@ -630,13 +630,20 @@ func (q *tabQueue) next() (InboxItem, bool) {
 	return InboxItem{}, false
 }
 
-// leftover returns the oldest item that ended without a submit after it typed its
-// text, so the text can be taken out of the input box.
+// leftover returns the oldest item that ended unproven after it typed its text,
+// so the text can be taken out of the input box.
+//
+// ⚠️ Only `unproven` can be leftover text. A `ran` item was proven in the
+// transcript: its text was submitted — by the inbox or by the person pressing
+// Enter at the keyboard, which leaves `submitted_at` empty — and the box is
+// already free of it. Treating that item as leftover would read the person's
+// next draft as its own and block the queue. `expired` was never typed and
+// `session-ended` has no box left.
 func (q *tabQueue) leftover() (InboxItem, bool) {
 	q.mutex.Lock()
 	defer q.mutex.Unlock()
 	for _, item := range q.items {
-		if item.State.Terminal() && item.WriteStartedAt != nil &&
+		if item.State == UnprovenInboxItemState && item.WriteStartedAt != nil &&
 			item.SubmittedAt == nil && item.ClearedAt == nil {
 			return item, true
 		}

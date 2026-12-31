@@ -697,6 +697,38 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
 	})
 
+	ginkgo.It("leaves a draft typed after the person submitted the item by hand", func() {
+		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
+		item := f.enqueue("/compact")
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+
+		// The person presses Enter by hand: the command runs and the box empties.
+		f.tab.set(func(tab *fakeTab) {
+			tab.notLive = false
+			tab.afterText = nil
+			tab.box = ""
+			appendEntries(tab.transcript, commandEntry("/compact", ""))
+		})
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+
+		// The turn the command started ends: the item reads ran.
+		appendEntries(f.tab.transcript, turnEndEntry)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(RanInboxItemState))
+
+		// A draft typed afterwards that happens to be a prefix of the old text.
+		f.tab.set(func(tab *fakeTab) { tab.box = "/com" })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/com"))
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+
+		// The queue is not blocked: once the box is free the next item is delivered.
+		f.tab.set(func(tab *fakeTab) { tab.box = "" })
+		next := f.enqueue("hello")
+		gomega.Expect(f.item(next.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+	})
+
 	ginkgo.It("clears the leftover once the session lock is free", func() {
 		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
 		item := f.enqueue("/compact")
