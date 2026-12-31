@@ -1,0 +1,238 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package pkg
+
+import (
+	"context"
+	stderrors "errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// lateReadyTabClient models a freshly spawned pane whose composer is not drawn
+// yet: the first notReadyReads reads show a booting screen, and the composer
+// appears on a later read. After the send it confirms the message the way a
+// real pane does.
+type lateReadyTabClient struct {
+	notReadyReads int
+	reads         int
+	texts         []string
+}
+
+func (f *lateReadyTabClient) Spawn(context.Context, TabSpawnOptions) (string, error) {
+	return "pane-1", nil
+}
+
+func (f *lateReadyTabClient) Activate(context.Context, string) error { return nil }
+
+func (f *lateReadyTabClient) SendText(_ context.Context, _ string, text string) error {
+	f.texts = append(f.texts, text)
+	return nil
+}
+
+func (f *lateReadyTabClient) Text(context.Context, string) (string, error) {
+	f.reads++
+	if len(f.texts) == 0 {
+		if f.reads <= f.notReadyReads {
+			return "still booting\n", nil
+		}
+		return promptGlyph + " \n", nil
+	}
+	return promptGlyph + " \n" + f.texts[0] + "\n" + promptGlyph + " \n", nil
+}
+
+// gonePaneTabClient is a pane the mux no longer knows: every read exits 1 with
+// wezterm's "no such pane" stderr — the shape measured 2026-12-31 01:50 on
+// panes 240 and 245.
+type gonePaneTabClient struct {
+	reads int
+	texts []string
+}
+
+func (f *gonePaneTabClient) Spawn(context.Context, TabSpawnOptions) (string, error) {
+	return "pane-1", nil
+}
+
+func (f *gonePaneTabClient) Activate(context.Context, string) error { return nil }
+
+func (f *gonePaneTabClient) SendText(_ context.Context, _ string, text string) error {
+	f.texts = append(f.texts, text)
+	return nil
+}
+
+func (f *gonePaneTabClient) Text(context.Context, string) (string, error) {
+	f.reads++
+	return "", stderrors.New(
+		`could not read pane 240: exit status 1: ERROR wezterm > unexpected response ` +
+			`Ok(ErrorResponse(ErrorResponse { reason: "Error: no such pane 240" })); terminating`,
+	)
+}
+
+// deadResumeTabClient is a pane whose `claude --resume` failed: the screen is
+// the captured 2026-12-31 01:50 screen of panes 248/249/251 (verbatim, with the
+// WezTerm Hold notice the pane showed when its process exited).
+type deadResumeTabClient struct {
+	reads int
+	texts []string
+}
+
+func (f *deadResumeTabClient) Spawn(context.Context, TabSpawnOptions) (string, error) {
+	return "pane-1", nil
+}
+
+func (f *deadResumeTabClient) Activate(context.Context, string) error { return nil }
+
+func (f *deadResumeTabClient) SendText(_ context.Context, _ string, text string) error {
+	f.texts = append(f.texts, text)
+	return nil
+}
+
+func (f *deadResumeTabClient) Text(context.Context, string) (string, error) {
+	f.reads++
+	return deadResumeScreen, nil
+}
+
+const deadResumeScreen = "No conversation found with session ID: 51fda443-afcc-4c1d-8090-9bbfa3c7a118\r\n" +
+	"[EOF - dtach terminating]\r\n" +
+	"👍 Process \"bash -lc '…cc-private-deepseek --resume …'\" in domain \"local\" completed.\r\n" +
+	"This message is shown because \x1b]8;;https://wezterm.org/config/lua/config/exit_behavior.html\x1b\\" +
+	"exit_behavior\x1b]8;;\x1b\\=\"Hold\"\r\n"
+
+var _ = ginkgo.Describe("start-command readiness — the 2026-12-31 shapes", func() {
+	ginkgo.It("delivers exactly once to a pane whose composer becomes ready late", func() {
+		tabs := &lateReadyTabClient{notReadyReads: 3}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClockEvery(100*time.Millisecond),
+			time.Minute,
+		)
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(tabs.texts).To(gomega.Equal([]string{"hello"}),
+			"a late-ready pane must get the start command exactly once")
+	})
+
+	ginkgo.It("fails fast with the pane's stderr when the pane is gone", func() {
+		tabs := &gonePaneTabClient{}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClockEvery(100*time.Millisecond),
+			time.Minute,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no such pane 240"),
+			"the read's stderr must reach the error, not only `exit status 1`")
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty(), "nothing is typed into a gone pane")
+		gomega.Expect(tabs.reads).To(gomega.BeNumerically("<=", 3),
+			"a gone pane must fail fast instead of burning the whole composer wait")
+	})
+
+	ginkgo.It("fails fast with the screen when the resumed session never came up", func() {
+		tabs := &deadResumeTabClient{}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClockEvery(100*time.Millisecond),
+			time.Minute,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("No conversation found with session ID"),
+			"the captured screen must reach the error")
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty(), "nothing is typed into a dead pane")
+		gomega.Expect(tabs.reads).To(gomega.BeNumerically("<=", 3),
+			"a dead pane must fail fast instead of waiting the whole composer timeout")
+	})
+
+	ginkgo.It("keeps the screen in the timeout error of a pane that never becomes ready", func() {
+		tabs := &notReadyTabClient{}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClockEvery(30*time.Second),
+			time.Minute,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("screen: still booting"),
+			"the timeout error must carry the screen so the log names what the pane showed")
+	})
+})
+
+// deadResumeOpenTabClient is a dead-resume pane that also records the Kill call.
+type deadResumeOpenTabClient struct {
+	deadResumeTabClient
+	killed []string
+}
+
+func (f *deadResumeOpenTabClient) Kill(_ context.Context, paneID string) error {
+	f.killed = append(f.killed, paneID)
+	return nil
+}
+
+var _ = ginkgo.Describe("openTabOpener dead-pane start", func() {
+	ginkgo.It("reports start-failed and closes the dead tab when the resumed session never came up", func() {
+		tabs := &deadResumeOpenTabClient{}
+		registry := &fakeRegistry{names: map[string][]string{}}
+		ledger := &fakeLedger{}
+		opener := newOpenTabTestOpener(
+			steppingClockEvery(100*time.Millisecond), tabs, registry, nil, ledger, openScripts(),
+		)
+
+		result, err := opener.Open(context.Background(), OpenTabRequest{
+			Kind:    OpenKindGoal,
+			Role:    RoleManager,
+			Subject: "G",
+			Resume:  "1b6a7c3e-0000-4000-8000-000000000003",
+			Vault: Vault{
+				Name: "private-personal", Path: "/vault", ManagerLauncher: testManagerLauncher(),
+			},
+		})
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(result.StartFailed).To(gomega.BeTrue())
+		gomega.Expect(result.Note).To(gomega.ContainSubstring("No conversation found with session ID"))
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty())
+		gomega.Expect(tabs.killed).To(gomega.Equal([]string{"pane-1"}),
+			"the dead tab must be closed so repeated failed ticks leave at most one tab")
+	})
+})
+
+var _ = ginkgo.Describe("tabClient.Text", func() {
+	ginkgo.It("carries the CLI's stderr in the read error", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		stubPath := filepath.Join(dir, "wezterm")
+		script := "#!/bin/sh\n" +
+			"echo 'ERROR wezterm > unexpected response Ok(ErrorResponse(ErrorResponse " +
+			"{ reason: \"Error: no such pane 240\" })); terminating' >&2\n" +
+			"exit 1\n"
+		gomega.Expect(os.WriteFile(stubPath, []byte(script), 0o700)).To(gomega.Succeed())
+		client := newTabClientWithSubmitDelay(stubPath, 0)
+
+		_, err := client.Text(context.Background(), "240")
+
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("no such pane 240"),
+			"stderr is captured by exec.Output() and must be surfaced, not dropped")
+	})
+})
+
+var _ = ginkgo.Describe("tabClient.Kill", func() {
+	ginkgo.It("closes the pane with wezterm's kill-pane", func() {
+		dir := ginkgo.GinkgoT().TempDir()
+		logPath := filepath.Join(dir, "argv.log")
+		stubPath := filepath.Join(dir, "wezterm")
+		script := "#!/bin/sh\n" +
+			"printf '%s\\n' \"$*\" >> '" + logPath + "'\n"
+		gomega.Expect(os.WriteFile(stubPath, []byte(script), 0o700)).To(gomega.Succeed())
+		client := newTabClientWithSubmitDelay(stubPath, 0)
+		closer, ok := client.(paneCloser)
+		gomega.Expect(ok).To(gomega.BeTrue(), "the wezterm tab client must be able to close a dead pane")
+
+		err := closer.Kill(context.Background(), "240")
+
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		raw, readErr := os.ReadFile(logPath)
+		gomega.Expect(readErr).NotTo(gomega.HaveOccurred())
+		gomega.Expect(strings.TrimSpace(string(raw))).To(gomega.Equal("cli kill-pane --pane-id 240"))
+	})
+})
