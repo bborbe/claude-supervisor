@@ -65,7 +65,7 @@ var _ = Describe("Classify — protected kinds pass", func() {
 	})
 
 	It("passes a one-way install / restart", func() {
-		d := Decide("Install vault-api v0.99.1 on this Mac (installed cask 0.98.1).", "")
+		d := Decide("Install the telemetry sidecar v0.12.0 on this Mac (installed cask 0.11.0).", "")
 		Expect(d.Class).To(Equal(ClassInstallRestart))
 		Expect(d.Allow).To(BeTrue())
 	})
@@ -161,13 +161,13 @@ var _ = Describe("Classify — precedence and pick options", func() {
 	})
 
 	It("does not read a card that only names Echo Sky Run as content-taste", func() {
-		d := Decide("Which of these new Echo Sky Run tasks may I create and start now?", "")
+		d := Decide("Which tasks should I create and start for the new Echo Sky Run chapter?", "")
 		Expect(d.Class).To(Equal(ClassStartSession))
 		Expect(d.Allow).To(BeFalse())
 	})
 
 	It("keeps a content question about Echo Sky Run as content-taste", func() {
-		d := Decide("Echo Sky Run: shall I start the second round of repairs from the play-test findings?", "")
+		d := Decide("Echo Sky Run: shall I start the second round of artwork fixes from the play-test notes?", "")
 		Expect(d.Class).To(Equal(ClassContentTaste))
 		Expect(d.Allow).To(BeTrue())
 	})
