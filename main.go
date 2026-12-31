@@ -1889,6 +1889,9 @@ func mountOpenSurface(
 		Scripts:         pkg.ExecScriptRunner{},
 		AnswerPathCheck: pkg.AnswerPathCheck,
 		Stall:           stalls,
+		// A recorded session id whose transcript is gone is created fresh, not
+		// resumed — `claude --resume` exits at once with "No conversation found".
+		TranscriptExists: pkg.TranscriptExists,
 	})
 	surface := &pkg.OpenSurface{
 		Executor: executor,

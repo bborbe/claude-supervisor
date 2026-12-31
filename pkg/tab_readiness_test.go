@@ -236,3 +236,98 @@ var _ = ginkgo.Describe("tabClient.Kill", func() {
 		gomega.Expect(strings.TrimSpace(string(raw))).To(gomega.Equal("cli kill-pane --pane-id 240"))
 	})
 })
+
+var _ = ginkgo.Describe("stale recorded session fallback", func() {
+	ginkgo.It("creates fresh when the recorded session has no transcript", func() {
+		facts := taskFacts(map[string]string{"claude_session_id": openTestUUID})
+		facts.TranscriptExists = func(string) bool { return false }
+
+		decision := DecideOpen(facts)
+
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchCreate))
+		gomega.Expect(decision.Resume).To(gomega.BeEmpty())
+		gomega.Expect(decision.StaleSessionID).To(gomega.Equal(openTestUUID))
+	})
+
+	ginkgo.It("still resumes when the recorded session has a transcript", func() {
+		facts := taskFacts(map[string]string{"claude_session_id": openTestUUID})
+		facts.TranscriptExists = func(string) bool { return true }
+
+		decision := DecideOpen(facts)
+
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchResume))
+		gomega.Expect(decision.Resume).To(gomega.Equal(openTestUUID))
+		gomega.Expect(decision.StaleSessionID).To(gomega.BeEmpty())
+	})
+
+	ginkgo.It("stamps the new session over the stale id the open abandoned", func() {
+		const (
+			staleID   = "11111111-2222-4333-8444-555555555555"
+			sessionID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+		)
+		runner := &goalBindRunner{owner: staleID}
+		binder := NewVaultCLIPageBinder(runner)
+		request := OpenTabRequest{
+			Kind:             OpenKindGoal,
+			Role:             "manager",
+			Subject:          "Some Goal",
+			PagePath:         "/vault/24 Goals/Some Goal.md",
+			Vault:            Vault{Name: "test-vault"},
+			ReplaceSessionID: staleID,
+		}
+
+		bind, err := binder.BindOpenedPage(context.Background(), request, sessionID)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(bind).NotTo(gomega.BeNil())
+		gomega.Expect(bind.Action).To(gomega.Equal(OpenBindStamped))
+		gomega.Expect(runner.countSub("set")).To(gomega.Equal(1),
+			"the stale id must be replaced so the next tick sees the live session")
+	})
+
+	ginkgo.It("leaves a different foreign owner intact", func() {
+		runner := &goalBindRunner{owner: "11111111-2222-4333-8444-555555555555"}
+		binder := NewVaultCLIPageBinder(runner)
+		request := OpenTabRequest{
+			Kind:             OpenKindGoal,
+			Role:             "manager",
+			Subject:          "Some Goal",
+			PagePath:         "/vault/24 Goals/Some Goal.md",
+			Vault:            Vault{Name: "test-vault"},
+			ReplaceSessionID: "99999999-2222-4333-8444-555555555555",
+		}
+
+		bind, err := binder.BindOpenedPage(
+			context.Background(), request, "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+		)
+
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(bind.Action).To(gomega.Equal(OpenBindAppended))
+		gomega.Expect(runner.countSub("set")).To(gomega.Equal(0),
+			"a foreign owner other than the stale id must never be overwritten")
+	})
+})
+
+var _ = ginkgo.Describe("open executor stale-session fallback", func() {
+	ginkgo.It("creates a goal fresh and hands the stale id to the page bind", func() {
+		f := newOpenExecutorFixture()
+		id := openExecTestUUID(41)
+		writeOpenPage(f.dir, openGoalTestFolder, "G", "claude_session_id: "+id)
+		deps := f.deps()
+		deps.TranscriptExists = func(string) bool { return false }
+		f.executor = NewOpenExecutor(deps)
+
+		verdict := f.executor.OpenRequest(
+			context.Background(),
+			[]OpenRow{{Kind: OpenKindGoal, Vault: "v1", Name: "G"}},
+			"caller-1",
+		)[0]
+
+		gomega.Expect(verdict.Branch).To(gomega.Equal(OpenBranchCreate),
+			"a recorded session with no transcript must not be resumed")
+		gomega.Expect(f.tabOpener.requests).To(gomega.HaveLen(1))
+		gomega.Expect(f.tabOpener.requests[0].Resume).To(gomega.BeEmpty())
+		gomega.Expect(f.tabOpener.requests[0].ReplaceSessionID).To(gomega.Equal(id),
+			"the stale id must reach the page bind so it is replaced by the new session")
+	})
+})

@@ -88,8 +88,13 @@ func (b *vaultCLIPageBinder) BindOpenedPage(
 	// empty and both stamp, and the later write wins. vault-cli offers no
 	// compare-and-set, so a fix belongs there rather than in a second
 	// implementation here.
+	//
+	// A page carrying the STALE id the decision abandoned (no transcript) is
+	// overwritten: the open created a fresh session, and leaving the dead id in
+	// place would make the next tick create yet another manager beside this one.
 	action := OpenBindAppended
-	if strings.TrimSpace(owner) == "" {
+	stale := strings.TrimSpace(request.ReplaceSessionID)
+	if strings.TrimSpace(owner) == "" || (stale != "" && strings.TrimSpace(owner) == stale) {
 		if err := b.stampPage(ctx, vault, verb, subject, sessionID); err != nil {
 			return nil, err
 		}

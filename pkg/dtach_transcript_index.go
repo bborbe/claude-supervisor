@@ -122,3 +122,11 @@ func (c *dtachTranscriptCache) refresh(sub string) {
 	addTranscriptDirToIndex(c.index, sub, state.files)
 	c.dirs[sub] = state
 }
+
+// TranscriptExists reports whether a recorded session id has a transcript under
+// the Claude projects root. The open decision uses it to treat a recorded id
+// whose conversation is gone as never-opened and create fresh instead of
+// resuming it (`claude --resume` exits at once with "No conversation found").
+func TranscriptExists(sessionID string) bool {
+	return dtachTranscriptPath(sessionID) != ""
+}

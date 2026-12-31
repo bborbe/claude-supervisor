@@ -261,6 +261,10 @@ type OpenRowFacts struct {
 	// answered by the operator and names this exact row. It is decided by the
 	// executor against the attention store, never taken from the request.
 	OperatorCardAnswered bool
+	// TranscriptExists reports whether a recorded session id has a transcript on
+	// disk. Nil means "assume it exists" — the historical behaviour: a recorded
+	// id with no live entry is always resumed.
+	TranscriptExists func(sessionID string) bool
 }
 
 // OpenDecision is DecideOpen's answer: the verdict so far plus what the
@@ -269,6 +273,11 @@ type OpenDecision struct {
 	Verdict OpenVerdict
 	// Resume is the recorded session id a resume continues; empty otherwise.
 	Resume string
+	// StaleSessionID is a recorded session id abandoned because it has no
+	// transcript: the open creates a fresh session and the page bind replaces
+	// this exact id with the new one, so the next tick sees the live session
+	// instead of the dead id.
+	StaleSessionID string
 	// Shipping reports a task's `shipping: true`.
 	Shipping bool
 	// OperatorNamed reports `flag: true` set by an opening actor.
@@ -646,6 +655,16 @@ func decideRecordedBranch(decision *OpenDecision, facts OpenRowFacts, recorded s
 	verdict := &decision.Verdict
 	entry, found := liveEntryBySession(facts.Live, recorded)
 	if !found {
+		if facts.TranscriptExists != nil && !facts.TranscriptExists(recorded) {
+			// A recorded id with no transcript can never resume: `claude --resume`
+			// exits at once with "No conversation found with session ID"
+			// (measured 2026-12-31: goal 51fda443 stayed manager-less through five
+			// opens). Treat it as never-opened and create fresh; the page bind
+			// replaces the stale id with the new session's.
+			verdict.Branch = OpenBranchCreate
+			decision.StaleSessionID = recorded
+			return
+		}
 		verdict.Branch = OpenBranchResume
 		verdict.SessionID = recorded
 		decision.Resume = recorded

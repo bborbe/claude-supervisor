@@ -84,6 +84,11 @@ type OpenExecutorDeps struct {
 	Stall StallClocksReader
 	// Logf receives the per-row log line and every WARNING; nil means log.Printf.
 	Logf func(format string, args ...any)
+	// TranscriptExists reports whether a recorded session id has a transcript
+	// on disk. Nil means "assume it exists" — the historical behaviour, which
+	// resumes any recorded id; a test's recorded ids have no transcript, so a
+	// test leaves it nil, and the daemon wires TranscriptExists.
+	TranscriptExists func(sessionID string) bool
 }
 
 // NewOpenExecutor creates the open executor.
@@ -340,6 +345,12 @@ func (e *openExecutor) openRowFacts(
 		Park:                 park,
 		ParkErr:              parkErr,
 		OperatorCardAnswered: cardAnswered,
+		// A recorded session id whose transcript is gone can never resume
+		// (`claude --resume` exits at once with "No conversation found"): the
+		// decision creates fresh instead, and the page bind replaces the id.
+		// Nil stays nil — a test's recorded ids have no transcript, and the
+		// daemon wires TranscriptExists.
+		TranscriptExists: e.deps.TranscriptExists,
 	}
 }
 
@@ -675,6 +686,7 @@ func (e *openExecutor) openTabRow(
 		WindowID:         window.ID,
 		Chip:             window.Chip,
 		Resume:           decision.Resume,
+		ReplaceSessionID: decision.StaleSessionID,
 		FirstStep:        row.FirstStep,
 		TaskStatus:       page.Fields["status"],
 		OperatorNamed:    decision.OperatorNamed,

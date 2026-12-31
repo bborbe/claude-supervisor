@@ -56,6 +56,10 @@ type OpenTabRequest struct {
 	Chip     string
 	// Resume is the recorded session id; empty on create.
 	Resume string
+	// ReplaceSessionID is the recorded session id the decision abandoned as
+	// having no transcript: the page bind overwrites this exact id with the new
+	// session's, so the next tick sees the live session instead of the dead id.
+	ReplaceSessionID string
 	// FirstStep is typed in front of a human row's work command.
 	FirstStep string
 	// TaskStatus is the task page's `status:`, for the terminal-task guard.
