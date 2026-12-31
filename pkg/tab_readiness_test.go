@@ -451,3 +451,36 @@ var _ = ginkgo.Describe("a dead-pane screen verdict is confirmed by the pane's p
 		gomega.Expect(tabs.texts).To(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("tabClient.PaneHasProcess", func() {
+	newProbe := func(jsonOut string) paneProcessProbe {
+		dir := ginkgo.GinkgoT().TempDir()
+		stubPath := filepath.Join(dir, "wezterm")
+		script := "#!/bin/sh\ncat <<'JSON'\n" + jsonOut + "\nJSON\n"
+		gomega.Expect(os.WriteFile(stubPath, []byte(script), 0o700)).To(gomega.Succeed())
+		probe, ok := newTabClientWithSubmitDelay(stubPath, 0).(paneProcessProbe)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		return probe
+	}
+
+	ginkgo.It("reports not alive when the pane is absent from the list", func() {
+		probe := newProbe(`[{"pane_id": 7, "tty_name": "/dev/ttys001"}]`)
+		alive, err := probe.PaneHasProcess(context.Background(), "42")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(alive).To(gomega.BeFalse())
+	})
+
+	ginkgo.It("fails open when the listed pane carries no tty", func() {
+		probe := newProbe(`[{"pane_id": 42, "tty_name": ""}]`)
+		alive, err := probe.PaneHasProcess(context.Background(), "42")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(alive).To(gomega.BeTrue())
+	})
+
+	ginkgo.It("fails open when ps cannot read the tty", func() {
+		probe := newProbe(`[{"pane_id": 42, "tty_name": "/dev/ttys999999"}]`)
+		alive, err := probe.PaneHasProcess(context.Background(), "42")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(alive).To(gomega.BeTrue())
+	})
+})

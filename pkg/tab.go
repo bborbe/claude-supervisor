@@ -265,15 +265,21 @@ func (t *tabClient) PaneHasProcess(ctx context.Context, paneID string) (bool, er
 	if err := json.Unmarshal(output, &panes); err != nil {
 		return true, errors.Wrapf(ctx, err, "could not parse pane list")
 	}
+	found := false
 	tty := ""
 	for _, pane := range panes {
 		if strconv.Itoa(pane.PaneID) == paneID {
+			found = true
 			tty = pane.TTYName
 			break
 		}
 	}
-	if tty == "" {
+	if !found {
 		return false, nil
+	}
+	if tty == "" {
+		// Listed but no tty: cannot tell, so fail open (alive).
+		return true, nil
 	}
 	// #nosec G204 -- "ps" is a fixed binary and the tty is WezTerm's own name.
 	out, err := exec.CommandContext(
@@ -813,7 +819,8 @@ func paneIsDeadConfirmed(ctx context.Context, tabs TabClient, paneID string) boo
 	}
 	alive, err := probe.PaneHasProcess(ctx, paneID)
 	if err != nil {
-		return true
+		// Fail open: a lookup error must not declare the pane dead and close it.
+		return false
 	}
 	return !alive
 }
