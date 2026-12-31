@@ -9,6 +9,7 @@ import (
 	stderrors "errors"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	libtime "github.com/bborbe/time"
 	"github.com/golang/glog"
@@ -331,6 +332,42 @@ func (d *tabDelivery) unproven(ctx context.Context, reason string) bool {
 		item.ClosedAt = now.Ptr()
 		item.Reason = reason
 		return nil
+	})
+}
+
+// leave takes the text this delivery typed out of the input box when the item
+// ended without a submit. A command left in the input line reads as a person's
+// draft: the box is not empty, so no later message is typed into the session
+// (measured 2026-12-31: one unsent `/compact` held back an operator answer and 12
+// gate wakes for 35 minutes).
+//
+// ⚠️ Only the text this delivery typed is removed, and only when the box holds
+// exactly that text: a person's draft, a dialog or another message's text is
+// left alone.
+func (d *tabDelivery) leave(ctx context.Context) {
+	if d.item.WriteStartedAt == nil || d.item.SubmittedAt != nil {
+		return
+	}
+	terminal, err := d.inbox.terminals.Resolve(ctx, d.queue.sessionID)
+	if err != nil {
+		return
+	}
+	screen, err := terminal.Screen(ctx)
+	if err != nil {
+		return
+	}
+	box := observeComposer(screen)
+	if box.State != composerText || !box.holds(d.item.Text) {
+		return
+	}
+	backspaces := strings.Repeat(backspaceKey, utf8.RuneCountInString(d.item.Text))
+	if err := terminal.Type(ctx, backspaces); err != nil {
+		glog.Warningf("clearing the typed text of inbox item %s failed: %v", d.item.ID, err)
+		return
+	}
+	d.inbox.timing.poll(ctx, d.inbox.timing.Draw, func() bool {
+		screen, err := terminal.Screen(ctx)
+		return err == nil && observeComposer(screen).State == composerEmpty
 	})
 }
 

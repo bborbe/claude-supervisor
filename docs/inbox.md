@@ -84,6 +84,7 @@ has its own `result`.
 | `closed_at` | when it reached a terminal state |
 | `expires_at` | the deadline for staying `accepted` |
 | `write_started_at`, `submitted_at`, `transcript_offset` | tab sessions only: how far the delivery got, see § The delivery |
+| `cleared_at` | tab sessions only: when the text this item typed was taken out of the input box again after the item ended without a submit |
 | `reason` | free text, present when the state alone does not explain the item |
 
 A slash command must be on the same allowlist `run_slash_command` uses
@@ -301,13 +302,23 @@ yet holds back the later ones of the same session, never those of another.
    answer would not count as one. Typing stops when a prompt opens between two
    pieces.
 5. Read the screen until the input box holds exactly the text. If it holds
-   anything else, stop: no Enter, nothing deleted.
+   anything else, stop: no Enter, nothing deleted. The slash-command list Claude
+   Code draws under the box while a command is typed is part of the composer, not
+   output below it: the box still counts as live and the command is submitted with
+   the list open.
 6. Save the item with `submitted_at`, then press Enter. Enter is sometimes
    swallowed: when the box still holds exactly the text 3 seconds later, and the
    transcript does not show it, press it again, three times at most.
 7. Read the transcript from the saved size until it holds the message.
 
 A save that fails stops the delivery before the key press it was meant to record.
+
+An item that ends without a submit after it typed its text — `unproven`, or
+expired — takes that text out of the input box again, one backspace per
+character, and records `cleared_at`. Text left in the box reads as a person's
+draft: the box is not empty, so no later message is typed into the session. Only
+the text the item typed is removed, and only when the box holds exactly that
+text: a person's draft, a dialog or another message's text is left alone.
 
 | Wait | Length | When it is over |
 |---|---|---|

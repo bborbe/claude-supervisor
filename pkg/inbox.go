@@ -148,6 +148,10 @@ type InboxItem struct {
 	// TranscriptOffset is where the search for the message starts: the
 	// transcript's size before typing, and once delivered the entry that proved it.
 	TranscriptOffset *int64 `json:"transcript_offset,omitempty"`
+	// ClearedAt is when the text this item typed was taken out of the input box
+	// again after the item ended without a submit. An unsent command left in the
+	// box reads as a person's draft and holds back every later message.
+	ClearedAt *libtime.DateTime `json:"cleared_at,omitempty"`
 	// turn is the sequence number of the turn that carries a delivered item. It
 	// is process-local on purpose: turn numbers restart with the daemon, so a
 	// persisted one would match an unrelated turn of the successor and report a

@@ -37,6 +37,11 @@ type fakeTab struct {
 	menu       bool
 	// busy makes a submitted message go into the queue.
 	busy bool
+	// list draws the slash-command list under the box while the box holds a slash
+	// command.
+	list bool
+	// notLive draws the box without its rule and panel under it.
+	notLive bool
 	// keys is every key press received, one entry per call.
 	keys []string
 	// The ways a real session fails.
@@ -68,6 +73,16 @@ func (f *fakeTab) Screen(ctx context.Context) (string, error) {
 	if f.menu {
 		return "Do you want to proceed?\n❯ 1. Yes\n  2. No\n", nil
 	}
+	if f.list && strings.HasPrefix(f.box, "/") {
+		// Claude Code opens its slash-command list under the input box while a
+		// command is typed; captured from pane 244 on 2026-12-31.
+		return "output\n❯" + composerNBSP + f.box + "\n" + composerListPanel, nil
+	}
+	if f.notLive {
+		// A screen where the input box is not at the bottom: the box is drawn,
+		// but its rule and panel are not under it.
+		return "output\n❯" + composerNBSP + f.box + "\nstill writing output\n", nil
+	}
 	return "output\n❯" + composerNBSP + strings.ReplaceAll(f.box, "\n", "\n  ") + "\n" + composerPanel, nil
 }
 
@@ -80,7 +95,15 @@ func (f *fakeTab) Type(_ context.Context, text string) error {
 	}
 	if text != enterKey {
 		if !f.losesText {
-			f.box += text
+			for _, r := range text {
+				if r == rune(backspaceKey[0]) {
+					if runes := []rune(f.box); len(runes) > 0 {
+						f.box = string(runes[:len(runes)-1])
+					}
+					continue
+				}
+				f.box += string(r)
+			}
 		}
 		if f.afterText != nil {
 			f.afterText(f)
@@ -515,6 +538,43 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 	ginkgo.It("delivers a slash command", func() {
 		item := f.enqueue("/model opus")
 		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+	})
+
+	ginkgo.It("delivers a slash command with the command list open", func() {
+		// Measured 2026-12-31: `/compact` typed into pane 269 opened Claude Code's
+		// command list under the box, the box stopped reading live, and the command
+		// stood in the input line unsent.
+		f.tab.set(func(tab *fakeTab) { tab.list = true })
+		item := f.enqueue("/compact")
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(DeliveredInboxItemState))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"/compact", enterKey}))
+	})
+
+	ginkgo.It("takes a typed command out of the input line when the item expires", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("/compact")
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(AcceptedInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("leaves a draft that is not the item's text in the input line", func() {
+		f.tab.set(func(tab *fakeTab) {
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("/compact")
+		f.tab.set(func(tab *fakeTab) { tab.box = "/compact and more" })
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact and more"))
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
 	})
 
 	ginkgo.DescribeTable("ends unproven when the transcript never shows the message",
@@ -1053,7 +1113,10 @@ var _ = ginkgo.Describe("TabInbox after a restart", func() {
 		f.tab.set(func(tab *fakeTab) { tab.menu = false })
 		f.sweep()
 		gomega.Expect(f.item(item.ID).State).To(gomega.Equal(UnprovenInboxItemState))
-		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{"hello"}))
+		gomega.Expect(f.tab.pressed()).To(gomega.Equal([]string{
+			"hello", strings.Repeat(backspaceKey, len("hello")),
+		}))
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
 	})
 })
 

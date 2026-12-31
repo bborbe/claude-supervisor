@@ -182,24 +182,58 @@ func composerRows(lines []string, at int) []string {
 }
 
 // composerIsLive reports whether the rows from `from` on are what the TUI draws
-// under its input box: the rule, then a short status panel. The bound counts from
-// the rule, because a long draft has many rows of its own.
+// under its input box: the rule, then a short status panel or the slash-command
+// list. The bound counts from the rule, because a long draft has many rows of its
+// own.
 func composerIsLive(lines []string, from int) bool {
 	below := 0
 	seenRule := false
+	inList := false
 	for _, line := range lines[min(from, len(lines)):] {
 		row := strings.TrimSpace(line)
 		switch {
 		case row == "":
-		case seenRule:
-			below++
-		case isComposerRule(row):
+		case !seenRule && isComposerRule(row):
 			seenRule = true
-		case !strings.HasPrefix(row, composerHintPrefix):
+		case !seenRule && strings.HasPrefix(row, composerHintPrefix):
+		case !seenRule:
 			return false
+		case composerListRow(line, inList):
+			// ⚠️ The slash-command list is drawn under the box while a command is
+			// typed — `/compact` opens it at once. It is the composer, not output
+			// below it: reading it as content below the box called the box not
+			// live, and the typed command sat in the input line unsent (measured
+			// 2026-12-31 on pane 269: `/compact` typed, the list open, no Enter).
+			inList = true
+		default:
+			below++
 		}
 	}
 	return seenRule && below <= composerLiveRows
+}
+
+// composerListIndent is how far the command list's rows are indented under the
+// box: the selected command sits two spaces in, the others four.
+const composerListIndent = 2
+
+// composerListDescriptionIndent is the column a wrapped command description
+// starts at, far right of the command names.
+const composerListDescriptionIndent = 20
+
+// composerListRow reports whether a row under the box's rule belongs to the
+// slash-command list: the selected command (indented, behind the prompt glyph),
+// another command (indented, a slash name), or the wrapped description of the row
+// above (indented to the description column, and only right after a list row).
+func composerListRow(line string, inList bool) bool {
+	indent := len(line) - len(strings.TrimLeft(line, " "))
+	if indent < composerListIndent {
+		return false
+	}
+	row := strings.TrimSpace(line)
+	if strings.HasPrefix(row, promptGlyph+" /") || strings.HasPrefix(row, "/") {
+		return true
+	}
+	return inList && indent >= composerListDescriptionIndent
 }
 
 func isComposerRule(row string) bool {

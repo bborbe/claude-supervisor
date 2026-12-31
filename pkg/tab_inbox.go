@@ -96,6 +96,10 @@ const tabInboxRetention = 7 * 24 * time.Hour
 // with the text the TUI swallows it.
 const enterKeyPress = "\r"
 
+// backspaceKey deletes one character of the input box. It takes typed text that
+// was never submitted back out of the box.
+const backspaceKey = "\x7f"
+
 // tabPieceRunes is how much text is typed at once. Claude Code 2.1.358 took bursts
 // of 64, 150 and 400 characters as typing and the 1911 of a whole message as a paste.
 const tabPieceRunes = 150
@@ -566,6 +570,7 @@ func (t *tabInbox) work(ctx context.Context, queue *tabQueue) {
 	for ctx.Err() == nil {
 		item, ok := queue.next()
 		if !ok {
+			t.clearLeftover(ctx, queue)
 			return
 		}
 		release, ok := t.locks.TryAcquire(queue.sessionID)
@@ -617,6 +622,49 @@ func (q *tabQueue) next() (InboxItem, bool) {
 		}
 	}
 	return InboxItem{}, false
+}
+
+// leftover returns the oldest item that ended without a submit after it typed its
+// text, so the text can be taken out of the input box.
+func (q *tabQueue) leftover() (InboxItem, bool) {
+	q.mutex.Lock()
+	defer q.mutex.Unlock()
+	for _, item := range q.items {
+		if item.State.Terminal() && item.WriteStartedAt != nil &&
+			item.SubmittedAt == nil && item.ClearedAt == nil {
+			return item, true
+		}
+	}
+	return InboxItem{}, false
+}
+
+// clearLeftover takes the typed text of an item that ended without a submit out
+// of the input box. An unsent command left there reads as a person's draft and
+// holds back every later message of the session.
+func (t *tabInbox) clearLeftover(ctx context.Context, queue *tabQueue) {
+	item, ok := queue.leftover()
+	if !ok {
+		return
+	}
+	release, ok := t.locks.TryAcquire(queue.sessionID)
+	if !ok {
+		return
+	}
+	defer release()
+	delivery := &tabDelivery{inbox: t, queue: queue, item: item}
+	delivery.leave(ctx)
+	now := t.now.Now()
+	if err := t.update(ctx, queue, func(items []InboxItem) ([]InboxItem, bool, error) {
+		for index := range items {
+			if items[index].ID == item.ID && items[index].ClearedAt == nil {
+				items[index].ClearedAt = now.Ptr()
+				return items, true, nil
+			}
+		}
+		return items, false, nil
+	}); err != nil {
+		glog.Warningf("recording the cleared text of inbox item %s failed: %v", item.ID, err)
+	}
 }
 
 // follow looks up what became of the delivered items.
