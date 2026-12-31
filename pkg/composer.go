@@ -131,6 +131,12 @@ func (o composerObservation) holdsPrefix(text string) (string, bool) {
 		rest = rest[len(row):]
 	}
 	consumed := text[:len(text)-len(rest)]
+	// ⚠️ A terminal does not draw trailing spaces: the spaces the text has right
+	// after what the rows show are part of the prefix the box holds. Without
+	// them a removal that stopped after a word would delete only the word, leave
+	// the space in the box, and the next sweep could never prove it again.
+	trimmed := strings.TrimLeft(rest, " ")
+	consumed = text[:len(text)-len(trimmed)]
 	if strings.TrimSpace(consumed) == "" {
 		return "", false
 	}

@@ -680,6 +680,39 @@ var _ = ginkgo.Describe("TabInbox delivering", func() {
 		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
 	})
 
+	ginkgo.It("finishes a removal that stopped right after a word", func() {
+		// Half the text is gone and the box ends on a space the terminal does not
+		// draw: "hello " is drawn as "hello".
+		f.tab.set(func(tab *fakeTab) {
+			tab.shortClear = true
+			tab.afterText = func(tab *fakeTab) { tab.notLive = true }
+		})
+		item := f.enqueue("hello world!")
+		f.advance(61 * time.Minute)
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("hello "))
+		f.tab.set(func(tab *fakeTab) { tab.shortClear = false })
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
+	ginkgo.It("clears the leftover once the session lock is free", func() {
+		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
+		item := f.enqueue("/compact")
+		f.advance(61 * time.Minute)
+		release, ok := f.locks.TryAcquire(tabSessionID)
+		gomega.Expect(ok).To(gomega.BeTrue())
+		f.sweep()
+		// Another writer holds the session: the text is left for the next sweep.
+		gomega.Expect(f.item(item.ID).ClearedAt).To(gomega.BeNil())
+		gomega.Expect(f.tab.draft()).To(gomega.Equal("/compact"))
+		release()
+		f.sweep()
+		gomega.Expect(f.tab.draft()).To(gomega.BeEmpty())
+		gomega.Expect(f.item(item.ID).ClearedAt).NotTo(gomega.BeNil())
+	})
+
 	ginkgo.It("deletes nothing when the box holds text that is not provably the item's own", func() {
 		f.tab.set(func(tab *fakeTab) { tab.afterText = func(tab *fakeTab) { tab.notLive = true } })
 		item := f.enqueue("/compact")

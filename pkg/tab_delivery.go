@@ -386,8 +386,9 @@ func (d *tabDelivery) leave(ctx context.Context) bool {
 	}
 	if !box.holds(d.item.Text) && d.item.ClearStartedAt == nil {
 		// A prefix of the text with no removal of ours started: it may be a
-		// person's draft, or a typing that stopped halfway. Left alone.
-		return true
+		// person's draft, or a typing that stopped halfway. Left alone, and not
+		// recorded as cleared: part of the item's text may still be in the box.
+		return false
 	}
 	if d.item.ClearStartedAt == nil {
 		now := d.inbox.now.Now()
