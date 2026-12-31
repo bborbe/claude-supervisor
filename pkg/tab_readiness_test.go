@@ -348,3 +348,40 @@ var _ = ginkgo.Describe("dead pane markers are anchored, never substrings", func
 		gomega.Expect(deadPaneLine("⚠️ Process \"bash -lc 'x'\" in domain \"local\" didn't exit cleanly\n")).NotTo(gomega.BeEmpty())
 	})
 })
+
+var _ = ginkgo.Describe("dead pane wins over a retained composer line", func() {
+	ginkgo.It("fails fast and types nothing when a dead screen also shows an empty composer", func() {
+		tabs := &deadWithComposerTabClient{}
+		err := SendWhenReadyWithin(
+			context.Background(), tabs, "pane-1", "hello", steppingClockEvery(100*time.Millisecond),
+			time.Minute,
+		)
+		gomega.Expect(err).NotTo(gomega.BeNil())
+		gomega.Expect(err.Error()).To(gomega.ContainSubstring("No conversation found with session ID"))
+		gomega.Expect(tabs.texts).To(gomega.BeEmpty(),
+			"a dead pane must not be typed into just because a stale frame shows an empty composer")
+	})
+})
+
+// deadWithComposerTabClient is a held dead pane whose last TUI frame still
+// carries an empty composer line.
+type deadWithComposerTabClient struct {
+	deadResumeTabClient
+}
+
+func (f *deadWithComposerTabClient) Text(context.Context, string) (string, error) {
+	return deadResumeScreen + promptGlyph + " \n", nil
+}
+
+var _ = ginkgo.Describe("a topic row keeps resume when its recorded session has no transcript", func() {
+	ginkgo.It("does not take the create fallback, which would loop without a page bind", func() {
+		facts := factsFor(OpenKindTopic, "T", map[string]string{"claude_session_id": openTestUUID})
+		facts.TranscriptExists = func(string) bool { return false }
+
+		decision := DecideOpen(facts)
+
+		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchResume))
+		gomega.Expect(decision.Resume).To(gomega.Equal(openTestUUID))
+		gomega.Expect(decision.StaleSessionID).To(gomega.BeEmpty())
+	})
+})

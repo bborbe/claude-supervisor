@@ -789,13 +789,16 @@ func waitComposerWith(
 		if err == nil {
 			goneReads = 0
 			lastScreen = output
-			if ready(output) {
-				return nil
-			}
+			// A dead pane is checked BEFORE readiness: a held pane's last TUI frame
+			// can retain an empty composer line, and typing into a dead pane (and
+			// leaving its tab open) is the defect this fails fast on.
 			if line := deadPaneLine(output); line != "" {
 				return &PaneDeadError{Detail: fmt.Sprintf(
 					"pane %s ended before its composer appeared: %s", paneID, line,
 				)}
+			}
+			if ready(output) {
+				return nil
 			}
 		} else if strings.Contains(err.Error(), paneGoneMarker) {
 			goneReads++

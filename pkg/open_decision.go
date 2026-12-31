@@ -647,6 +647,13 @@ func decideOpenBranch(decision *OpenDecision, facts OpenRowFacts) {
 	verdict.Path = openPathFor(routingRole, verdict.Branch)
 }
 
+// rebindableOpenKind reports whether the page bind can replace a stale session
+// id on this kind of row. Topics carry no bind verb, so a stale-id create there
+// would loop.
+func rebindableOpenKind(kind string) bool {
+	return kind == OpenKindGoal || kind == OpenKindTask
+}
+
 // decideRecordedBranch picks jump, live or resume from the recorded id.
 //
 // PaneFor is consulted only for a human or manager row: an agent never gets a
@@ -655,12 +662,18 @@ func decideRecordedBranch(decision *OpenDecision, facts OpenRowFacts, recorded s
 	verdict := &decision.Verdict
 	entry, found := liveEntryBySession(facts.Live, recorded)
 	if !found {
-		if facts.TranscriptExists != nil && !facts.TranscriptExists(recorded) {
+		if facts.TranscriptExists != nil && !facts.TranscriptExists(recorded) &&
+			rebindableOpenKind(verdict.Kind) {
 			// A recorded id with no transcript can never resume: `claude --resume`
 			// exits at once with "No conversation found with session ID"
 			// (measured 2026-12-31: goal 51fda443 stayed manager-less through five
 			// opens). Treat it as never-opened and create fresh; the page bind
 			// replaces the stale id with the new session's.
+			//
+			// Only a kind the bind can rebind takes this branch: a topic page is
+			// never stamped (its manager opens through its own start command), so
+			// creating fresh there would spawn a manager on every tick and never
+			// replace the dead id.
 			verdict.Branch = OpenBranchCreate
 			decision.StaleSessionID = recorded
 			return
