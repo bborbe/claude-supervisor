@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.619.9
+
+- **fix** — 4b7c295 hold a parked row on the card its closer names, whichever session posted it
+
 ## v0.619.8
 
 - fix: **the parked card probe holds a row whose operator card was posted by another session.** The flagged tick reopened a row whose `defer_date` had passed while an operator card for its task was still open, because `CardProbe` asked the open-card set for the row's own session id and the card carried the posting manager's producer id (measured 2027-01-01: Fleet Manager card `952a0064…` for session `ceaa8620`, reopen at 17:01:50 and 17:03:49). `ParkedDeclaration` now carries the 32-hex card item ids the `⏰ Ends:` line names, and `CardProbe` holds while any named card is open — whichever session posted it — releasing within one tick once all are answered; a declaration naming no item id keeps the session-keyed lookup. `pkg/parked_closer.go`, `pkg/parked_probe.go`, `pkg/openable_waiting_on.go`, `docs/parked-waits.md`.
