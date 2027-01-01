@@ -57,6 +57,11 @@ type ParkedDeclaration struct {
 	Class ParkedClass
 	// Text is the declaration with the marker and surrounding space removed.
 	Text string
+	// CardIDs are the attention card item ids a parked-on-card declaration names,
+	// in the order they appear. Empty when the declaration names no full item id
+	// (for example `card 3f9a1c7e answered`), in which case the card probe falls
+	// back to the row's own session.
+	CardIDs []string
 	// PR is the first pull request a parked-on-pr declaration names.
 	PR PullRequestRef
 	// OtherPRs are the further pull requests the same line names. A change on any
@@ -81,6 +86,11 @@ var (
 	// parkedCardPattern matches any declaration mentioning a card, case
 	// insensitively, wherever the word sits in the text.
 	parkedCardPattern = regexp.MustCompile(`(?i)\bcard\b`)
+	// parkedCardIDPattern matches one attention card item id: 32 lowercase hex
+	// characters. The store writes item ids in exactly this shape, and the
+	// `⏰ Ends:` line names them verbatim (`operator answer on card 952a0064…`,
+	// ``card `5928190800fd8b41c31c8ca0aea60913` leaves `open` ``).
+	parkedCardIDPattern = regexp.MustCompile(`\b[0-9a-f]{32}\b`)
 	// parkedPRPattern matches one owner/repo#number token, after parkedPRRefs has
 	// trimmed the punctuation around it.
 	// It is anchored and starts alphanumeric, so a leading `-` cannot match and
@@ -262,6 +272,7 @@ func ClassifyParked(closer string) (ParkedDeclaration, bool) {
 	declaration := ParkedDeclaration{Class: ParkedUntil, Text: text}
 	if parkedCardPattern.MatchString(text) {
 		declaration.Class = ParkedOnCard
+		declaration.CardIDs = parkedCardIDs(text)
 		return declaration, true
 	}
 	refs, bare := parkedPRRefs(text)
@@ -313,6 +324,30 @@ func parkedDeclarationText(closer string) (string, bool) {
 		found = true
 	}
 	return text, found
+}
+
+// parkedCardIDs returns each distinct 32-hex attention card id the declaration
+// names, in the order they appear.
+//
+// The closer names the card it waits on, not the session that posted it. A card
+// posted by a manager session carries that manager's producer id, so a probe
+// keyed on the row's own session id never finds it; the declared id is the join
+// that holds regardless of which session posted the card.
+func parkedCardIDs(text string) []string {
+	matches := parkedCardIDPattern.FindAllString(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(matches))
+	ids := make([]string, 0, len(matches))
+	for _, match := range matches {
+		if _, found := seen[match]; found {
+			continue
+		}
+		seen[match] = struct{}{}
+		ids = append(ids, match)
+	}
+	return ids
 }
 
 // closerStateIcons open a closer's state line.

@@ -155,9 +155,13 @@ func (t *FlaggedTick) parkedWaitingOn(
 			waiting.Summary += " (released " + MAX_AGE_S.String() + " after first sighting at the latest)"
 		}
 	case ParkedOnCard:
-		// The card probe keys on the row's session, not an item id, so the card id
-		// is unknown here and stays omitted.
+		// The declaration may name the card directly; when it does, report it. A
+		// declaration naming no item id leaves the card id omitted rather than
+		// guessing one.
 		waiting.Summary = "parked on an open attention card"
+		if len(declaration.CardIDs) > 0 {
+			waiting.CardID = declaration.CardIDs[0]
+		}
 	case ParkedOnHost:
 		waiting.Summary = fmt.Sprintf("parked on host %s:%d", declaration.Host, declaration.Port)
 	}
