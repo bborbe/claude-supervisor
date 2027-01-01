@@ -1237,7 +1237,10 @@ var _ = ginkgo.Describe("flagged tick resume delay", func() {
 // and both the open set and the error are settable between ticks.
 type tickParkedCards struct {
 	ids map[string]struct{}
-	err error
+	// cards is the open-item view the card probe reads when a closer names a card
+	// by its item id. nil means no open cards.
+	cards []BoardItem
+	err   error
 }
 
 func (c *tickParkedCards) OpenSessionIDs(context.Context) (map[string]struct{}, error) {
@@ -1245,6 +1248,15 @@ func (c *tickParkedCards) OpenSessionIDs(context.Context) (map[string]struct{}, 
 		return nil, c.err
 	}
 	return c.ids, nil
+}
+
+// OpenCards returns the open items themselves, so a declaration naming a card
+// item id is answered by that id rather than by the row's session.
+func (c *tickParkedCards) OpenCards(context.Context) ([]BoardItem, error) {
+	if c.err != nil {
+		return nil, c.err
+	}
+	return c.cards, nil
 }
 
 // parkedRow builds an ABSENT row with a UUID session id, the shape the park

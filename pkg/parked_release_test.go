@@ -73,7 +73,15 @@ var _ = ginkgo.Describe("a released park", func() {
 	// verdict the openable endpoint computes agrees.
 	run := func() []string {
 		gate := deferGate(sessionsDir, parkedDir, clock, defers)
-		gate.Cards = CardProbe{Cards: &tickParkedCards{ids: map[string]struct{}{parkedGateSessionID: {}}}}
+		gate.Cards = CardProbe{Cards: &tickParkedCards{
+			ids: map[string]struct{}{parkedGateSessionID: {}},
+			// The card entry's declaration names its item id, so the open card is
+			// matched by id rather than by the row's session.
+			cards: []BoardItem{{
+				ItemID:     "09da8ab55138f4059c7a928d6da35978",
+				ProducerID: parkedGateSessionID,
+			}},
+		}}
 		gate.PRs = PRProbe{Runner: &recordingRunner{out: []byte(`{"headRefOid":"abc","reviewDecision":"","state":"OPEN"}`)}}
 		_, evaluated := gate.Evaluate(ctx, row)
 		tick = newTick(staticSource{rows: []FlaggedRow{row}}, reopener, &recordingCaps{})
@@ -175,7 +183,15 @@ var _ = ginkgo.Describe("a released park", func() {
 			row.Phase = phase
 			closes(closer)
 			gate := deferGate(sessionsDir, parkedDir, clock, defers)
-			gate.Cards = CardProbe{Cards: &tickParkedCards{ids: map[string]struct{}{parkedGateSessionID: {}}}}
+			gate.Cards = CardProbe{Cards: &tickParkedCards{
+				ids: map[string]struct{}{parkedGateSessionID: {}},
+				// The card declaration names its item id, so the open card is
+				// matched by id rather than by the row's session.
+				cards: []BoardItem{{
+					ItemID:     "09da8ab55138f4059c7a928d6da35978",
+					ProducerID: parkedGateSessionID,
+				}},
+			}}
 			gate.PRs = PRProbe{Runner: &recordingRunner{out: []byte(`{"headRefOid":"abc","reviewDecision":"","state":"OPEN"}`)}}
 			reason, isHeld := gate.Evaluate(ctx, row)
 			gomega.Expect(isHeld).To(gomega.BeTrue(), "the control: held without a release")

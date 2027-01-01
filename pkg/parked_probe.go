@@ -45,25 +45,41 @@ type ParkedProbe interface {
 	) (ParkedObservation, error)
 }
 
-// CardProbe observes whether the row's own session still owns an open
-// attention card.
+// OpenCardsLister is the optional read half of an OpenCardReader that returns
+// the open card items themselves. The card probe needs the item ids to match a
+// card the closer names by id; an OpenCardReader that does not implement it
+// still serves the session-keyed fallback.
+type OpenCardsLister interface {
+	OpenCards(ctx context.Context) ([]BoardItem, error)
+}
+
+// CardProbe observes whether the attention card a parked row waits on is still
+// open.
 type CardProbe struct {
 	Cards OpenCardReader
 }
 
-// Probe reads the open-card set and reports whether the row's session is in it.
+// Probe reports whether the card the row waits on is still open.
 //
-// A nil reader or an empty session id is an error rather than an "answered"
-// observation: both mean there is no card to look for, and holding on that
-// basis would be a guess. A store read error is wrapped and returned, so the
-// caller fails closed.
+// A declaration that names one or more card item ids is answered by those ids,
+// so a card posted by another session (a manager, the fleet manager) holds the
+// row just as the row session's own card does. A declaration naming no item id
+// falls back to the row's own session, exactly as before.
+//
+// A nil reader, a named card with no lister to read it, or an empty session id
+// on the fallback is an error rather than an "answered" observation: each means
+// there is no card to look for, and holding on that basis would be a guess. A
+// store read error is wrapped and returned, so the caller fails closed.
 func (p CardProbe) Probe(
 	ctx context.Context,
 	row FlaggedRow,
-	_ ParkedDeclaration,
+	declaration ParkedDeclaration,
 ) (ParkedObservation, error) {
 	if p.Cards == nil {
 		return ParkedObservation{}, errors.Errorf(ctx, "attention store is not configured")
+	}
+	if len(declaration.CardIDs) > 0 {
+		return p.probeNamedCards(ctx, declaration.CardIDs)
 	}
 	if row.SessionID == "" {
 		return ParkedObservation{}, errors.Errorf(ctx, "row has no session id to look for a card")
@@ -74,6 +90,32 @@ func (p CardProbe) Probe(
 	}
 	if _, open := ids[row.SessionID]; open {
 		return ParkedObservation{Fingerprint: "open"}, nil
+	}
+	return ParkedObservation{Fingerprint: "answered", Satisfied: true}, nil
+}
+
+// probeNamedCards reports whether any of the named cards is still open.
+//
+// The wait is satisfied only when every named card has left the open set, so a
+// declaration naming two cards holds until both are answered.
+func (p CardProbe) probeNamedCards(
+	ctx context.Context,
+	cardIDs []string,
+) (ParkedObservation, error) {
+	lister, ok := p.Cards.(OpenCardsLister)
+	if !ok {
+		return ParkedObservation{}, errors.Errorf(ctx, "card reader cannot list open cards by id")
+	}
+	cards, err := lister.OpenCards(ctx)
+	if err != nil {
+		return ParkedObservation{}, errors.Wrapf(ctx, err, "read open attention cards failed")
+	}
+	for _, card := range cards {
+		for _, id := range cardIDs {
+			if card.ItemID == id {
+				return ParkedObservation{Fingerprint: "open"}, nil
+			}
+		}
 	}
 	return ParkedObservation{Fingerprint: "answered", Satisfied: true}, nil
 }

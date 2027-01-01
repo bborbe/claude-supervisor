@@ -82,16 +82,22 @@ classifying it as a host would pin the row past the clock it named.
 
 | Class | Observes | Satisfied when | Expires |
 |---|---|---|---|
-| `parked-on-card` | whether the row's session still owns an open attention card | the session no longer owns one | no |
+| `parked-on-card` | the card the declaration names, by its item id when the line names one (32 hex); otherwise whether the row's session still owns an open attention card | every named card has left the open set, or the session no longer owns one | no |
 | `parked-on-pr` | a pull request's head, review decision and state | the state is `MERGED` or `CLOSED`, or any of the three fields changed since the recorded fingerprint — the row opens once and the advanced fingerprint is committed only after that open succeeds, so an unchanged reading holds on every later tick | no, unless bounded (below) |
 | `parked-on-host` | whether a host accepts a TCP connection | the host is reachable | no |
 | `parked-until` | a declared clock, or the age of the park when no clock is named | the clock has passed, or the park is older than `MAX_AGE_S` | only the unprobeable form |
 
 The pull-request probe reads exactly three fields — `headRefOid`,
 `reviewDecision` and `state` — through a fixed `gh pr view` argv. The card probe
-asks the existing open-card set whether the row's session id is still in it. The
-host probe makes one bounded TCP dial and writes no bytes. The clock probe
-compares the declared deadline against the injected clock.
+reads the open-card set: when the declaration names one or more card item ids
+(32 hex), the row is held while any named card is open and released when all
+have left it — whichever session posted them. A card posted by a manager session
+carries the manager's producer id, so a probe keyed only on the row's own
+session id would never find it (measured 2027-01-01: the Fleet Manager's card
+`952a0064…` for a worker row reopened the row twice). A declaration naming no
+item id falls back to asking whether the row's session id is still in the
+open-card set. The host probe makes one bounded TCP dial and writes no bytes. The
+clock probe compares the declared deadline against the injected clock.
 
 A declaration may name several pull requests. A change on **any** of them
 releases the row. Only the first one's `MERGED` or `CLOSED` state satisfies the
