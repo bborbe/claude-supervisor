@@ -396,8 +396,9 @@ func belowCap(live, target *int) bool {
 // and reports it under `Added to this week's plan:` — no card is raised. The
 // firing-alert and blocked-goal proposals of the same script are not covered by
 // the ruling and keep their cards. A row whose plan write is refused (unreadable
-// weekly note, no page for the name) stays a proposal so the card path still
-// works, and the refusal is noted in the block.
+// weekly note, no page for the name) is reported as a note only and never stays
+// in `proposed[]`, so the card path cannot post a question the ruling already
+// answered.
 func autoAddPlanGaps(
 	ctx context.Context,
 	vault, tasksDir string,
@@ -416,8 +417,7 @@ func autoAddPlanGaps(
 			continue
 		}
 		if _, _, err := AddToPlan(vault, tasksDir, row.Name, day, row.Why, state, true); err != nil {
-			*notes = append(*notes, fmt.Sprintf("auto-add %s: %v — left as a proposal", row.Name, err))
-			remaining = append(remaining, row)
+			*notes = append(*notes, fmt.Sprintf("auto-add %s: %v — not proposed (no card)", row.Name, err))
 			continue
 		}
 		added = append(added, row)
