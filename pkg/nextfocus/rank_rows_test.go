@@ -101,6 +101,30 @@ type fixtureVaultAPI struct {
 	vault string
 }
 
+// extraRowsVaultAPI serves the fixture vault plus rows with no page on disk — a
+// board row whose page is missing, which is a failed auto-add with no other cause.
+type extraRowsVaultAPI struct {
+	*fixtureVaultAPI
+	extra map[string][]pkg.VaultAPIRow
+}
+
+func (e *extraRowsVaultAPI) ListAll(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	rows, err := e.fixtureVaultAPI.ListAll(ctx, kind)
+	return append(rows, e.extra[kind]...), err
+}
+
+func (e *extraRowsVaultAPI) List(ctx context.Context, kind string) ([]pkg.VaultAPIRow, error) {
+	return e.ListAll(ctx, kind)
+}
+
+func (e *extraRowsVaultAPI) ListFields(
+	ctx context.Context,
+	kind string,
+	_ []string,
+) ([]pkg.VaultAPIRow, error) {
+	return e.ListAll(ctx, kind)
+}
+
 var fixtureKindDirs = map[string]string{
 	"task":      "25 Tasks",
 	"goal":      "24 Goals",
