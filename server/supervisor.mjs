@@ -633,6 +633,9 @@ const RUNNER_CONFIG_FILES = [
   'makefile',
   'Makefile',
   'package.json',
+  // `make test` installs missing dependencies from these two.
+  'server/package.json',
+  'server/.npmrc',
   'bunfig.toml',
   'bun.lock',
   'bun.lockb',
