@@ -1,4 +1,7 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { lstatSync, readFileSync, readdirSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 
 // The files a test-run entry's confinement reads. A `clean-runner-config` entry means "run this
 // repository's committed test suite", so none of these may carry an uncommitted change — the
@@ -13,9 +16,12 @@ const RUNNER_CONFIG_FILES = [
   'makefile',
   'Makefile',
   'package.json',
-  // `make test` installs missing dependencies from these two.
+  // `make test` installs missing dependencies in `server/`, which reads these.
   'server/package.json',
   'server/.npmrc',
+  'server/package-lock.json',
+  'server/npm-shrinkwrap.json',
+  'server/bun.lock',
   'bunfig.toml',
   'bun.lock',
   'bun.lockb',
@@ -24,22 +30,51 @@ const RUNNER_CONFIG_FILES = [
   'pnpm-lock.yaml',
 ]
 
-// `--ignored`, because plain `git status` hides an ignored file: a worker could write
-// `GNUmakefile` or `server/.npmrc`, name it in `.git/info/exclude`, and pass as clean.
+// True when the directory entry exists under exactly this name. A case-insensitive filesystem
+// opens `Makefile` for the name `makefile`, which is not a second file.
+function exists(path) {
+  try {
+    return readdirSync(dirname(path)).includes(basename(path))
+  } catch (error) {
+    if (error.code === 'ENOENT') return false
+    throw error
+  }
+}
+
+// The git blob id of a regular file's bytes; anything else (a symlink, a directory) has none.
+function blobId(path) {
+  if (!lstatSync(path).isFile()) return null
+  const body = readFileSync(path)
+  return createHash('sha1').update(`blob ${body.length}\0`).update(body).digest('hex')
+}
+
+// True only when every file above is, byte for byte, what HEAD holds — or absent from both.
 //
-// True only when git succeeds AND reports no change to those files. Every failure — no git, not
-// a repository, a timeout, a non-string result — reads as NOT clean. The entry this gates grants
-// arbitrary execution, so a check that could not run must not grant it.
+// It compares contents rather than asking `git status`, whose answer a worker can change without
+// touching a tracked file: `.git/info/exclude` and `status.showUntrackedFiles` hide a new file,
+// and an index flag hides an edited one.
+//
+// Every failure — no git, not a repository, a timeout, an unreadable file — reads as NOT clean.
+// The entry this gates grants arbitrary execution, so a check that could not run must not grant it.
 export function runnerConfigClean(cwd) {
   if (!cwd) return false
   try {
-    const out = spawnSync('git', ['status', '--porcelain', '--ignored', '--', ...RUNNER_CONFIG_FILES], {
+    const out = spawnSync('git', ['ls-tree', '-z', 'HEAD', '--', ...RUNNER_CONFIG_FILES], {
       cwd,
       encoding: 'utf8',
       timeout: 5000,
     })
     if (out.status !== 0 || typeof out.stdout !== 'string') return false
-    return out.stdout.trim() === ''
+    const committed = new Map()
+    for (const entry of out.stdout.split('\0').filter(Boolean)) {
+      const [meta, name] = entry.split('\t')
+      committed.set(name, meta.split(' ')[2])
+    }
+    return RUNNER_CONFIG_FILES.every((file) => {
+      const path = join(cwd, file)
+      if (!exists(path)) return !committed.has(file)
+      return committed.has(file) && blobId(path) === committed.get(file)
+    })
   } catch {
     return false
   }
