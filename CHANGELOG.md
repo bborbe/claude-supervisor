@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.619.10
+
+- **fix** — 9ee5439 install missing server dependencies in check-server-deps, 33e85fc repair incomplete server installs and guard their config, 4033ac2 refuse test runs when git ignores a runner config file, b699da9 compare runner config contents with HEAD
+
 ## v0.619.9
 
 - **fix** — 4b7c295 hold a parked row on the card its closer names, whichever session posted it
