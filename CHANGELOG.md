@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.619.8
 
 - fix: **`next-focus` finds an on-disk task page when `--tasks-dir` is passed as an absolute path, and a refused plan-gap auto-add is printed as a note instead of becoming a card.** The Go port joined `--tasks-dir` to `--vault` with `filepath.Join`, so the fleet round's `--tasks-dir "$V/25 Tasks"` looked under `<vault>/<vault>/25 Tasks` and missed every task page — the two ORB W54 tasks (cards `e7098fcffbf90043148056239a3fbe88`, `ff76fbf8b2e847595310460be227f340`, 2027-01-01) were proposed instead of auto-added. `Board.dirs()` now uses an absolute tasks dir as-is, matching the deleted Python's `Path(vault) / tasks_dir` and the documented contract in `commands/steps/readings.md`. A plan-gap row whose auto-add still fails is printed as a `note:` only and dropped from `proposed[]` (no card); firing-alert and blocked-goal proposals keep their cards. `pkg/nextfocus/board.go`, `pkg/nextfocus/rank_build.go`, `commands/steps/readings.md`, `pkg/nextfocus/rank_test.go`, `pkg/nextfocus/rank_rows_test.go`. Task: ae06b061-5318-46d8-a2c9-3f949d79b66d
 
