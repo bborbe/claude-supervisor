@@ -222,7 +222,8 @@ arguments select the code that runs — `make test -f evil.mk`, `bun test ./evil
 
 **2. The runner config must be unmodified.** The matcher refuses the allow when any file the
 runner actually reads carries an uncommitted change: `GNUmakefile`, `makefile`, `Makefile`,
-`package.json`, `server/package.json`, `server/.npmrc`, `bunfig.toml`, and the lockfile. ⚠️ **Every one of them, not just
+`package.json`, `server/package.json`, `server/.npmrc`, `bunfig.toml`, and the npm, yarn, pnpm and bun lockfiles. A file git ignores
+counts as a change too, or a worker could hide it in `.git/info/exclude`. ⚠️ **Every one of them, not just
 `Makefile`** — `make` prefers `GNUmakefile` over `Makefile`, and `bun` reads `bunfig.toml`
 for preloads, so checking only the canonical name leaves a worker free to write the file that
 is read *instead*. That is the whole difference between "run this repository's committed
