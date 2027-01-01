@@ -221,12 +221,18 @@ arguments select the code that runs — `make test -f evil.mk`, `bun test ./evil
 `bun test --preload ./evil.ts` all start with the prefix and run something the worker wrote.
 
 **2. The runner config must be unmodified.** The matcher refuses the allow when any file the
-runner actually reads carries an uncommitted change: `GNUmakefile`, `makefile`, `Makefile`,
-`package.json`, `bunfig.toml`, and the lockfile. ⚠️ **Every one of them, not just
+runner actually reads differs from what `HEAD` holds, or exists only on disk: `GNUmakefile`,
+`makefile`, `Makefile`, `package.json`, `bunfig.toml`, the npm, yarn, pnpm and bun lockfiles,
+and in `server/` the package file, `.npmrc` and lockfiles. It compares the contents itself
+rather than asking `git status`, because ignore rules, git settings and index flags can hide a
+change from that. ⚠️ **Every one of them, not just
 `Makefile`** — `make` prefers `GNUmakefile` over `Makefile`, and `bun` reads `bunfig.toml`
 for preloads, so checking only the canonical name leaves a worker free to write the file that
 is read *instead*. That is the whole difference between "run this repository's committed
 test suite" and "run whatever is on disk now".
+
+In this repository `make test` also runs `npm install` in `server/` when the dependencies are
+missing, with `--ignore-scripts`. That is why the files in `server/` are on the list.
 
 **`make` itself is still excluded.** Only the `test` target is listed: a `make` entry would
 also match `make buca`, `make apply` and `make install`, none of which are read-only.

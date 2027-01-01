@@ -290,15 +290,25 @@ check-manager-allowlist: $(CHECK_BIN)
 # which is how they were read on 2026-10-14: a worker concluded the baseline was red and filed
 # a task against a repo that was green. The note below is a comment; this is what `make` prints.
 #
-# ⚠️ It installs nothing, deliberately. A check that reaches the network fails for reasons that
-# are not about the tree, and an `npm install` here would also drop an untracked
-# `server/package-lock.json` into every worktree that ran it.
+# It installs missing deps itself (2027-01-01): the github-update-go agent runs `make precommit`
+# in a fresh clone with no prior `npm install` (CI does that in a separate workflow step), so a
+# check that only reported the gap failed every run there. It asks node to load the packages
+# rather than testing for the directory: an interrupted install leaves a partial
+# `server/node_modules` behind, which a directory test would accept. `--no-package-lock` keeps
+# an untracked `server/package-lock.json` out of the worktree. `--ignore-scripts` because a
+# manager may approve `make test` (docs/permission-allowlist.md § Test runs). A failed install
+# still fails the target with npm's own error.
 #
 # ⚠️ It hangs off `test`, not off `precommit`, because `test` is the single point every path
 # that runs the suites goes through — `make test` and `make precommit` alike. Wiring it into
 # both would be two homes for one rule.
+SERVER_DEPS_LOAD = cd server && node --input-type=module -e "await import('undici'); await import('@anthropic-ai/claude-agent-sdk'); await import('@modelcontextprotocol/sdk/server/index.js')"
+
 check-server-deps:
-	@test -d server/node_modules || { echo "server/node_modules is missing — the suites cannot load. Run: cd server && npm install --no-audit --no-fund"; exit 1; }
+	@if ! ($(SERVER_DEPS_LOAD)) 2>/dev/null; then \
+		echo "server dependencies are missing or incomplete — installing them"; \
+		(cd server && npm install --no-audit --no-fund --no-package-lock --ignore-scripts) && ($(SERVER_DEPS_LOAD)); \
+	fi
 	@echo "  server deps present"
 
 # The Python suite shells out to `claude-wrapper` for the ported helpers
@@ -332,12 +342,10 @@ test: check check-server-deps $(TEST_WRAPPER_BIN) $(TEST_FLEET_BOARD_BIN)
 # gone with the last `scripts/` script (`scripts/tests/` holds fixtures only; `make
 # check-py-count` reads 0), so the target runs the server suite alone.
 #
-# ⚠️ Requires `npm install --no-audit --no-fund` **inside `server/`** before the first run; CI
-# does exactly that at `.github/workflows/ci.yml:24-25` — the `run:` line and its
-# `working-directory: server` sibling. A fresh worktree carries no `server/node_modules`, so
-# `node --test` dies with `ERR_MODULE_NOT_FOUND: Cannot find package
-# '@anthropic-ai/claude-agent-sdk'` — while every `check-*` guard above still passes, which
-# reads as a broken test rather than a missing install.
+# `check-server-deps` installs the server dependencies when they are missing. Only a bare
+# `node --test` in a fresh worktree needs `npm install` **inside `server/`** first; without it,
+# it dies with `ERR_MODULE_NOT_FOUND: Cannot find package '@anthropic-ai/claude-agent-sdk'`,
+# which reads as a broken test rather than a missing install.
 #
 # ⚠️ **The directory is the part that bites, and the error does not name it.** There is no root
 # `package.json` in this repo (only `server/package.json`, lockfile `server/bun.lock`), so a
