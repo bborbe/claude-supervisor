@@ -37,8 +37,12 @@ type boardDir struct {
 }
 
 func (b Board) dirs() []boardDir {
+	tasksPath := b.TasksDir
+	if !filepath.IsAbs(tasksPath) {
+		tasksPath = filepath.Join(b.Vault, tasksPath)
+	}
 	return []boardDir{
-		{kind: "task", path: filepath.Join(b.Vault, b.TasksDir)},
+		{kind: "task", path: tasksPath},
 		{kind: "goal", path: filepath.Join(b.Vault, "24 Goals")},
 		{kind: "objective", path: filepath.Join(b.Vault, "22 Objectives")},
 		{kind: "topic", path: filepath.Join(b.Vault, "23 Topics")},

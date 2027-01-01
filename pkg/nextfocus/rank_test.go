@@ -329,6 +329,74 @@ var _ = Describe("the next-focus ranking port", func() {
 			Expect(keys).To(HaveLen(4))
 		})
 
+		It("auto-adds an on-disk priority-1 page when --tasks-dir is an absolute path", func() {
+			f := newRankFixture()
+			for _, name := range []string{
+				"ORB GBPJPY Weekly Review (W54)",
+				"ORB DE40 W54 Sunday Review and Extend Closing to W55",
+			} {
+				f.write("25 Tasks/"+name+".md", rankTask(name,
+					withTaskFields("priority: 1", `defer_date: "2027-01-09"`)))
+			}
+			absTasks := filepath.Join(f.vault, "25 Tasks")
+			rc, stdout, stderr := f.runRaw("--vault", f.vault, "--tasks-dir", absTasks,
+				"--now", rankDay, "--json", "--live", "3", "--target", "30")
+			Expect(rc).To(Equal(0), stderr)
+			var result nextfocus.RankResult
+			Expect(json.Unmarshal([]byte(stdout), &result)).To(Succeed(), stdout)
+			Expect(candidateNames(result.Added)).To(ConsistOf(
+				"ORB GBPJPY Weekly Review (W54)",
+				"ORB DE40 W54 Sunday Review and Extend Closing to W55",
+			))
+			Expect(candidateNames(result.Proposed)).To(BeEmpty())
+			for _, note := range result.Notes {
+				Expect(note).NotTo(ContainSubstring("no page for"))
+			}
+			weekly, err := os.ReadFile(filepath.Join(f.vault, "60 Periodic Notes", "Weekly", rankWeek+".md"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(weekly)).To(ContainSubstring("**Task:** [[ORB GBPJPY Weekly Review (W54)]]"))
+			Expect(string(weekly)).To(ContainSubstring(
+				"**Task:** [[ORB DE40 W54 Sunday Review and Extend Closing to W55]]"))
+		})
+
+		It("keeps a failed auto-add out of proposed[] and prints only a note, while alert and blocked-goal proposals keep their cards", func() {
+			f := newRankFixture()
+			f.addAlerts("#!/bin/bash\necho 'total active alerts: 1'\n" +
+				"echo 'KafkaLagHigh - consumer group is 5000 behind'\n")
+			f.write("24 Goals/Blocked Goal.md", rankTask("Blocked Goal",
+				withTaskFields("status: hold", "blocked_by: Some Bug Task")))
+			api := &extraRowsVaultAPI{
+				fixtureVaultAPI: &fixtureVaultAPI{vault: f.vault},
+				extra: map[string][]pkg.VaultAPIRow{
+					"task": {{
+						Title: "Ghost P1", Path: "25 Tasks/Ghost P1.md",
+						Status: "in_progress", Phase: "planning", Priority: 1,
+					}},
+				},
+			}
+			var stdout, stderr bytes.Buffer
+			rc := nextfocus.RankMain(f.defaultArgs(), nextfocus.MainDeps{
+				Stdout: &stdout, Stderr: &stderr, IsDir: isDirectory, VaultAPI: api,
+			})
+			Expect(rc).To(Equal(0), stderr.String())
+			var result nextfocus.RankResult
+			Expect(json.Unmarshal(stdout.Bytes(), &result)).To(Succeed(), stdout.String())
+			Expect(candidateNames(result.Added)).NotTo(ContainElement("Ghost P1"))
+			Expect(candidateNames(result.Proposed)).NotTo(ContainElement("Ghost P1"))
+			Expect(candidateNames(result.Proposed)).To(ContainElement(
+				"KafkaLagHigh - consumer group is 5000 behind"))
+			Expect(candidateNames(result.Proposed)).To(ContainElement("Blocked Goal"))
+			Expect(result.Render).NotTo(ContainSubstring("  - Ghost P1 —"))
+			found := false
+			for _, note := range result.Notes {
+				if strings.Contains(note, "auto-add Ghost P1") && strings.Contains(note, "no page for") {
+					found = true
+					Expect(result.Render).To(ContainSubstring("  note: " + note))
+				}
+			}
+			Expect(found).To(BeTrue(), "notes: %v", result.Notes)
+		})
+
 		It("keeps a card key stable across runs", func() {
 			f := newRankFixture()
 			f.write("24 Goals/Blocked Goal.md", rankTask("Blocked Goal",
@@ -426,7 +494,12 @@ var _ = Describe("the next-focus ranking port", func() {
 			f.write("25 Tasks/After The Rule.md", rankTask("After The Rule", withTaskFields("priority: 1")))
 			result := f.run()
 			Expect(candidateNames(result.Added)).NotTo(ContainElement("Deferred One"))
-			Expect(candidateNames(result.Proposed)).To(ContainElement("After The Rule"))
+			Expect(candidateNames(result.Proposed)).NotTo(ContainElement("Deferred One"))
+			// The rule note carries no `### N.` block, so After The Rule's auto-add is
+			// refused and printed as a note — proof the deferred section ended at the rule.
+			notes := strings.Join(result.Notes, "\n")
+			Expect(notes).To(ContainSubstring("auto-add After The Rule"))
+			Expect(notes).NotTo(ContainSubstring("Deferred One"))
 		})
 
 		It("resolves a deferred link regardless of filename case", func() {
@@ -822,14 +895,15 @@ var _ = Describe("the reserved slot and per-objective cap", func() {
 		f := newReservedFixture()
 		f.makePlan()
 		f.objective("Obj A", "50.0%")
-		f.goalLine("Goal A", "Obj A")
 		for i := 0; i < 3; i++ {
-			f.task("P1 Task "+string(rune('0'+i)), "Goal A", "1", "")
+			name := "Blocked Goal " + string(rune('0'+i))
+			f.write("24 Goals/"+name+".md",
+				"---\nstatus: hold\nphase: planning\nobjective: '[[Obj A]]'\nblocked_by: Some Bug Task\n---\n\n# "+name+"\n")
 		}
 		f.lineage(map[string]int{"Obj A": 0}, 10)
 		result := f.run()
-		Expect(candidateNames(result.Proposed)).To(Equal([]string{"P1 Task 0", "P1 Task 1"}))
-		Expect(result.ProposedWithheld).To(Equal([]string{"P1 Task 2"}))
+		Expect(candidateNames(result.Proposed)).To(Equal([]string{"Blocked Goal 0", "Blocked Goal 1"}))
+		Expect(result.ProposedWithheld).To(Equal([]string{"Blocked Goal 2"}))
 		Expect(result.Render).To(ContainSubstring("withheld at the per-objective cap (2)"))
 	})
 
@@ -837,7 +911,9 @@ var _ = Describe("the reserved slot and per-objective cap", func() {
 		f := newReservedFixture()
 		f.makePlan()
 		for i := 0; i < 3; i++ {
-			f.task("Free P1 "+string(rune('0'+i)), "", "1", "")
+			name := "Free Goal " + string(rune('0'+i))
+			f.write("24 Goals/"+name+".md",
+				"---\nstatus: hold\nphase: planning\nblocked_by: Some Bug Task\n---\n\n# "+name+"\n")
 		}
 		f.lineage(map[string]int{}, 10)
 		result := f.run()
