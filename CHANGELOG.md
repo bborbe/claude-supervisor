@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- chore: update github.com/bborbe/attention-controller to v0.189.5, github.com/bborbe/collection to v1.21.13, github.com/bborbe/errors to v1.7.5, github.com/bborbe/run to v1.13.4, github.com/bborbe/time to v1.27.34, github.com/bborbe/validation to v1.5.16, github.com/onsi/ginkgo/v2 to v2.35.0, github.com/onsi/gomega to v1.47.7, golang.org/x/sys to v0.51.0, golang.org/x/text to v0.45.0, mvdan.cc/sh/v3 to v3.15.0
+
 ## v0.619.10
 
 - **fix** — 9ee5439 install missing server dependencies in check-server-deps, 33e85fc repair incomplete server installs and guard their config, 4033ac2 refuse test runs when git ignores a runner config file, b699da9 compare runner config contents with HEAD
