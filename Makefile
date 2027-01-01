@@ -290,15 +290,22 @@ check-manager-allowlist: $(CHECK_BIN)
 # which is how they were read on 2026-10-14: a worker concluded the baseline was red and filed
 # a task against a repo that was green. The note below is a comment; this is what `make` prints.
 #
-# ⚠️ It installs nothing, deliberately. A check that reaches the network fails for reasons that
-# are not about the tree, and an `npm install` here would also drop an untracked
-# `server/package-lock.json` into every worktree that ran it.
+# It installs missing deps itself (2027-01-01): the github-update-go agent runs `make precommit`
+# in a fresh clone with no prior `npm install` (CI does that in a separate workflow step), so
+# failing the gate on an absent `server/node_modules` capped every update-go run for this repo
+# with `check-server-deps` exit 1. `--no-package-lock` keeps the untracked
+# `server/package-lock.json` out of the worktree; registry.npmjs.org is on the agent egress
+# allowlist. If the install itself fails, the target still fails and prints npm's error.
 #
 # ⚠️ It hangs off `test`, not off `precommit`, because `test` is the single point every path
 # that runs the suites goes through — `make test` and `make precommit` alike. Wiring it into
 # both would be two homes for one rule.
 check-server-deps:
-	@test -d server/node_modules || { echo "server/node_modules is missing — the suites cannot load. Run: cd server && npm install --no-audit --no-fund"; exit 1; }
+	@if [ ! -d server/node_modules ]; then \
+		echo "server/node_modules is missing — installing server dependencies"; \
+		(cd server && npm install --no-audit --no-fund --no-package-lock); \
+	fi
+	@test -d server/node_modules || { echo "server/node_modules is still missing after npm install — the suites cannot load"; exit 1; }
 	@echo "  server deps present"
 
 # The Python suite shells out to `claude-wrapper` for the ported helpers
