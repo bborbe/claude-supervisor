@@ -121,7 +121,10 @@ Pool Reports Its Queue Depth, Age and Time to Drain*):
 | Operator prompts per result | 1.9 (all work, 2026-W52) | 9 (18 prompts, 2 results) |
 | Time from approval to all tasks running | never started in 68.2 days | 61 minutes |
 
-Whether the postponed question counts in the standstill is not decided.
+Whether the postponed question counts in the standstill is not decided. The postponed question is
+about the runaway alert test that could have run during the wait for the monthly drain (about 55 h
+from 2026-12-29 18:04); it was asked on 2027-01-01 instead of 2026-12-29 and did not delay the
+trial, because the drain was needed anyway.
 
 ## 8. What changes
 
