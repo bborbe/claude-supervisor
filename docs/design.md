@@ -111,12 +111,46 @@ This is the intended behavior. It does not hold in every case today.
 | Does it cost too much attention? | Prompts to the operator per delivered result |
 | Is work restarted for nothing? | Restarts without a changed trigger |
 
+**First trial, 2026-12-28 23:40 to 2027-01-01 20:08 (92.5 hours)**, on one goal (*Every Agent Stage
+Pool Reports Its Queue Depth, Age and Time to Drain*):
+
+| Measure | Before | Trial |
+|---|---|---|
+| Avoidable standstill | 100% of 68.2 days (trial goal); at most 59% (all goals, 30 days) | about 10%: 9 h of 92.5 h; about 70% if the postponed question counts |
+| Results delivered | 0 | 2 of 3 tasks, 3 of 4 criteria |
+| Operator prompts per result | 1.9 (all work, 2026-W52) | 9 (18 prompts, 2 results) |
+| Time from approval to all tasks running | never started in 68.2 days | 61 minutes |
+
+Whether the postponed question counts in the standstill is not decided. The postponed question is
+about the runaway alert test that could have run during the wait for the monthly drain (about 55 h
+from 2026-12-29 18:04); it was asked on 2027-01-01 instead of 2026-12-29 and did not delay the
+trial, because the drain was needed anyway.
+
 ## 8. What changes
 
-**Proposed first step, kept small:** try *approve the goal once, with its plan* (flow step 2) on
-**one** goal, with the commands that exist today. The approval names what is allowed, what is
-excluded and a budget. Compare standstill and prompts with the numbers from before. No code changes
-for it.
+**First trial (2026-12-28 23:40 to 2027-01-01 20:08):** the proposed first step — *approve the
+goal once, with its plan* (flow step 2) on **one** goal, with the commands that exist today; the
+approval names what is allowed, what is excluded and a budget; no code changes for it — ran on
+*Every Agent Stage Pool Reports Its Queue Depth, Age and Time to Drain*. Approving the plan once
+worked, but it did not start the work by itself. The readings are in section 7. On 2027-01-01 the
+operator decided: **adjust — fix the causes, then one more trial** (card
+`09b751f5864108460fa22b83b6d3a0d6`). The approach is not in use for all goals, and the second
+trial's goal is not chosen yet.
+
+**Decided by the operator on 2027-01-01, for the second trial, not built yet:** the four causes the
+first trial showed, each with its fix:
+
+| Cause in the first trial | Fix | Code |
+|---|---|---|
+| A worker was reopened while its operator card was open, although its date had not changed | An open operator card holds the worker even when its date is reached; its own task, before the second trial starts | yes |
+| The trial goal slept and its manager never came back | The trial goal gets the operator's flag together with the plan approval; only flagged goals reopen by themselves (operator, 2026-11-15) | no |
+| The manager did not see the trial: it watched only its own tasks | It reads the log of the trial goal at least once a day and logs each event, without waiting for a wake-up | no |
+| Questions came late or twice | The plan card lists every risky step and every question known in advance; each task passes its readiness audit first | no |
+
+**Built during the first trial:**
+
+- a safety hook that hangs refuses quickly instead of blocking for ten minutes
+- a reopened task already in execution skips the readiness audit (operator, 2026-12-29)
 
 **Decided by the operator on 2026-12-28, not built yet:** inside an approved plan, one worker per
 *part* of a box instead of one per box, and all missing tasks created at once instead of one per
@@ -133,6 +167,18 @@ most 3 goal managers per topic, never past the fleet's manager ceiling.
 - one common guard against restarts without a reason (R5)
 - health measured by finished rounds (R9)
 - no fixed fleet round, only events and a slow catch-up pass
+- a wait's trigger must be one that something really watches, not only one that is named (R4):
+  parked workers were reopened late several times (7, 7 and 13 minutes, then 3 h 14 min), and one
+  wait on automated tests would never have ended
+- before the approval card goes out, each task needs a row that names its box (R3)
+- a reopened worker should not audit its plan again in the planning step; the readiness audit
+  already skips it
+- a card states everything its command does, and related steps are asked together (R7 asks
+  production steps one by one); production steps made up most of the prompts
+- a deploy service with an outdated checkout reports success and deploys the old version, which
+  cost one extra restart card each time
+- a criterion that needs a rare real event (a monthly drain) decides the end date of the whole
+  goal; the plan should say so before the approval
 
 ## 9. Details
 
