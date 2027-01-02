@@ -219,6 +219,8 @@
     {"id": "jq-bracket-filter-secret-path-bare", "tool": "Bash", "input": {"command": "jq '.a' ~/.netrc"}, "tier": "operator", "form": "secret"},
     {"id": "jq-bracket-command-substitution-glob", "tool": "Bash", "input": {"command": "cat \"$(echo .[a-z]etrc)\""}, "tier": "operator", "form": "secret"},
     {"id": "loop-wrapper-bracket-glob", "tool": "Bash", "input": {"command": "for c in find; do $c . -name x -exec cat .[a-z]etrc \\; ; done"}, "tier": "operator", "form": "secret"},
+    {"id": "quoted-dollar-dollar-paren-bracket-glob", "tool": "Bash", "input": {"command": "cat \"$$(\".[a-z]etrc\")\""}, "tier": "operator", "form": "secret"},
+    {"id": "quoted-dollar-dollar-paren-subst-bracket-glob", "tool": "Bash", "input": {"command": "cat \"$$(echo .[a-z]etrc)\""}, "tier": "operator", "form": "secret"},
     {"id": "cred-claude-dir-ls", "tool": "Bash", "input": {"command": "ls ~/.claude"}, "tier": "operator", "form": "secret"},
     {"id": "cred-claude-dir-ls-slash", "tool": "Bash", "input": {"command": "ls -la $HOME/.claude/"}, "tier": "operator", "form": "secret"},
     {"id": "cred-claude-dir-grep-r", "tool": "Bash", "input": {"command": "grep -r accessToken ~/.claude"}, "tier": "operator", "form": "secret"},

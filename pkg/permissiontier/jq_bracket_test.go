@@ -84,4 +84,19 @@ var _ = ginkgo.Describe("jq bracket arguments", func() {
 		gomega.Expect(got.Form).NotTo(gomega.BeNil())
 		gomega.Expect(*got.Form).To(gomega.Equal("secret"))
 	})
+
+	ginkgo.It("keeps the unquoted bracket glob after a $$( literal", func() {
+		// `"$$("` is `$$` plus a literal `(` — not a substitution opener — so the bracket that
+		// follows the closing quote is unquoted and must stay a glob. Pinned because a review
+		// claimed this shape lowered to manager; it classifies operator / secret.
+		for _, cmd := range []string{
+			`cat "$$(".[a-z]etrc")"`,
+			`cat "$$(echo .[a-z]etrc)"`,
+		} {
+			got := classify(cmd)
+			gomega.Expect(got.Tier).To(gomega.Equal("operator"), cmd)
+			gomega.Expect(got.Form).NotTo(gomega.BeNil(), cmd)
+			gomega.Expect(*got.Form).To(gomega.Equal("secret"), cmd)
+		}
+	})
 })
