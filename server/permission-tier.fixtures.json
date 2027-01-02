@@ -369,6 +369,11 @@
     {"id": "prod-readonly-kubectlprod", "tool": "Bash", "input": {"command": "kubectlprod -n prod get pods"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-branch-env", "tool": "Bash", "input": {"command": "BRANCH=prod git -C /srv/nuke-prod status"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-kubectl-mixed-semi", "tool": "Bash", "input": {"command": "kubectlnukeprod -n prod get pods; kubectlnukeprod -n prod delete pod x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-secret-path", "tool": "Bash", "input": {"command": "kubectlnukeprod -n prod get pods .env"}, "tier": "operator", "form": "secret"},
+    {"id": "prod-readonly-uniq-settings", "tool": "Bash", "input": {"command": "kubectlnukeprod -n prod get pods | uniq /srv/nuke-prod/.claude/settings.json"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-sort-o-hook", "tool": "Bash", "input": {"command": "kubectlnukeprod -n prod get pods | sort -o /srv/nuke-prod/.claude/hooks/x.sh"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-attr-source", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod --attr-source=/tmp/x log -1"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-prod-path-operand", "tool": "Bash", "input": {"command": "git -C /tmp log /srv/nuke-prod"}, "tier": "operator", "form": "prod"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]

@@ -5,6 +5,8 @@
 package permissiontier
 
 import (
+	"strings"
+
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
 )
@@ -151,7 +153,7 @@ var _ = ginkgo.Describe("the read-only prod rule", func() {
 		ginkgo.Entry("git branch create", "git -C /srv/nuke-prod branch newbranch", "operator", "prod"),
 		ginkgo.Entry("git -c config injection", "git -c core.fsmonitor=/tmp/x -C /srv/nuke-prod status", "operator", "prod"),
 		ginkgo.Entry("git --output", "git -C /srv/nuke-prod status --output=/tmp/x", "operator", "prod"),
-		ginkgo.Entry("git secret path", "git -C /srv/nuke-prod log --oneline -- .env", "operator", "prod"),
+		ginkgo.Entry("git secret path", "git -C /srv/nuke-prod log --oneline -- .env", "operator", "secret"),
 		ginkgo.Entry("git variable", "git -C /srv/nuke-prod status $X", "operator", "prod"),
 		ginkgo.Entry("git redirect", "git -C /srv/nuke-prod status > /tmp/out", "operator", "prod"),
 		ginkgo.Entry("git without a prod path", "git status -sb", "manager", ""),
@@ -179,10 +181,10 @@ var _ = ginkgo.Describe("the read-only prod rule", func() {
 		ginkgo.Entry("pipe to grep", "kubectlnukeprod -n prod get pods | grep x", "manager", ""),
 		ginkgo.Entry("pipe to tail", "kubectlnukeprod -n prod get pods | tail -5", "manager", ""),
 		ginkgo.Entry("pipe to wc", "kubectlnukeprod -n prod get pods | wc -l", "manager", ""),
-		ginkgo.Entry("pipe to sort uniq head", "kubectlnukeprod -n prod get pods | sort | uniq | head -3", "manager", ""),
+		ginkgo.Entry("pipe to sort uniq head", "kubectlnukeprod -n prod get pods | sort | uniq | head -3", "operator", "prod"),
 		ginkgo.Entry("pipe to cut", "git -C /srv/nuke-prod log --oneline -1 | cut -d' ' -f1", "manager", ""),
 		ginkgo.Entry("and echo", "kubectlnukeprod -n prod get pods && echo ok", "manager", ""),
-		ginkgo.Entry("semicolon date", "kubectlnukeprod -n prod get pods; date", "manager", ""),
+		ginkgo.Entry("semicolon date", "kubectlnukeprod -n prod get pods; date", "operator", "prod"),
 		// further findings from review round 2.
 		ginkgo.Entry("git --git-dir= names the checkout", "git --git-dir=/srv/nuke-prod/.git status", "operator", "prod"),
 		ginkgo.Entry("git --git-dir names the checkout", "git --git-dir /srv/nuke-prod/.git status", "operator", "prod"),
@@ -196,5 +198,120 @@ var _ = ginkgo.Describe("the read-only prod rule", func() {
 			"kubectlnukeprod -n prod get \"a\\\"b\"*", "operator", "prod"),
 		ginkgo.Entry("quoted glob behind an escaped quote stays manager",
 			"kubectlnukeprod -n prod get \"a\\\"*\"", "manager", ""),
+		// review round 3: master's write-target check stays in force for plain filters.
+		ginkgo.Entry("uniq writing settings.json",
+			"kubectlnukeprod -n prod get pods | uniq /srv/nuke-prod/.claude/settings.json", "operator", "prod"),
+		ginkgo.Entry("uniq writing a hook file",
+			"kubectlnukeprod -n prod get pods | uniq /srv/nuke-prod/.claude/hooks/x.sh", "operator", "prod"),
+		ginkgo.Entry("sort -o writing settings.json",
+			"kubectlnukeprod -n prod get pods | sort -o /srv/nuke-prod/.claude/settings.json", "operator", "prod"),
+		ginkgo.Entry("sort -o writing a hook file",
+			"kubectlnukeprod -n prod get pods | sort -o /srv/nuke-prod/.claude/hooks/x.sh", "operator", "prod"),
+		ginkgo.Entry("uniq with an output file", "kubectlnukeprod -n prod get pods | uniq /tmp/out",
+			"operator", "prod"),
+		ginkgo.Entry("sort abbreviated --outp=", "kubectlnukeprod -n prod get pods | sort --outp=/tmp/x",
+			"operator", "prod"),
+		ginkgo.Entry("date is not a plain filter", "kubectlnukeprod -n prod get pods | date +%s",
+			"operator", "prod"),
+		// review round 3: --attr-source stays operator; only -C names the prod checkout.
+		ginkgo.Entry("git --attr-source= refused", "git -C /srv/nuke-prod --attr-source=/tmp/x log -1",
+			"operator", "prod"),
+		ginkgo.Entry("git --attr-source names prod path", "git --attr-source=/srv/nuke-prod status",
+			"operator", "prod"),
+		ginkgo.Entry("git --attr-source= dev stays manager", "git --attr-source=/srv/nuke-dev status",
+			"manager", ""),
+		ginkgo.Entry("git prod path only as operand", "git -C /tmp log /srv/nuke-prod", "operator", "prod"),
+		ginkgo.Entry("git prod path only as status operand", "git -C /tmp status /srv/nuke-prod",
+			"operator", "prod"),
+		ginkgo.Entry("git prod path without -C", "git status /srv/nuke-prod", "operator", "prod"),
+		ginkgo.Entry("git -C prod with other operand", "git -C /srv/nuke-prod log /tmp/other", "manager", ""),
+		// review round 3: kubectl credential path words keep the secret form.
+		ginkgo.Entry("kubectl secret path word .env", "kubectlnukeprod -n prod get pods .env",
+			"operator", "secret"),
+		ginkgo.Entry("kubectl secret path word absolute", "kubectlnukeprod -n prod get pods /srv/nuke-prod/.env",
+			"operator", "secret"),
+		ginkgo.Entry("kubectl secret path word id_rsa", "kubectlnukeprod -n prod get pods id_rsa",
+			"operator", "secret"),
+		ginkgo.Entry("kubectl secret path word .claude.json", "kubectlnukeprod -n prod get pods .claude.json",
+			"operator", "secret"),
 	)
+})
+
+// readOnlyProdManagerCommands are the table's manager-grade commands: the parity test below
+// proves the same command with the prod wrapper swapped for the dev wrapper (or the prod
+// checkout for the dev checkout) also grades manager, so the new rule never grades manager a
+// command the dev equivalent would refuse.
+var readOnlyProdManagerCommands = []string{
+	"kubectlnukeprod -n agent get pods",
+	"kubectlnukeprod -n prod get pods",
+	"kubectlnukeprod -n agent get pods -o wide",
+	"kubectlnukeprod -n agent get pods -o name",
+	"kubectlnukeprod -n agent logs deploy/x --tail=10",
+	"kubectlnukeprod -n prod logs deploy/k8s-apply --tail=100",
+	"kubectlnukeprod -n agent top pods",
+	"kubectlnukeprod version",
+	"kubectlnukeprod api-resources",
+	"kubectlnukeprod -n monitoring get --raw " +
+		"\"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=up\"",
+	"kubectlnukeprod get --raw " +
+		"\"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/rules\"",
+	"git -C /srv/nuke-prod status -sb",
+	"git -C /srv/nuke-prod log --oneline -1",
+	"git -C /srv/nuke-prod log --stat -3",
+	"git -C /srv/nuke-prod branch --show-current",
+	"git -C /srv/nuke-prod branch --list 'fix/*'",
+	"git -C /srv/nuke-prod rev-parse HEAD",
+	"git -C /srv/nuke-prod describe --tags",
+	"git -C /srv/nuke-prod ls-files",
+	"kubectlnukeprod -n prod get pods | head -3",
+	"git -C /srv/nuke-prod status -sb | head -3",
+	"kubectlnukeprod -n prod get pods && kubectlnukeprod -n prod logs deploy/x --tail=5",
+	"kubectlnukeprod -n prod get pods; kubectlnukeprod -n prod get pods",
+	"git -C /srv/nuke-prod status -sb; git -C /srv/nuke-prod log --oneline -1",
+	"kubectlnukeprod -n prod get pods; git -C /srv/nuke-prod status -sb",
+	"kubectlnukeprod -n prod get pods 2>&1",
+	"kubectlnukeprod -n prod get pods 2>/dev/null",
+	"kubectlnukeprod -nprod get pods",
+	"kubectlnukeprod -n prod get pods -owide",
+	"kubectlnukeprod -n prod get pods --output=wide",
+	"kubectlnukeprod -n monitoring get --raw " +
+		"\"/api/v1/namespaces/monitoring/services/victoriametrics:8428/proxy/api/v1/query?query=up\"",
+	"kubectlnukeprod -n prod get pods -l \"app=x\"",
+	"kubectlnukeprod -n prod logs -f deploy/x",
+	"kubectlnukeprod -n prod logs -w deploy/x",
+	"kubectlnukeprod -n prod get pods -w",
+	"git -C /srv/nuke-prod log --format=%H -1",
+	"git -C /srv/nuke-prod branch --format='%(refname)'",
+	"git -C /srv/nuke-prod branch --sort=-committerdate",
+	"git -C /srv/nuke-prod status --short",
+	"git status -sb",
+	"kubectlnukeprod -n prod get pods | grep x",
+	"kubectlnukeprod -n prod get pods | tail -5",
+	"kubectlnukeprod -n prod get pods | wc -l",
+	"git -C /srv/nuke-prod log --oneline -1 | cut -d' ' -f1",
+	"kubectlnukeprod -n prod get pods && echo ok",
+	"git --attr-source=/srv/nuke-dev status",
+	"git -C /srv/nuke-prod log /tmp/other",
+	"kubectlnukeprod -n prod get \"a\\\"*\"",
+}
+
+// devEquivalent swaps the prod wrapper for the dev wrapper and the prod checkout for the dev
+// checkout.
+func devEquivalent(cmd string) string {
+	dev := strings.ReplaceAll(cmd, "kubectlnukeprod", "kubectlnukedev")
+	dev = strings.ReplaceAll(dev, "-n prod", "-n dev")
+	return strings.ReplaceAll(dev, "/srv/nuke-prod", "/srv/nuke-dev")
+}
+
+var _ = ginkgo.Describe("the read-only prod rule dev parity", func() {
+	ginkgo.It("grades the dev equivalent of every manager command manager", func() {
+		for _, cmd := range readOnlyProdManagerCommands {
+			verdict := TierFor("Bash", map[string]any{"command": cmd}, nil, Context{})
+			gomega.Expect(verdict.Tier).To(gomega.Equal("manager"), cmd)
+			dev := devEquivalent(cmd)
+			devVerdict := TierFor("Bash", map[string]any{"command": dev}, nil, Context{})
+			gomega.Expect(devVerdict.Tier).To(gomega.Equal("manager"),
+				"dev equivalent %q of %q", dev, cmd)
+		}
+	})
 })

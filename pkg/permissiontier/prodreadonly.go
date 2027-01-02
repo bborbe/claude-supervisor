@@ -100,11 +100,11 @@ var (
 )
 
 // prodReadOnlyFilters are the plain filters a read-only prod command may be piped or chained
-// into. Any other segment (alias, trap, export, a function, cd, …) keeps the command at its
-// master grade.
+// into. None of them can write a file or start a program. Any other segment (alias, trap,
+// export, a function, cd, sort, uniq, date, …) keeps the command at its master grade.
 var prodReadOnlyFilters = map[string]bool{
-	"head": true, "tail": true, "grep": true, "sort": true, "uniq": true,
-	"wc": true, "cut": true, "tr": true, "echo": true, "date": true,
+	"head": true, "tail": true, "grep": true, "wc": true,
+	"cut": true, "tr": true, "echo": true,
 }
 
 // prodReadOnlyCommand reports whether the whole command is a read-only prod command the
@@ -159,6 +159,17 @@ func plainFilterSegment(seg string, env map[string]string, argv []string) bool {
 	}
 	form, err := segmentForm(env, argv, cleanArgv, globArgv, rawGlob, seg, 0)
 	return err == nil && form == ""
+}
+
+// segmentArgNamesSecret reports whether any argument after the command word names a credential
+// path (directly or as a glob).
+func segmentArgNamesSecret(argv []string) bool {
+	for _, arg := range argv[1:] {
+		if secretPathHits(arg) || GlobHitsSecret(arg) {
+			return true
+		}
+	}
+	return false
 }
 
 // prodReadOnlySegment reports whether one segment is a plainly written read-only command on
@@ -281,6 +292,9 @@ func plainReadOnlyText(seg string) bool {
 // nukeProdReadOnlyKubectl reports whether a `kubectlnukeprod` invocation only reads.
 func nukeProdReadOnlyKubectl(argv []string) bool {
 	args := argv[1:]
+	if segmentArgNamesSecret(argv) {
+		return false
+	}
 	verb := kubectlVerbGuess(args)
 	if verb == "" || !kubectlReadOnlyVerbs[verb] {
 		return false
@@ -425,14 +439,28 @@ func prometheusRawAllowed(raw string) bool {
 }
 
 // prodCheckoutReadOnlyGit reports whether a git invocation is a read-only command in a `*-prod`
-// checkout. The prod form must come from the checkout path in git's own arguments.
+// checkout. The prod form must come from the value of git's `-C` global option; an operand or
+// any other argument naming a prod path does not name the checkout.
 func prodCheckoutReadOnlyGit(argv []string) bool {
 	inProd := false
-	for _, arg := range argv[1:] {
-		if prodPath.MatchString(arg) {
-			inProd = true
-			break
+	for i := 1; i < len(argv); i++ {
+		arg := argv[i]
+		if arg == "-C" {
+			if i+1 < len(argv) && prodPath.MatchString(argv[i+1]) {
+				inProd = true
+			}
+			i++
+			continue
 		}
+		if arg == "--namespace" || arg == "--attr-source" {
+			i++
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			continue
+		}
+		// The subcommand and its operands carry no checkout path.
+		break
 	}
 	if !inProd {
 		return false
@@ -462,7 +490,7 @@ func gitReadOnlyInvocation(argv []string) bool {
 				return false
 			}
 			i += 2
-		case strings.HasPrefix(arg, "--namespace=") || strings.HasPrefix(arg, "--attr-source="):
+		case strings.HasPrefix(arg, "--namespace="):
 			i++
 		case arg == "--no-pager" || arg == "-P" || arg == "--paginate" ||
 			arg == "--no-optional-locks" || arg == "--literal-pathspecs" ||

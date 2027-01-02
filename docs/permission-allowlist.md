@@ -133,15 +133,18 @@ checkouts — also joined by plain pipes, `&&` or `;`. It loosens two shapes and
   `port-forward`, `annotate`, …), `-o yaml`/`-o json`, any secret read, and
   `kubectlprod`/`kubectlsmallprod` stay `operator`.
 - **`git` in a `*-prod` checkout** — a metadata-only subcommand (`status`, `log`, `branch`,
-  `rev-parse`, `describe`, `ls-files`) whose own arguments name the prod path
-  (`git -C /srv/nuke-prod …`). `show`, `diff` and `blame` print file contents and stay
+  `rev-parse`, `describe`, `ls-files`) whose `-C` value names the prod path
+  (`git -C /srv/nuke-prod …`; a prod path in any other argument does not name the checkout).
+  `show`, `diff` and `blame` print file contents and stay
   `operator`, as does `log` carrying a content or signature flag (`-p`, `--patch`, `-u`, `-S`,
   `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`, `--ext-diff`, `--textconv`,
   `-c`/`--combined`, `--remerge-diff`, `--diff-merges`, `-m`, `--full-diff`, `--unified`,
   `--binary`, `--check`, `--show-signature`, a `%G` format, including bundled short flags like
   `-up`), `status -v`/`--verbose` (prints the diff), `branch` in anything but listing mode,
-  `--output`, `-c`/`--config-env`/`--exec-path`/`--attr-source`, a credential path (also behind
-  a `<rev>:` object prefix, `HEAD:.env`), and an expansion.
+  `--output`, `-c`/`--config-env`/`--exec-path`/`--attr-source` (both `--attr-source=x` and
+  `--attr-source x`), a credential path (also behind a `<rev>:` object prefix, `HEAD:.env`),
+  and an expansion. A credential path word in a kubectl or git argument (`.env`, `id_rsa`,
+  `.claude.json`) grades `operator`/`secret`, not `prod`.
 
 A segment counts only when it is a **literal** command: outside quotes the segment may carry
 only letters, digits, spaces and the few characters the allowed commands need (`- _ . / : = ,
@@ -154,14 +157,19 @@ spelled unquoted (any `> file`, `>| file`, `2>file`, `< file`, a quoted `2>"&1"`
 `operator`). Every other form keeps the grade it has on master. The manager grade is decided for
 the **whole command**, not per segment: it applies only when every segment of a plain pipe, `&&`
 or `;` chain is a literal allow-listed prod command or a plain filter from the closed list
-(`head`, `tail`, `grep`, `sort`, `uniq`, `wc`, `cut`, `tr`, `echo`, `date`) that master grades
-`manager`; any other segment — an alias, a trap, an `export`, a function, a `cd`, a `tee`, a
-filter naming a prod path — keeps the command at its master grade. In git only `-C` names the
+(`head`, `tail`, `grep`, `wc`, `cut`, `tr`, `echo`) that master grades `manager` — none of them
+can write a file or start a program; `sort`, `uniq` and `date` are not plain filters and keep
+the command at its master grade (as does `sort -o`/`--outp=`, `uniq` with an output file) — any
+other segment — an alias, a trap, an `export`, a function, a `cd`, a `tee`, a filter naming a
+prod path — keeps the command at its master grade. The rule lifts only the `prod` form of an allowed prod read;
+master's other checks — the settings and hook write targets, secret, unverifiable — stay in
+force for every segment. In git only `-C` names the
 checkout (`--git-dir` and `--work-tree` stay `operator`); a version-qualified secret operand in
 a comma list (`pods,secrets.v1`) is refused. A command string carried by another command
 (`alias`, `trap`, `bash -c`, `eval`, `env -S`, `xargs`, `watch`, a function body) is never given
-the new manager grade: a prod command inside it stays `operator` (an alias or trap carrying one
-is `operator`/`prod`), and the rest keeps its master grade. The measured Prometheus `for` loop
+the new manager grade: a prod command inside it stays `operator`, and an alias or trap carrying
+one is `operator`/`prod` (tightened from master's `manager`, which does not look inside an
+alias or trap value); every other carried string keeps its master grade. The measured Prometheus `for` loop
 stays with the operator. The rule is exercised by `server/permission-tier.fixtures.json`
 (`prod-readonly-*`, `measured-*`) and the table test in `pkg/permissiontier/prodreadonly_test.go`.
 

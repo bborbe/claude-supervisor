@@ -591,13 +591,13 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			}
 		}
 	}
-	if depth == 0 && prodReadOnlyCommand(lexed.Segments) {
-		// The operator's limit of 2027-01-02, narrowed by the operator decision of
-		// 2027-01-02 15:12: the manager grade is decided for the whole command. It applies
-		// only when every segment is a plainly written read-only prod command or a plain
-		// filter from the closed list; any other segment keeps the command's master grade.
-		return "", nil
-	}
+	// The operator's limit of 2027-01-02, narrowed by the operator decision of
+	// 2027-01-02 15:12: the manager grade is decided for the whole command. It applies
+	// only when every segment is a plainly written read-only prod command or a plain
+	// filter from the closed list. A true result lifts exactly one verdict — the "prod"
+	// form of a segment that is an allowed prod read — and every other check of master
+	// (settings and hook write targets, secret, unverifiable, …) stays in force.
+	allowProdRead := depth == 0 && prodReadOnlyCommand(lexed.Segments)
 	loops := make([]loopBinding, 0, 2)
 	for _, seg := range lexed.Segments {
 		env, argv, writes, err := SegmentWords(seg)
@@ -740,8 +740,19 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			}
 		}
 		form, err := segmentForm(env, argv, cleanArgv, globArgv, rawGlob, seg, depth)
-		if err != nil || form != "" {
-			return form, err
+		if err != nil {
+			return "", err
+		}
+		if form == "prod" && (head == nukeProdWrapper || head == "git") && segmentArgNamesSecret(argv) {
+			// A credential path word in a prod read keeps the secret form master's prod check
+			// would otherwise mask.
+			return "secret", nil
+		}
+		if form == "prod" && allowProdRead && prodReadOnlySegment(seg, env, argv) {
+			form = ""
+		}
+		if form != "" {
+			return form, nil
 		}
 	}
 	return "", nil
