@@ -504,7 +504,26 @@ func (e *openExecutor) applyOpenDecision(
 		verdict.Message == "" {
 		verdict.Message = "taken over from " + decision.TakeoverFrom
 	}
+	if decision.StaleSessionID != "" && verdict.Branch == OpenBranchCreate {
+		verdict.Message = joinMessages(verdict.Message, staleSessionMessage(decision))
+	}
 	return verdict
+}
+
+// staleSessionMessage says why the recorded session was not resumed.
+func staleSessionMessage(decision OpenDecision) string {
+	return fmt.Sprintf(
+		"started a new session: the recorded one (%s) was created on %s and has no transcript here",
+		shortSessionID(decision.StaleSessionID), sessionOrigin(decision.StaleSessionHost),
+	)
+}
+
+// joinMessages appends a message to one the verdict may already carry.
+func joinMessages(first, second string) string {
+	if first == "" {
+		return second
+	}
+	return first + "; " + second
 }
 
 // applyOpenBranch performs the side effect the decision selected.

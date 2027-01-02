@@ -297,6 +297,8 @@ type OpenDecision struct {
 	// this exact id with the new one, so the next tick sees the live session
 	// instead of the dead id.
 	StaleSessionID string
+	// StaleSessionHost is where StaleSessionID was created; empty means unknown.
+	StaleSessionHost string
 	// Shipping reports a task's `shipping: true`.
 	Shipping bool
 	// OperatorNamed reports `flag: true` set by an opening actor.
@@ -760,8 +762,10 @@ func allowForeignWork(decision *OpenDecision, facts OpenRowFacts) bool {
 	}
 	if work.CurrentJob != "" {
 		return refuseOpen(decision, OpenReasonJobRunning, fmt.Sprintf(
-			"cluster job %s is still working on %q", work.CurrentJob, name))
+			"cluster job %s is still working on %q (session created on %s)",
+			work.CurrentJob, name, sessionOrigin(work.SessionHost)))
 	}
+	decision.StaleSessionHost = work.SessionHost
 	if !work.assignedElsewhere() {
 		return true
 	}
@@ -770,8 +774,9 @@ func allowForeignWork(decision *OpenDecision, facts OpenRowFacts) bool {
 		return true
 	}
 	return refuseOpen(decision, OpenReasonForeignAssignee, fmt.Sprintf(
-		"%q is assigned to %s and its session ran on another machine — taking it over "+
-			"needs the operator's answer on an attention card", name, work.Assignee))
+		"%q is assigned to %s and its session was created on %s — taking it over "+
+			"needs the operator's answer on an attention card",
+		name, work.Assignee, sessionOrigin(work.SessionHost)))
 }
 
 // decideManagerBranch handles a goal or topic with no recorded id: a live

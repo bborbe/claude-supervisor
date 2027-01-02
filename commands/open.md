@@ -281,7 +281,7 @@ the contract does not have.
 | `jump` | `↪️ jumped — <vault>/<kind> "<name>" · window <window_id> · pane <pane_id>` |
 | `live` | `🔒 LIVE — <vault>/<kind> "<name>" · <session_id> · live, nothing opened` |
 | `resume` | `♻️ resumed <session_id-prefix> — <vault>/<kind> "<name>" · path <headless\|tab>` |
-| `create` | `🆕 created <session_id-prefix> — <vault>/<kind> "<name>" · path <headless\|tab>` |
+| `create` | `🆕 created <session_id-prefix> — <vault>/<kind> "<name>" · path <headless\|tab>[ · <message>]` |
 | `yours` | `👤 YOURS — <name> · role: manager, nothing opened` |
 | `refused` | `⛔ REFUSED — <name> · <reason> · <message> · <remedy>` |
 | `in-progress` | `⏳ IN PROGRESS — <name> · the open outlived the 45 s budget; the daemon keeps opening it — re-run to read its live state` |
@@ -292,9 +292,8 @@ Also print, per row: `role` with `role_source` when it is not `on-disk`, `mode`,
 `mode_source: override` means the flag decided the mode, not the row — say so, and name the
 requested mode. `window_key` / `window_id` are set only when `path` is `tab`.
 
-⚠️ **A verdict's `message` on an opened tab is not a failure** — it is the best-effort note about
-a start command that timed out. The tab is open; the branch stays `create`/`resume`. Report the
-message and let the operator re-arm the loop.
+⚠️ **A `message` on an opened tab is not a failure**: print it in full. It says a start command
+timed out (the tab is open; let the operator re-arm the loop) or names the old session's host.
 
 ⚠️ **A short verdict list is a bug, not a filter.** The contract returns exactly one verdict per
 request row. If the counts differ, say so and stop — never open a row to "fix" it.
