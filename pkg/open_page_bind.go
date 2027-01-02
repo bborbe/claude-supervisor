@@ -36,7 +36,7 @@ type OpenPageBinder interface {
 	) (*OpenBind, error)
 }
 
-// vaultCLIPageBinder binds a goal page through `vault-cli goal get/set`, so the
+// vaultCLIPageBinder binds a page through `vault-cli <kind> get/set`, so the
 // ownership rule stays in one implementation — vault-cli owns it, and a second
 // frontmatter writer here would fork it into two that can drift.
 type vaultCLIPageBinder struct {

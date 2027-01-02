@@ -7,9 +7,14 @@ package pkg
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/bborbe/errors"
 )
+
+// openForeignWorkTimeout bounds the whole owner read. Without it a hung
+// vault-cli would keep the row's in-flight claim until the daemon restarts.
+const openForeignWorkTimeout = 30 * time.Second
 
 // OpenForeignWork says who a page belongs to and whether a cluster job is on it.
 //
@@ -47,12 +52,13 @@ type OpenForeignWorkReader interface {
 // read costs three short processes, and only for a row whose recorded id is
 // about to be abandoned.
 type vaultCLIForeignWorkReader struct {
-	runner CommandRunner
+	runner  CommandRunner
+	timeout time.Duration
 }
 
 // NewVaultCLIForeignWorkReader returns a reader that runs `vault-cli`.
 func NewVaultCLIForeignWorkReader(runner CommandRunner) OpenForeignWorkReader {
-	return &vaultCLIForeignWorkReader{runner: runner}
+	return &vaultCLIForeignWorkReader{runner: runner, timeout: openForeignWorkTimeout}
 }
 
 // Read returns the page's owner, its running job and the current user. Any
@@ -61,6 +67,8 @@ func (r *vaultCLIForeignWorkReader) Read(
 	ctx context.Context,
 	vault, kind, name string,
 ) (OpenForeignWork, error) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
 	assignee, err := r.run(ctx, "--vault", vault, kind, "get", name, "assignee")
 	if err != nil {
 		return OpenForeignWork{}, err

@@ -193,7 +193,7 @@ type goalBindRunner struct {
 func (r *goalBindRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	call := append([]string{name}, args...)
 	r.calls = append(r.calls, call)
-	// argv layout: [vault-cli, --vault, <vault>, <goal|task>, <sub>, ...]
+	// argv layout: [vault-cli, --vault, <vault>, <goal|task|topic>, <sub>, ...]
 	if len(call) >= 5 && (call[3] == "goal" || call[3] == "task" || call[3] == "topic") {
 		if err, ok := r.errOn[call[4]]; ok {
 			return nil, err

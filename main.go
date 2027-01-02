@@ -1869,7 +1869,7 @@ func mountOpenSurface(
 		"",
 		spawnDirectory,
 		ownerResolver,
-		// Stamps a goal manager's page at open time, before its start commands
+		// Stamps the opened row's page at open time, before its start commands
 		// run, so a start command that never lands cannot cost the stamp.
 		pkg.NewVaultCLIPageBinder(pkg.ExecCommandRunner{}),
 	)

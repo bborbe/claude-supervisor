@@ -135,7 +135,7 @@ var openRemedies = map[string]string{
 	OpenReasonForeignAssignee: "ask the assignee, or post an attention card for the operator to answer this row " +
 		"(attention-ask post) and re-run with force and that card",
 	OpenReasonJobRunning:      "wait for the cluster job to end (it clears current_job), then re-run",
-	OpenReasonOwnerUnreadable: "make `vault-cli <kind> get` work for this page, then re-run",
+	OpenReasonOwnerUnreadable: "make `vault-cli <kind> get` for this page and `vault-cli config current-user` work, then re-run",
 	OpenReasonPageFinished:    "nothing to do: the page is finished; open it by hand with /supervisor:open, or set its status back to in_progress",
 }
 
@@ -313,6 +313,10 @@ type OpenDecision struct {
 	// ParkOverride is the park a `force` open overrode; nil otherwise. The
 	// executor records it in the verdict message and one log line.
 	ParkOverride *OpenPark
+	// TakeoverFrom is the assignee whose page an approved `force` open takes
+	// over; empty otherwise. The executor records it in the verdict message and
+	// one log line.
+	TakeoverFrom string
 }
 
 // OpenWindow is the WezTerm window a tab row resolved to.
@@ -761,6 +765,7 @@ func allowForeignWork(decision *OpenDecision, facts OpenRowFacts) bool {
 		return true
 	}
 	if facts.Row.Force && facts.TakeoverApproved != nil && facts.TakeoverApproved() {
+		decision.TakeoverFrom = work.Assignee
 		return true
 	}
 	return refuseOpen(decision, OpenReasonForeignAssignee, fmt.Sprintf(

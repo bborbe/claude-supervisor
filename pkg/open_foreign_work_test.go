@@ -8,6 +8,7 @@ import (
 	"context"
 	stderrors "errors"
 	"strings"
+	"time"
 
 	"github.com/onsi/ginkgo/v2"
 	"github.com/onsi/gomega"
@@ -205,6 +206,28 @@ var _ = ginkgo.Describe("vault-cli foreign-work reader", func() {
 	}
 })
 
+// hangingRunner blocks until its context ends, like a vault-cli stuck on I/O.
+type hangingRunner struct{}
+
+func (hangingRunner) Run(ctx context.Context, _ string, _ ...string) ([]byte, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+var _ = ginkgo.Describe("vault-cli foreign-work reader on a hung vault-cli", func() {
+	ginkgo.It("gives up with an error", func() {
+		gomega.Expect(openForeignWorkTimeout).To(gomega.BeNumerically(">", 0))
+		reader := &vaultCLIForeignWorkReader{runner: hangingRunner{}, timeout: time.Millisecond}
+		done := make(chan error, 1)
+		go func() {
+			_, err := reader.Read(context.Background(), "v1", OpenKindTask, "T")
+			done <- err
+		}()
+		gomega.Eventually(done, 5*time.Second).Should(
+			gomega.Receive(gomega.MatchError(context.DeadlineExceeded)))
+	})
+})
+
 // fixedForeignWork is a reader with one fixed answer.
 type fixedForeignWork struct {
 	work OpenForeignWork
@@ -261,6 +284,16 @@ var _ = ginkgo.Describe("open executor foreign-work guard", func() {
 		expectNothingOpened(f.executor.OpenTick(context.Background(), []OpenRow{row})[0])
 	})
 
+	ginkgo.It("reports a finished page on a tick as finished, not as someone else's", func() {
+		writeOpenPage(f.dir, openTaskTestFolder, "T", "role: agent", "status: completed",
+			"claude_session_id: "+openExecTestUUID(51))
+
+		verdict := f.executor.OpenTick(context.Background(), []OpenRow{openTaskRow("T")})[0]
+
+		gomega.Expect(verdict.Reason).To(gomega.Equal(OpenReasonPageFinished))
+		gomega.Expect(reader.rows).To(gomega.BeEmpty())
+	})
+
 	ginkgo.It("takes over when the operator answered the card of an unparked row", func() {
 		f.operatorCard.answered["card-1"] = true
 		row := openTaskRow("T")
@@ -272,5 +305,8 @@ var _ = ginkgo.Describe("open executor foreign-work guard", func() {
 		gomega.Expect(verdict.Branch).To(gomega.Equal(OpenBranchCreate))
 		gomega.Expect(f.headless.requests).To(gomega.HaveLen(1))
 		gomega.Expect(f.headless.requests[0].ReplaceSessionID).To(gomega.Equal(openExecTestUUID(51)))
+		gomega.Expect(verdict.Message).To(gomega.ContainSubstring("alice"))
+		gomega.Expect(strings.Join(f.logs.lines, "\n")).To(gomega.ContainSubstring(
+			`open takes over "v1/task/T" from "alice"`))
 	})
 })

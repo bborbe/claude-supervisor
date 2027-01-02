@@ -46,22 +46,23 @@ wrapper executes those rules. It does not re-decide them.
 | `window_key`, `window_id` | role-map key and id; set only when `path` is `tab` |
 | `session_id`, `pane_id` | set when known |
 | `start_failed` | `true` when a tab (resume or create) opened but its start command never reached the pane; the row is not "opened" — it failed to start |
-| `bind` | the endpoint's own page bind — a task row or a goal tab row — or `null`; see below |
+| `bind` | the endpoint's own page bind — a task row, or a goal or topic tab row — or `null`; see below |
 | `reason`, `remedy` | set only when `branch` is `refused`, or with `start_failed` (reason `start-failed`) |
 | `message` | free text: the refusal's detail, or a best-effort start-command note on an opened tab |
 
 A field that is not decided for a row (a row refused at the page read has no role yet) is the empty string; `window_id` is null unless the row opened a tab.
 
 `bind` is an object `{task, session_id, action}` — plus `error` when `action` is `failed` — or
-`null` when the row bound nothing (a topic tab row, a refused row, an open that named no page, or
-an empty session id). The `task` field carries the row's subject, so on a goal tab row it is the
-goal's title.
-`action` is `stamped` (the page had no `claude_session_id`, so the endpoint wrote it), `appended`
+`null` when the row bound nothing (a refused row, an open that named no page, or
+an empty session id). The `task` field carries the row's subject, so on a goal or topic tab row it
+is the page's title.
+`action` is `stamped` (the page had no `claude_session_id`, or one with no transcript here that
+the open abandoned, so the endpoint wrote the new id), `appended`
 (the page already carried a `claude_session_id` — this session's own child, or another session's —
 so the endpoint wrote nothing) or `failed` (with `error` set; the child is already live, so a bind
-failure never fails the open). **Both task and goal tab rows bind**; a topic row does not. No
+failure never fails the open). **Task, goal and topic tab rows all bind.** No
 `metrics_sessions` entry is written on either arm — on a task that entry stays with
-`/vault-cli:work-on-task`, one writer per field, and a goal page has no metrics subcommand at all.
+`/vault-cli:work-on-task`, one writer per field, and a goal or topic page has no metrics subcommand at all.
 
 **Goal tab rows bind.** A goal manager's page stamp used to depend entirely on its
 `/vault-cli:work-on-goal` start turn, and that turn may never run — measured 2026-11-23 20:51:49,
@@ -185,7 +186,8 @@ leaves the page's id unchanged:
 - `job-running` — the page's `current_job` is set, so a cluster job is still on it. No override.
 - `foreign-assignee` — `assignee` is set and differs from `vault-cli config current-user`. Only
   `force: true` with an attention card the operator answered for this row takes it over
-  (the card rules are listed under the park gate below); the operator's flag alone does not.
+  (the card rules are listed under the park gate below); the operator's flag alone does not. The
+  verdict message and one log line name the previous assignee.
 - `owner-unreadable` — one of those values could not be read. The guard fails closed.
 
 The values are read fresh through `vault-cli`, never from the row's page projection, which does not
