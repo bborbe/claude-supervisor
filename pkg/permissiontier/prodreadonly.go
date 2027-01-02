@@ -624,6 +624,68 @@ func functionBodyExport(args []string) bool {
 	return false
 }
 
+// envSplitNeedsEnvPrefix reports whether an `env -S` split string begins with env options
+// (after leading whitespace or an assignment), so classifying it needs the `env ` prefix for
+// the options to be stripped.
+func envSplitNeedsEnvPrefix(split string) bool {
+	toks, err := splitWords(split)
+	if err != nil {
+		return true
+	}
+	for _, tok := range toks {
+		if envPattern.MatchString(tok) {
+			continue
+		}
+		return strings.HasPrefix(tok, "-")
+	}
+	return false
+}
+
+// escapeCommentHashes backslash-escapes a `#` at a word start outside quotes: env splits its
+// -S string without shell comments, so `env -S 'git … log --format # -p'` passes `#` and `-p`
+// to git, and re-reading the string as shell text must not drop the words after the `#`.
+func escapeCommentHashes(s string) string {
+	var b strings.Builder
+	var quote byte
+	prev := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			b.WriteByte(c)
+			if c == quote {
+				quote = 0
+			} else if c == '\\' && quote == '"' && i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+			}
+			prev = c
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+			b.WriteByte(c)
+		case '\\':
+			b.WriteByte(c)
+			if i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+			}
+		case '#':
+			if prev == 0 || prev == ' ' || prev == '\t' || prev == '\n' ||
+				prev == ';' || prev == '|' || prev == '&' || prev == '(' || prev == ')' {
+				b.WriteString(`\#`)
+			} else {
+				b.WriteByte(c)
+			}
+		default:
+			b.WriteByte(c)
+		}
+		prev = c
+	}
+	return b.String()
+}
+
 // shellWordRest returns the segment text after its first shell word (quotes and backslash
 // escapes respected), so a loop body's own quoting survives the bound-word substitution.
 func shellWordRest(seg string) string {

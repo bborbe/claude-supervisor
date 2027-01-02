@@ -196,8 +196,10 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   attached-value flag like `env -uFOO -S '…'`, a nested `env -i env -S '…'`, a GNU long-option
   abbreviation (`env --split`, `env --spl`, `--uns`, `--chd`, `--a`) or a value option
   (`--unset`, `--chdir`, `--argv0`), and an option-only split string (`env -S '-i' '…'`,
-  `env -S '--' '…'`) with the command in the following arguments; an expansion-named export with
-  a value like `export $X=x` is refused too) — stays `operator`; a `watch` command string is
+  `env -S '--' '…'`, also after leading whitespace or an assignment: `env -S ' -i …'`,
+  `env -S 'FOO=1 -- …'`) with the command in the following arguments; a `#` at a word start in
+  the split string is literal to env and is escaped so the words after it are still classified;
+  an expansion-named export with a value like `export $X=x` is refused too) — stays `operator`; a `watch` command string is
   classified like a command of its own (`watch 'git …; git push --force …'` is `operator`; a
   read-only prod `watch` stays `manager`); and an expansion stays `operator`.
   An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments

@@ -690,11 +690,12 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			// follow it): classify it like a command of its own, or a glob/export/alias/trailing
 			// flag inside it would be missed. The `env ` prefix lets the env options the split
 			// string starts with (`-i`, `--`) be stripped like any other env invocation.
-			splitCmd := split
-			if strings.HasPrefix(split, "-") {
-				// The split string starts with env options (`-i`, `--`): let the env parser
-				// strip them before the command word.
-				splitCmd = "env " + split
+			splitCmd := escapeCommentHashes(split)
+			if envSplitNeedsEnvPrefix(split) {
+				// The split string starts with env options (`-i`, `--`, possibly after leading
+				// whitespace or an assignment): let the env parser strip them before the
+				// command word.
+				splitCmd = "env " + splitCmd
 			}
 			if form, err := ClassifyBash(splitCmd, depth+1); err != nil || form != "" {
 				return form, err

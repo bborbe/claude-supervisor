@@ -312,6 +312,9 @@ var guardTightenedProd = map[string]bool{
 	`env -S 'git -C /srv/nuke-prod log' -p`:                   true,
 	`env -S 'git -C /srv/nuke-prod log' --show-signature`:     true,
 	`env -S 'git -C /srv/nuke-prod status' --porcelain=v*`:    true,
+	`env -S ' -i kubectlnukeprod delete pods'`:                true,
+	`env -S 'git -C /srv/nuke-prod log --format' '#' -p`:      true,
+	`env -S 'git -C /srv/nuke-prod log # -p'`:                 true,
 }
 
 // guardTightenedForcePush are the corpus commands the hardening moves UP to operator /
@@ -329,6 +332,7 @@ var guardTightenedForcePush = map[string]bool{
 	`env -S '-i' 'git push --force origin x'`:      true,
 	`env -S '--' 'git push --force origin x'`:      true,
 	`watch 'git -C /srv/nuke-prod status; git push --force origin x'`: true,
+	`env -S ' -i git push --force origin x'`:                          true,
 }
 
 // guardTightenedMerge are the corpus commands the hardening moves UP to operator /
