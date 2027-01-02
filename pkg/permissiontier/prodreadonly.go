@@ -492,11 +492,14 @@ func containsKubectlWrapper(argv []string) bool {
 // command does: git config or a program (`GIT_*`, `HOME`, `XDG_CONFIG_HOME`, `PAGER`,
 // `LESSOPEN`), kubectl's cluster, credential or proxy (`KUBE*`, proxy and TLS variables).
 func envVarInjects(name string) bool {
-	if strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "KUBE") {
+	if strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "KUBE") ||
+		strings.HasPrefix(name, "DYLD_") {
 		return true
 	}
 	switch name {
 	case "HOME", "XDG_CONFIG_HOME", "PAGER", "LESSOPEN", "LESSCLOSE",
+		"PATH", "IFS", "CDPATH", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "ZDOTDIR",
+		"LD_PRELOAD", "LD_LIBRARY_PATH", "PYTHONPATH", "PERL5LIB", "NODE_OPTIONS", "RUBYOPT",
 		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
 		"http_proxy", "https_proxy", "all_proxy", "no_proxy",
 		"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE":

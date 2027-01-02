@@ -403,6 +403,11 @@ func segmentForm(
 			if err != nil || form != "" {
 				return form, err
 			}
+			if ProdReadOnly(env, rest) {
+				// xargs appends words from stdin to the command line, so a read-only prod
+				// command under it can pick up extra flags (`-o yaml`, `--raw`, `--server`).
+				return "prod", nil
+			}
 		}
 		if cmd, ok := xargsCommand(cleanArgv); ok {
 			if form := ownDaemonInstallForm(cmd); form != "" {
@@ -497,6 +502,12 @@ func segmentForm(
 						return "", err
 					}
 				}
+			}
+			if form == "" && (base == "xargs" || base == "parallel" ||
+				(base == "find" && strings.Contains(seg, "{}"))) && ProdReadOnly(env, raw[i:]) {
+				// xargs, parallel and `find -exec … {}` append arguments at run time, so a
+				// read-only prod command under them can pick up extra flags.
+				return "prod", nil
 			}
 			if form != "" {
 				return form, nil

@@ -162,14 +162,18 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   program injection) — any leading environment assignment on the read-only prod command is
   refused, because a loader or startup variable (`LD_PRELOAD`, `DYLD_*`, `BASH_ENV`, …) can turn
   a read into code execution — an `export`/`declare` of a `GIT_*`/`KUBE*`/`HOME`/`XDG_CONFIG_HOME`
-  /`PAGER`/proxy/TLS variable (an expansion-named `export $X` included), or a
+  /`PAGER`/proxy/TLS/`PATH`/`DYLD_*`/`LD_PRELOAD`/`BASH_ENV` variable (an expansion-named
+  `export $X` included), or a
   `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s allexport` that exports a later assignment,
   in an earlier segment or a loop bound word — stays `operator`, and an expansion stays
   `operator`.
 
-A redirect target is a write (`>` and bash's clobber `>|` alike; an escaped `\>` is a literal
-word, so a `|` after it is still a pipe): a target that names a prod path (including one equal
-to another argument), carries an expansion or a glob stays `operator`. Anything else that names a prod
+A redirect target is a write (`>` and bash's clobber `>|` alike, a backslash-newline line
+continuation between `>` and `|` included; an escaped `\>` is a literal word, so a `|` after it
+is still a pipe): a target that names a prod path (including one equal to another argument),
+carries an expansion or a glob stays `operator`. A read-only prod command under a wrapper that
+appends arguments at run time (`xargs`, `parallel`, `find -exec … {}`) gets no exemption and
+stays `operator`. Anything else that names a prod
 path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`,
 and a compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised
 by `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test
