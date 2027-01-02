@@ -12,6 +12,14 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - chore: update github.com/bborbe/attention-controller to v0.189.5, github.com/bborbe/collection to v1.21.13, github.com/bborbe/errors to v1.7.5, github.com/bborbe/run to v1.13.4, github.com/bborbe/time to v1.27.34, github.com/bborbe/validation to v1.5.16, github.com/onsi/ginkgo/v2 to v2.35.0, github.com/onsi/gomega to v1.47.7, golang.org/x/sys to v0.51.0, golang.org/x/text to v0.45.0, mvdan.cc/sh/v3 to v3.15.0
 
+## v0.619.12
+
+- fix: **a worker whose own operator question is open is no longer woken or reopened by the flagged tick.** The tick nudged an idle worker and reopened its row while the worker's own unanswered attention card was still open, when its last message carried no `⏰ Ends:` line (measured 2027-01-02: worker `b045f1c5` ended its turn at 00:18:36 on `approve: card 2553faa9…`, the stop path kept it, and the tick nudged it at 00:20:31 while the card stayed unanswered until 00:29:23). `parkedGate.ownOpenQuestion` checks the attention store before the closer is read and holds the row under `parked-on-card` while its own session has an open card that still asks the operator something — an `approve` / `pick` card with no `answered_at`; a settled permission card still shown open (`answered_at` set), an `ack` / `routine` card and another session's card hold nothing, and an unreadable store fails open as before. `pkg/parked_gate.go`, `docs/parked-waits.md`. Task: d594a21f-0880-4419-927a-1df5a4a34907
+
+## v0.619.11
+
+- **fix** — 59e31a5 stop reading a quoted bracket in a jq argument as a secret glob, f0780b1 keep a bracket inside a command substitution a glob, f5969b8 keep the loop-resolved glob view unmasked
+
 ## v0.619.10
 
 - **fix** — 9ee5439 install missing server dependencies in check-server-deps, 33e85fc repair incomplete server installs and guard their config, 4033ac2 refuse test runs when git ignores a runner config file, b699da9 compare runner config contents with HEAD

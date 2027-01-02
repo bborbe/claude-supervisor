@@ -206,6 +206,14 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	if row.SessionID == "" || !uuidPattern.MatchString(row.SessionID) {
 		return "", false
 	}
+	// The row's own open question is checked BEFORE the closer, because a worker
+	// whose last message names no `⏰ Ends:` is still waiting on the operator: it
+	// ended its turn on an `approve:` / `pick —` card. The stop path already keeps
+	// that worker (`keeping worker — open-card`); waking it back up or reopening
+	// its row re-runs work the operator has not released yet.
+	if reason, held := g.ownOpenQuestion(ctx, row); held {
+		return reason, true
+	}
 	closer := g.closerText(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
 	if closer == "" {
 		return "", false
@@ -250,6 +258,61 @@ func (g *parkedGate) Hold(ctx context.Context, row FlaggedRow) (string, bool) {
 	return g.holdOrRecord(ctx, row, declaration, observation, closer)
 }
 
+// questionClass reports whether an attention card's interrupt class asks the
+// operator for a decision: `approve` or `pick`. `ack` and `routine` cards only
+// inform, and an absent class is not a decision.
+func questionClass(class string) bool {
+	return class == "approve" || class == "pick"
+}
+
+// ownOpenQuestion reports whether the row's own session has an open attention
+// card that still asks the operator something.
+//
+// The card is the one the session posted when its turn ended on a waiting verb
+// (`approve:`, `pick —`, `you run:`, `review:`): the worker waits on the
+// operator, so the tick must not wake it or reopen its row until the card is
+// answered — whatever the closer's last line says, and in particular when it
+// carries no `⏰ Ends:` line at all.
+//
+// Three exclusions keep the hold from freezing a row it should not:
+//   - A card the store already holds an answer for (`answered_at` set) is
+//     settled even while it still reads open: the store keeps a permission
+//     answer open until an arm observes delivery. The answer is on its way, so
+//     the card holds nothing.
+//   - An `ack` / `routine` card only informs and is not a question; nor is a
+//     card with no class, which is not a decision.
+//   - A card naming another session's producer id is not the row's own question.
+//
+// A reader that cannot list cards, or a store that cannot be read, holds
+// nothing: the tick behaves as it did before this check existed, so an
+// unreadable store can never freeze every row.
+func (g *parkedGate) ownOpenQuestion(ctx context.Context, row FlaggedRow) (string, bool) {
+	lister, ok := g.Cards.Cards.(OpenCardsLister)
+	if !ok {
+		return "", false
+	}
+	cards, err := lister.OpenCards(ctx)
+	if err != nil {
+		if g.Logf != nil {
+			g.Logf("parked gate: own-card read failed row=%s: %v", row.Key(), err)
+		}
+		return "", false
+	}
+	for _, card := range cards {
+		if card.ProducerID != row.SessionID {
+			continue
+		}
+		if card.AnsweredAt != "" || card.Answer != nil {
+			continue
+		}
+		if !questionClass(card.InterruptClass) {
+			continue
+		}
+		return string(ParkedOnCard), true
+	}
+	return "", false
+}
+
 // Declaration returns the row's classified `⏰ Ends:` declaration. It reads the
 // session's event tail and runs no probe, so it is side-effect-free.
 func (g *parkedGate) Declaration(_ context.Context, row FlaggedRow) (ParkedDeclaration, bool) {
@@ -272,6 +335,11 @@ func (g *parkedGate) Declaration(_ context.Context, row FlaggedRow) (ParkedDecla
 func (g *parkedGate) Evaluate(ctx context.Context, row FlaggedRow) (string, bool) {
 	if row.SessionID == "" || !uuidPattern.MatchString(row.SessionID) {
 		return "", false
+	}
+	// Same own-card hold as Hold, so the read endpoint reports the verdict the
+	// tick reaches.
+	if reason, held := g.ownOpenQuestion(ctx, row); held {
+		return reason, true
 	}
 	closer := g.closerText(filepath.Join(g.SessionsDir, row.SessionID, sessionEventsName))
 	if closer == "" {
