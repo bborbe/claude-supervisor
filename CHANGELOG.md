@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **a worker whose own operator question is open is no longer woken or reopened by the flagged tick.** The tick nudged an idle worker and reopened its row while the worker's own unanswered attention card was still open, when its last message carried no `⏰ Ends:` line (measured 2027-01-02: worker `b045f1c5` ended its turn at 00:18:36 on `approve: card 2553faa9…`, the stop path kept it, and the tick nudged it at 00:20:31 while the card stayed unanswered until 00:29:23). `parkedGate.ownOpenQuestion` checks the attention store before the closer is read and holds the row under `parked-on-card` while its own session has an open card that still asks the operator something — an `approve` / `pick` card with no `answered_at`; a settled permission card still shown open (`answered_at` set), an `ack` / `routine` card and another session's card hold nothing, and an unreadable store fails open as before. `pkg/parked_gate.go`, `docs/parked-waits.md`. Task: d594a21f-0880-4419-927a-1df5a4a34907
+
 ## v0.619.11
 
 - **fix** — 59e31a5 stop reading a quoted bracket in a jq argument as a secret glob, f0780b1 keep a bracket inside a command substitution a glob, f5969b8 keep the loop-resolved glob view unmasked

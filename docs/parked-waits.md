@@ -70,6 +70,36 @@ with an open box is held by that gate, which also posts an escalation card once
 `# Progress` has not moved for `progressStallThreshold`. The park gate runs
 first, so holding here would shadow the card; those rows are left to it.
 
+## The row's own open question holds it
+
+Before the closer is read at all, the gate asks the attention store whether the
+row's own session posted an open card that still asks the operator something.
+When it has, the row is held under `parked-on-card` — whether or not its last
+message names the card and whether or not it carries an `⏰ Ends:` line.
+
+This is the other half of the stop path's `keeping worker — open-card`: a worker
+that ended its turn on an `approve:` / `pick —` / `you run:` / `review:` card is
+waiting on the operator, so the tick must neither nudge its idle child nor
+reopen its row. The closer's wording is not consulted — a worker that writes
+`⏰ Next: operator answers card …` without an `⏰ Ends:` line is waiting just the
+same (measured 2027-01-02: worker `b045f1c5` was nudged two minutes after its
+turn ended, while its card stayed unanswered for nine minutes more).
+
+Three exclusions keep the hold narrow:
+
+- **A card the store already holds an answer for does not hold.** `answered_at`
+  set means settled even while the card still reads open — the store keeps a
+  permission answer open until an arm observes delivery. A manager-answered
+  permission card (measured `c88d51b2…`, `f49259f5…`) holds nobody.
+- **Only an `approve` or `pick` card is a question.** An `ack` or `routine` card
+  only informs, and a card with no class is not a decision.
+- **A card whose producer id is another session** is not the row's own question.
+
+An unreadable store, or a reader that cannot list cards, holds nothing: the tick
+behaves as it did before this check existed, so a broken store can never freeze
+every row. This check runs before the closer, so it also holds a row whose
+session event stream is missing.
+
 ## The four classes
 
 Classification follows a fixed precedence — card, then pull request, then clock,
