@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: opening a task, goal or topic whose session has no transcript here now says where that session was created, from the page's `claude_session_host` (`k8s/nukedev`, a laptop's short hostname, or `an unknown host`). A fresh session, a `job-running` refusal and a `foreign-assignee` refusal all name it. The host never decides an open, and an unreadable one counts as unknown. Task: 8f46f9fd-0394-4bc2-9bfd-46078640db6e
+
 ## v0.619.14
 
 - fix: **opening a page whose session ran on another machine no longer takes over work that is still someone else's, and a topic no longer stays stuck on a dead session id.** A recorded `claude_session_id` with no local transcript already opened a fresh session for a task or goal; a topic kept resuming the dead id because the page bind had no topic verb. Topics now create fresh, replace the id and jump to a live manager if one exists. Before any id is replaced, the open reads `assignee` and `current_job`: a page assigned to another user is refused `foreign-assignee` unless the operator answered its card, a page with a running cluster job is refused `job-running`, and a failed read is refused `owner-unreadable`.

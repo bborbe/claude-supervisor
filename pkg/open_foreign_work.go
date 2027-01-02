@@ -30,6 +30,18 @@ type OpenForeignWork struct {
 	// CurrentJob is the page's `current_job`. agent-task-executor writes the job
 	// name when it spawns the job and clears it when the job ends.
 	CurrentJob string
+	// SessionHost is the page's `claude_session_host`: the machine or cluster that
+	// created the recorded session. Empty means unknown. It only explains why the
+	// id cannot be resumed here and never decides anything.
+	SessionHost string
+}
+
+// sessionOrigin names where a recorded session was created, for a message.
+func sessionOrigin(host string) string {
+	if host == "" {
+		return "an unknown host"
+	}
+	return host
 }
 
 // assignedElsewhere reports whether the page names an assignee who is not the
@@ -49,7 +61,7 @@ type OpenForeignWorkReader interface {
 // ⚠️ It deliberately does not take the values from OpenPage.Fields. Four builders
 // fill that map (request, tick, reconcile, subject reader) and none carries
 // `assignee` or `current_job`, so a guard on it would silently never fire. The
-// read costs three short processes, and only for a row whose recorded id is
+// read costs four short processes, and only for a row whose recorded id is
 // about to be abandoned.
 type vaultCLIForeignWorkReader struct {
 	runner  CommandRunner
@@ -63,7 +75,9 @@ func NewVaultCLIForeignWorkReader(runner CommandRunner) OpenForeignWorkReader {
 
 // Read returns the page's owner, its running job and the current user. Any
 // failed read is an error, so the caller can refuse rather than guess. The `--`
-// keeps a title that starts with a dash from being parsed as an option.
+// keeps a title that starts with a dash from being parsed as an option. The
+// session's host is the exception: it only explains, so a failed read of it leaves
+// it unknown instead of blocking the open.
 func (r *vaultCLIForeignWorkReader) Read(
 	ctx context.Context,
 	vault, kind, name string,
@@ -86,7 +100,13 @@ func (r *vaultCLIForeignWorkReader) Read(
 		// Without the current user "ours" cannot be told from "someone else's".
 		return OpenForeignWork{}, errors.Errorf(ctx, "vault-cli config current-user is empty")
 	}
-	return OpenForeignWork{Assignee: assignee, CurrentUser: user, CurrentJob: job}, nil
+	host, err := r.run(ctx, "--vault", vault, kind, "get", "--", name, "claude_session_host")
+	if err != nil {
+		host = ""
+	}
+	return OpenForeignWork{
+		Assignee: assignee, CurrentUser: user, CurrentJob: job, SessionHost: host,
+	}, nil
 }
 
 // run executes one vault-cli read as an argv, never a shell.
