@@ -129,7 +129,10 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   the write flag `--cache-dir` are refused), no operand naming a secret (`secret`, `secrets`,
   `secret/x`, `secrets/x`, comma lists like `pods,secrets`), `describe` of a ConfigMap (`cm`,
   `cm.v1`, `configmap.v1`) or Secret refused because `describe` prints the data values
-  (`describe -f`/`--filename` refused too — it describes the objects in the file), `-o` only
+  (`describe -f`/`--filename` refused too — it describes the objects in the file), `-n prod
+  <kubectl verb>` is the kubectl namespace only when the kubectl wrapper is the program
+  (`kubectl*` at argv[0], or argv[1] after a wrapper value like `timeout 8`), never to a token
+  that merely ends in `kubectl` (`--kubeconfig=/tmp/kubectl`), `-o` only
   `wide` or `name`, and one
   `get --raw` only for a GET of the Prometheus query or rules API through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
@@ -152,9 +155,10 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `--output`/`--ext-diff`/`--textconv` and any `-c`, `--config-env` or `--exec-path` option are
   refused, a credential path is refused directly and behind a `<rev>:` object prefix
   (`HEAD:.env`, `:.env`), a `GIT_*`, `HOME` or `XDG_CONFIG_HOME` environment variable (config or
-  program injection) — an `export`/`declare` of one, or a `set -a`/`set -o allexport` that
-  exports a later assignment, in an earlier segment or a loop bound word — stays `operator`, and
-  an expansion stays `operator`.
+  program injection) — an `export`/`declare` of one (an expansion-named `export $X` included), or
+  a `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s allexport` that exports a later
+  assignment, in an earlier segment or a loop bound word — stays `operator`, and an expansion
+  stays `operator`.
 
 A redirect target is a write: a target that names a prod path (including one equal to another
 argument), carries an expansion or a glob stays `operator`. Anything else that names a prod

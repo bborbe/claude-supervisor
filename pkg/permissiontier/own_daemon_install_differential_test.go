@@ -254,24 +254,43 @@ var quotedBracketLowered = map[string]bool{
 	`jq '.x | map(.)[]' f.json`:   true,
 }
 
-// readOnlyProdLowered is the set of corpus commands the read-only prod rule of 2027-01-02 lowers
-// from operator to manager: the Bash fixture commands that name `kubectlnukeprod` or a `*-prod`
-// path and are declared `manager` in the shared fixture. Tying the allowance to the fixture's
-// own expectation keeps the differential guard tight — a command the fixture does not declare
-// manager cannot move down.
-func readOnlyProdLowered() map[string]bool {
-	lowered := map[string]bool{}
-	for _, testCase := range loadFixture() {
-		if testCase.Tool != "Bash" || testCase.Tier != "manager" {
-			continue
-		}
-		command, ok := testCase.Input["command"].(string)
-		if !ok || command == "" || !readOnlyProdShape(command) {
-			continue
-		}
-		lowered[command] = true
-	}
-	return lowered
+// readOnlyProdLowered is the explicit set of corpus commands the read-only prod rule of
+// 2027-01-02 lowers from operator to manager: a read-only `kubectlnukeprod` command or a
+// metadata-only `git` in a `*-prod` checkout. Listed here rather than derived from the
+// fixture, so a fixture mistake cannot widen the differential guard.
+var readOnlyProdLowered = map[string]bool{
+	"kubectlnukeprod -n prod get pods": true,
+	"for w in kubectlquant kubectlnukedev kubectlnukeprod; do printf '%s: ' \"$w\"; timeout 8 $w -n default get ns --request-timeout=5s >/dev/null 2>&1 && echo UP || echo DOWN; done": true,
+	"for c in \"kubectlnukeprod -n prod get pods\"; do $c; done":           true,
+	"for c in \"timeout 8 kubectlnukeprod -n prod get pods\"; do $c; done": true,
+	"kubectlnukeprod -n agent get pods":                                    true,
+	"kubectlnukeprod -n agent describe pod agent-0":                        true,
+	"kubectlnukeprod -n prod logs deploy/k8s-apply --tail=100":             true,
+	"kubectlnukeprod -n agent top pods":                                    true,
+	"kubectlnukeprod api-resources":                                        true,
+	"kubectlnukeprod version":                                              true,
+	"kubectlnukeprod -n agent get pods -o wide":                            true,
+	"kubectlnukeprod -n agent get pods -o name":                            true,
+	"kubectlnukeprod -n monitoring get --raw \"/api/v1/namespaces/monitoring/pods/prometheus-0:9090/proxy/api/v1/query?query=up\"":   true,
+	"kubectlnukeprod -n monitoring get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=$Q\"": true,
+	"kubectlnukeprod get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/rules\"":                        true,
+	"kubectlnukeprod get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/label/__name__/values\"":        true,
+	"git -C /srv/nuke-prod status -sb":                                                          true,
+	"git -C /srv/nuke-prod log --oneline -1":                                                    true,
+	"git -C /srv/nuke-prod branch --show-current":                                               true,
+	"git -C /srv/nuke-prod branch -a":                                                           true,
+	"git -C /srv/nuke-prod branch --list 'fix/*'":                                               true,
+	"git -C /srv/nuke-prod rev-parse HEAD":                                                      true,
+	"git -C /srv/nuke-prod describe --tags":                                                     true,
+	"git -C /srv/nuke-prod ls-files":                                                            true,
+	"kubectlnukeprod -n prod get pods; kubectlnukeprod -n prod logs deploy/k8s-apply --tail=10": true,
+	"git -C /srv/nuke-prod status -sb; git -C /srv/nuke-prod log --oneline -1":                  true,
+	"attention-ask poll 2553faa96be57d124977721c111c02f5 2>&1 | head -5; echo ---; kubectlnukeprod -n prod get pods -l app=k8s-apply 2>&1 | tail -3; kubectlnukeprod -n prod logs deploy/k8s-apply --tail=100 2>/dev/null | grep -E \"checkout HEAD|stage 'prod'\" | tail -3": true,
+	"kubectlnukeprod get alerts": true,
+	"for QRY in 'kube_statefulset_status_replicas_ready{namespace=\"agent\", statefulset=\"github-release-watcher\"}' 'kafka_consumer_current_offset{app=\"github-release-watcher\",kubernetes_namespace=\"agent\"}' 'github_api_calls_total{service=\"github-release-watcher\", outcome=\"success\"}' 'agent_job_last_run_timestamp_seconds{status=\"failed\"}' 'ALERTS{alertname=~\"GithubReleaseWatcher.*\"}'; do echo \"Q: $QRY\"; Q=$(python3 -c \"import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))\" \"$QRY\"); kubectlnukeprod -n monitoring get --raw \"/api/v1/namespaces/monitoring/pods/prometheus-0:9090/proxy/api/v1/query?query=$Q\" 2>/dev/null | python3 -c 'import json,sys'; done": true,
+	"kubectlnukeprod -n monitoring get --raw=/api/v1/namespaces/monitoring/pods/prometheus-0:9090/proxy/api/v1/query?query=up": true,
+	"git -C /srv/nuke-prod log --stat -3":        true,
+	"timeout 8 kubectlnukeprod -n prod get pods": true,
 }
 
 // guardTightened are the corpus commands the 2027-01-02 hardening moves UP to operator /
@@ -286,7 +305,6 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 		baseline := loadBaseline()
 		entries := loadAllowlist()
 		corpus := differentialCorpus()
-		prodLowered := readOnlyProdLowered()
 		movedDown := map[string]bool{}
 		movedUp := map[string]bool{}
 		for _, cmd := range corpus {
@@ -302,7 +320,7 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				movedDown[cmd] = true
 				continue
 			}
-			if base == "operator" && verdict.Tier == "manager" && prodLowered[cmd] {
+			if base == "operator" && verdict.Tier == "manager" && readOnlyProdLowered[cmd] {
 				gomega.Expect(verdict.Form).To(gomega.BeNil(), "command %q", cmd)
 				movedDown[cmd] = true
 				continue
@@ -325,7 +343,7 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 			gomega.Expect(movedDown[cmd]).To(gomega.BeTrue(),
 				"quoted-bracket command %q must move down", cmd)
 		}
-		for cmd := range prodLowered {
+		for cmd := range readOnlyProdLowered {
 			gomega.Expect(movedDown[cmd]).To(gomega.BeTrue(),
 				"read-only prod fixture command %q must move down", cmd)
 		}
@@ -334,7 +352,7 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				"guard-tightened command %q must move up", cmd)
 		}
 		for cmd := range movedDown {
-			gomega.Expect(quotedBracketLowered[cmd] || prodLowered[cmd]).To(gomega.BeTrue(),
+			gomega.Expect(quotedBracketLowered[cmd] || readOnlyProdLowered[cmd]).To(gomega.BeTrue(),
 				"unexpected downward move %q", cmd)
 		}
 	})

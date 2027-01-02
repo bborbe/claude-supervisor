@@ -59,7 +59,7 @@ var (
 		"-n": true, "--namespace": true, "-o": true, "--output": true,
 		"-l": true, "--selector": true, "-c": true, "--container": true,
 		"--request-timeout": true,
-		"--field-selector": true, "--sort-by": true, "--tail": true, "--since": true,
+		"--field-selector":  true, "--sort-by": true, "--tail": true, "--since": true,
 		"--since-time": true, "--limit-bytes": true, "--max-log-requests": true,
 		"--pod-running-timeout": true, "--chunk-size": true,
 		"--filename": true, "-f": true, "--raw": true,
@@ -438,10 +438,13 @@ func kubectlVerb(word string) bool {
 	return kubectlMutations[word] || word == "apply" || kubectlReadOnlyVerbs[word]
 }
 
-// containsKubectlWrapper reports whether argv names a kubectl wrapper (any `kubectl*` program).
+// containsKubectlWrapper reports whether argv names a kubectl wrapper (any `kubectl*` program)
+// in a program position — argv[0], or argv[1] after a wrapper value such as `timeout 8`. An
+// option value or operand that happens to end in `kubectl` (`--kubeconfig=/tmp/kubectl`) is not
+// a program.
 func containsKubectlWrapper(argv []string) bool {
-	for _, arg := range argv {
-		if strings.HasPrefix(path.Base(arg), "kubectl") {
+	for i := 0; i < len(argv) && i < 2; i++ {
+		if !strings.HasPrefix(argv[i], "-") && strings.HasPrefix(path.Base(argv[i]), "kubectl") {
 			return true
 		}
 	}
@@ -453,13 +456,18 @@ func containsKubectlWrapper(argv []string) bool {
 // one segment at a time, so an exported GIT_*/HOME/XDG_CONFIG_HOME set in an earlier segment is
 // invisible to the next.
 func isEnvExport(head string, args []string) bool {
-	if head == "set" {
-		// `set -a` / `set -o allexport` exports every later assignment, including a GIT_* or
-		// HOME set in a later segment.
+	if head == "set" || head == "shopt" {
+		// `set -a` / `set -ea` / `set -o allexport` / `shopt -o -s allexport` exports every
+		// later assignment, including a GIT_* or HOME set in a later segment.
 		for i, arg := range args {
-			if arg == "-a" || arg == "allexport" || (arg == "-o" && i+1 < len(args) && args[i+1] == "allexport") ||
-				arg == "+a" || arg == "-oallexport" {
+			if arg == "allexport" ||
+				(arg == "-o" && i+1 < len(args) && args[i+1] == "allexport") {
 				return true
+			}
+			if (strings.HasPrefix(arg, "-") || strings.HasPrefix(arg, "+")) && !strings.HasPrefix(arg, "--") {
+				if strings.ContainsRune(arg[1:], 'a') {
+					return true
+				}
 			}
 		}
 		return false
@@ -469,6 +477,11 @@ func isEnvExport(head string, args []string) bool {
 	}
 	for _, arg := range args {
 		name := strings.TrimLeft(arg, "-")
+		if strings.Contains(name, "$") || strings.Contains(name, "__SUBST__") {
+			// An expansion-named export (`X=HOME=/tmp/x; export $X`) sets a variable this check
+			// cannot see.
+			return true
+		}
 		if strings.HasPrefix(name, "GIT_") || name == "HOME" || strings.HasPrefix(name, "HOME=") ||
 			strings.HasPrefix(name, "XDG_CONFIG_HOME") {
 			return true

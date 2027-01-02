@@ -456,6 +456,12 @@
     {"id": "prod-readonly-kubectl-describe-cm-v1", "tool": "Bash", "input": {"command": "kubectlnukeprod -n prod describe cm.v1 app"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-set-allexport", "tool": "Bash", "input": {"command": "set -a; GIT_CONFIG_PARAMETERS=x git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
     {"id": "prod-readonly-set-o-allexport", "tool": "Bash", "input": {"command": "set -o allexport; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-oc-n-prod-delete-kubeconfig-kubectl", "tool": "Bash", "input": {"command": "oc -n prod delete pod x --kubeconfig=/tmp/kubectl"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-helm-n-prod-kubeconfig-kubectl", "tool": "Bash", "input": {"command": "helm -n prod get values RELEASE --kubeconfig=/tmp/kubectl"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-helm-n-prod-operand-kubectl", "tool": "Bash", "input": {"command": "helm -n prod get values /tmp/kubectl"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-export-expansion-name", "tool": "Bash", "input": {"command": "X=HOME=/tmp/x; export $X; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-set-ea-allexport", "tool": "Bash", "input": {"command": "set -ea; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-shopt-allexport", "tool": "Bash", "input": {"command": "shopt -o -s allexport; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
