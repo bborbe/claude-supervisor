@@ -591,6 +591,13 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			}
 		}
 	}
+	if depth == 0 && prodReadOnlyCommand(lexed.Segments) {
+		// The operator's limit of 2027-01-02, narrowed by the operator decision of
+		// 2027-01-02 15:12: the manager grade is decided for the whole command. It applies
+		// only when every segment is a plainly written read-only prod command or a plain
+		// filter from the closed list; any other segment keeps the command's master grade.
+		return "", nil
+	}
 	loops := make([]loopBinding, 0, 2)
 	for _, seg := range lexed.Segments {
 		env, argv, writes, err := SegmentWords(seg)
@@ -642,15 +649,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			if env["BRANCH"] == "prod" {
 				return "prod", nil
 			}
-			continue
-		}
-		if depth == 0 && prodReadOnlySegment(seg, env, argv) {
-			// The operator's limit of 2027-01-02, narrowed by the operator decision of
-			// 2027-01-02 15:12: a plainly written read-only command on nuke prod — kubectl
-			// get/logs/top/version/api-resources, or read-only git in a *-prod checkout — is
-			// answered by the manager. Only a top-level literal segment gets this grade: a
-			// command string carried by another command (alias, trap, bash -c, env -S, …)
-			// keeps its master grade.
 			continue
 		}
 		if unquotedBraceExpansion(seg) {

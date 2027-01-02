@@ -148,18 +148,22 @@ only letters, digits, spaces and the few characters the allowed commands need (`
 @ % +` and the two allowed redirects `2>&1`, `2>/dev/null`); everything else — `{ } ~ ! # ( ) *
 ? [ ]`, a backslash — refuses it. No variable (`$X`, `"$X"`), substitution (`$(…)`, backticks),
 loop, function, alias, env or wrapper prefix (`env …`, `timeout …`, `nice …`, `xargs …`,
-`watch …`, `bash -c …`), no unquoted glob (`get *`, `-l app=*`), and no redirect except `2>&1`
-and `2>/dev/null` (any `> file`, `>| file`, `2>file`, `< file` stays `operator`). Every other
-form keeps the grade it has on master. A
-command joined by plain pipes, `&&` or `;` grades `manager` only when every segment is such a
-literal allow-listed command (or an ordinary manager command such as `head`); if any segment is
-not allowed — a change, a `describe`, a variable, a loop — the whole command stays `operator`.
-A command string carried by another command (`alias`, `trap`, `bash -c`, `eval`, `env -S`,
-`xargs`, `watch`, a function body) is never given the new manager grade: a prod command inside
-it stays `operator` (an alias or trap carrying one is `operator`/`prod`), and the rest keeps its
-master grade. The measured Prometheus `for` loop stays with the operator. The rule is exercised
-by `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test in
-`pkg/permissiontier/prodreadonly_test.go`.
+`watch …`, `bash -c …`), no unquoted glob (`get *`, `-l app=*`; a glob after an escaped quote
+such as `"a\"b"*` is unquoted and refused), and no redirect except `2>&1` and `2>/dev/null`
+spelled unquoted (any `> file`, `>| file`, `2>file`, `< file`, a quoted `2>"&1"` stays
+`operator`). Every other form keeps the grade it has on master. The manager grade is decided for
+the **whole command**, not per segment: it applies only when every segment of a plain pipe, `&&`
+or `;` chain is a literal allow-listed prod command or a plain filter from the closed list
+(`head`, `tail`, `grep`, `sort`, `uniq`, `wc`, `cut`, `tr`, `echo`, `date`) that master grades
+`manager`; any other segment — an alias, a trap, an `export`, a function, a `cd`, a `tee`, a
+filter naming a prod path — keeps the command at its master grade. In git only `-C` names the
+checkout (`--git-dir` and `--work-tree` stay `operator`); a version-qualified secret operand in
+a comma list (`pods,secrets.v1`) is refused. A command string carried by another command
+(`alias`, `trap`, `bash -c`, `eval`, `env -S`, `xargs`, `watch`, a function body) is never given
+the new manager grade: a prod command inside it stays `operator` (an alias or trap carrying one
+is `operator`/`prod`), and the rest keeps its master grade. The measured Prometheus `for` loop
+stays with the operator. The rule is exercised by `server/permission-tier.fixtures.json`
+(`prod-readonly-*`, `measured-*`) and the table test in `pkg/permissiontier/prodreadonly_test.go`.
 
 ## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
 

@@ -99,6 +99,68 @@ var (
 	}
 )
 
+// prodReadOnlyFilters are the plain filters a read-only prod command may be piped or chained
+// into. Any other segment (alias, trap, export, a function, cd, …) keeps the command at its
+// master grade.
+var prodReadOnlyFilters = map[string]bool{
+	"head": true, "tail": true, "grep": true, "sort": true, "uniq": true,
+	"wc": true, "cut": true, "tr": true, "echo": true, "date": true,
+}
+
+// prodReadOnlyCommand reports whether the whole command is a read-only prod command the
+// operator's limit of 2027-01-02 lets a manager answer: every segment is either a plainly
+// written read-only prod command or a plain filter from the closed list that master grades
+// manager, and at least one segment is a read-only prod command.
+func prodReadOnlyCommand(segments []string) bool {
+	if len(segments) == 0 {
+		return false
+	}
+	prodReads := 0
+	for _, seg := range segments {
+		env, argv, _, err := SegmentWords(seg)
+		if err != nil {
+			return false
+		}
+		if prodReadOnlySegment(seg, env, argv) {
+			prodReads++
+			continue
+		}
+		if !plainFilterSegment(seg, env, argv) {
+			return false
+		}
+	}
+	return prodReads > 0
+}
+
+// plainFilterSegment reports whether one segment is a plain filter from the closed list that
+// master grades manager (a filter naming a prod path or a secret is not a plain filter).
+func plainFilterSegment(seg string, env map[string]string, argv []string) bool {
+	if len(env) > 0 || len(argv) == 0 {
+		return false
+	}
+	if !plainSegmentText(seg) {
+		return false
+	}
+	toks, err := splitWords(seg)
+	if err != nil || len(toks) == 0 || !prodReadOnlyFilters[toks[0]] {
+		return false
+	}
+	_, cleanArgv, err := SegmentWordsClean(seg)
+	if err != nil {
+		return false
+	}
+	_, globArgv, _, err := SegmentWords(maskQuotedBrackets(seg))
+	if err != nil {
+		return false
+	}
+	rawGlob, err := splitWords(maskQuotedBrackets(seg))
+	if err != nil {
+		return false
+	}
+	form, err := segmentForm(env, argv, cleanArgv, globArgv, rawGlob, seg, 0)
+	return err == nil && form == ""
+}
+
 // prodReadOnlySegment reports whether one segment is a plainly written read-only command on
 // nuke prod that the operator's limit of 2027-01-02 lets a manager answer. Every other shape
 // returns false and keeps the grade it has on master.
@@ -106,25 +168,12 @@ func prodReadOnlySegment(seg string, env map[string]string, argv []string) bool 
 	if len(env) > 0 || len(argv) == 0 {
 		return false
 	}
-	if strings.ContainsAny(seg, "$`") || strings.Contains(seg, "__SUBST__") {
-		// No variable and no substitution.
-		return false
-	}
-	if !plainReadOnlyText(seg) {
+	if !plainSegmentText(seg) {
 		return false
 	}
 	toks, err := splitWords(seg)
 	if err != nil || len(toks) == 0 {
 		return false
-	}
-	for _, tok := range toks {
-		if !strings.ContainsAny(tok, "<>&") {
-			continue
-		}
-		if tok != "2>&1" && tok != "2>/dev/null" {
-			// Only `2>&1` and `2>/dev/null` redirects are allowed.
-			return false
-		}
 	}
 	// No wrapper, keyword, alias, function or env prefix: the first word is the command.
 	switch toks[0] {
@@ -136,15 +185,81 @@ func prodReadOnlySegment(seg string, env map[string]string, argv []string) bool 
 	return false
 }
 
+// plainSegmentText reports whether seg is plainly written: no variable or substitution, only
+// allowed literal characters outside quotes, and only the two allowed redirects, spelled
+// unquoted (`2>&1`, `2>/dev/null`).
+func plainSegmentText(seg string) bool {
+	if strings.ContainsAny(seg, "$`") || strings.Contains(seg, "__SUBST__") {
+		return false
+	}
+	if !plainReadOnlyText(seg) {
+		return false
+	}
+	for _, tok := range rawShellWords(seg) {
+		if !strings.ContainsAny(tok, "<>&") {
+			continue
+		}
+		if tok != "2>&1" && tok != "2>/dev/null" {
+			return false
+		}
+	}
+	return true
+}
+
+// rawShellWords splits seg on whitespace respecting quotes, keeping the quote characters in the
+// token text, so a quoted redirect (`2>"&1"`) is not read as the bare operator `2>&1`.
+func rawShellWords(seg string) []string {
+	var words []string
+	var cur strings.Builder
+	var quote byte
+	flush := func() {
+		if cur.Len() > 0 {
+			words = append(words, cur.String())
+			cur.Reset()
+		}
+	}
+	for i := 0; i < len(seg); i++ {
+		c := seg[i]
+		if quote != 0 {
+			cur.WriteByte(c)
+			if quote == '"' && c == '\\' && i+1 < len(seg) {
+				i++
+				cur.WriteByte(seg[i])
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case ' ', '\t':
+			flush()
+		case '\'', '"':
+			quote = c
+			cur.WriteByte(c)
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	flush()
+	return words
+}
+
 // plainReadOnlyText reports whether the segment is a plainly written command: outside quotes
 // only letters, digits, spaces and the few characters the allowed commands need (`- _ . / :
 // = , @ % +` and `>`/`&` for the two allowed redirects). Everything else — `{ } ~ ! # ( ) *
-// ? [ ]`, a backslash, a semicolon — refuses it. Inside quotes any character is literal.
+// ? [ ]`, a backslash, a semicolon — refuses it. Inside quotes any character is literal; inside
+// double quotes a backslash escapes the next character.
 func plainReadOnlyText(seg string) bool {
 	var quote byte
 	for i := 0; i < len(seg); i++ {
 		c := seg[i]
 		if quote != 0 {
+			if quote == '"' && c == '\\' && i+1 < len(seg) {
+				i++
+				continue
+			}
 			if c == quote {
 				quote = 0
 			}
@@ -285,18 +400,14 @@ func kubectlFlag(arg string) (string, string, bool) {
 }
 
 // kubectlOperandNamesSecret reports whether a kubectl operand names a secret (`secret`,
-// `secrets`, `secret/x`, `secrets/x`, comma lists like `pods,secrets`).
+// `secrets`, `secret/x`, `secrets/x`, `secrets.v1`, comma lists like `pods,secrets`).
 func kubectlOperandNamesSecret(operand string) bool {
 	lower := strings.ToLower(operand)
-	if lower == "secret" || lower == "secrets" ||
-		strings.HasPrefix(lower, "secret/") || strings.HasPrefix(lower, "secrets/") ||
-		strings.HasPrefix(lower, "secret.") || strings.HasPrefix(lower, "secrets.") {
-		return true
-	}
 	for _, part := range strings.Split(lower, ",") {
 		part = strings.TrimSpace(part)
 		if part == "secret" || part == "secrets" ||
-			strings.HasPrefix(part, "secret/") || strings.HasPrefix(part, "secrets/") {
+			strings.HasPrefix(part, "secret/") || strings.HasPrefix(part, "secrets/") ||
+			strings.HasPrefix(part, "secret.") || strings.HasPrefix(part, "secrets.") {
 			return true
 		}
 	}
@@ -345,13 +456,13 @@ func gitReadOnlyInvocation(argv []string) bool {
 	for i < len(argv) && strings.HasPrefix(argv[i], "-") {
 		arg := argv[i]
 		switch {
-		case arg == "-C" || arg == "--git-dir" || arg == "--work-tree" || arg == "--namespace":
+		case arg == "-C" || arg == "--namespace":
+			// Only -C names the checkout (`--git-dir` and `--work-tree` are refused).
 			if i+1 >= len(argv) {
 				return false
 			}
 			i += 2
-		case strings.HasPrefix(arg, "--git-dir=") || strings.HasPrefix(arg, "--work-tree=") ||
-			strings.HasPrefix(arg, "--namespace=") || strings.HasPrefix(arg, "--attr-source="):
+		case strings.HasPrefix(arg, "--namespace=") || strings.HasPrefix(arg, "--attr-source="):
 			i++
 		case arg == "--no-pager" || arg == "-P" || arg == "--paginate" ||
 			arg == "--no-optional-locks" || arg == "--literal-pathspecs" ||
