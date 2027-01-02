@@ -306,6 +306,13 @@ var guardTightenedProd = map[string]bool{
 	`xargs -I{} env -S 'git -C /srv/nuke-prod status' {}`:     true,
 }
 
+// guardTightenedForcePush are the corpus commands the hardening moves UP to operator /
+// force-push/ref-delete: a split string behind an attached-value env flag (`env -uFOO -S …`),
+// which used to grade manager because envSplitString consumed the -S token as -u's value.
+var guardTightenedForcePush = map[string]bool{
+	`env -uFOO -S 'git push --force origin x'`: true,
+}
+
 var _ = ginkgo.Describe("differential against origin/master", func() {
 	ginkgo.It("lowers only the quoted-bracket and read-only prod commands and only moves own-daemon installs up to operator", func() {
 		baseline := loadBaseline()
@@ -343,6 +350,12 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				movedUp[cmd] = true
 				continue
 			}
+			if base == "manager" && verdict.Tier == "operator" && guardTightenedForcePush[cmd] {
+				gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
+				gomega.Expect(*verdict.Form).To(gomega.Equal("force-push/ref-delete"), "command %q", cmd)
+				movedUp[cmd] = true
+				continue
+			}
 			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),
 				"command %q moved from %s to %s", cmd, base, verdict.Tier)
 			gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
@@ -366,6 +379,10 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 		for cmd := range guardTightenedProd {
 			gomega.Expect(movedUp[cmd]).To(gomega.BeTrue(),
 				"guard-tightened prod command %q must move up", cmd)
+		}
+		for cmd := range guardTightenedForcePush {
+			gomega.Expect(movedUp[cmd]).To(gomega.BeTrue(),
+				"guard-tightened force-push command %q must move up", cmd)
 		}
 		for cmd := range movedDown {
 			gomega.Expect(quotedBracketLowered[cmd] || readOnlyProdLowered[cmd]).To(gomega.BeTrue(),

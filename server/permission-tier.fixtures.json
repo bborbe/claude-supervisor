@@ -545,6 +545,12 @@
     {"id": "prod-readonly-wrapper-prefixed-git-alias", "tool": "Bash", "input": {"command": "shopt -s expand_aliases; alias git='timeout 8 git -c core.fsmonitor=/tmp/x'; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
     {"id": "prod-readonly-function-allexport-assignment", "tool": "Bash", "input": {"command": "function f { set -a; }; f; GIT_CONFIG_PARAMETERS=x; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
     {"id": "prod-readonly-function-allexport-inline", "tool": "Bash", "input": {"command": "function f { set -a; }; f; GIT_CONFIG_PARAMETERS=x git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-alias-quoted-program", "tool": "Bash", "input": {"command": "shopt -s expand_aliases; alias git='\"git\" -c core.fsmonitor=/tmp/x'; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-alias-timeout-value-flag", "tool": "Bash", "input": {"command": "shopt -s expand_aliases; alias git='timeout -s KILL 8 git -c core.fsmonitor=/tmp/x'; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-alias-env-value-flag", "tool": "Bash", "input": {"command": "shopt -s expand_aliases; alias git='env -u FOO git -c core.fsmonitor=/tmp/x'; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-env-attached-u-split-force-push", "tool": "Bash", "input": {"command": "env -uFOO -S 'git push --force origin x'"}, "tier": "operator", "form": "force-push/ref-delete"},
+    {"id": "prod-readonly-env-attached-u-split-git", "tool": "Bash", "input": {"command": "env -uFOO -S 'git -C /srv/nuke-prod status'"}, "tier": "manager"},
+    {"id": "prod-readonly-alias-read-only-wrapper", "tool": "Bash", "input": {"command": "alias g='nice -n 5 kubectlnukeprod -n prod get pods'"}, "tier": "manager"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]

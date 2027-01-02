@@ -183,10 +183,12 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   string (`trap 'export GIT_…' DEBUG` — the trap string is classified like a command of its
   own), in an `alias` definition (`alias git='GIT_CONFIG_PARAMETERS=x git'`; an alias that
   redefines git, a shell, an interpreter or a `kubectl*` wrapper with extra arguments — also
-  behind a wrapper like `timeout 8` — or a git alias carrying `-c`/`--config-env`/
-  `--exec-path`/`--attr-source` — the alias value is classified like a command of its own), or
-  in an `env -S` / `--split-string` string (classified like a command of its own; an
-  expansion-named export with a value like `export $X=x` is refused too) — stays `operator`,
+  behind a wrapper with value flags like `timeout -s KILL 8` or `env -u FOO`, or a quoted
+  program word `"git"` — or a git alias carrying `-c`/`--config-env`/`--exec-path`/
+  `--attr-source` — the alias value is classified like a command of its own), or
+  in an `env -S` / `--split-string` string (classified like a command of its own, also behind an
+  attached-value flag like `env -uFOO -S '…'`; an expansion-named export with a value like
+  `export $X=x` is refused too) — stays `operator`,
   and an expansion stays `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
   (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
   is refused too: it expands after this check into flag-like or extra words; a quoted glob

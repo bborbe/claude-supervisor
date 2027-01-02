@@ -325,17 +325,25 @@ func envSplitString(seg string) (string, bool) {
 					j++
 				}
 			case strings.HasPrefix(arg, "-") && len(arg) > 1:
-				if idx := strings.IndexByte(arg[1:], 'S'); idx >= 0 {
-					if val := arg[1+idx+1:]; val != "" {
-						return val, true
+				// Short flag cluster: -i, -u NAME, -uNAME, -C DIR, -S STRING, -iS STRING.
+				// Only a bare -u/-C/-P consumes the next token; -uFOO does not.
+				rest := arg[1:]
+				for k := 0; k < len(rest); k++ {
+					switch rest[k] {
+					case 'S':
+						if val := rest[k+1:]; val != "" {
+							return val, true
+						}
+						if j+1 < len(args) {
+							return args[j+1], true
+						}
+						return "", false
+					case 'u', 'C', 'P':
+						if k+1 == len(rest) && j+1 < len(args) {
+							j++
+						}
+						k = len(rest)
 					}
-					if j+1 < len(args) {
-						return args[j+1], true
-					}
-					return "", false
-				}
-				if strings.ContainsAny(arg[1:], "uCP") && j+1 < len(args) {
-					j++
 				}
 			default:
 				return "", false

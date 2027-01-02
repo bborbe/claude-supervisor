@@ -670,21 +670,57 @@ func aliasUnverifiable(arg string) bool {
 	if idx := strings.IndexByte(arg, '='); idx >= 0 {
 		name, value = arg[:idx], arg[idx+1:]
 	}
-	fields := strings.Fields(value)
+	fields, err := splitWords(value)
+	if err != nil {
+		// An unparseable alias value cannot be shown harmless.
+		return true
+	}
 	if len(fields) == 0 {
 		return false
 	}
-	// Skip leading wrapper words (`timeout 8`, `nice`, `env`) to the wrapped program.
+	// Skip leading wrapper words (`timeout -s KILL 8`, `nice -n 5`, `env -u FOO`) and their
+	// option values to the wrapped program.
 	program := -1
-	for i := 0; i < len(fields); i++ {
+	for i := 0; i < len(fields); {
 		w := fields[i]
 		if envPattern.MatchString(w) {
 			if envVarInjects(strings.SplitN(w, "=", 2)[0]) {
 				return true
 			}
+			i++
 			continue
 		}
-		if wrappers[path.Base(w)] || strings.HasPrefix(w, "-") || durationPattern.MatchString(w) {
+		if strings.HasPrefix(w, "-") || durationPattern.MatchString(w) {
+			i++
+			continue
+		}
+		base := path.Base(w)
+		if wrappers[base] {
+			i++
+			for i < len(fields) {
+				f := fields[i]
+				if envPattern.MatchString(f) {
+					if envVarInjects(strings.SplitN(f, "=", 2)[0]) {
+						return true
+					}
+					i++
+					continue
+				}
+				if strings.HasPrefix(f, "-") {
+					if passthroughValueFlags[base][f] ||
+						(base == "env" && (f == "-u" || f == "-C" || f == "-P" || f == "--unset" || f == "--chdir")) {
+						i += 2
+						continue
+					}
+					i++
+					continue
+				}
+				if durationPattern.MatchString(f) {
+					i++
+					continue
+				}
+				break
+			}
 			continue
 		}
 		program = i
