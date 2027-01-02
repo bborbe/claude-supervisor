@@ -70,7 +70,7 @@ fails when it disagrees with the forms the fixture exercises.
 
 | Form | What it covers |
 |---|---|
-| `prod` | `BRANCH=prod`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations — except a read-only check on nuke prod (`kubectlnukeprod` with a read-only verb, or a read-only `git` in a `*-prod` checkout), which the operator's limit of 2027-01-02 makes `manager` — see [Read-only on nuke prod](#read-only-on-nuke-prod--the-operators-limit-of-2027-01-02) |
+| `prod` | `BRANCH=prod`/`BRANCH=production`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations — except a read-only check on nuke prod (`kubectlnukeprod` with a read-only verb, or a read-only `git` in a `*-prod` checkout), which the operator's limit of 2027-01-02 makes `manager` — see [Read-only on nuke prod](#read-only-on-nuke-prod--the-operators-limit-of-2027-01-02) |
 | `merge-to-protected` | `gh pr merge`, a push whose refspec targets `master`/`main` or `HEAD` |
 | `push-unverifiable-target` | a `git push` with no refspec — its target is whatever upstream is set |
 | `force-push/ref-delete` | `--force*`, `-f`, `--delete`, `--mirror`, a `+` or `:` refspec |
@@ -115,20 +115,27 @@ changes, deploys and anything with secrets stay with the operator*. It loosens t
 and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
 
 - **`kubectlnukeprod`** — a read-only verb (`get`, `describe`, `logs`, `top`, `api-resources`,
-  `version`), no operand naming a secret, `-o` only `wide` or `name`, and `get --raw` only for a
-  GET of the Prometheus query or rules API through the service or pod proxy. Every other verb
-  (`delete`, `apply`, `patch`, `edit`, `scale`, `rollout`, `exec`, `cp`, `port-forward`,
-  `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/`go-template`, any secret read, `get --raw` of
-  any other path, an expansion the check cannot resolve, and `kubectlprod`/`kubectlsmallprod`
-  stay `operator`.
+  `version`), a closed set of read-only flags (an unknown flag is refused, because a
+  value-taking flag the parser does not know shifts its value into the verb position —
+  `--context get delete pod x` runs `delete`), no operand naming a secret (`secret`, `secrets`,
+  `secret/x`, `secrets/x`, comma lists like `pods,secrets`), `-o` only `wide` or `name`, and one
+  `get --raw` only for a GET of the Prometheus query or rules API through the service or pod
+  proxy (a duplicate `--raw` is refused; an expansion is allowed only in the query string).
+  Every other verb (`delete`, `apply`, `patch`, `edit`, `scale`, `rollout`, `exec`, `cp`,
+  `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/`go-template`/`--template`,
+  any secret read, `get --raw` of any other path, an expansion the check cannot resolve, and
+  `kubectlprod`/`kubectlsmallprod` stay `operator`.
 - **`git` in a `*-prod` checkout** — a read-only subcommand (`status`, `log`, `diff`, `show`,
   `branch`, `rev-parse`, `describe`, `ls-files`, `blame`) whose own arguments name the prod
-  path (`git -C /Users/bborbe/code/nuke-prod …`). `branch` is allowed in listing mode only (no
-  create, delete, rename, copy or upstream), `--output`/`--ext-diff`/`--textconv` and any `-c`
-  config option are refused, and an expansion stays `operator`.
+  path (`git -C /srv/nuke-prod …`). `branch` is allowed in listing mode only (no create,
+  delete, rename, copy or upstream), `--output`/`--ext-diff`/`--textconv` and any `-c`,
+  `--config-env` or `--exec-path` option are refused, a credential path is refused directly and
+  behind a `<rev>:` object prefix (`HEAD:.env`, `:.env`), and an expansion stays `operator`.
 
-Anything else that names a prod path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), and
-a compound that mixes a read with a change, stays `operator` / `prod`. The rule is exercised by
+A redirect target is a write: a target that names a prod path (including one equal to another
+argument) or an expansion stays `operator`. Anything else that names a prod path
+(`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`, and a
+compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised by
 `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test in
 `pkg/permissiontier/prodreadonly_test.go`.
 

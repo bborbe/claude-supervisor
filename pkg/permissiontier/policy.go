@@ -112,7 +112,7 @@ func globToRegexp(glob string) string {
 
 // ProdForm returns "prod" when the segment targets a production system, or "".
 func ProdForm(env map[string]string, argv []string) string {
-	if env["BRANCH"] == "prod" {
+	if env["BRANCH"] == "prod" || env["BRANCH"] == "production" {
 		return "prod"
 	}
 	for _, arg := range argv {

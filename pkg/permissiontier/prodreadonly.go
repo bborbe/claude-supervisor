@@ -15,13 +15,14 @@ import (
 //
 // It loosens exactly two prod shapes and nothing else:
 //
-//   - a `kubectlnukeprod` invocation whose verb is on the read-only allow list, with no secret
-//     read, no full dump and `--raw` only for a GET of the Prometheus query or rules API;
+//   - a `kubectlnukeprod` invocation whose verb is on the read-only allow list, with a closed
+//     set of read-only flags, no secret operand, no full dump and `--raw` only for a GET of the
+//     Prometheus query or rules API;
 //   - a read-only `git` invocation whose own arguments name a `*-prod` checkout.
 //
-// Every other prod form — `BRANCH=prod`, `kubectlprod`, `kubectlsmallprod`, a `*-prod` path on
-// any other command, a mutating verb, a secret read, an expansion the check cannot resolve —
-// stays operator tier.
+// Every other prod form — `BRANCH=prod`/`BRANCH=production`, `kubectlprod`, `kubectlsmallprod`,
+// a `*-prod` path on any other command, a mutating verb, a secret read, an unknown flag, an
+// expansion the check cannot resolve, a redirect into a prod path — stays operator tier.
 
 var (
 	// nukeProdWrapper is the one prod-cluster wrapper the read-only rule covers.
@@ -43,6 +44,32 @@ var (
 	// string is split off before the match, so an expansion there (`?query=$Q`) is allowed.
 	prometheusRawPath = regexp.MustCompile(
 		`^/api/v1/namespaces/[a-z0-9][a-z0-9-]*/(services|pods)/[a-z0-9][a-z0-9.-]*(:[0-9]+)?/proxy/api/v1/(query|query_range|series|labels|label/[A-Za-z_][A-Za-z0-9_]*/values|rules|alerts)$`)
+
+	// kubectlReadOnlyValueFlags are the kubectl flags that take a value and are accepted on the
+	// read-only prod path. A flag outside the value and boolean sets is refused: the classifier
+	// cannot read what it does, so the call stays operator tier.
+	kubectlReadOnlyValueFlags = map[string]bool{
+		"-n": true, "--namespace": true, "-o": true, "--output": true,
+		"-l": true, "--selector": true, "-c": true, "--container": true,
+		"--context": true, "--kubeconfig": true, "--as": true, "--as-group": true,
+		"--user": true, "--cluster": true, "--server": true, "--token": true,
+		"--certificate-authority": true, "--client-certificate": true, "--client-key": true,
+		"--tls-server-name": true, "--request-timeout": true, "--cache-dir": true,
+		"--field-selector": true, "--sort-by": true, "--tail": true, "--since": true,
+		"--since-time": true, "--limit-bytes": true, "--max-log-requests": true,
+		"--pod-running-timeout": true, "--chunk-size": true,
+		"--filename": true, "-f": true, "--raw": true,
+		"--verbs": true, "--api-group": true, "--categories": true,
+	}
+
+	// kubectlReadOnlyBoolFlags are the boolean kubectl flags accepted on the read-only prod path.
+	kubectlReadOnlyBoolFlags = map[string]bool{
+		"-A": true, "--all-namespaces": true, "--show-labels": true, "--no-headers": true,
+		"--ignore-not-found": true, "-w": true, "--watch": true, "--watch-only": true,
+		"--show-kind": true, "--show-managed-fields": true, "--timestamps": true,
+		"--previous": true, "-p": true, "--follow": true, "--containers": true,
+		"--namespaced": true, "--client": true, "--short": true,
+	}
 
 	// gitReadOnlySubcommands are the git subcommands the prod-checkout rule allows.
 	gitReadOnlySubcommands = map[string]bool{
@@ -68,13 +95,24 @@ var (
 
 // prodReadOnlyAllowed reports whether a prod form is the one the operator's limit of 2027-01-02
 // loosens: the command in its clean view (redirect targets removed) is a read-only prod command,
-// and no redirect target names a prod path. A redirect target is a write, so it stays operator.
+// and no redirect target names a prod path or an expansion. A redirect target is a write, so it
+// stays operator.
 func prodReadOnlyAllowed(env map[string]string, argv, cleanArgv []string) bool {
 	if ProdForm(env, cleanArgv) == "" || !ProdReadOnly(env, cleanArgv) {
 		return false
 	}
+	cleanCounts := make(map[string]int, len(cleanArgv))
+	for _, arg := range cleanArgv {
+		cleanCounts[arg]++
+	}
 	for _, arg := range argv {
-		if prodPath.MatchString(arg) && !containsString(cleanArgv, arg) {
+		if cleanCounts[arg] > 0 {
+			cleanCounts[arg]--
+			continue
+		}
+		// This word is a redirect target: in argv, absent from the clean view.
+		if prodPath.MatchString(arg) || strings.Contains(arg, "$") ||
+			strings.Contains(arg, "__SUBST__") {
 			return false
 		}
 	}
@@ -84,7 +122,7 @@ func prodReadOnlyAllowed(env map[string]string, argv, cleanArgv []string) bool {
 // ProdReadOnly reports whether a command ProdForm grades "prod" is one a manager may answer
 // under the operator's limit of 2027-01-02.
 func ProdReadOnly(env map[string]string, argv []string) bool {
-	if len(argv) == 0 || env["BRANCH"] == "prod" {
+	if len(argv) == 0 || env["BRANCH"] == "prod" || env["BRANCH"] == "production" {
 		return false
 	}
 	switch path.Base(argv[0]) {
@@ -108,20 +146,58 @@ func ProdReadOnly(env map[string]string, argv []string) bool {
 }
 
 // nukeProdReadOnlyKubectl reports whether a `kubectlnukeprod` invocation only reads.
+//
+// ⚠️ The flags are a closed set: an unknown flag is refused, because a value-taking flag the
+// classifier does not know shifts its value into the verb position (`--context get delete pod x`
+// runs `delete`), and a rendering flag can dump a whole object.
 func nukeProdReadOnlyKubectl(argv []string) bool {
 	args := argv[1:]
-	values := make(map[int]bool, len(args))
-	for i, arg := range args {
-		if kubectlValueFlags[arg] {
-			values[i+1] = true
-		}
-	}
 	positional := make([]string, 0, len(args))
-	for i, arg := range args {
-		if values[i] || strings.HasPrefix(arg, "-") {
+	outputs := make([]string, 0, 2)
+	rawValue, rawSeen, rawIndex := "", false, -1
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			positional = append(positional, arg)
 			continue
 		}
-		positional = append(positional, arg)
+		if arg == "--" {
+			positional = append(positional, args[i+1:]...)
+			break
+		}
+		name, value, attached := kubectlFlag(arg)
+		if name == "--raw" {
+			if rawSeen {
+				return false
+			}
+			rawSeen = true
+			if attached {
+				rawValue, rawIndex = value, i
+				continue
+			}
+			if i+1 >= len(args) {
+				return false
+			}
+			rawValue, rawIndex = args[i+1], i+1
+			i++
+			continue
+		}
+		if kubectlReadOnlyBoolFlags[name] && !attached {
+			continue
+		}
+		if !kubectlReadOnlyValueFlags[name] {
+			return false
+		}
+		if !attached {
+			if i+1 >= len(args) {
+				return false
+			}
+			value = args[i+1]
+			i++
+		}
+		if name == "-o" || name == "--output" {
+			outputs = append(outputs, value)
+		}
 	}
 	if len(positional) == 0 {
 		return false
@@ -133,46 +209,60 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 	if !kubectlReadOnlyVerbs[verb] {
 		return false
 	}
-	if valueHasExpansion(args, values) {
-		return false
-	}
-	rawValue, rawIndex, hasRaw := kubectlRawPath(args)
 	for i, arg := range args {
-		if i == rawIndex && hasRaw {
-			// The one expansion the rule allows is the query string of a Prometheus raw path.
+		if rawSeen && i == rawIndex {
 			continue
 		}
 		if strings.Contains(arg, "$") || strings.Contains(arg, "__SUBST__") {
 			return false
 		}
 	}
-	if hasRaw && (verb != "get" || !prometheusRawAllowed(rawValue)) {
+	if rawSeen && (verb != "get" || !prometheusRawAllowed(rawValue)) {
 		return false
 	}
-	// Any operand naming a secret is a secret read, whatever the verb.
 	for _, operand := range positional[1:] {
-		if operand == "secret" || operand == "secrets" || strings.HasPrefix(operand, "secret/") {
+		if kubectlOperandNamesSecret(operand) {
 			return false
 		}
 	}
-	// `-o yaml` / `-o json` and every output other than wide/name can dump a whole object.
-	return kubectlReadOnlyOutput(args, values)
-}
-
-// kubectlRawPath returns the `--raw` value, its index and whether the flag is present.
-func kubectlRawPath(args []string) (string, int, bool) {
-	for i, arg := range args {
-		if arg == "--raw" {
-			if i+1 < len(args) {
-				return args[i+1], i + 1, true
-			}
-			return "", -1, true
-		}
-		if strings.HasPrefix(arg, "--raw=") {
-			return strings.TrimPrefix(arg, "--raw="), i, true
+	for _, output := range outputs {
+		if !kubectlReadOnlyOutputs[output] {
+			return false
 		}
 	}
-	return "", -1, false
+	return true
+}
+
+// kubectlFlag splits one flag word into its name and an attached value (`-o=wide`, `-owide`,
+// `--output=wide`).
+func kubectlFlag(arg string) (string, string, bool) {
+	if strings.HasPrefix(arg, "--") {
+		if idx := strings.IndexByte(arg, '='); idx >= 0 {
+			return arg[:idx], arg[idx+1:], true
+		}
+		return arg, "", false
+	}
+	if len(arg) >= 3 && arg[2] == '=' {
+		return arg[:2], arg[3:], true
+	}
+	if len(arg) > 2 && kubectlReadOnlyValueFlags[arg[:2]] {
+		return arg[:2], arg[2:], true
+	}
+	return arg, "", false
+}
+
+// kubectlOperandNamesSecret reports whether a kubectl resource operand names a secret — `secret`,
+// `secrets`, `secret/x`, `secrets/x`, `pods,secrets` and the qualified forms included.
+func kubectlOperandNamesSecret(operand string) bool {
+	for _, item := range strings.Split(operand, ",") {
+		lower := strings.ToLower(strings.TrimSpace(item))
+		if lower == "secret" || lower == "secrets" ||
+			strings.HasPrefix(lower, "secret/") || strings.HasPrefix(lower, "secrets/") ||
+			strings.HasPrefix(lower, "secret.") || strings.HasPrefix(lower, "secrets.") {
+			return true
+		}
+	}
+	return false
 }
 
 // prometheusRawAllowed reports whether a `--raw` path is a GET of the Prometheus query or rules
@@ -183,36 +273,6 @@ func prometheusRawAllowed(raw string) bool {
 		pathPart = raw[:idx]
 	}
 	return prometheusRawPath.MatchString(pathPart)
-}
-
-// kubectlReadOnlyOutput reports whether every `-o` / `--output` value is on the read-only list.
-func kubectlReadOnlyOutput(args []string, values map[int]bool) bool {
-	for i := range values {
-		if i < len(args) && i > 0 && (args[i-1] == "-o" || args[i-1] == "--output") {
-			if !kubectlReadOnlyOutputs[args[i]] {
-				return false
-			}
-		}
-	}
-	for _, arg := range args {
-		switch {
-		case arg == "-o" || arg == "--output":
-			continue
-		case strings.HasPrefix(arg, "-o="):
-			if !kubectlReadOnlyOutputs[arg[3:]] {
-				return false
-			}
-		case strings.HasPrefix(arg, "--output="):
-			if !kubectlReadOnlyOutputs[strings.SplitN(arg, "=", 2)[1]] {
-				return false
-			}
-		case strings.HasPrefix(arg, "-o") && !strings.HasPrefix(arg, "--"):
-			if !kubectlReadOnlyOutputs[arg[2:]] {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // prodCheckoutReadOnlyGit reports whether a git invocation is a read-only command in a `*-prod`
@@ -232,10 +292,14 @@ func prodCheckoutReadOnlyGit(argv []string) bool {
 }
 
 // gitReadOnlyInvocation reports whether a git invocation is provably read-only: a read-only
-// subcommand, no config-injecting global option, no write-capable flag and no expansion.
+// subcommand, no config-injecting global option, no write-capable flag, no expansion and no
+// credential path (including behind a `<rev>:` object prefix, `HEAD:.env`).
 func gitReadOnlyInvocation(argv []string) bool {
 	for _, arg := range argv[1:] {
 		if strings.Contains(arg, "$") || strings.Contains(arg, "__SUBST__") {
+			return false
+		}
+		if gitArgSecretHits(arg) {
 			return false
 		}
 	}
@@ -280,6 +344,21 @@ func gitReadOnlyInvocation(argv []string) bool {
 		}
 	}
 	return true
+}
+
+// gitArgSecretHits reports whether a git argument names a credential path, directly or behind a
+// `<rev>:` object prefix (`HEAD:.env`, `:.env`, `HEAD:keys/id_rsa`).
+func gitArgSecretHits(arg string) bool {
+	if secretPathHits(arg) || GlobHitsSecret(arg) {
+		return true
+	}
+	if idx := strings.IndexByte(arg, ':'); idx >= 0 {
+		rest := arg[idx+1:]
+		if secretPathHits(rest) || GlobHitsSecret(rest) {
+			return true
+		}
+	}
+	return false
 }
 
 // branchListingOnly reports whether `git branch` args put it in listing mode, so it cannot
