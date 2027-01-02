@@ -329,11 +329,16 @@ func unquotedBraceExpansion(segment string) bool {
 }
 
 // segmentForm is the first operator form in one segment's argv, or "".
+//
+// globArgv and rawGlob are the maskQuotedBrackets views of argv and of the pre-strip words
+// (splitWords(seg)): the wrapper-suffix loop reads rawGlob, every other glob check reads
+// globArgv. A misaligned view falls back to the unmasked words — fail closed.
 func segmentForm(
 	env map[string]string,
 	argv []string,
 	cleanArgv []string,
 	globArgv []string,
+	rawGlob []string,
 	seg string,
 	depth int,
 ) (string, error) {
@@ -412,9 +417,8 @@ func segmentForm(
 	if err != nil {
 		return "", err
 	}
-	rawGlob, err := splitWords(maskQuotedBrackets(seg))
-	if err != nil {
-		return "", err
+	if len(rawGlob) != len(raw) {
+		rawGlob = raw
 	}
 	rawClean, err := splitWordsClean(seg)
 	if err != nil {
@@ -581,6 +585,10 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		rawGlob, err := splitWords(maskQuotedBrackets(seg))
+		if err != nil {
+			return "", err
+		}
 		targets := append([]string{}, writes...)
 		if len(argv) > 0 {
 			name := path.Base(argv[0])
@@ -673,9 +681,17 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 						return "", err
 					}
 					// The loop bound words were re-quoted by shlexJoin, so their original quoting
-					// is gone: keep argv2 as the glob view — fail closed, a bracket stays a glob.
+					// is gone: keep the unmasked words as the glob views — fail closed, a bracket
+					// stays a glob. A wrapper/find suffix must not read a masked view derived
+					// from the re-quoted resolvedSeg (measured 2027-01-02:
+					// `for c in find; do $c . -name x -exec cat .[a-z]etrc \; ; done` dropped
+					// to manager when rawGlob was masked from the re-quoted text).
+					rawResolved, err := splitWords(resolvedSeg)
+					if err != nil {
+						return "", err
+					}
 					form, err := segmentForm(
-						mergeEnv(env, env2), argv2, cleanArgv2, argv2, resolvedSeg, depth,
+						mergeEnv(env, env2), argv2, cleanArgv2, argv2, rawResolved, resolvedSeg, depth,
 					)
 					if err != nil || form != "" {
 						return form, err
@@ -696,7 +712,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 				}
 			}
 		}
-		form, err := segmentForm(env, argv, cleanArgv, globArgv, seg, depth)
+		form, err := segmentForm(env, argv, cleanArgv, globArgv, rawGlob, seg, depth)
 		if err != nil || form != "" {
 			return form, err
 		}

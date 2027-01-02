@@ -75,4 +75,13 @@ var _ = ginkgo.Describe("jq bracket arguments", func() {
 			gomega.Expect(*got.Form).To(gomega.Equal("secret"), cmd)
 		}
 	})
+
+	ginkgo.It("keeps a bracket in a loop-resolved wrapper suffix a glob", func() {
+		// The loop body is re-quoted by shlexJoin; the glob view must stay unmasked there, or
+		// the wrapper suffix reads a masked view and drops to manager (fail-open, 2027-01-02).
+		got := classify(`for c in find; do $c . -name x -exec cat .[a-z]etrc \; ; done`)
+		gomega.Expect(got.Tier).To(gomega.Equal("operator"))
+		gomega.Expect(got.Form).NotTo(gomega.BeNil())
+		gomega.Expect(*got.Form).To(gomega.Equal("secret"))
+	})
 })

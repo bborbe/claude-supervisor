@@ -582,6 +582,7 @@
       "for c in \"timeout 8 kubectlnukeprod -n prod get pods\"; do $c; done",
       "for c in brew; do $c upgrade \u003e/dev/null; done",
       "for c in brew; do env -u FOO $c install claude-wrapper; done",
+      "for c in find; do $c . -name x -exec cat .[a-z]etrc \\; ; done",
       "for c in git; do $c push --force origin x; done",
       "for f in *; do $f; done",
       "for f in ~/.netrc; do cat \"$f\"; done",
