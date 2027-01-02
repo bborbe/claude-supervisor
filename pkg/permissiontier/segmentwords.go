@@ -15,7 +15,8 @@ var (
 	envPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	// redirectPattern matches one redirect token, capturing the operator.
 	// `>\|` is bash's clobber redirect (`>|file`): an output redirect like `>`.
-	redirectPattern = regexp.MustCompile(`^\d*(>\||>>?|<|&>>?|>&)(\S*)$`)
+	// The target may carry whitespace when it was quoted (`>|"/srv/nuke-prod/out file"`).
+	redirectPattern = regexp.MustCompile(`^\d*(>\||>>?|<|&>>?|>&)(.*)$`)
 	// fdOrDash matches a bare file descriptor or `-`, which is not a path to check.
 	fdOrDash = regexp.MustCompile(`^(\d+|-)$`)
 	// durationPattern matches a passthrough's numeric operand, e.g. `timeout 30`.
@@ -223,9 +224,16 @@ func cleanTokenWords(token string) ([]string, bool) {
 		return []string{""}, false
 	}
 	if strings.ContainsAny(token, " \t\n") {
-		// splitWords only leaves whitespace inside a token when it was quoted,
-		// so a redirect-looking substring here is literal text, not a redirect.
-		return []string{token}, false
+		// splitWords only leaves whitespace inside a token when it was quoted. A token that
+		// starts with a redirect operator (`>|"/srv/nuke-prod/out file"`) is still a redirect
+		// whose quoted target carries the space; anything else is literal text.
+		i := 0
+		for i < len(token) && token[i] >= '0' && token[i] <= '9' {
+			i++
+		}
+		if i >= len(token) || (token[i] != '<' && token[i] != '>' && token[i] != '&') {
+			return []string{token}, false
+		}
 	}
 	words := make([]string, 0, 1)
 	rest := token

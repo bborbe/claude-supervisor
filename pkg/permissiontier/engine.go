@@ -540,6 +540,11 @@ func segmentForm(
 	// `wrappers[base]` is the keyword-stripped head (`then ionice …` — the keyword is removed
 	// from argv, so `base` is the wrapper while `firstHead` still names the keyword).
 	if base == "find" || wrappers[base] || (firstHead != "" && wrappers[firstHead]) {
+		prefixInject := make([]bool, len(raw)+1)
+		for i := 0; i < len(raw); i++ {
+			prefixInject[i+1] = prefixInject[i] ||
+				(envPattern.MatchString(raw[i]) && envVarInjects(strings.SplitN(raw[i], "=", 2)[0]))
+		}
 		for i := 1; i < len(raw); i++ {
 			cleanSuffix := raw[i:]
 			if i < len(rawClean) {
@@ -548,6 +553,14 @@ func segmentForm(
 			globSuffix := raw[i:]
 			if len(rawGlob) == len(raw) {
 				globSuffix = rawGlob[i:]
+			}
+			if prefixInject[i] {
+				if form := ProdForm(env, raw[i:]); form != "" {
+					// An injecting environment assignment before the suffix (`env -u FOO
+					// KUBECONFIG=/tmp/evil kubectlnukeprod get pods`) turns the read-only prod
+					// suffix into an injection: it stays prod.
+					return form, nil
+				}
 			}
 			if unquotedGlob(seg) {
 				if form := ProdForm(env, raw[i:]); form != "" &&
@@ -782,6 +795,13 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					// The bound word is the original command text: check it before shlexJoin
 					// re-quotes it (a re-quoted `$Q` would read as quoted and pass).
 					if rawExpansionUnquoted(candidate) {
+						return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
+					}
+					// The body keeps its own quoting: a bound word carrying `--raw` followed by an
+					// unquoted `$Q` in the body word-splits when the loop runs
+					// (`for c in "kubectl … --raw"; do $c /api/…?query=$Q; done`), though shlexJoin
+					// re-quotes the body before segmentForm sees it.
+					if rawExpansionUnquoted(candidate + " " + shellWordRest(seg)) {
 						return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
 					}
 					// The resolved fields go back through SegmentWords, or a wrapper or env prefix

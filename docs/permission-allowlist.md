@@ -205,9 +205,14 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   is refused too: it expands after this check into flag-like or extra words; a quoted glob
   (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.
   The glob check covers a read-only prod command behind a wrapper too (`ionice kubectlnukeprod get
-  *`). A `for` loop body resolved from literal words keeps the same guards: a glob in the body segment
-  or the bound word refuses, and a trap/alias/function export in the bound word stays
-  `operator`/`unverifiable`. The read-only prod form must hold on the master argv as well as on
+  *`), and an injecting environment assignment before a wrapper suffix (`env -u FOO
+  KUBECONFIG=/tmp/evil kubectlnukeprod get pods`) keeps it `operator`/`prod`. A `for` loop body
+  resolved from literal words keeps the same guards: a glob in the body segment
+  or the bound word refuses, an unquoted `$Q` in the body after a bound-word `--raw`
+  (`for c in "kubectlnukeprod … --raw"; do $c /api/…?query=$Q; done`) stays
+  `operator`/`unverifiable`, and a trap/alias/function export in the bound word stays
+  `operator`/`unverifiable`. A redirect target quoted with whitespace (`>|"/srv/nuke-prod/out
+  file"`) is still read as a redirect and its target checked. The read-only prod form must hold on the master argv as well as on
   the clean view — an `env -S` split string or an `env -u FOO` flag prefix that only the clean
   view expands is not allowed — and a read-only prod command inside an `env -S` string under
   `xargs`/`parallel` stays `operator`.

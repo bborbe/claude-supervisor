@@ -624,6 +624,36 @@ func functionBodyExport(args []string) bool {
 	return false
 }
 
+// shellWordRest returns the segment text after its first shell word (quotes and backslash
+// escapes respected), so a loop body's own quoting survives the bound-word substitution.
+func shellWordRest(seg string) string {
+	i := 0
+	for i < len(seg) {
+		c := seg[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n':
+			return seg[i:]
+		case c == '\'':
+			k := indexByteFrom(seg, '\'', i+1)
+			if k < 0 {
+				return ""
+			}
+			i = k + 1
+		case c == '"':
+			k, err := skipDouble(seg, i+1)
+			if err != nil {
+				return ""
+			}
+			i = k
+		case c == '\\':
+			i += 2
+		default:
+			i++
+		}
+	}
+	return ""
+}
+
 // dequotedShellText returns s with single/double quotes and backslashes removed, so a flag
 // spelled `--ra''w` or `--ra\w` is seen as `--raw` by a cheap pre-check.
 func dequotedShellText(s string) string {

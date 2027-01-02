@@ -289,6 +289,7 @@ var readOnlyProdLowered = map[string]bool{
 	"for c in kubectlnukeprod; do $c -n prod get pods; done":            true,
 	"8 kubectlnukeprod -n prod get pods":                                true,
 	"watch 'kubectlnukeprod -n prod get pods'":                          true,
+	`git -C /srv/nuke-prod status >|"/tmp/out file"`:                    true,
 }
 
 // guardTightened are the corpus commands the 2027-01-02 hardening moves UP to operator /
