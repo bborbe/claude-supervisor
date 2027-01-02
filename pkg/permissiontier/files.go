@@ -29,13 +29,23 @@ var safeDeletePrefixes = []string{"/tmp/", "/private/tmp/"}
 
 // FilesForm returns the form a file-shaped command takes, or "".
 func FilesForm(argv []string) string {
+	return filesForm(argv, argv)
+}
+
+// filesForm is FilesForm with the glob view of argv (maskQuotedBrackets) passed separately, so a
+// quoted bracket is not read as a shell glob. globArgv falls back to argv when it is misaligned.
+func filesForm(argv []string, globArgv []string) string {
 	if len(argv) == 0 {
 		return ""
 	}
 	name := path.Base(argv[0])
 	rest := argv[1:]
+	globRest := rest
+	if len(globArgv) == len(argv) {
+		globRest = globArgv[1:]
+	}
 
-	if WholeTreeRead(name, rest) {
+	if wholeTreeRead(name, rest, globRest) {
 		return "secret"
 	}
 	if !noReadHeads[name] {

@@ -89,6 +89,12 @@ fails when it disagrees with the forms the fixture exercises.
 | `privilege` | `sudo`, `doas`, `su` |
 | `unverifiable` | an unterminated quote or heredoc (a truncated payload ends in one), a command word that is an expansion **the classifier cannot resolve** (a `for VAR in <literal words>` loop IS resolved — see below), `eval`, `source` |
 
+⚠️ **A quoted `[` … `]` is literal, not a glob.** The shell passes a quoted bracket through
+unchanged, so a bracketed `jq` filter or file name (`jq -c '.a[]' f.json`, `jq '.a' 'b[1].json'`)
+is `manager`, not `secret`. The glob check reads a masked view with quoted brackets replaced;
+an unquoted bracket (`jq .a[] f.json`) still reads as a glob and stays `secret`, and the
+credential paths (`jq '.a[]' ~/.netrc`) stay `operator` / `secret`.
+
 ⚠️ **Deliberate carve-out: `rm` confined to `/tmp/`.** Every target under `/tmp/` (no `..`) is a
 worker's own scratch and goes to the manager; any other `rm` is `irreversible-delete`.
 

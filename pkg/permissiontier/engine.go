@@ -88,7 +88,12 @@ var textForms = []textForm{
 // ⚠️ cleanArgv is the SegmentWordsClean view — the same command with redirect
 // targets removed by position — and ONLY ownDaemonInstallForm reads it. Every
 // other rule keeps argv exactly as on origin/master, redirect targets included.
-func checkArgv(env map[string]string, argv []string, cleanArgv []string) (string, error) {
+// globArgv is the maskQuotedBrackets view of argv: the same tokens with quoted brackets
+// masked, read only by the glob checks (FilesForm → WholeTreeRead). It may be nil or
+// misaligned, in which case the glob checks fall back to argv — fail closed.
+func checkArgv(
+	env map[string]string, argv []string, cleanArgv []string, globArgv []string,
+) (string, error) {
 	if form := ProdForm(env, argv); form != "" && !prodReadOnlyAllowed(env, argv, cleanArgv) {
 		return form, nil
 	}
@@ -116,7 +121,7 @@ func checkArgv(env map[string]string, argv []string, cleanArgv []string) (string
 	if form := SecretCmdForm(argv); form != "" {
 		return form, nil
 	}
-	if form := FilesForm(argv); form != "" {
+	if form := filesForm(argv, globArgv); form != "" {
 		return form, nil
 	}
 	return "", nil
@@ -324,10 +329,16 @@ func unquotedBraceExpansion(segment string) bool {
 }
 
 // segmentForm is the first operator form in one segment's argv, or "".
+//
+// globArgv and rawGlob are the maskQuotedBrackets views of argv and of the pre-strip words
+// (splitWords(seg)): the wrapper-suffix loop reads rawGlob, every other glob check reads
+// globArgv. A misaligned view falls back to the unmasked words — fail closed.
 func segmentForm(
 	env map[string]string,
 	argv []string,
 	cleanArgv []string,
+	globArgv []string,
+	rawGlob []string,
 	seg string,
 	depth int,
 ) (string, error) {
@@ -373,10 +384,19 @@ func segmentForm(
 				rest = append(rest, arg)
 			}
 		}
+		globRest := rest
+		if len(globArgv) == len(argv) {
+			globRest = make([]string, 0, len(rest))
+			for _, arg := range globArgv[1:] {
+				if !strings.HasPrefix(arg, "-") {
+					globRest = append(globRest, arg)
+				}
+			}
+		}
 		if len(rest) > 0 {
 			// The clean view stays the unfiltered xargs argv: filtering flags here
 			// would drop `--formula` before the own-daemon view reads it.
-			form, err := checkArgv(env, rest, cleanArgv)
+			form, err := checkArgv(env, rest, cleanArgv, globRest)
 			if err != nil || form != "" {
 				return form, err
 			}
@@ -396,6 +416,9 @@ func segmentForm(
 	raw, err := splitWords(seg)
 	if err != nil {
 		return "", err
+	}
+	if len(rawGlob) != len(raw) {
+		rawGlob = raw
 	}
 	rawClean, err := splitWordsClean(seg)
 	if err != nil {
@@ -455,7 +478,11 @@ func segmentForm(
 			if i < len(rawClean) {
 				cleanSuffix = rawClean[i:]
 			}
-			form, err := checkArgv(env, raw[i:], stripRedirectTokens(cleanSuffix))
+			globSuffix := raw[i:]
+			if len(rawGlob) == len(raw) {
+				globSuffix = rawGlob[i:]
+			}
+			form, err := checkArgv(env, raw[i:], stripRedirectTokens(cleanSuffix), globSuffix)
 			if err != nil {
 				return "", err
 			}
@@ -473,7 +500,7 @@ func segmentForm(
 			}
 		}
 	}
-	return checkArgv(env, argv, cleanArgv)
+	return checkArgv(env, argv, cleanArgv, globArgv)
 }
 
 // ClassifyBash returns the first operator form found anywhere in cmd, or "".
@@ -551,6 +578,14 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			return "", err
 		}
 		_, cleanArgv, err := SegmentWordsClean(seg)
+		if err != nil {
+			return "", err
+		}
+		_, globArgv, _, err := SegmentWords(maskQuotedBrackets(seg))
+		if err != nil {
+			return "", err
+		}
+		rawGlob, err := splitWords(maskQuotedBrackets(seg))
 		if err != nil {
 			return "", err
 		}
@@ -645,8 +680,18 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					if err != nil {
 						return "", err
 					}
+					// The loop bound words were re-quoted by shlexJoin, so their original quoting
+					// is gone: keep the unmasked words as the glob views — fail closed, a bracket
+					// stays a glob. A wrapper/find suffix must not read a masked view derived
+					// from the re-quoted resolvedSeg (measured 2027-01-02:
+					// `for c in find; do $c . -name x -exec cat .[a-z]etrc \; ; done` dropped
+					// to manager when rawGlob was masked from the re-quoted text).
+					rawResolved, err := splitWords(resolvedSeg)
+					if err != nil {
+						return "", err
+					}
 					form, err := segmentForm(
-						mergeEnv(env, env2), argv2, cleanArgv2, resolvedSeg, depth,
+						mergeEnv(env, env2), argv2, cleanArgv2, argv2, rawResolved, resolvedSeg, depth,
 					)
 					if err != nil || form != "" {
 						return form, err
@@ -667,7 +712,7 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 				}
 			}
 		}
-		form, err := segmentForm(env, argv, cleanArgv, seg, depth)
+		form, err := segmentForm(env, argv, cleanArgv, globArgv, rawGlob, seg, depth)
 		if err != nil || form != "" {
 			return form, err
 		}

@@ -6,6 +6,102 @@ package permissiontier
 
 import "strings"
 
+// maskedBracket and maskedCloseBracket replace a quoted or escaped `[` / `]` in the glob view
+// of a segment. The shell passes a quoted bracket literally, so it can start no glob — but
+// splitWords strips the quotes, leaving the bracket indistinguishable from an unquoted one.
+const (
+	maskedBracket      = '\x1d'
+	maskedCloseBracket = '\x1e'
+)
+
+// maskQuotedBrackets returns segment with every `[` and `]` inside quotes or after a backslash
+// replaced by a placeholder byte, so the glob checks do not read it as a shell glob.
+//
+// Quotes are left in place and the byte length is unchanged, so splitting the masked segment
+// yields the same tokens as the original — the glob view is parallel to argv, token for token.
+// An unterminated quote or trailing backslash returns the segment unchanged: fail closed, the
+// brackets stay globs.
+func maskQuotedBrackets(segment string) string {
+	var out strings.Builder
+	out.Grow(len(segment))
+	i := 0
+	for i < len(segment) {
+		c := segment[i]
+		switch {
+		case c == '\\':
+			if i+1 >= len(segment) {
+				return segment
+			}
+			out.WriteByte(c)
+			out.WriteByte(maskBracket(segment[i+1]))
+			i += 2
+		case c == '\'':
+			end := indexByteFrom(segment, '\'', i+1)
+			if end < 0 {
+				return segment
+			}
+			for k := i; k <= end; k++ {
+				out.WriteByte(maskBracket(segment[k]))
+			}
+			i = end + 1
+		case c == '"':
+			end, err := skipDouble(segment, i+1)
+			if err != nil {
+				return segment
+			}
+			// ⚠️ Inside a double-quoted span, `$(...)` and backtick substitutions reset the
+			// quoting context: their bodies are parsed as a fresh shell command, where a
+			// bracket is an unquoted glob again. Leave those spans unmasked — masking them
+			// turned `cat "$(echo .[a-z]etrc)"` from operator/secret into manager (measured
+			// 2027-01-02). Only the literal text of the double-quoted string is masked.
+			out.WriteByte('"')
+			k := i + 1
+			for k < end-1 {
+				switch {
+				case segment[k] == '\\' && k+1 < end-1:
+					out.WriteByte(segment[k])
+					out.WriteByte(segment[k+1])
+					k += 2
+				case hasPrefixAt(segment, k, "$("):
+					_, next, err := readBalanced(segment, k+2, '(', ')')
+					if err != nil {
+						return segment
+					}
+					out.WriteString(segment[k:next])
+					k = next
+				case segment[k] == '`':
+					closeIdx, err := findBacktick(segment, k+1)
+					if err != nil {
+						return segment
+					}
+					out.WriteString(segment[k : closeIdx+1])
+					k = closeIdx + 1
+				default:
+					out.WriteByte(maskBracket(segment[k]))
+					k++
+				}
+			}
+			out.WriteByte('"')
+			i = end
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String()
+}
+
+// maskBracket replaces a bracket metacharacter with its glob-view placeholder.
+func maskBracket(c byte) byte {
+	switch c {
+	case '[':
+		return maskedBracket
+	case ']':
+		return maskedCloseBracket
+	}
+	return c
+}
+
 // splitWords is `shlex.split(s, comments=False, posix=True)`.
 //
 // Go has no stdlib equivalent, so this is written rather than imported. It is deliberately
