@@ -112,6 +112,25 @@ var _ = ginkgo.Describe("open of work that belongs to someone else", func() {
 	})
 })
 
+var _ = ginkgo.Describe("open messages about a session created elsewhere", func() {
+	ginkgo.DescribeTable("a refusal names the session's host",
+		func(work OpenForeignWork, expected string) {
+			decision := DecideOpen(staleFacts(OpenKindTask, work, nil))
+			gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchRefused))
+			gomega.Expect(decision.Verdict.Message).To(gomega.ContainSubstring(expected))
+		},
+		ginkgo.Entry("foreign assignee",
+			OpenForeignWork{Assignee: "alice", CurrentUser: "bborbe", SessionHost: "alicebook"},
+			"created on alicebook"),
+		ginkgo.Entry("foreign assignee, unknown host",
+			OpenForeignWork{Assignee: "alice", CurrentUser: "bborbe"},
+			"created on an unknown host"),
+		ginkgo.Entry("running job",
+			OpenForeignWork{CurrentJob: foreignWorkJob, SessionHost: "k8s/nukedev"},
+			"created on k8s/nukedev"),
+	)
+})
+
 var _ = ginkgo.Describe("open of work a cluster job is still doing", func() {
 	ginkgo.It("refuses and names the job", func() {
 		decision := DecideOpen(staleFacts(
@@ -182,6 +201,7 @@ var _ = ginkgo.Describe("vault-cli foreign-work reader", func() {
 	ginkgo.It("reads the owner, the job and the current user of the named page", func() {
 		runner := &foreignWorkRunner{values: map[string]string{
 			"assignee": "alice", "current_job": foreignWorkJob, "current-user": "bborbe",
+			"claude_session_host": "k8s/nukedev",
 		}}
 		work, err := NewVaultCLIForeignWorkReader(runner).
 			Read(context.Background(), "v1", OpenKindTopic, "-Some Topic")
@@ -189,12 +209,24 @@ var _ = ginkgo.Describe("vault-cli foreign-work reader", func() {
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(work).To(gomega.Equal(OpenForeignWork{
 			Assignee: "alice", CurrentUser: "bborbe", CurrentJob: foreignWorkJob,
+			SessionHost: "k8s/nukedev",
 		}))
 		gomega.Expect(runner.calls).To(gomega.Equal([]string{
 			"vault-cli --vault v1 topic get -- -Some Topic assignee",
 			"vault-cli --vault v1 topic get -- -Some Topic current_job",
 			"vault-cli config current-user",
+			"vault-cli --vault v1 topic get -- -Some Topic claude_session_host",
 		}))
+	})
+
+	ginkgo.It("treats an unreadable session host as unknown instead of failing", func() {
+		work, err := NewVaultCLIForeignWorkReader(&foreignWorkRunner{
+			values: map[string]string{"assignee": "bborbe", "current-user": "bborbe"},
+			fail:   "claude_session_host",
+		}).Read(context.Background(), "v1", OpenKindTask, "T")
+		gomega.Expect(err).To(gomega.BeNil())
+		gomega.Expect(work).To(gomega.Equal(
+			OpenForeignWork{Assignee: "bborbe", CurrentUser: "bborbe"}))
 	})
 
 	ginkgo.It("returns an error when the current user is empty", func() {
@@ -300,6 +332,22 @@ var _ = ginkgo.Describe("open executor foreign-work guard", func() {
 		gomega.Expect(reader.rows).To(gomega.BeEmpty())
 	})
 
+	ginkgo.DescribeTable("a fresh session says where the abandoned one was created",
+		func(host, expected string) {
+			reader.work = OpenForeignWork{
+				Assignee: "bborbe", CurrentUser: "bborbe", SessionHost: host,
+			}
+			verdict := f.executor.OpenRequest(
+				context.Background(), []OpenRow{openTaskRow("T")}, "caller-1")[0]
+
+			gomega.Expect(verdict.Branch).To(gomega.Equal(OpenBranchCreate))
+			gomega.Expect(verdict.Message).To(gomega.Equal("started a new session: the recorded one (" +
+				openExecTestUUID(51)[:8] + ") was created on " + expected + " and has no transcript here"))
+		},
+		ginkgo.Entry("a cluster", "k8s/nukedev", "k8s/nukedev"),
+		ginkgo.Entry("a page without the field", "", "an unknown host"),
+	)
+
 	ginkgo.It("takes over when the operator answered the card of an unparked row", func() {
 		f.operatorCard.answered["card-1"] = true
 		row := openTaskRow("T")
@@ -311,7 +359,9 @@ var _ = ginkgo.Describe("open executor foreign-work guard", func() {
 		gomega.Expect(verdict.Branch).To(gomega.Equal(OpenBranchCreate))
 		gomega.Expect(f.headless.requests).To(gomega.HaveLen(1))
 		gomega.Expect(f.headless.requests[0].ReplaceSessionID).To(gomega.Equal(openExecTestUUID(51)))
-		gomega.Expect(verdict.Message).To(gomega.ContainSubstring("alice"))
+		gomega.Expect(verdict.Message).To(gomega.Equal("taken over from alice; " +
+			"started a new session: the recorded one (" + openExecTestUUID(51)[:8] +
+			") was created on an unknown host and has no transcript here"))
 		gomega.Expect(strings.Join(f.logs.lines, "\n")).To(gomega.ContainSubstring(
 			`open takes over "v1/task/T" from "alice"`))
 	})
