@@ -89,6 +89,10 @@ type OpenExecutorDeps struct {
 	// resumes any recorded id; a test's recorded ids have no transcript, so a
 	// test leaves it nil, and the daemon wires TranscriptExists.
 	TranscriptExists func(sessionID string) bool
+	// ForeignWork reads a page's owner and running cluster job before its
+	// recorded session id is abandoned. Nil leaves that guard off, which is only
+	// correct in a test that does not exercise it; the daemon always wires one.
+	ForeignWork OpenForeignWorkReader
 }
 
 // NewOpenExecutor creates the open executor.
@@ -351,6 +355,29 @@ func (e *openExecutor) openRowFacts(
 		// Nil stays nil — a test's recorded ids have no transcript, and the
 		// daemon wires TranscriptExists.
 		TranscriptExists: e.deps.TranscriptExists,
+		ForeignWork:      e.foreignWork(ctx, row, mode, page),
+		TakeoverApproved: func() bool {
+			return e.operatorCardAnswered(ctx, row, mode, callerSessionID)
+		},
+	}
+}
+
+// foreignWork binds the owner read to the row, or returns nil when no reader is
+// wired. It is nil for a finished page in tick mode too: refuseFinishedTick
+// refuses that open whoever owns the page, so the read would only replace
+// `page-finished` with advice to take over finished work.
+func (e *openExecutor) foreignWork(
+	ctx context.Context,
+	row OpenRow,
+	mode openCallerMode,
+	page OpenPage,
+) func() (OpenForeignWork, error) {
+	finished := terminalTaskStatus(strings.TrimSpace(page.Fields["status"]))
+	if e.deps.ForeignWork == nil || (mode == openModeTick && finished) {
+		return nil
+	}
+	return func() (OpenForeignWork, error) {
+		return e.deps.ForeignWork.Read(ctx, row.Vault, row.Kind, row.Name)
 	}
 }
 
@@ -461,12 +488,21 @@ func (e *openExecutor) applyOpenDecision(
 	callerSessionID string,
 ) OpenVerdict {
 	e.logParkOverride(row, decision.ParkOverride, mode, callerSessionID, page)
+	if decision.TakeoverFrom != "" {
+		e.logf("open takes over %q from %q replaced_session=%q caller=%s card=%q",
+			openRowKey(row), decision.TakeoverFrom, decision.StaleSessionID,
+			openCallerLabel(mode, callerSessionID), strings.TrimSpace(row.OperatorCard))
+	}
 	verdict := e.applyOpenBranch(
 		ctx, sideCtx, vault, row, page, decision, mode, callerSessionID,
 	)
 	if decision.ParkOverride != nil && verdict.Branch != OpenBranchRefused &&
 		verdict.Message == "" {
 		verdict.Message = parkOverrideMessage(*decision.ParkOverride)
+	}
+	if decision.TakeoverFrom != "" && verdict.Branch != OpenBranchRefused &&
+		verdict.Message == "" {
+		verdict.Message = "taken over from " + decision.TakeoverFrom
 	}
 	return verdict
 }
@@ -715,7 +751,7 @@ func (e *openExecutor) openTabRow(
 	if verdict.Message == "" {
 		verdict.Message = result.Note
 	}
-	// The tab opener binds a goal manager's page itself, before its start
+	// The tab opener binds the row's page itself, before its start
 	// commands run, so a start command that never lands cannot cost the stamp.
 	verdict.Bind = result.Bind
 	return verdict

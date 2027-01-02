@@ -86,7 +86,7 @@ type OpenTabResult struct {
 	// opened — it is reported to the flagged tick as a failure instead.
 	StartFailed bool
 	// Bind reports the page write the open performed itself, nil when it wrote
-	// nothing (a topic row, an empty session id, or a row naming no page). It is
+	// nothing (an empty session id, or a row naming no page). It is
 	// written BEFORE the start commands run, so a start command that never lands
 	// cannot change it.
 	Bind *OpenBind
@@ -151,8 +151,7 @@ type openTabOpener struct {
 	now                   libtime.CurrentDateTimeGetter
 	managerLauncherScript string
 	exitRecord            string
-	// binder stamps a goal manager's page at open time. Nil writes no bind, which
-	// is the historical behaviour for every row but a goal tab.
+	// binder stamps the row's page at open time. Nil writes no bind.
 	binder OpenPageBinder
 	// sleep is the registration poll's wait, injected so a test clock and the
 	// loop's notion of elapsed time are the same source.

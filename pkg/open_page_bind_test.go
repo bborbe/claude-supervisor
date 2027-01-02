@@ -120,6 +120,35 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its
 		})
 	})
 
+	ginkgo.Context("a topic page carrying the dead id the open abandoned", func() {
+		ginkgo.BeforeEach(func() {
+			request.Kind = OpenKindTopic
+			request.PagePath = "/vault/23 Topics/Some Topic.md"
+			request.ReplaceSessionID = foreignOwn
+			runner.owner = foreignOwn
+		})
+
+		ginkgo.It("replaces it with the new session through the topic verb", func() {
+			bind, err := binder.BindOpenedPage(ctx, request, sessionID)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(bind).NotTo(gomega.BeNil())
+			gomega.Expect(bind.Action).To(gomega.Equal(OpenBindStamped))
+			gomega.Expect(runner.calls).To(gomega.Equal([][]string{
+				{"vault-cli", "--vault", vault, "topic", "get", subject, "claude_session_id"},
+				{"vault-cli", "--vault", vault, "topic", "set", subject, "claude_session_id", sessionID},
+			}))
+		})
+
+		ginkgo.It("leaves a different owner intact", func() {
+			request.ReplaceSessionID = "99999999-2222-4333-8444-555555555555"
+			bind, err := binder.BindOpenedPage(ctx, request, sessionID)
+			gomega.Expect(err).To(gomega.BeNil())
+			gomega.Expect(bind).NotTo(gomega.BeNil())
+			gomega.Expect(bind.Action).To(gomega.Equal(OpenBindAppended))
+			gomega.Expect(runner.countSub("set")).To(gomega.Equal(0))
+		})
+	})
+
 	ginkgo.Context("a row the binder must not write", func() {
 		ginkgo.DescribeTable("writes nothing",
 			func(mutate func(*OpenTabRequest, *string)) {
@@ -130,8 +159,8 @@ var _ = ginkgo.Describe("vaultCLIPageBinder binds an opened tab's session to its
 				gomega.Expect(bind).To(gomega.BeNil())
 				gomega.Expect(runner.calls).To(gomega.BeEmpty())
 			},
-			ginkgo.Entry("a topic row — a separate defect with its own start command",
-				func(r *OpenTabRequest, _ *string) { r.Kind = OpenKindTopic }),
+			ginkgo.Entry("a row of an unknown kind",
+				func(r *OpenTabRequest, _ *string) { r.Kind = "objective" }),
 			ginkgo.Entry("an empty session id — registration timed out",
 				func(_ *OpenTabRequest, sid *string) { *sid = "" }),
 			ginkgo.Entry("a row naming no page", func(r *OpenTabRequest, _ *string) {
@@ -164,8 +193,8 @@ type goalBindRunner struct {
 func (r *goalBindRunner) Run(_ context.Context, name string, args ...string) ([]byte, error) {
 	call := append([]string{name}, args...)
 	r.calls = append(r.calls, call)
-	// argv layout: [vault-cli, --vault, <vault>, <goal|task>, <sub>, ...]
-	if len(call) >= 5 && (call[3] == "goal" || call[3] == "task") {
+	// argv layout: [vault-cli, --vault, <vault>, <goal|task|topic>, <sub>, ...]
+	if len(call) >= 5 && (call[3] == "goal" || call[3] == "task" || call[3] == "topic") {
 		if err, ok := r.errOn[call[4]]; ok {
 			return nil, err
 		}
@@ -180,7 +209,7 @@ func (r *goalBindRunner) Run(_ context.Context, name string, args ...string) ([]
 func (r *goalBindRunner) countSub(sub string) int {
 	n := 0
 	for _, call := range r.calls {
-		if len(call) >= 5 && (call[3] == "goal" || call[3] == "task") && call[4] == sub {
+		if len(call) >= 5 && (call[3] == "goal" || call[3] == "task" || call[3] == "topic") && call[4] == sub {
 			n++
 		}
 	}
