@@ -184,15 +184,15 @@ var _ = ginkgo.Describe("vault-cli foreign-work reader", func() {
 			"assignee": "alice", "current_job": foreignWorkJob, "current-user": "bborbe",
 		}}
 		work, err := NewVaultCLIForeignWorkReader(runner).
-			Read(context.Background(), "v1", OpenKindTopic, "Some Topic")
+			Read(context.Background(), "v1", OpenKindTopic, "-Some Topic")
 
 		gomega.Expect(err).To(gomega.BeNil())
 		gomega.Expect(work).To(gomega.Equal(OpenForeignWork{
 			Assignee: "alice", CurrentUser: "bborbe", CurrentJob: foreignWorkJob,
 		}))
 		gomega.Expect(runner.calls).To(gomega.Equal([]string{
-			"vault-cli --vault v1 topic get Some Topic assignee",
-			"vault-cli --vault v1 topic get Some Topic current_job",
+			"vault-cli --vault v1 topic get -- -Some Topic assignee",
+			"vault-cli --vault v1 topic get -- -Some Topic current_job",
 			"vault-cli config current-user",
 		}))
 	})

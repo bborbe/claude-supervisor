@@ -62,18 +62,19 @@ func NewVaultCLIForeignWorkReader(runner CommandRunner) OpenForeignWorkReader {
 }
 
 // Read returns the page's owner, its running job and the current user. Any
-// failed read is an error, so the caller can refuse rather than guess.
+// failed read is an error, so the caller can refuse rather than guess. The `--`
+// keeps a title that starts with a dash from being parsed as an option.
 func (r *vaultCLIForeignWorkReader) Read(
 	ctx context.Context,
 	vault, kind, name string,
 ) (OpenForeignWork, error) {
 	ctx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
-	assignee, err := r.run(ctx, "--vault", vault, kind, "get", name, "assignee")
+	assignee, err := r.run(ctx, "--vault", vault, kind, "get", "--", name, "assignee")
 	if err != nil {
 		return OpenForeignWork{}, err
 	}
-	job, err := r.run(ctx, "--vault", vault, kind, "get", name, "current_job")
+	job, err := r.run(ctx, "--vault", vault, kind, "get", "--", name, "current_job")
 	if err != nil {
 		return OpenForeignWork{}, err
 	}
