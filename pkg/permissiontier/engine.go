@@ -94,7 +94,7 @@ var textForms = []textForm{
 func checkArgv(
 	env map[string]string, argv []string, cleanArgv []string, globArgv []string,
 ) (string, error) {
-	if form := ProdForm(env, argv); form != "" && !prodReadOnlyAllowed(env, argv, cleanArgv) {
+	if form := ProdForm(env, argv); form != "" {
 		return form, nil
 	}
 	if form := DeployForm(env, argv); form != "" {
@@ -343,9 +343,6 @@ func segmentForm(
 	depth int,
 ) (string, error) {
 	head := argv[0]
-	if rawExpansionUnquoted(seg) {
-		return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
-	}
 	if strings.Contains(head, "$") || strings.Contains(head, "__SUBST__") {
 		// `git${IFS}push` hides the program mid-word.
 		return "", unverifiable("command word is an expansion: %s", pyRepr(head))
@@ -353,67 +350,10 @@ func segmentForm(
 	if head == "eval" || head == "source" || head == "." {
 		return "", unverifiable("%s runs text this check cannot see", head)
 	}
-	if head == "trap" {
-		// A trap runs its command string before a later command (`trap 'export GIT_…' DEBUG`),
-		// so the string is classified like a command of its own.
-		for _, arg := range argv[1:] {
-			if form, err := ClassifyBash(arg, depth+1); err != nil || form != "" {
-				return form, err
-			}
-			for _, word := range strings.Fields(arg) {
-				if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
-					return "", unverifiable("a trap runs an environment assignment this check cannot track")
-				}
-			}
-		}
-	}
-	if head == "alias" {
-		// An alias is a command text that runs later (`alias git='GIT_CONFIG_PARAMETERS=x git'`),
-		// so each definition is classified like a command of its own.
-		for _, arg := range argv[1:] {
-			if aliasUnverifiable(arg) {
-				return "", unverifiable("an alias redefines a program with injected arguments")
-			}
-			value := arg
-			if idx := strings.IndexByte(arg, '='); idx >= 0 {
-				value = arg[idx+1:]
-			}
-			if form, err := ClassifyBash(value, depth+1); err != nil || form != "" {
-				return form, err
-			}
-			for _, word := range strings.Fields(value) {
-				if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
-					return "", unverifiable("an alias runs an environment assignment this check cannot track")
-				}
-			}
-		}
-	}
-	if noopHeads[head] && functionBodyExport(argv[1:]) {
-		return "", unverifiable("a function body exports an environment variable this check cannot track")
-	}
 	if form := ownDaemonExpandedForm(cleanArgv, depth); form != "" {
 		return form, nil
 	}
 	base := path.Base(head)
-	if unquotedGlob(seg) {
-		if form := ProdForm(env, argv); form != "" && prodReadOnlyAllowed(env, argv, cleanArgv) {
-			// A shell glob in the command's own arguments expands after this check: a matching
-			// filename can turn into a flag (`-o` `yaml`) or an extra argument, defeating the
-			// closed flag list and the secret-operand check.
-			return "prod", nil
-		}
-	}
-	if base == "watch" {
-		if cmd, ok := watchCommand(argv[1:]); ok {
-			// watch runs its command string through `sh -c`, so a quoted `;` or backtick starts
-			// another command: classify the string like a command of its own.
-			form, err := ClassifyBash(cmd, depth+1)
-			if err != nil || form != "" {
-				return form, err
-			}
-			return "", nil
-		}
-	}
 	if shells[base] {
 		index := inlineProgramIndex(argv, "c", nil)
 		if index >= 0 {
@@ -460,11 +400,6 @@ func segmentForm(
 			if err != nil || form != "" {
 				return form, err
 			}
-			if ProdReadOnly(env, rest) {
-				// xargs appends words from stdin to the command line, so a read-only prod
-				// command under it can pick up extra flags (`-o yaml`, `--raw`, `--server`).
-				return "prod", nil
-			}
 		}
 		if cmd, ok := xargsCommand(cleanArgv); ok {
 			if form := ownDaemonInstallForm(cmd); form != "" {
@@ -509,7 +444,7 @@ func segmentForm(
 		cleanFirstHead = path.Base(token)
 		break
 	}
-	if base == "find" || base == "xargs" || wrappers[base] ||
+	if base == "find" || base == "xargs" ||
 		(firstHead != "" && wrappers[firstHead]) ||
 		(cleanFirstHead != "" && wrappers[cleanFirstHead]) {
 		for i := 1; i < len(cleanRaw); i++ {
@@ -537,14 +472,7 @@ func segmentForm(
 	// A wrapper runs the program named somewhere in its arguments, and an option VALUE can sit
 	// where the program is expected, so every suffix is checked. `find`'s action flags are the
 	// same shape.
-	// `wrappers[base]` is the keyword-stripped head (`then ionice …` — the keyword is removed
-	// from argv, so `base` is the wrapper while `firstHead` still names the keyword).
-	if base == "find" || wrappers[base] || (firstHead != "" && wrappers[firstHead]) {
-		prefixInject := make([]bool, len(raw)+1)
-		for i := 0; i < len(raw); i++ {
-			prefixInject[i+1] = prefixInject[i] ||
-				(envPattern.MatchString(raw[i]) && envVarInjects(strings.SplitN(raw[i], "=", 2)[0]))
-		}
+	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
 			cleanSuffix := raw[i:]
 			if i < len(rawClean) {
@@ -553,22 +481,6 @@ func segmentForm(
 			globSuffix := raw[i:]
 			if len(rawGlob) == len(raw) {
 				globSuffix = rawGlob[i:]
-			}
-			if prefixInject[i] {
-				if form := ProdForm(env, raw[i:]); form != "" {
-					// An injecting environment assignment before the suffix (`env -u FOO
-					// KUBECONFIG=/tmp/evil kubectlnukeprod get pods`) turns the read-only prod
-					// suffix into an injection: it stays prod.
-					return form, nil
-				}
-			}
-			if unquotedGlob(seg) {
-				if form := ProdForm(env, raw[i:]); form != "" &&
-					prodReadOnlyAllowed(env, raw[i:], stripRedirectTokens(cleanSuffix)) {
-					// A wrapper suffix that is a read-only prod command carrying an unquoted glob
-					// (`ionice kubectlnukeprod get *`) expands after this check too.
-					return "prod", nil
-				}
 			}
 			form, err := checkArgv(env, raw[i:], stripRedirectTokens(cleanSuffix), globSuffix)
 			if err != nil {
@@ -582,13 +494,6 @@ func segmentForm(
 						return "", err
 					}
 				}
-			}
-			if form == "" && (containsAppendingWrapper(raw[:i]) ||
-				(base == "find" && strings.Contains(seg, "{}"))) && ProdReadOnly(env, raw[i:]) {
-				// xargs, parallel and `find -exec … {}` append arguments at run time (a wrapped
-				// `stdbuf -oL xargs …` too), so a read-only prod command under them can pick up
-				// extra flags.
-				return "prod", nil
 			}
 			if form != "" {
 				return form, nil
@@ -668,11 +573,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 	}
 	loops := make([]loopBinding, 0, 2)
 	for _, seg := range lexed.Segments {
-		if rawExpansionUnquoted(seg) {
-			// Checked on the original segment: a `$var` loop body is re-quoted by shlexJoin
-			// during loop resolution, where a `$Q` would read as quoted.
-			return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
-		}
 		env, argv, writes, err := SegmentWords(seg)
 		if err != nil {
 			return "", err
@@ -684,30 +584,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 		_, globArgv, _, err := SegmentWords(maskQuotedBrackets(seg))
 		if err != nil {
 			return "", err
-		}
-		if split, ok := envSplitString(seg); ok {
-			// `env -S '…'` splits the string into words and runs them (with any arguments that
-			// follow it): classify it like a command of its own, or a glob/export/alias/trailing
-			// flag inside it would be missed. The `env ` prefix lets the env options the split
-			// string starts with (`-i`, `--`) be stripped like any other env invocation.
-			splitCmd := escapeCommentHashes(split)
-			if envSplitNeedsEnvPrefix(split) {
-				// The split string starts with env options (`-i`, `--`, possibly after leading
-				// whitespace or an assignment): let the env parser strip them before the
-				// command word.
-				splitCmd = "env " + splitCmd
-			}
-			if form, err := ClassifyBash(splitCmd, depth+1); err != nil || form != "" {
-				return form, err
-			}
-			if segToks, err := splitWords(seg); err == nil && containsAppendingWrapper(segToks) {
-				if splitEnv, splitArgv, _, err := SegmentWords(splitCmd); err == nil &&
-					ProdForm(splitEnv, splitArgv) != "" {
-					// xargs/parallel append words from stdin to the split-string command: a
-					// read-only prod command under them can pick up flags.
-					return "prod", nil
-				}
-			}
 		}
 		rawGlob, err := splitWords(maskQuotedBrackets(seg))
 		if err != nil {
@@ -752,9 +628,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			return "", unverifiable("brace expansion hides the real argument")
 		}
 		head := argv[0]
-		if isEnvExport(head, argv[1:]) {
-			return "", unverifiable("an export sets an environment variable this check cannot track")
-		}
 		if noopHeads[head] {
 			form := ProdForm(env, argv[1:])
 			if form == "" {
@@ -767,11 +640,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			}
 			if form != "" {
 				return form, nil
-			}
-			if functionBodyExport(argv[1:]) {
-				// `function f { export GIT_CONFIG_PARAMETERS=…; }; f; git …` — the keyword is the
-				// head, so isEnvExport never sees the `export` word inside the body.
-				return "", unverifiable("a function body exports an environment variable this check cannot track")
 			}
 			if head == "for" {
 				if binding := forBinding(argv); binding != nil {
@@ -793,18 +661,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					if len(fields) == 0 {
 						continue
 					}
-					// The bound word is the original command text: check it before shlexJoin
-					// re-quotes it (a re-quoted `$Q` would read as quoted and pass).
-					if rawExpansionUnquoted(candidate) {
-						return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
-					}
-					// The body keeps its own quoting: a bound word carrying `--raw` followed by an
-					// unquoted `$Q` in the body word-splits when the loop runs
-					// (`for c in "kubectl … --raw"; do $c /api/…?query=$Q; done`), though shlexJoin
-					// re-quotes the body before segmentForm sees it.
-					if rawExpansionUnquoted(candidate + " " + shellWordRest(seg)) {
-						return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
-					}
 					// The resolved fields go back through SegmentWords, or a wrapper or env prefix
 					// hides the real program.
 					resolvedSeg := shlexJoin(append(append([]string{}, fields...), argv[1:]...))
@@ -814,9 +670,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					}
 					if len(argv2) == 0 {
 						continue
-					}
-					if isEnvExport(argv2[0], argv2[1:]) {
-						return "", unverifiable("an export sets an environment variable this check cannot track")
 					}
 					cleanBase := []string{}
 					if len(cleanArgv) > 1 {
@@ -837,15 +690,8 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					if err != nil {
 						return "", err
 					}
-					mergedEnv := mergeEnv(env, env2)
-					if (unquotedGlob(seg) || strings.ContainsAny(candidate, "*?[")) &&
-						ProdForm(mergedEnv, argv2) != "" && prodReadOnlyAllowed(mergedEnv, argv2, cleanArgv2) {
-						// A glob in the loop body or in the bound word expands when `$var` is
-						// field-split: the resolved command can pick up flag-like words.
-						return "prod", nil
-					}
 					form, err := segmentForm(
-						mergedEnv, argv2, cleanArgv2, argv2, rawResolved, resolvedSeg, depth,
+						mergeEnv(env, env2), argv2, cleanArgv2, argv2, rawResolved, resolvedSeg, depth,
 					)
 					if err != nil || form != "" {
 						return form, err

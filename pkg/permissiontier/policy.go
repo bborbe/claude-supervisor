@@ -112,7 +112,7 @@ func globToRegexp(glob string) string {
 
 // ProdForm returns "prod" when the segment targets a production system, or "".
 func ProdForm(env map[string]string, argv []string) string {
-	if env["BRANCH"] == "prod" || env["BRANCH"] == "production" {
+	if env["BRANCH"] == "prod" {
 		return "prod"
 	}
 	for _, arg := range argv {
@@ -128,20 +128,6 @@ func ProdForm(env map[string]string, argv []string) string {
 	// `-chdir=prod` / `--context=prod`, and the space-separated spelling.
 	for i := 1; i < len(argv); i++ {
 		if argv[i] == "prod" && strings.HasPrefix(argv[i-1], "-") {
-			// `-n prod <kubectl verb>` is the kubectl namespace, not a prod directory — a wrapper
-			// suffix checked at its option value (`timeout 8 kubectlnukeprod -n prod get pods` is
-			// checked at the `8` and `-n` suffixes too) must not turn it prod on its own; the
-			// kubectl wrapper or the dev wrapper's namespace check decides the form. Only a prod
-			// kubectl wrapper itself (`kubectlprod`, `kubectlnukeprod`, `kubectlsmallprod`) or a
-			// suffix fragment that starts at its `-n` flag is exempt: a dev wrapper
-			// (`fi kubectlnukedev -n prod delete …`), a duration-headed fragment
-			// (`8 -n prod delete …`) or a plain wrapper in front (`ionice kubectlnukeprod …`)
-			// keeps the prod grade here.
-			if (argv[i-1] == "-n" || argv[i-1] == "--namespace") &&
-				i+1 < len(argv) && kubectlVerb(argv[i+1]) &&
-				(argv[0] == "-n" || argv[0] == "--namespace" || prodWrappers[path.Base(argv[0])]) {
-				continue
-			}
 			return "prod"
 		}
 	}

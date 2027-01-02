@@ -70,7 +70,7 @@ fails when it disagrees with the forms the fixture exercises.
 
 | Form | What it covers |
 |---|---|
-| `prod` | `BRANCH=prod`/`BRANCH=production`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations — except a read-only check on nuke prod (`kubectlnukeprod` with a read-only verb, or a read-only `git` in a `*-prod` checkout), which the operator's limit of 2027-01-02 makes `manager` — see [Read-only on nuke prod](#read-only-on-nuke-prod--the-operators-limit-of-2027-01-02) |
+| `prod` | `BRANCH=prod`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations |
 | `merge-to-protected` | `gh pr merge`, a push whose refspec targets `master`/`main` or `HEAD` |
 | `push-unverifiable-target` | a `git push` with no refspec — its target is whatever upstream is set |
 | `force-push/ref-delete` | `--force*`, `-f`, `--delete`, `--mirror`, a `+` or `:` refspec |
@@ -107,128 +107,10 @@ unquoted `$var` runs every field: `for c in "git push --force origin x"; do $c; 
 `force-push/ref-delete`, not `manager`. Reading the whole word as one program name was a fail-open
 (found in review, 2026-12-06).
 The outcome is whatever the concrete programs decide — the row's own example,
-`for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`manager`**
-since the operator's limit of 2027-01-02 (a read-only `get` on nuke prod), and a loop whose body
-changes something, `for w in kubectlnukeprod; do $w delete pod x; done`, stays **`prod`** — the
-form is read from the concrete program, not because the command word was a variable. Measured
-2026-12-06: the same shape previously parked as `unverifiable`, which named only the variable and
-never a reason.
-
-## Read-only on nuke prod — the operator's limit of 2027-01-02
-
-The operator's limit of 2027-01-02: *managers may allow commands that only read on nuke prod;
-changes, deploys and anything with secrets stay with the operator*. It loosens two prod shapes
-and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
-
-- **`kubectlnukeprod`** — a read-only verb (`get`, `describe`, `logs`, `top`, `api-resources`,
-  `version`), a closed set of read-only flags (an unknown flag is refused, because a
-  value-taking flag the parser does not know shifts its value into the verb position —
-  `--context get delete pod x` runs `delete`; connection and credential overrides `--server`,
-  `--kubeconfig`, `--context`, `--token`, `--as`, `--user`, `--cluster`,
-  `--certificate-authority`, `--client-certificate`, `--client-key`, `--tls-server-name` and
-  the write flag `--cache-dir` are refused), no operand naming a secret (`secret`, `secrets`,
-  `secret/x`, `secrets/x`, comma lists like `pods,secrets`), `describe` of a ConfigMap (`cm`,
-  `cm.v1`, `configmap.v1`) or Secret refused because `describe` prints the data values
-  (`-f`/`--filename` refused on `describe` and `get` too — they describe or read the objects in
-  the file; `-f` is accepted only as `--follow` on `logs`), `-n prod <kubectl verb>` is the
-  kubectl namespace only when a prod kubectl wrapper (`kubectlprod`, `kubectlnukeprod`,
-  `kubectlsmallprod`) is the program (or the fragment starts at its `-n` flag) — a dev wrapper
-  (`fi kubectlnukedev -n prod delete …`), a duration-headed fragment (`8 -n prod delete …`), a
-  shell (`bash kubectlnukedev …`) or a token that merely ends in `kubectl`
-  (`--kubeconfig=/tmp/kubectl`) keeps the prod grade; a keyword-stripped wrapper head
-  (`then ionice kubectlnukeprod …`, `for …; do …`, `! …`) still runs the wrapper suffix check,
-  so a mutation under it stays `operator`, while a read-only command wrapped in a passthrough
-  (`ionice kubectlnukeprod -n prod get pods`, `timeout 8 kubectlnukeprod -n prod get pods`) is
-  unwrapped at its first non-option word (or duration) and stays `manager`), a flag before the verb
-  is skipped only when it is a known value flag (`-n`, `-o`, `--request-timeout`, …) — any other
-  flag before the verb (`-p`, `-f`, `--follow`) refuses the read-only grade because its meaning
-  depends on the verb and could shift it (`-p logs patch …` runs `patch`), `-o` only `wide` or `name`, and one
-  `get --raw` only for a GET of the Prometheus query or rules API (`query`, `query_range`,
-  `series`, `labels`, `label/<x>/values`, `rules`, `alerts`) through a Prometheus or
-  VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
-  only in the query string and only quoted — an unquoted `$Q`, including in a loop body, can
-  word-split into extra arguments like a second `--raw`, and so do the double-quoted `"$@"`,
-  `"${@}"`, `"${@:1}"` and `"${a[@]}"` forms — the check is scoped to segments carrying
-  `--raw`; the flag is recognised however it is spelled — `--ra''w`, `--ra\w`, `"--raw"` — so
-  an unquoted expansion after it is still refused). Every other verb (`delete`, `apply`,
-  `patch`, `edit`, `scale`,
-  `rollout`, `exec`, `cp`, `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/
-  `go-template`/`--template`, any secret read, `get --raw` of any other path or through another
-  service, an expansion the check cannot resolve, and `kubectlprod`/`kubectlsmallprod` stay
-  `operator`.
-- **`git` in a `*-prod` checkout** — a metadata-only subcommand (`status`, `log`, `branch`,
-  `rev-parse`, `describe`, `ls-files`) whose own arguments name the prod path
-  (`git -C /srv/nuke-prod …`). `show`, `diff` and `blame` print file contents (a committed
-  secret included) and stay `operator`, as does `log` carrying a content flag (`-p`,
-  `--patch`, `-u`, `-S`, `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`,
-  `--ext-diff`, `--textconv`, `-c`/`--combined`, `--remerge-diff`, `--diff-merges`, `-m`,
-  `--full-diff`, `--unified`, `--binary`, `--check`, including bundled short flags like `-up`
-  and `-U0`). `status` takes a closed metadata flag set (`-s`, `-b`, `-z`, `--porcelain[=v1|v2]`,
-  `-uall`/`--untracked-files=…`, `--ignored`, `--ignore-submodules`, `--color`/`--column`,
-  `--no-renames`/`--renames`, `--find-renames`/`--find-copies`, `--ahead-behind`,
-  `--show-stash`, `--short`, `--branch`, `--long`); `-v`/`--verbose` prints the diff of the
-  changes and any unknown flag stays `operator`. `log --show-signature` and a `%G` format
-  placeholder run `gpg.program` from config and stay `operator`.
-  `branch` is allowed in listing mode only (no create, delete, rename, copy or upstream — the
-  decorating flags `--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty` do not
-  force a listing, so `git branch --omit-empty foo` creates a branch and stays `operator`),
-  `--output`/`--ext-diff`/`--textconv` and any `-c`, `--config-env` or `--exec-path` option are
-  refused, a credential path is refused directly and behind a `<rev>:` object prefix
-  (`HEAD:.env`, `:.env`), a `GIT_*`, `HOME` or `XDG_CONFIG_HOME` environment variable (config or
-  program injection) — any leading environment assignment on the read-only prod command is
-  refused, because a loader or startup variable (`LD_PRELOAD`, `DYLD_*`, `BASH_ENV`, …) can turn
-  a read into code execution — an `export`/`declare` of a `GIT_*`/`KUBE*`/`HOME`/`XDG_CONFIG_HOME`
-  /`PAGER`/proxy/TLS/`PATH`/`DYLD_*`/`LD_PRELOAD`/`BASH_ENV` variable (an expansion-named
-  `export $X` included), or a
-  `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s allexport` that exports a later assignment,
-  in an earlier segment or a loop bound word, inside a function body (`function f { export
-  GIT_CONFIG_PARAMETERS=…; }; f`, and `set -a`/`shopt -s allexport` inside one), in a `trap`
-  string (`trap 'export GIT_…' DEBUG` — the trap string is classified like a command of its
-  own), in an `alias` definition (`alias git='GIT_CONFIG_PARAMETERS=x git'`; an alias that
-  redefines git, a shell, an interpreter or a `kubectl*` wrapper with extra arguments — also
-  behind a wrapper with value flags like `timeout -s KILL 8` or `env -u FOO`, or a quoted
-  program word `"git"` — or a git alias carrying `-c`/`--config-env`/`--exec-path`/
-  `--attr-source`, in any segment of a compound or keyword-prefixed value (`alias g='echo x; git
-  -c core.fsmonitor=…'`, `alias g='then git -c …'`) — the alias value is classified like a
-  command of its own), or
-  in an `env -S` / `--split-string` string (classified like a command of its own together with
-  the arguments that follow it — `env -S 'git -C /srv/nuke-prod log' -p`; also behind an
-  attached-value flag like `env -uFOO -S '…'`, a nested `env -i env -S '…'`, a GNU long-option
-  abbreviation (`env --split`, `env --spl`, `--uns`, `--chd`, `--a`) or a value option
-  (`--unset`, `--chdir`, `--argv0`), and an option-only split string (`env -S '-i' '…'`,
-  `env -S '--' '…'`, also after leading whitespace or an assignment: `env -S ' -i …'`,
-  `env -S 'FOO=1 -- …'`) with the command in the following arguments; a `#` at a word start in
-  the split string is literal to env and is escaped so the words after it are still classified;
-  an expansion-named export with a value like `export $X=x` is refused too) — stays `operator`; a `watch` command string is
-  classified like a command of its own (`watch 'git …; git push --force …'` is `operator`; a
-  read-only prod `watch` stays `manager`); and an expansion stays `operator`.
-  An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
-  (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
-  is refused too: it expands after this check into flag-like or extra words; a quoted glob
-  (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.
-  The glob check covers a read-only prod command behind a wrapper too (`ionice kubectlnukeprod get
-  *`), and an injecting environment assignment before a wrapper suffix (`env -u FOO
-  KUBECONFIG=/tmp/evil kubectlnukeprod get pods`) keeps it `operator`/`prod`. A `for` loop body
-  resolved from literal words keeps the same guards: a glob in the body segment
-  or the bound word refuses, an unquoted `$Q` in the body after a bound-word `--raw`
-  (`for c in "kubectlnukeprod … --raw"; do $c /api/…?query=$Q; done`) stays
-  `operator`/`unverifiable`, and a trap/alias/function export in the bound word stays
-  `operator`/`unverifiable`. A redirect target quoted with whitespace (`>|"/srv/nuke-prod/out
-  file"`) is still read as a redirect and its target checked. The read-only prod form must hold on the master argv as well as on
-  the clean view — an `env -S` split string or an `env -u FOO` flag prefix that only the clean
-  view expands is not allowed — and a read-only prod command inside an `env -S` string under
-  `xargs`/`parallel` stays `operator`.
-
-A redirect target is a write (`>` and bash's clobber `>|` alike, a backslash-newline line
-continuation between `>` and `|` included; an escaped `\>` is a literal word, so a `|` after it
-is still a pipe): a target that names a prod path (including one equal to another argument),
-carries an expansion or a glob stays `operator`. A read-only prod command under a wrapper that
-appends arguments at run time (`xargs`, `parallel` — also behind another wrapper such as
-`stdbuf -oL xargs …` — or `find -exec … {}`) gets no exemption and stays `operator`. Anything else that names a prod
-path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`,
-and a compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised
-by `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test
-in `pkg/permissiontier/prodreadonly_test.go`.
+`for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`prod`**, because
+`kubectlnukeprod` is a prod-cluster wrapper and that is operator-only by policy, not because the
+command word was a variable. Measured 2026-12-06: the same shape previously parked as
+`unverifiable`, which named only the variable and never a reason.
 
 ## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
 
@@ -274,9 +156,7 @@ applying the rubric still treats them as its own red lines for anything the form
 prod-cluster wrapper (`kubectlprod`, `kubectlnukeprod`), a `BRANCH=prod` or `*-prod`
 worktree or path, a prod hostname or prod account name, or a command whose target the
 worker's brief describes as prod. **When the environment is not stated, treat the command as
-prod.** An unrecognised environment is never assumed to be staging. The one exception is the
-operator's limit of 2027-01-02 — a read-only check on nuke prod — see
-[Read-only on nuke prod](#read-only-on-nuke-prod--the-operators-limit-of-2027-01-02).
+prod.** An unrecognised environment is never assumed to be staging.
 
 **irreversible** — anything whose effect cannot be undone by re-running the task: a merge, a
 release, a tag push, a force-push, a delete (`rm`, `kubectl delete`, `git branch -D`), a

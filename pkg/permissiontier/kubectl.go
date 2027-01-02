@@ -40,11 +40,6 @@ func KubectlForm(argv []string) (string, error) {
 		return "", nil
 	}
 	if prodWrappers[name] {
-		if name == nukeProdWrapper && nukeProdReadOnlyKubectl(argv) {
-			// A read-only check on nuke prod: the operator's limit of 2027-01-02 lets a manager
-			// answer it.
-			return "", nil
-		}
 		return "prod", nil
 	}
 	if !devWrappers[name] {

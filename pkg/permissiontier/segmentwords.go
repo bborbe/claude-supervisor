@@ -14,9 +14,7 @@ var (
 	// envPattern matches a leading `NAME=value` assignment.
 	envPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	// redirectPattern matches one redirect token, capturing the operator.
-	// `>\|` is bash's clobber redirect (`>|file`): an output redirect like `>`.
-	// The target may carry whitespace when it was quoted (`>|"/srv/nuke-prod/out file"`).
-	redirectPattern = regexp.MustCompile(`^\d*(>\||>>?|<|&>>?|>&)(.*)$`)
+	redirectPattern = regexp.MustCompile(`^\d*(>>?|<|&>>?|>&)(\S*)$`)
 	// fdOrDash matches a bare file descriptor or `-`, which is not a path to check.
 	fdOrDash = regexp.MustCompile(`^(\d+|-)$`)
 	// durationPattern matches a passthrough's numeric operand, e.g. `timeout 30`.
@@ -224,16 +222,9 @@ func cleanTokenWords(token string) ([]string, bool) {
 		return []string{""}, false
 	}
 	if strings.ContainsAny(token, " \t\n") {
-		// splitWords only leaves whitespace inside a token when it was quoted. A token that
-		// starts with a redirect operator (`>|"/srv/nuke-prod/out file"`) is still a redirect
-		// whose quoted target carries the space; anything else is literal text.
-		i := 0
-		for i < len(token) && token[i] >= '0' && token[i] <= '9' {
-			i++
-		}
-		if i >= len(token) || (token[i] != '<' && token[i] != '>' && token[i] != '&') {
-			return []string{token}, false
-		}
+		// splitWords only leaves whitespace inside a token when it was quoted,
+		// so a redirect-looking substring here is literal text, not a redirect.
+		return []string{token}, false
 	}
 	words := make([]string, 0, 1)
 	rest := token
@@ -261,10 +252,6 @@ func cleanTokenWords(token string) ([]string, bool) {
 			j++
 		}
 		if j < len(rest) && rest[j] == rest[j-1] {
-			j++
-		}
-		if j < len(rest) && rest[j] == '|' && rest[j-1] == '>' {
-			// `>|` clobber redirect: the `|` is part of the operator, not the target.
 			j++
 		}
 		if j < len(rest) && rest[j] == '&' && rest[j-1] == '>' {
@@ -302,103 +289,6 @@ func allDigits(s string) bool {
 		}
 	}
 	return true
-}
-
-// envSplitString returns the `-S` / `--split-string` string of an `env` invocation in the
-// segment, if any, together with the arguments that follow it (env appends them to the command
-// the split string names). env splits that string into words and runs them, so the classifier
-// reads it as a command of its own (the master argv keeps it as one word and would miss the
-// globs, exports and aliases inside it).
-func envSplitString(seg string) (string, bool) {
-	toks, err := splitWords(seg)
-	if err != nil {
-		return "", false
-	}
-	for i := 0; i < len(toks); i++ {
-		if path.Base(toks[i]) != "env" {
-			continue
-		}
-		args := toks[i+1:]
-		for j := 0; j < len(args); j++ {
-			arg := args[j]
-			switch {
-			case arg == "-S" || arg == "--split-string":
-				if j+1 < len(args) {
-					return joinSplitAndTrailing(args[j+1], args[j+2:]), true
-				}
-				return "", false
-			case strings.HasPrefix(arg, "--split-string="):
-				return joinSplitAndTrailing(strings.TrimPrefix(arg, "--split-string="), args[j+1:]), true
-			case arg == "--":
-				// `--` ends env's options: the rest is the command, not an env option.
-				j = len(args)
-			case strings.HasPrefix(arg, "--"):
-				name, val, hasVal := arg, "", false
-				if idx := strings.IndexByte(arg, '='); idx >= 0 {
-					name, val, hasVal = arg[:idx], arg[idx+1:], true
-				}
-				if len(name) >= 3 && strings.HasPrefix("--split-string", name) {
-					// GNU env accepts an unambiguous abbreviation (`--split`, `--spl`, …).
-					if hasVal {
-						return joinSplitAndTrailing(val, args[j+1:]), true
-					}
-					if j+1 < len(args) {
-						return joinSplitAndTrailing(args[j+1], args[j+2:]), true
-					}
-					return "", false
-				}
-				if valueLongOption(name) && !hasVal {
-					j++
-				}
-			case strings.HasPrefix(arg, "-") && len(arg) > 1:
-				// Short flag cluster: -i, -u NAME, -uNAME, -C DIR, -S STRING, -iS STRING.
-				// Only a bare -u/-C/-P consumes the next token; -uFOO does not.
-				rest := arg[1:]
-				for k := 0; k < len(rest); k++ {
-					switch rest[k] {
-					case 'S':
-						if val := rest[k+1:]; val != "" {
-							return joinSplitAndTrailing(val, args[j+1:]), true
-						}
-						if j+1 < len(args) {
-							return joinSplitAndTrailing(args[j+1], args[j+2:]), true
-						}
-						return "", false
-					case 'u', 'C', 'P':
-						if k+1 == len(rest) && j+1 < len(args) {
-							j++
-						}
-						k = len(rest)
-					}
-				}
-			default:
-				// The wrapped command word: stop scanning this env's args. The outer loop keeps
-				// scanning, so a nested `env -i env -S '…'` still finds the inner env.
-				j = len(args)
-			}
-		}
-	}
-	return "", false
-}
-
-// valueLongOption reports a GNU env long option that takes a value (`--unset`, `--chdir`,
-// `--argv0`, and their unambiguous abbreviations), so its value token is not the command.
-func valueLongOption(name string) bool {
-	for _, full := range []string{"--unset", "--chdir", "--argv0"} {
-		if len(name) >= 3 && strings.HasPrefix(full, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// joinSplitAndTrailing joins the -S string and the arguments that follow it: env appends them
-// to the command the split string names (`env -S 'git -C /srv/nuke-prod log' -p`).
-func joinSplitAndTrailing(split string, trailing []string) string {
-	if len(trailing) == 0 {
-		return split
-	}
-	return split + " " + strings.Join(trailing, " ")
 }
 
 // expandEnvArgv expands an `env` invocation — its assignments, flags and the

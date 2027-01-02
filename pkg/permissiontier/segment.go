@@ -81,20 +81,6 @@ func isRedirectAmp(s string, i int) bool {
 	return i+1 < len(s) && s[i+1] == '>'
 }
 
-// bufEndsWithUnescapedGt reports whether the segment buffer ends with a `>` that is not escaped
-// — an even number of backslashes before it, since `\\>` is a literal backslash followed by a
-// redirect. It is the left side of bash's clobber redirect `>|`.
-func bufEndsWithUnescapedGt(b string) bool {
-	if !strings.HasSuffix(b, ">") {
-		return false
-	}
-	n := 0
-	for k := len(b) - 2; k >= 0 && b[k] == '\\'; k-- {
-		n++
-	}
-	return n%2 == 0
-}
-
 // Lex splits cmd into segments, nested command texts and heredocs.
 //
 // A shape it cannot take apart raises ErrUnverifiable, which the caller maps to `operator`:
@@ -265,13 +251,7 @@ func Lex(cmd string) (LexResult, error) {
 			continue
 		}
 
-		// `>|` is bash's clobber redirect, not a pipe: a `|` right after an UNESCAPED `>` stays
-		// in the segment so the redirect parser sees the write target. The previous character is
-		// read from the segment buffer, so a backslash-newline line continuation between `>` and
-		// `|` still counts as clobber; an escaped `\>` is a literal word, so the `|` after it is
-		// still a pipe (`echo x \>|git push --force`).
-		if (c == '|' && !bufEndsWithUnescapedGt(buf.String())) ||
-			strings.ContainsRune(";()", rune(c)) || (c == '&' && !isRedirectAmp(cmd, i)) {
+		if strings.ContainsRune(";|()", rune(c)) || (c == '&' && !isRedirectAmp(cmd, i)) {
 			endSegment()
 			step := 1
 			for _, pair := range []string{"&&", "||", "|&", ";;"} {
