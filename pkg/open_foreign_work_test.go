@@ -359,7 +359,9 @@ var _ = ginkgo.Describe("open executor foreign-work guard", func() {
 		gomega.Expect(verdict.Branch).To(gomega.Equal(OpenBranchCreate))
 		gomega.Expect(f.headless.requests).To(gomega.HaveLen(1))
 		gomega.Expect(f.headless.requests[0].ReplaceSessionID).To(gomega.Equal(openExecTestUUID(51)))
-		gomega.Expect(verdict.Message).To(gomega.ContainSubstring("alice"))
+		gomega.Expect(verdict.Message).To(gomega.Equal("taken over from alice; " +
+			"started a new session: the recorded one (" + openExecTestUUID(51)[:8] +
+			") was created on an unknown host and has no transcript here"))
 		gomega.Expect(strings.Join(f.logs.lines, "\n")).To(gomega.ContainSubstring(
 			`open takes over "v1/task/T" from "alice"`))
 	})

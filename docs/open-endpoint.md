@@ -190,8 +190,8 @@ leaves the page's id unchanged:
   verdict message and one log line name the previous assignee.
 - `owner-unreadable` — one of those values could not be read. The guard fails closed.
 
-Every one of these messages, and the message of the fresh session, names where the recorded session
-was created: the page's `claude_session_host` (`burn`, `k8s/nukedev`), or `an unknown host` when the
+The `job-running` and `foreign-assignee` messages, and the message of the fresh session, name where
+the recorded session was created: the page's `claude_session_host` (`burn`, `k8s/nukedev`), or `an unknown host` when the
 page names none or it cannot be read. The host only explains; the local transcript decides.
 
 The values are read fresh through `vault-cli`, never from the row's page projection, which does not
