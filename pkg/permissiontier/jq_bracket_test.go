@@ -60,4 +60,19 @@ var _ = ginkgo.Describe("jq bracket arguments", func() {
 			gomega.Expect(*got.Form).To(gomega.Equal("secret"), cmd)
 		}
 	})
+
+	ginkgo.It("keeps a bracket inside a command substitution a glob", func() {
+		// Inside "$(…)" the quoting context resets: the body is a fresh shell command, so an
+		// unquoted bracket there is still a glob. Masking it was a fail-open (2027-01-02).
+		for _, cmd := range []string{
+			`cat "$(echo .[a-z]etrc)"`,
+			`cd ~; cat "$(echo .[a-z]etrc)"`,
+			"cat \"`echo .[a-z]etrc`\"",
+		} {
+			got := classify(cmd)
+			gomega.Expect(got.Tier).To(gomega.Equal("operator"), cmd)
+			gomega.Expect(got.Form).NotTo(gomega.BeNil(), cmd)
+			gomega.Expect(*got.Form).To(gomega.Equal("secret"), cmd)
+		}
+	})
 })

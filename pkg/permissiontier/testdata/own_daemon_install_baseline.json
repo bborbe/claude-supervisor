@@ -503,6 +503,7 @@
       "brew upgrade \u003e/dev/null",
       "brew upgrade | cat",
       "brew\u003c/dev/null install claude-wrapper",
+      "cat \"$(echo .[a-z]etrc)\"",
       "cat $(ls ~/Library/Keychains)",
       "cat .env.local",
       "cat .envrc",

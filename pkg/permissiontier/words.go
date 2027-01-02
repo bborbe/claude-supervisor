@@ -49,9 +49,39 @@ func maskQuotedBrackets(segment string) string {
 			if err != nil {
 				return segment
 			}
-			for k := i; k < end; k++ {
-				out.WriteByte(maskBracket(segment[k]))
+			// ⚠️ Inside a double-quoted span, `$(...)` and backtick substitutions reset the
+			// quoting context: their bodies are parsed as a fresh shell command, where a
+			// bracket is an unquoted glob again. Leave those spans unmasked — masking them
+			// turned `cat "$(echo .[a-z]etrc)"` from operator/secret into manager (measured
+			// 2027-01-02). Only the literal text of the double-quoted string is masked.
+			out.WriteByte('"')
+			k := i + 1
+			for k < end-1 {
+				switch {
+				case segment[k] == '\\' && k+1 < end-1:
+					out.WriteByte(segment[k])
+					out.WriteByte(segment[k+1])
+					k += 2
+				case hasPrefixAt(segment, k, "$("):
+					_, next, err := readBalanced(segment, k+2, '(', ')')
+					if err != nil {
+						return segment
+					}
+					out.WriteString(segment[k:next])
+					k = next
+				case segment[k] == '`':
+					closeIdx, err := findBacktick(segment, k+1)
+					if err != nil {
+						return segment
+					}
+					out.WriteString(segment[k : closeIdx+1])
+					k = closeIdx + 1
+				default:
+					out.WriteByte(maskBracket(segment[k]))
+					k++
+				}
 			}
+			out.WriteByte('"')
 			i = end
 		default:
 			out.WriteByte(c)
