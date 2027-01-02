@@ -8,7 +8,7 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
-## Unreleased
+## v0.620.0
 
 - feat: opening a task, goal or topic whose session has no transcript here now says where that session was created, from the page's `claude_session_host` (`k8s/nukedev`, a laptop's short hostname, or `an unknown host`). A fresh session, a `job-running` refusal and a `foreign-assignee` refusal all name it. The host never decides an open, and an unreadable one counts as unknown. Task: 8f46f9fd-0394-4bc2-9bfd-46078640db6e
 
