@@ -251,7 +251,10 @@ func Lex(cmd string) (LexResult, error) {
 			continue
 		}
 
-		if strings.ContainsRune(";|()", rune(c)) || (c == '&' && !isRedirectAmp(cmd, i)) {
+		// `>|` is bash's clobber redirect, not a pipe: a `|` right after `>` stays in the
+		// segment so the redirect parser sees the write target.
+		if (c == '|' && !(i > 0 && cmd[i-1] == '>')) || strings.ContainsRune(";()", rune(c)) ||
+			(c == '&' && !isRedirectAmp(cmd, i)) {
 			endSegment()
 			step := 1
 			for _, pair := range []string{"&&", "||", "|&", ";;"} {

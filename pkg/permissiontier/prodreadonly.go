@@ -62,7 +62,7 @@ var (
 		"--field-selector":  true, "--sort-by": true, "--tail": true, "--since": true,
 		"--since-time": true, "--limit-bytes": true, "--max-log-requests": true,
 		"--pod-running-timeout": true, "--chunk-size": true,
-		"--filename": true, "-f": true, "--raw": true,
+		"--raw": true,
 		"--verbs": true, "--api-group": true, "--categories": true,
 	}
 
@@ -71,7 +71,7 @@ var (
 		"-A": true, "--all-namespaces": true, "--show-labels": true, "--no-headers": true,
 		"--ignore-not-found": true, "-w": true, "--watch": true, "--watch-only": true,
 		"--show-kind": true, "--show-managed-fields": true, "--timestamps": true,
-		"--previous": true, "-p": true, "--follow": true, "--containers": true,
+		"--previous": true, "-p": true, "--containers": true,
 		"--namespaced": true, "--client": true, "--short": true,
 	}
 
@@ -176,10 +176,14 @@ func ProdReadOnly(env map[string]string, argv []string) bool {
 // runs `delete`), and a rendering flag can dump a whole object.
 func nukeProdReadOnlyKubectl(argv []string) bool {
 	args := argv[1:]
+	verb := kubectlVerbGuess(args)
+	if verb == "" || strings.Contains(verb, "$") || strings.Contains(verb, "__SUBST__") ||
+		!kubectlReadOnlyVerbs[verb] {
+		return false
+	}
 	positional := make([]string, 0, len(args))
 	outputs := make([]string, 0, 2)
 	rawValue, rawSeen, rawIndex := "", false, -1
-	filename := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
@@ -191,6 +195,21 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 			break
 		}
 		name, value, attached := kubectlFlag(arg)
+		// `-f` is `--follow` (boolean) on `logs` and `--filename` (value) on `get`/`describe`;
+		// `--filename` reads the objects from a file, bypassing the secret/ConfigMap operand
+		// check, so it stays operator. `-f` on any verb other than `logs` is refused too.
+		if name == "-f" {
+			if verb == "logs" && !attached {
+				continue
+			}
+			return false
+		}
+		if name == "--filename" || name == "--follow" {
+			if name == "--follow" && verb == "logs" && !attached {
+				continue
+			}
+			return false
+		}
 		if name == "--raw" {
 			if rawSeen {
 				return false
@@ -220,26 +239,11 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 			value = args[i+1]
 			i++
 		}
-		if name == "-f" || name == "--filename" {
-			filename = true
-		}
 		if name == "-o" || name == "--output" {
 			outputs = append(outputs, value)
 		}
 	}
-	if len(positional) == 0 {
-		return false
-	}
-	verb := positional[0]
-	if verb == "describe" && filename {
-		// `describe -f manifest.yaml` describes the objects in the file — a ConfigMap manifest
-		// prints its data values without the operand check seeing a ConfigMap operand.
-		return false
-	}
-	if strings.Contains(verb, "$") || strings.Contains(verb, "__SUBST__") {
-		return false
-	}
-	if !kubectlReadOnlyVerbs[verb] {
+	if len(positional) == 0 || positional[0] != verb {
 		return false
 	}
 	for i, arg := range args {
@@ -268,6 +272,29 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 		}
 	}
 	return true
+}
+
+// kubectlVerbGuess returns the first positional word of a kubectl argv, skipping the values of
+// the known value flags, so the verb-specific `-f` rule (follow on `logs`, filename elsewhere)
+// can be applied before the flags are parsed.
+func kubectlVerbGuess(args []string) string {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+			return ""
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			return arg
+		}
+		name, _, attached := kubectlFlag(arg)
+		if kubectlReadOnlyValueFlags[name] && !attached {
+			i++
+		}
+	}
+	return ""
 }
 
 // kubectlFlag splits one flag word into its name and an attached value (`-o=wide`, `-owide`,
@@ -436,14 +463,21 @@ func kubectlVerb(word string) bool {
 }
 
 // containsKubectlWrapper reports whether argv names a kubectl wrapper (any `kubectl*` program)
-// in a program position — argv[0], or argv[1] after a wrapper value such as `timeout 8`. An
-// option value or operand that happens to end in `kubectl` (`--kubeconfig=/tmp/kubectl`) is not
-// a program.
+// in a program position — argv[0], or argv[1] only when argv[0] is a passthrough wrapper
+// (`timeout 8 kubectlnukeprod …`) or a duration value. A shell (`bash kubectlnukedev …`), an
+// option value or an operand that happens to end in `kubectl` (`--kubeconfig=/tmp/kubectl`) is
+// not a program position.
 func containsKubectlWrapper(argv []string) bool {
-	for i := 0; i < len(argv) && i < 2; i++ {
-		if !strings.HasPrefix(argv[i], "-") && strings.HasPrefix(path.Base(argv[i]), "kubectl") {
-			return true
-		}
+	if len(argv) == 0 {
+		return false
+	}
+	if !strings.HasPrefix(argv[0], "-") && strings.HasPrefix(path.Base(argv[0]), "kubectl") {
+		return true
+	}
+	if len(argv) > 1 && !strings.HasPrefix(argv[1], "-") &&
+		(wrappers[path.Base(argv[0])] || durationPattern.MatchString(argv[0])) &&
+		strings.HasPrefix(path.Base(argv[1]), "kubectl") {
+		return true
 	}
 	return false
 }
@@ -491,12 +525,19 @@ func isEnvExport(head string, args []string) bool {
 	}
 	for _, arg := range args {
 		name := strings.TrimLeft(arg, "-")
+		if strings.Contains(name, "=") {
+			// `NAME=value`: the variable name is literal; only its name decides.
+			if envVarInjects(strings.SplitN(name, "=", 2)[0]) {
+				return true
+			}
+			continue
+		}
 		if strings.Contains(name, "$") || strings.Contains(name, "__SUBST__") {
 			// An expansion-named export (`X=HOME=/tmp/x; export $X`) sets a variable this check
 			// cannot see.
 			return true
 		}
-		if envVarInjects(strings.SplitN(name, "=", 2)[0]) {
+		if envVarInjects(name) {
 			return true
 		}
 	}

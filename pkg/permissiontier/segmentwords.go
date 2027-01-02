@@ -14,7 +14,8 @@ var (
 	// envPattern matches a leading `NAME=value` assignment.
 	envPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
 	// redirectPattern matches one redirect token, capturing the operator.
-	redirectPattern = regexp.MustCompile(`^\d*(>>?|<|&>>?|>&)(\S*)$`)
+	// `>\|` is bash's clobber redirect (`>|file`): an output redirect like `>`.
+	redirectPattern = regexp.MustCompile(`^\d*(>\||>>?|<|&>>?|>&)(\S*)$`)
 	// fdOrDash matches a bare file descriptor or `-`, which is not a path to check.
 	fdOrDash = regexp.MustCompile(`^(\d+|-)$`)
 	// durationPattern matches a passthrough's numeric operand, e.g. `timeout 30`.
@@ -252,6 +253,10 @@ func cleanTokenWords(token string) ([]string, bool) {
 			j++
 		}
 		if j < len(rest) && rest[j] == rest[j-1] {
+			j++
+		}
+		if j < len(rest) && rest[j] == '|' && rest[j-1] == '>' {
+			// `>|` clobber redirect: the `|` is part of the operator, not the target.
 			j++
 		}
 		if j < len(rest) && rest[j] == '&' && rest[j-1] == '>' {

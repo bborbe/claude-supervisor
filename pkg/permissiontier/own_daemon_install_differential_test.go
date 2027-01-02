@@ -244,6 +244,8 @@ var quotedBracketLowered = map[string]bool{
 // metadata-only `git` in a `*-prod` checkout. Listed here rather than derived from the
 // fixture, so a fixture mistake cannot widen the differential guard.
 var readOnlyProdLowered = map[string]bool{
+	"export PATH=$PATH:/x; git -C /srv/nuke-prod status": true,
+	"kubectlnukeprod -n prod logs -f deploy/x":           true,
 	"for c in kubectlnukeprod; do $c -n monitoring get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=$Q\"; done": true,
 	"kubectlnukeprod -n prod get pods": true,
 	"for w in kubectlquant kubectlnukedev kubectlnukeprod; do printf '%s: ' \"$w\"; timeout 8 $w -n default get ns --request-timeout=5s >/dev/null 2>&1 && echo UP || echo DOWN; done": true,

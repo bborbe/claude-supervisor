@@ -129,11 +129,12 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   the write flag `--cache-dir` are refused), no operand naming a secret (`secret`, `secrets`,
   `secret/x`, `secrets/x`, comma lists like `pods,secrets`), `describe` of a ConfigMap (`cm`,
   `cm.v1`, `configmap.v1`) or Secret refused because `describe` prints the data values
-  (`describe -f`/`--filename` refused too — it describes the objects in the file), `-n prod
-  <kubectl verb>` is the kubectl namespace only when the kubectl wrapper is the program
-  (`kubectl*` at argv[0], or argv[1] after a wrapper value like `timeout 8`), never to a token
-  that merely ends in `kubectl` (`--kubeconfig=/tmp/kubectl`), `-o` only
-  `wide` or `name`, and one
+  (`-f`/`--filename` refused on `describe` and `get` too — they describe or read the objects in
+  the file; `-f` is accepted only as `--follow` on `logs`), `-n prod <kubectl verb>` is the
+  kubectl namespace only when the kubectl wrapper is the program (`kubectl*` at argv[0], or
+  argv[1] after a passthrough wrapper or duration value like `timeout 8` — never a shell such
+  as `bash kubectlnukedev …` and never a token that merely ends in `kubectl`
+  (`--kubeconfig=/tmp/kubectl`)), `-o` only `wide` or `name`, and one
   `get --raw` only for a GET of the Prometheus query or rules API (`query`, `query_range`,
   `series`, `labels`, `label/<x>/values`, `rules`, `alerts`) through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
@@ -164,8 +165,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   allexport` that exports a later assignment, in an earlier segment or a loop bound word — stays
   `operator`, and an expansion stays `operator`.
 
-A redirect target is a write: a target that names a prod path (including one equal to another
-argument), carries an expansion or a glob stays `operator`. Anything else that names a prod
+A redirect target is a write (`>` and bash's clobber `>|` alike): a target that names a prod
+path (including one equal to another argument), carries an expansion or a glob stays `operator`. Anything else that names a prod
 path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`,
 and a compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised
 by `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test
