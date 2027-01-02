@@ -287,6 +287,7 @@ var readOnlyProdLowered = map[string]bool{
 	"git -C /srv/nuke-prod log --format=%H -1":                          true,
 	"for c in kubectlnukeprod; do $c -n prod get pods -l 'app=*'; done": true,
 	"for c in kubectlnukeprod; do $c -n prod get pods; done":            true,
+	"8 kubectlnukeprod -n prod get pods":                                true,
 }
 
 // guardTightened are the corpus commands the 2027-01-02 hardening moves UP to operator /
@@ -310,7 +311,15 @@ var guardTightenedProd = map[string]bool{
 // force-push/ref-delete: a split string behind an attached-value env flag (`env -uFOO -S …`),
 // which used to grade manager because envSplitString consumed the -S token as -u's value.
 var guardTightenedForcePush = map[string]bool{
-	`env -uFOO -S 'git push --force origin x'`: true,
+	`env -uFOO -S 'git push --force origin x'`:     true,
+	`env -i env -S 'git push --force origin x'`:    true,
+}
+
+// guardTightenedMerge are the corpus commands the hardening moves UP to operator /
+// merge-to-protected: a nested env -S split string (`env -i env -S 'gh pr merge'`), which used
+// to grade manager because envSplitString stopped at the outer env.
+var guardTightenedMerge = map[string]bool{
+	`env -i env -S 'gh pr merge'`: true,
 }
 
 var _ = ginkgo.Describe("differential against origin/master", func() {
@@ -356,6 +365,12 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				movedUp[cmd] = true
 				continue
 			}
+			if base == "manager" && verdict.Tier == "operator" && guardTightenedMerge[cmd] {
+				gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
+				gomega.Expect(*verdict.Form).To(gomega.Equal("merge-to-protected"), "command %q", cmd)
+				movedUp[cmd] = true
+				continue
+			}
 			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),
 				"command %q moved from %s to %s", cmd, base, verdict.Tier)
 			gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
@@ -383,6 +398,10 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 		for cmd := range guardTightenedForcePush {
 			gomega.Expect(movedUp[cmd]).To(gomega.BeTrue(),
 				"guard-tightened force-push command %q must move up", cmd)
+		}
+		for cmd := range guardTightenedMerge {
+			gomega.Expect(movedUp[cmd]).To(gomega.BeTrue(),
+				"guard-tightened merge command %q must move up", cmd)
 		}
 		for cmd := range movedDown {
 			gomega.Expect(quotedBracketLowered[cmd] || readOnlyProdLowered[cmd]).To(gomega.BeTrue(),

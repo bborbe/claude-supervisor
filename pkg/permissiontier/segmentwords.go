@@ -346,10 +346,11 @@ func envSplitString(seg string) (string, bool) {
 					}
 				}
 			default:
-				return "", false
+				// The wrapped command word: stop scanning this env's args. The outer loop keeps
+				// scanning, so a nested `env -i env -S '…'` still finds the inner env.
+				j = len(args)
 			}
 		}
-		return "", false
 	}
 	return "", false
 }

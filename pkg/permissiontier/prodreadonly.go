@@ -153,7 +153,15 @@ func prodReadOnlyWrapped(env map[string]string, argv []string) bool {
 	if ProdReadOnly(env, argv) {
 		return true
 	}
-	if len(argv) == 0 || !wrappers[path.Base(argv[0])] {
+	if len(argv) == 0 {
+		return false
+	}
+	if durationPattern.MatchString(argv[0]) {
+		// A wrapper suffix at its duration operand (`timeout 8 kubectlnukeprod -n prod get pods`
+		// checked at the `8` suffix).
+		return prodReadOnlyWrapped(env, argv[1:])
+	}
+	if !wrappers[path.Base(argv[0])] {
 		return false
 	}
 	for i := 1; i < len(argv); i++ {

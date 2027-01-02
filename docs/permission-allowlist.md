@@ -131,13 +131,15 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `cm.v1`, `configmap.v1`) or Secret refused because `describe` prints the data values
   (`-f`/`--filename` refused on `describe` and `get` too — they describe or read the objects in
   the file; `-f` is accepted only as `--follow` on `logs`), `-n prod <kubectl verb>` is the
-  kubectl namespace only when the kubectl wrapper is the program (`kubectl*` at argv[0], or
-  argv[1] after a passthrough wrapper or duration value like `timeout 8` — never a shell such
-  as `bash kubectlnukedev …` and never a token that merely ends in `kubectl`
-  (`--kubeconfig=/tmp/kubectl`); a keyword-stripped wrapper head (`then ionice kubectlnukeprod …`,
-  `for …; do …`, `! …`) still runs the wrapper suffix check, so a mutation under it stays
-  `operator`, while a read-only command wrapped in a passthrough (`ionice kubectlnukeprod -n prod
-  get pods`) is unwrapped at its first non-option word and stays `manager`), a flag before the verb
+  kubectl namespace only when a prod kubectl wrapper (`kubectlprod`, `kubectlnukeprod`,
+  `kubectlsmallprod`) is the program (or the fragment starts at its `-n` flag) — a dev wrapper
+  (`fi kubectlnukedev -n prod delete …`), a duration-headed fragment (`8 -n prod delete …`), a
+  shell (`bash kubectlnukedev …`) or a token that merely ends in `kubectl`
+  (`--kubeconfig=/tmp/kubectl`) keeps the prod grade; a keyword-stripped wrapper head
+  (`then ionice kubectlnukeprod …`, `for …; do …`, `! …`) still runs the wrapper suffix check,
+  so a mutation under it stays `operator`, while a read-only command wrapped in a passthrough
+  (`ionice kubectlnukeprod -n prod get pods`, `timeout 8 kubectlnukeprod -n prod get pods`) is
+  unwrapped at its first non-option word (or duration) and stays `manager`), a flag before the verb
   is skipped only when it is a known value flag (`-n`, `-o`, `--request-timeout`, …) — any other
   flag before the verb (`-p`, `-f`, `--follow`) refuses the read-only grade because its meaning
   depends on the verb and could shift it (`-p logs patch …` runs `patch`), `-o` only `wide` or `name`, and one
@@ -187,8 +189,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   program word `"git"` — or a git alias carrying `-c`/`--config-env`/`--exec-path`/
   `--attr-source` — the alias value is classified like a command of its own), or
   in an `env -S` / `--split-string` string (classified like a command of its own, also behind an
-  attached-value flag like `env -uFOO -S '…'`; an expansion-named export with a value like
-  `export $X=x` is refused too) — stays `operator`,
+  attached-value flag like `env -uFOO -S '…'` or a nested `env -i env -S '…'`; an
+  expansion-named export with a value like `export $X=x` is refused too) — stays `operator`,
   and an expansion stays `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
   (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
   is refused too: it expands after this check into flag-like or extra words; a quoted glob

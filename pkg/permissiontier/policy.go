@@ -131,16 +131,15 @@ func ProdForm(env map[string]string, argv []string) string {
 			// `-n prod <kubectl verb>` is the kubectl namespace, not a prod directory — a wrapper
 			// suffix checked at its option value (`timeout 8 kubectlnukeprod -n prod get pods` is
 			// checked at the `8` and `-n` suffixes too) must not turn it prod on its own; the
-			// kubectl wrapper or the dev wrapper's namespace check decides the form. Only the
-			// kubectl wrapper itself (or a suffix fragment that starts at its `-n` flag or a
-			// duration value) is exempt: a plain wrapper in front (`ionice kubectlnukeprod …`)
-			// keeps the prod grade here, so a keyword-stripped wrapper that skips the suffix
-			// loop (`then ionice kubectlnukeprod -n prod delete …`) cannot drop to manager.
+			// kubectl wrapper or the dev wrapper's namespace check decides the form. Only a prod
+			// kubectl wrapper itself (`kubectlprod`, `kubectlnukeprod`, `kubectlsmallprod`) or a
+			// suffix fragment that starts at its `-n` flag is exempt: a dev wrapper
+			// (`fi kubectlnukedev -n prod delete …`), a duration-headed fragment
+			// (`8 -n prod delete …`) or a plain wrapper in front (`ionice kubectlnukeprod …`)
+			// keeps the prod grade here.
 			if (argv[i-1] == "-n" || argv[i-1] == "--namespace") &&
 				i+1 < len(argv) && kubectlVerb(argv[i+1]) &&
-				(argv[0] == "-n" || argv[0] == "--namespace" ||
-					(!strings.HasPrefix(argv[0], "-") && strings.HasPrefix(path.Base(argv[0]), "kubectl")) ||
-					durationPattern.MatchString(argv[0])) {
+				(argv[0] == "-n" || argv[0] == "--namespace" || prodWrappers[path.Base(argv[0])]) {
 				continue
 			}
 			return "prod"

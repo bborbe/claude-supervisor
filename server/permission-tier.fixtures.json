@@ -551,6 +551,16 @@
     {"id": "prod-readonly-env-attached-u-split-force-push", "tool": "Bash", "input": {"command": "env -uFOO -S 'git push --force origin x'"}, "tier": "operator", "form": "force-push/ref-delete"},
     {"id": "prod-readonly-env-attached-u-split-git", "tool": "Bash", "input": {"command": "env -uFOO -S 'git -C /srv/nuke-prod status'"}, "tier": "manager"},
     {"id": "prod-readonly-alias-read-only-wrapper", "tool": "Bash", "input": {"command": "alias g='nice -n 5 kubectlnukeprod -n prod get pods'"}, "tier": "manager"},
+    {"id": "prod-readonly-noop-fi-dev-wrapper", "tool": "Bash", "input": {"command": "fi kubectlnukedev -n prod delete pod x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-noop-done-dev-wrapper", "tool": "Bash", "input": {"command": "done kubectlnukedev -n prod delete pod x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-noop-dbracket-dev-wrapper", "tool": "Bash", "input": {"command": "]] kubectlnukedev -n prod delete pod x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-duration-fragment-delete", "tool": "Bash", "input": {"command": "8 -n prod delete pod x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-duration-fragment-glob", "tool": "Bash", "input": {"command": "8 kubectlnukeprod -n prod get *"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-duration-fragment-mutation", "tool": "Bash", "input": {"command": "8 kubectlnukeprod -n prod delete pod x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-duration-fragment-read", "tool": "Bash", "input": {"command": "8 kubectlnukeprod -n prod get pods"}, "tier": "manager"},
+    {"id": "prod-readonly-nested-env-split-force-push", "tool": "Bash", "input": {"command": "env -i env -S 'git push --force origin x'"}, "tier": "operator", "form": "force-push/ref-delete"},
+    {"id": "prod-readonly-nested-env-split-merge", "tool": "Bash", "input": {"command": "env -i env -S 'gh pr merge'"}, "tier": "operator", "form": "merge-to-protected"},
+    {"id": "prod-readonly-nested-env-split-git", "tool": "Bash", "input": {"command": "env -i env -S 'git -C /srv/nuke-prod status'"}, "tier": "manager"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
