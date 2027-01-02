@@ -81,6 +81,15 @@ func isRedirectAmp(s string, i int) bool {
 	return i+1 < len(s) && s[i+1] == '>'
 }
 
+// escapedAt reports whether the byte at index k is escaped by an odd run of backslashes.
+func escapedAt(s string, k int) bool {
+	n := 0
+	for j := k - 1; j >= 0 && s[j] == '\\'; j-- {
+		n++
+	}
+	return n%2 == 1
+}
+
 // Lex splits cmd into segments, nested command texts and heredocs.
 //
 // A shape it cannot take apart raises ErrUnverifiable, which the caller maps to `operator`:
@@ -251,10 +260,11 @@ func Lex(cmd string) (LexResult, error) {
 			continue
 		}
 
-		// `>|` is bash's clobber redirect, not a pipe: a `|` right after `>` stays in the
-		// segment so the redirect parser sees the write target.
-		if (c == '|' && !(i > 0 && cmd[i-1] == '>')) || strings.ContainsRune(";()", rune(c)) ||
-			(c == '&' && !isRedirectAmp(cmd, i)) {
+		// `>|` is bash's clobber redirect, not a pipe: a `|` right after an UNESCAPED `>` stays
+		// in the segment so the redirect parser sees the write target. An escaped `\>` is a
+		// literal word, so the `|` after it is still a pipe (`echo x \>|git push --force`).
+		if (c == '|' && !(i > 0 && cmd[i-1] == '>' && !escapedAt(cmd, i-1))) ||
+			strings.ContainsRune(";()", rune(c)) || (c == '&' && !isRedirectAmp(cmd, i)) {
 			endSegment()
 			step := 1
 			for _, pair := range []string{"&&", "||", "|&", ";;"} {

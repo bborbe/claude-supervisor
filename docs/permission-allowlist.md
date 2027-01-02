@@ -139,7 +139,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `series`, `labels`, `label/<x>/values`, `rules`, `alerts`) through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
   only in the query string and only quoted — an unquoted `$Q`, including in a loop body, can
-  word-split into extra arguments like a second `--raw`). Every other verb (`delete`, `apply`,
+  word-split into extra arguments like a second `--raw`, and so do the double-quoted `"$@"` and
+  `"${a[@]}"` forms). Every other verb (`delete`, `apply`,
   `patch`, `edit`, `scale`,
   `rollout`, `exec`, `cp`, `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/
   `go-template`/`--template`, any secret read, `get --raw` of any other path or through another
@@ -158,15 +159,17 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `--output`/`--ext-diff`/`--textconv` and any `-c`, `--config-env` or `--exec-path` option are
   refused, a credential path is refused directly and behind a `<rev>:` object prefix
   (`HEAD:.env`, `:.env`), a `GIT_*`, `HOME` or `XDG_CONFIG_HOME` environment variable (config or
-  program injection), a kubectl cluster/credential/proxy variable (`KUBE*`, `HTTP_PROXY`,
-  `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `CURL_CA_BUNDLE`), or
-  a git pager variable (`PAGER`, `LESSOPEN`, `LESSCLOSE`) — an `export`/`declare` of one (an
-  expansion-named `export $X` included), or a `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s
-  allexport` that exports a later assignment, in an earlier segment or a loop bound word — stays
-  `operator`, and an expansion stays `operator`.
+  program injection) — any leading environment assignment on the read-only prod command is
+  refused, because a loader or startup variable (`LD_PRELOAD`, `DYLD_*`, `BASH_ENV`, …) can turn
+  a read into code execution — an `export`/`declare` of a `GIT_*`/`KUBE*`/`HOME`/`XDG_CONFIG_HOME`
+  /`PAGER`/proxy/TLS variable (an expansion-named `export $X` included), or a
+  `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s allexport` that exports a later assignment,
+  in an earlier segment or a loop bound word — stays `operator`, and an expansion stays
+  `operator`.
 
-A redirect target is a write (`>` and bash's clobber `>|` alike): a target that names a prod
-path (including one equal to another argument), carries an expansion or a glob stays `operator`. Anything else that names a prod
+A redirect target is a write (`>` and bash's clobber `>|` alike; an escaped `\>` is a literal
+word, so a `|` after it is still a pipe): a target that names a prod path (including one equal
+to another argument), carries an expansion or a glob stays `operator`. Anything else that names a prod
 path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`,
 and a compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised
 by `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test

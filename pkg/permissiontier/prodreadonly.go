@@ -144,10 +144,12 @@ func ProdReadOnly(env map[string]string, argv []string) bool {
 	if len(argv) == 0 || env["BRANCH"] == "prod" || env["BRANCH"] == "production" {
 		return false
 	}
-	for key := range env {
-		if envVarInjects(key) {
-			return false
-		}
+	// Any leading environment assignment refuses the read-only prod path: an env variable can
+	// point the tool at another config, credential or loader (`GIT_*`, `KUBE*`, `HOME`,
+	// `LD_PRELOAD`, `DYLD_*`, `BASH_ENV`, `PAGER`, proxy/TLS), and the classifier cannot read
+	// every consumer's environment.
+	if len(env) > 0 {
+		return false
 	}
 	switch path.Base(argv[0]) {
 	case nukeProdWrapper:
@@ -587,6 +589,20 @@ func rawExpansionUnquoted(seg string) bool {
 					cur.WriteByte(seg[j+1])
 					j += 2
 					continue
+				}
+				if seg[j] == '$' && j+1 < len(seg) && seg[j+1] == '@' {
+					// `"$@"` word-splits into separate words even inside double quotes.
+					return true
+				}
+				if seg[j] == '$' && j+1 < len(seg) && seg[j+1] == '{' {
+					end := strings.IndexByte(seg[j:], '}')
+					if end < 0 {
+						return true
+					}
+					if strings.Contains(seg[j:j+end], "[@]") {
+						// `"${arr[@]}"` word-splits too.
+						return true
+					}
 				}
 				if seg[j] == '"' {
 					closed = true
