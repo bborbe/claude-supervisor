@@ -117,7 +117,7 @@ var (
 // and no redirect target names a prod path or an expansion. A redirect target is a write, so it
 // stays operator.
 func prodReadOnlyAllowed(env map[string]string, argv, cleanArgv []string) bool {
-	if ProdForm(env, cleanArgv) == "" || !ProdReadOnly(env, cleanArgv) {
+	if ProdForm(env, cleanArgv) == "" || !prodReadOnlyWrapped(env, cleanArgv) {
 		return false
 	}
 	cleanCounts := make(map[string]int, len(cleanArgv))
@@ -136,6 +136,30 @@ func prodReadOnlyAllowed(env map[string]string, argv, cleanArgv []string) bool {
 		}
 	}
 	return true
+}
+
+// prodReadOnlyWrapped reports whether a prod command is read-only, unwrapping a leading
+// passthrough wrapper (`ionice kubectlnukeprod -n prod get pods`, `nice -n 5 kubectlnukeprod …`,
+// `timeout 8 …`). Only a known wrapper in argv[0] is unwrapped; the first non-option word after
+// it is the wrapped program, and an env assignment in between refuses (it can point the tool
+// elsewhere).
+func prodReadOnlyWrapped(env map[string]string, argv []string) bool {
+	if ProdReadOnly(env, argv) {
+		return true
+	}
+	if len(argv) == 0 || !wrappers[path.Base(argv[0])] {
+		return false
+	}
+	for i := 1; i < len(argv); i++ {
+		if envPattern.MatchString(argv[i]) {
+			return false
+		}
+		if strings.HasPrefix(argv[i], "-") || durationPattern.MatchString(argv[i]) {
+			continue
+		}
+		return prodReadOnlyWrapped(env, argv[i:])
+	}
+	return false
 }
 
 // ProdReadOnly reports whether a command ProdForm grades "prod" is one a manager may answer
@@ -427,12 +451,69 @@ func gitReadOnlyInvocation(argv []string) bool {
 	if sub == "log" {
 		return logMetadataOnly(args)
 	}
+	if sub == "status" {
+		return statusMetadataOnly(args)
+	}
 	for _, arg := range args {
 		if arg == "--ext-diff" || arg == "--textconv" {
 			return false
 		}
 	}
 	return true
+}
+
+// gitStatusLongFlags are the `git status` long flags that print only working-tree metadata.
+// `--verbose` (the diff of the changes) is deliberately absent, as is every flag not listed:
+// an unknown flag is refused.
+var gitStatusLongFlags = map[string]bool{
+	"--short": true, "--branch": true, "--porcelain": true, "--long": true,
+	"--untracked-files": true, "--ignored": true, "--ignore-submodules": true,
+	"--no-renames": true, "--renames": true, "--find-renames": true, "--find-copies": true,
+	"--ahead-behind": true, "--no-ahead-behind": true, "--show-stash": true,
+	"--column": true, "--no-column": true, "--color": true, "--no-color": true,
+}
+
+// gitStatusLongFlagPrefixes are the value-carrying forms of the metadata flags above.
+var gitStatusLongFlagPrefixes = []string{
+	"--porcelain=", "--untracked-files=", "--ignored=", "--ignore-submodules=",
+	"--color=", "--column=", "--find-renames=", "--find-copies=",
+}
+
+// statusMetadataOnly reports whether `git status` args print only the working-tree state:
+// `-v` / `--verbose` prints the diff of the changes (file contents), so it stays operator.
+// Short flags are checked as clusters, so `-sv` (`-s -v`) is refused too.
+func statusMetadataOnly(args []string) bool {
+	for _, arg := range args {
+		if arg == "-u" || arg == "-uno" || arg == "-unormal" || arg == "-uall" {
+			continue
+		}
+		if strings.HasPrefix(arg, "--") {
+			if gitStatusLongFlags[arg] || hasAnyPrefix(arg, gitStatusLongFlagPrefixes) {
+				continue
+			}
+			return false
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			for _, r := range arg[1:] {
+				if !strings.ContainsRune("sbzM", r) {
+					return false
+				}
+			}
+			continue
+		}
+		// A pathspec operand narrows the listing; it prints no file contents.
+	}
+	return true
+}
+
+// hasAnyPrefix reports whether s starts with one of prefixes.
+func hasAnyPrefix(s string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(s, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // logMetadataOnly reports whether `git log` args print no file contents: a patch, pickaxe or
@@ -474,26 +555,6 @@ func containsAppendingWrapper(tokens []string) bool {
 // kubectlVerb reports whether word is a kubectl verb — a mutation, apply, or a read-only verb.
 func kubectlVerb(word string) bool {
 	return kubectlMutations[word] || word == "apply" || kubectlReadOnlyVerbs[word]
-}
-
-// containsKubectlWrapper reports whether argv names a kubectl wrapper (any `kubectl*` program)
-// in a program position — argv[0], or argv[1] only when argv[0] is a passthrough wrapper
-// (`timeout 8 kubectlnukeprod …`) or a duration value. A shell (`bash kubectlnukedev …`), an
-// option value or an operand that happens to end in `kubectl` (`--kubeconfig=/tmp/kubectl`) is
-// not a program position.
-func containsKubectlWrapper(argv []string) bool {
-	if len(argv) == 0 {
-		return false
-	}
-	if !strings.HasPrefix(argv[0], "-") && strings.HasPrefix(path.Base(argv[0]), "kubectl") {
-		return true
-	}
-	if len(argv) > 1 && !strings.HasPrefix(argv[1], "-") &&
-		(wrappers[path.Base(argv[0])] || durationPattern.MatchString(argv[0])) &&
-		strings.HasPrefix(path.Base(argv[1]), "kubectl") {
-		return true
-	}
-	return false
 }
 
 // isEnvExport reports whether a segment exports an environment variable that could change what

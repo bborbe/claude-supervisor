@@ -278,6 +278,11 @@ var readOnlyProdLowered = map[string]bool{
 	"kubectlnukeprod -n monitoring get --raw=/api/v1/namespaces/monitoring/pods/prometheus-0:9090/proxy/api/v1/query?query=up": true,
 	"git -C /srv/nuke-prod log --stat -3":        true,
 	"timeout 8 kubectlnukeprod -n prod get pods": true,
+	"then ionice kubectlnukeprod -n prod get pods":                      true,
+	"for i in 1; do watch kubectlnukeprod -n prod get pods; done":       true,
+	"ionice kubectlnukeprod -n prod get pods":                           true,
+	"git -C /srv/nuke-prod status -uall":                                true,
+	"git -C /srv/nuke-prod status --porcelain=v1":                       true,
 }
 
 // guardTightened are the corpus commands the 2027-01-02 hardening moves UP to operator /

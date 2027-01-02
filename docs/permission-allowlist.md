@@ -134,7 +134,10 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   kubectl namespace only when the kubectl wrapper is the program (`kubectl*` at argv[0], or
   argv[1] after a passthrough wrapper or duration value like `timeout 8` — never a shell such
   as `bash kubectlnukedev …` and never a token that merely ends in `kubectl`
-  (`--kubeconfig=/tmp/kubectl`)), `-o` only `wide` or `name`, and one
+  (`--kubeconfig=/tmp/kubectl`); a keyword-stripped wrapper head (`then ionice kubectlnukeprod …`,
+  `for …; do …`, `! …`) still runs the wrapper suffix check, so a mutation under it stays
+  `operator`, while a read-only command wrapped in a passthrough (`ionice kubectlnukeprod -n prod
+  get pods`) is unwrapped at its first non-option word and stays `manager`), `-o` only `wide` or `name`, and one
   `get --raw` only for a GET of the Prometheus query or rules API (`query`, `query_range`,
   `series`, `labels`, `label/<x>/values`, `rules`, `alerts`) through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
@@ -154,7 +157,11 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `--patch`, `-u`, `-S`, `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`,
   `--ext-diff`, `--textconv`, `-c`/`--combined`, `--remerge-diff`, `--diff-merges`, `-m`,
   `--full-diff`, `--unified`, `--binary`, `--check`, including bundled short flags like `-up`
-  and `-U0`).
+  and `-U0`). `status` takes a closed metadata flag set (`-s`, `-b`, `-z`, `--porcelain[=v1|v2]`,
+  `-uall`/`--untracked-files=…`, `--ignored`, `--ignore-submodules`, `--color`/`--column`,
+  `--no-renames`/`--renames`, `--find-renames`/`--find-copies`, `--ahead-behind`,
+  `--show-stash`, `--short`, `--branch`, `--long`); `-v`/`--verbose` prints the diff of the
+  changes and any unknown flag stays `operator`.
   `branch` is allowed in listing mode only (no create, delete, rename, copy or upstream — the
   decorating flags `--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty` do not
   force a listing, so `git branch --omit-empty foo` creates a branch and stays `operator`),

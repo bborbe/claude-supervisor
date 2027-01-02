@@ -452,7 +452,7 @@ func segmentForm(
 		cleanFirstHead = path.Base(token)
 		break
 	}
-	if base == "find" || base == "xargs" ||
+	if base == "find" || base == "xargs" || wrappers[base] ||
 		(firstHead != "" && wrappers[firstHead]) ||
 		(cleanFirstHead != "" && wrappers[cleanFirstHead]) {
 		for i := 1; i < len(cleanRaw); i++ {
@@ -480,7 +480,9 @@ func segmentForm(
 	// A wrapper runs the program named somewhere in its arguments, and an option VALUE can sit
 	// where the program is expected, so every suffix is checked. `find`'s action flags are the
 	// same shape.
-	if base == "find" || (firstHead != "" && wrappers[firstHead]) {
+	// `wrappers[base]` is the keyword-stripped head (`then ionice …` — the keyword is removed
+	// from argv, so `base` is the wrapper while `firstHead` still names the keyword).
+	if base == "find" || wrappers[base] || (firstHead != "" && wrappers[firstHead]) {
 		for i := 1; i < len(raw); i++ {
 			cleanSuffix := raw[i:]
 			if i < len(rawClean) {
