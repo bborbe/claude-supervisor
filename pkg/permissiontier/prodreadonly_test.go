@@ -11,10 +11,10 @@ import (
 
 // measured7858100d, measuredE7e49c83, measured7ef61854 and measured29646573 are the four commands
 // that reached the operator as `prod` in the second trial (2027-01-01 22:56 to 2027-01-02 00:30)
-// although they only read. Each park id is in
-// `~/.local/state/claude-supervisor/gate-answer/536434ba-4dd1-4ac7-ae32-a524223b2348.json`.
+// although they only read. Each park id is in the claude-supervisor gate-answer ledger
+// (item 536434ba-4dd1-4ac7-ae32-a524223b2348).
 const (
-	measured7858100d = "~/.local/bin/attention-ask poll 2553faa96be57d124977721c111c02f5 2>&1 | head -5; " +
+	measured7858100d = "attention-ask poll 2553faa96be57d124977721c111c02f5 2>&1 | head -5; " +
 		"echo ---; kubectlnukeprod -n prod get pods -l app=k8s-apply 2>&1 | tail -3; " +
 		"kubectlnukeprod -n prod logs deploy/k8s-apply --tail=100 2>/dev/null | " +
 		"grep -E \"checkout HEAD|stage 'prod'\" | tail -3"
@@ -80,12 +80,12 @@ var _ = ginkgo.DescribeTable("the read-only prod rule",
 		"git -C /srv/nuke-prod branch -a", "manager", ""),
 	ginkgo.Entry("git branch --list pattern in the prod checkout",
 		"git -C /srv/nuke-prod branch --list 'fix/*'", "manager", ""),
-	ginkgo.Entry("git diff in the prod checkout", "git -C /srv/nuke-prod diff --stat", "manager", ""),
-	ginkgo.Entry("git show in the prod checkout", "git -C /srv/nuke-prod show HEAD:README.md", "manager", ""),
+	ginkgo.Entry("git diff prints contents so it stays operator", "git -C /srv/nuke-prod diff --stat", "operator", "prod"),
+	ginkgo.Entry("git show prints contents so it stays operator", "git -C /srv/nuke-prod show HEAD:README.md", "operator", "prod"),
 	ginkgo.Entry("git rev-parse in the prod checkout", "git -C /srv/nuke-prod rev-parse HEAD", "manager", ""),
 	ginkgo.Entry("git describe in the prod checkout", "git -C /srv/nuke-prod describe --tags", "manager", ""),
 	ginkgo.Entry("git ls-files in the prod checkout", "git -C /srv/nuke-prod ls-files", "manager", ""),
-	ginkgo.Entry("git blame in the prod checkout", "git -C /srv/nuke-prod blame README.md", "manager", ""),
+	ginkgo.Entry("git blame prints contents so it stays operator", "git -C /srv/nuke-prod blame README.md", "operator", "prod"),
 	ginkgo.Entry("git compound of two reads in the prod checkout",
 		"git -C /srv/nuke-prod status -sb; git -C /srv/nuke-prod log --oneline -1", "manager", ""),
 	// the measured commands.
@@ -189,7 +189,25 @@ var _ = ginkgo.DescribeTable("the read-only prod rule",
 	ginkgo.Entry("git --exec-path", "git -C /srv/nuke-prod --exec-path=/x status", "operator", "prod"),
 	ginkgo.Entry("git branch combined short flag", "git -C /srv/nuke-prod branch -av", "operator", "prod"),
 	// a read-only kubectl still passes with a known global value flag and attached --raw.
-	ginkgo.Entry("known global value flag on a read", "kubectlnukeprod --context prod -n agent get pods", "manager", ""),
+	ginkgo.Entry("connection override flag --context stays operator", "kubectlnukeprod --context prod -n agent get pods", "operator", "prod"),
+	ginkgo.Entry("credential override flag --kubeconfig stays operator", "kubectlnukeprod --kubeconfig /srv/nuke-prod/kubeconfig -n prod get pods", "operator", "prod"),
+	ginkgo.Entry("credential override flag --server stays operator", "kubectlnukeprod --server https://example.invalid -n prod get pods", "operator", "prod"),
+	ginkgo.Entry("credential override flag --token stays operator", "kubectlnukeprod --token x -n prod get pods", "operator", "prod"),
+	ginkgo.Entry("write flag --cache-dir stays operator", "kubectlnukeprod --cache-dir /srv/nuke-prod -n prod get pods", "operator", "prod"),
+	ginkgo.Entry("describe configmap dumps data", "kubectlnukeprod -n prod describe configmap app", "operator", "prod"),
+	ginkgo.Entry("describe cm dumps data", "kubectlnukeprod -n prod describe cm app", "operator", "prod"),
+	ginkgo.Entry("get --raw through a non-Prometheus service proxy",
+		"kubectlnukeprod get --raw \"/api/v1/namespaces/monitoring/services/teamvault:8080/proxy/api/v1/query\"", "operator", "prod"),
+	ginkgo.Entry("git show HEAD prints contents", "git -C /srv/nuke-prod show HEAD", "operator", "prod"),
+	ginkgo.Entry("git log -p prints contents", "git -C /srv/nuke-prod log -p", "operator", "prod"),
+	ginkgo.Entry("git log -S prints contents", "git -C /srv/nuke-prod log -S password", "operator", "prod"),
+	ginkgo.Entry("git diff --no-index reads arbitrary files",
+		"git -C /srv/nuke-prod diff --no-index /etc/hosts /srv/nuke-prod/x", "operator", "prod"),
+	ginkgo.Entry("git blame --contents reads arbitrary files",
+		"git -C /srv/nuke-prod blame --contents /etc/hosts README.md", "operator", "prod"),
+	ginkgo.Entry("git redirect glob target", "git -C /srv/nuke-prod status > /srv/nuke-*/out", "operator", "prod"),
+	ginkgo.Entry("git log --stat is metadata only", "git -C /srv/nuke-prod log --stat -3", "manager", ""),
+	ginkgo.Entry("git log --output writes a file", "git -C /srv/nuke-prod log --output=/srv/nuke-prod/x", "operator", "prod"),
 	ginkgo.Entry("--raw attached to a Prometheus query path",
 		"kubectlnukeprod -n monitoring get --raw=/api/v1/namespaces/monitoring/pods/prometheus-0:9090/proxy/api/v1/query?query=up",
 		"manager", ""),

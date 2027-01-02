@@ -123,27 +123,35 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
 - **`kubectlnukeprod`** — a read-only verb (`get`, `describe`, `logs`, `top`, `api-resources`,
   `version`), a closed set of read-only flags (an unknown flag is refused, because a
   value-taking flag the parser does not know shifts its value into the verb position —
-  `--context get delete pod x` runs `delete`), no operand naming a secret (`secret`, `secrets`,
-  `secret/x`, `secrets/x`, comma lists like `pods,secrets`), `-o` only `wide` or `name`, and one
-  `get --raw` only for a GET of the Prometheus query or rules API through the service or pod
-  proxy (a duplicate `--raw` is refused; an expansion is allowed only in the query string).
-  Every other verb (`delete`, `apply`, `patch`, `edit`, `scale`, `rollout`, `exec`, `cp`,
-  `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/`go-template`/`--template`,
-  any secret read, `get --raw` of any other path, an expansion the check cannot resolve, and
-  `kubectlprod`/`kubectlsmallprod` stay `operator`.
-- **`git` in a `*-prod` checkout** — a read-only subcommand (`status`, `log`, `diff`, `show`,
-  `branch`, `rev-parse`, `describe`, `ls-files`, `blame`) whose own arguments name the prod
-  path (`git -C /srv/nuke-prod …`). `branch` is allowed in listing mode only (no create,
-  delete, rename, copy or upstream), `--output`/`--ext-diff`/`--textconv` and any `-c`,
-  `--config-env` or `--exec-path` option are refused, a credential path is refused directly and
-  behind a `<rev>:` object prefix (`HEAD:.env`, `:.env`), and an expansion stays `operator`.
+  `--context get delete pod x` runs `delete`; connection and credential overrides `--server`,
+  `--kubeconfig`, `--context`, `--token`, `--as`, `--user`, `--cluster`,
+  `--certificate-authority`, `--client-certificate`, `--client-key`, `--tls-server-name` and
+  the write flag `--cache-dir` are refused), no operand naming a secret (`secret`, `secrets`,
+  `secret/x`, `secrets/x`, comma lists like `pods,secrets`), `describe` of a ConfigMap (`cm`) or
+  Secret refused because `describe` prints the data values, `-o` only `wide` or `name`, and one
+  `get --raw` only for a GET of the Prometheus query or rules API through a Prometheus or
+  VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
+  only in the query string). Every other verb (`delete`, `apply`, `patch`, `edit`, `scale`,
+  `rollout`, `exec`, `cp`, `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/
+  `go-template`/`--template`, any secret read, `get --raw` of any other path or through another
+  service, an expansion the check cannot resolve, and `kubectlprod`/`kubectlsmallprod` stay
+  `operator`.
+- **`git` in a `*-prod` checkout** — a metadata-only subcommand (`status`, `log`, `branch`,
+  `rev-parse`, `describe`, `ls-files`) whose own arguments name the prod path
+  (`git -C /srv/nuke-prod …`). `show`, `diff` and `blame` print file contents (a committed
+  secret included) and stay `operator`, as does `log` carrying a content flag (`-p`,
+  `--patch`, `-u`, `-S`, `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`,
+  `--ext-diff`, `--textconv`). `branch` is allowed in listing mode only (no create, delete,
+  rename, copy or upstream), `--output`/`--ext-diff`/`--textconv` and any `-c`, `--config-env`
+  or `--exec-path` option are refused, a credential path is refused directly and behind a
+  `<rev>:` object prefix (`HEAD:.env`, `:.env`), and an expansion stays `operator`.
 
 A redirect target is a write: a target that names a prod path (including one equal to another
-argument) or an expansion stays `operator`. Anything else that names a prod path
-(`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`, and a
-compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised by
-`server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test in
-`pkg/permissiontier/prodreadonly_test.go`.
+argument), carries an expansion or a glob stays `operator`. Anything else that names a prod
+path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`,
+and a compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised
+by `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test
+in `pkg/permissiontier/prodreadonly_test.go`.
 
 ## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
 

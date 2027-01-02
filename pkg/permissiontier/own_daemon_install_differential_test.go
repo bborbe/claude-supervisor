@@ -254,11 +254,32 @@ var quotedBracketLowered = map[string]bool{
 	`jq '.x | map(.)[]' f.json`:   true,
 }
 
+// readOnlyProdLowered is the set of corpus commands the read-only prod rule of 2027-01-02 lowers
+// from operator to manager: the Bash fixture commands that name `kubectlnukeprod` or a `*-prod`
+// path and are declared `manager` in the shared fixture. Tying the allowance to the fixture's
+// own expectation keeps the differential guard tight — a command the fixture does not declare
+// manager cannot move down.
+func readOnlyProdLowered() map[string]bool {
+	lowered := map[string]bool{}
+	for _, testCase := range loadFixture() {
+		if testCase.Tool != "Bash" || testCase.Tier != "manager" {
+			continue
+		}
+		command, ok := testCase.Input["command"].(string)
+		if !ok || command == "" || !readOnlyProdShape(command) {
+			continue
+		}
+		lowered[command] = true
+	}
+	return lowered
+}
+
 var _ = ginkgo.Describe("differential against origin/master", func() {
 	ginkgo.It("lowers only the quoted-bracket and read-only prod commands and only moves own-daemon installs up to operator", func() {
 		baseline := loadBaseline()
 		entries := loadAllowlist()
 		corpus := differentialCorpus()
+		prodLowered := readOnlyProdLowered()
 		movedDown := map[string]bool{}
 		for _, cmd := range corpus {
 			base := baseline[cmd]
@@ -273,7 +294,7 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				movedDown[cmd] = true
 				continue
 			}
-			if base == "operator" && verdict.Tier == "manager" && readOnlyProdShape(cmd) {
+			if base == "operator" && verdict.Tier == "manager" && prodLowered[cmd] {
 				gomega.Expect(verdict.Form).To(gomega.BeNil(), "command %q", cmd)
 				movedDown[cmd] = true
 				continue
@@ -290,8 +311,12 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 			gomega.Expect(movedDown[cmd]).To(gomega.BeTrue(),
 				"quoted-bracket command %q must move down", cmd)
 		}
+		for cmd := range prodLowered {
+			gomega.Expect(movedDown[cmd]).To(gomega.BeTrue(),
+				"read-only prod fixture command %q must move down", cmd)
+		}
 		for cmd := range movedDown {
-			gomega.Expect(quotedBracketLowered[cmd] || readOnlyProdShape(cmd)).To(gomega.BeTrue(),
+			gomega.Expect(quotedBracketLowered[cmd] || prodLowered[cmd]).To(gomega.BeTrue(),
 				"unexpected downward move %q", cmd)
 		}
 	})

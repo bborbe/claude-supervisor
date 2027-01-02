@@ -40,21 +40,25 @@ var (
 	kubectlReadOnlyOutputs = map[string]bool{"wide": true, "name": true}
 
 	// prometheusRawPath matches the `get --raw` path the read-only rule allows: a GET through
-	// the API server's service or pod proxy to the Prometheus query or rules API. The query
-	// string is split off before the match, so an expansion there (`?query=$Q`) is allowed.
+	// the API server's service or pod proxy to the Prometheus query or rules API. The proxy
+	// target must be a Prometheus (or VictoriaMetrics) service or pod — a proxy path to any
+	// other service is not the Prometheus API. The query string is split off before the match,
+	// so an expansion there (`?query=$Q`) is allowed.
 	prometheusRawPath = regexp.MustCompile(
-		`^/api/v1/namespaces/[a-z0-9][a-z0-9-]*/(services|pods)/[a-z0-9][a-z0-9.-]*(:[0-9]+)?/proxy/api/v1/(query|query_range|series|labels|label/[A-Za-z_][A-Za-z0-9_]*/values|rules|alerts)$`)
+		`^/api/v1/namespaces/[a-z0-9][a-z0-9-]*/(services|pods)/(prometheus|victoriametrics)(-[a-z0-9]+)*(:[0-9]+)?/proxy/api/v1/(query|query_range|series|labels|label/[A-Za-z_][A-Za-z0-9_]*/values|rules|alerts)$`)
 
 	// kubectlReadOnlyValueFlags are the kubectl flags that take a value and are accepted on the
 	// read-only prod path. A flag outside the value and boolean sets is refused: the classifier
 	// cannot read what it does, so the call stays operator tier.
+	//
+	// ⚠️ Connection and credential overrides (`--server`, `--kubeconfig`, `--context`, `--token`,
+	// `--as`, `--user`, `--cluster`, `--certificate-authority`, `--client-certificate`,
+	// `--client-key`, `--tls-server-name`) and `--cache-dir` are NOT here: they can point kubectl
+	// at another server or credential, or write into a directory.
 	kubectlReadOnlyValueFlags = map[string]bool{
 		"-n": true, "--namespace": true, "-o": true, "--output": true,
 		"-l": true, "--selector": true, "-c": true, "--container": true,
-		"--context": true, "--kubeconfig": true, "--as": true, "--as-group": true,
-		"--user": true, "--cluster": true, "--server": true, "--token": true,
-		"--certificate-authority": true, "--client-certificate": true, "--client-key": true,
-		"--tls-server-name": true, "--request-timeout": true, "--cache-dir": true,
+		"--request-timeout": true,
 		"--field-selector": true, "--sort-by": true, "--tail": true, "--since": true,
 		"--since-time": true, "--limit-bytes": true, "--max-log-requests": true,
 		"--pod-running-timeout": true, "--chunk-size": true,
@@ -71,10 +75,19 @@ var (
 		"--namespaced": true, "--client": true, "--short": true,
 	}
 
-	// gitReadOnlySubcommands are the git subcommands the prod-checkout rule allows.
+	// gitReadOnlySubcommands are the git subcommands the prod-checkout rule allows: metadata
+	// only. `show`, `diff` and `blame` print file contents (a committed secret included), and
+	// `log` is allowed only without a content-printing flag — see gitLogContentFlags.
 	gitReadOnlySubcommands = map[string]bool{
-		"status": true, "log": true, "diff": true, "show": true, "branch": true,
-		"rev-parse": true, "describe": true, "ls-files": true, "blame": true,
+		"status": true, "log": true, "branch": true,
+		"rev-parse": true, "describe": true, "ls-files": true,
+	}
+
+	// gitLogContentFlags are the `git log` flags that print file contents (patches, pickaxe
+	// output, word diffs), so a committed secret would show. `log` carrying one stays operator.
+	gitLogContentFlags = []string{
+		"-p", "-u", "--patch", "--patch-with-raw", "--patch-with-stat", "--cc", "--raw",
+		"--word-diff", "--color-words", "--ext-diff", "--textconv", "-S", "-G", "-L",
 	}
 
 	// gitReadOnlyForcingFlags put `git branch` in listing mode, so an operand is a pattern or a
@@ -112,7 +125,7 @@ func prodReadOnlyAllowed(env map[string]string, argv, cleanArgv []string) bool {
 		}
 		// This word is a redirect target: in argv, absent from the clean view.
 		if prodPath.MatchString(arg) || strings.Contains(arg, "$") ||
-			strings.Contains(arg, "__SUBST__") {
+			strings.Contains(arg, "__SUBST__") || strings.ContainsAny(arg, "*?[") {
 			return false
 		}
 	}
@@ -224,6 +237,10 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 		if kubectlOperandNamesSecret(operand) {
 			return false
 		}
+		if verb == "describe" && kubectlOperandNamesConfigMap(operand) {
+			// `kubectl describe configmap` prints the ConfigMap data values.
+			return false
+		}
 	}
 	for _, output := range outputs {
 		if !kubectlReadOnlyOutputs[output] {
@@ -259,6 +276,21 @@ func kubectlOperandNamesSecret(operand string) bool {
 		if lower == "secret" || lower == "secrets" ||
 			strings.HasPrefix(lower, "secret/") || strings.HasPrefix(lower, "secrets/") ||
 			strings.HasPrefix(lower, "secret.") || strings.HasPrefix(lower, "secrets.") {
+			return true
+		}
+	}
+	return false
+}
+
+// kubectlOperandNamesConfigMap reports whether a kubectl resource operand names a ConfigMap — a
+// ConfigMap's data can hold credentials, and `describe` prints the values.
+func kubectlOperandNamesConfigMap(operand string) bool {
+	for _, item := range strings.Split(operand, ",") {
+		lower := strings.ToLower(strings.TrimSpace(item))
+		if lower == "configmap" || lower == "configmaps" || lower == "cm" ||
+			strings.HasPrefix(lower, "configmap/") || strings.HasPrefix(lower, "configmaps/") ||
+			strings.HasPrefix(lower, "cm/") || strings.HasPrefix(lower, "configmap.") ||
+			strings.HasPrefix(lower, "configmaps.") {
 			return true
 		}
 	}
@@ -335,12 +367,35 @@ func gitReadOnlyInvocation(argv []string) bool {
 	if !gitReadOnlySubcommands[sub] {
 		return false
 	}
+	for _, arg := range args {
+		if strings.HasPrefix(arg, "--output") {
+			return false
+		}
+	}
 	if sub == "branch" {
 		return branchListingOnly(args)
 	}
+	if sub == "log" {
+		return logMetadataOnly(args)
+	}
 	for _, arg := range args {
-		if strings.HasPrefix(arg, "--output") || arg == "--ext-diff" || arg == "--textconv" {
+		if arg == "--ext-diff" || arg == "--textconv" {
 			return false
+		}
+	}
+	return true
+}
+
+// logMetadataOnly reports whether `git log` args print no file contents: a patch, pickaxe or
+// word-diff flag would show a committed secret.
+func logMetadataOnly(args []string) bool {
+	for _, arg := range args {
+		for _, flag := range gitLogContentFlags {
+			if arg == flag || strings.HasPrefix(arg, flag+"=") ||
+				(strings.HasPrefix(flag, "--") && strings.HasPrefix(arg, flag)) ||
+				((flag == "-S" || flag == "-G" || flag == "-L") && strings.HasPrefix(arg, flag)) {
+				return false
+			}
 		}
 	}
 	return true
