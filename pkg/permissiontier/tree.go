@@ -196,10 +196,27 @@ func GlobsBroad(candidates []string) bool {
 // command names a secret and a per-token check cannot fire: `grep -rh token ~` was `allowlist`
 // until 2026-11-18 (`grep` is an entry), and the goal-wrangler would have allowed it.
 func WholeTreeRead(name string, rest []string) bool {
+	return wholeTreeRead(name, rest, rest)
+}
+
+// wholeTreeRead is WholeTreeRead with the glob view of rest (maskQuotedBrackets) passed
+// separately. A quoted `[` … `]` is literal to the shell, so it can start no glob — the glob
+// checks read globRest, and every other check keeps rest. A misaligned globRest falls back to
+// rest — fail closed, the brackets stay globs.
+func wholeTreeRead(name string, rest, globRest []string) bool {
+	if len(globRest) != len(rest) {
+		globRest = rest
+	}
 	operands := make([]string, 0, len(rest))
 	for _, x := range rest {
 		if !strings.HasPrefix(x, "-") {
 			operands = append(operands, x)
+		}
+	}
+	globOperands := make([]string, 0, len(globRest))
+	for _, x := range globRest {
+		if !strings.HasPrefix(x, "-") {
+			globOperands = append(globOperands, x)
 		}
 	}
 	if treeReaders[name] {
@@ -223,7 +240,7 @@ func WholeTreeRead(name string, rest []string) bool {
 	if greps[name] && recursive {
 		// A recursive grep reads every file under its path operands, so a NAMED broad dir and a
 		// glob into one both count.
-		paths := GrepPathOperands(rest)
+		paths := GrepPathOperands(globRest)
 		for _, x := range paths {
 			if broadDir.MatchString(x) {
 				return true
@@ -243,9 +260,9 @@ func WholeTreeRead(name string, rest []string) bool {
 		return false
 	}
 	if globReaders[name] {
-		candidates := operands
+		candidates := globOperands
 		if greps[name] {
-			candidates = GrepPathOperands(rest)
+			candidates = GrepPathOperands(globRest)
 		}
 		return GlobsBroad(candidates)
 	}

@@ -226,15 +226,37 @@ func ownDaemonInstallShape(cmd string) bool {
 	return hasExpansion && (hasVerb || hasOwnCask)
 }
 
+// quotedBracketLowered are the fixture commands whose origin/master verdict was a false
+// `operator` / `secret`: a quoted `[` … `]` was read as a shell glob (a jq array filter, or a
+// bracketed file name). The quoted-bracket fix deliberately lowers exactly these to `manager` —
+// the only downward moves this differential allows.
+var quotedBracketLowered = map[string]bool{
+	`jq -c '.a[]' f.json`:         true,
+	`jq -c '.a[0]' f.json`:        true,
+	`jq -r '.items | .[]' f.json`: true,
+	`cat f.json | jq '.[]'`:       true,
+	`jq '.a' 'b[1].json'`:         true,
+	`jq '.["a"]' f.json`:          true,
+	`jq '.x | map(.)[]' f.json`:   true,
+}
+
 var _ = ginkgo.Describe("differential against origin/master", func() {
-	ginkgo.It("never lowers a tier and only moves own-daemon installs up to operator", func() {
+	ginkgo.It("lowers only the quoted-bracket commands and only moves own-daemon installs up to operator", func() {
 		baseline := loadBaseline()
 		entries := loadAllowlist()
 		corpus := differentialCorpus()
+		movedDown := map[string]bool{}
 		for _, cmd := range corpus {
 			base := baseline[cmd]
 			verdict := TierFor("Bash", map[string]any{"command": cmd}, entries, Context{})
 			if verdict.Tier == base {
+				continue
+			}
+			if quotedBracketLowered[cmd] {
+				gomega.Expect(verdict.Tier).To(gomega.Equal("manager"),
+					"quoted-bracket command %q moved from %s to %s", cmd, base, verdict.Tier)
+				gomega.Expect(verdict.Form).To(gomega.BeNil(), "command %q", cmd)
+				movedDown[cmd] = true
 				continue
 			}
 			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),
@@ -245,6 +267,8 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				To(gomega.BeTrue(),
 					"non own-daemon command %q moved from %s to %s", cmd, base, verdict.Tier)
 		}
+		gomega.Expect(movedDown).To(gomega.Equal(quotedBracketLowered),
+			"every quoted-bracket command must move down, and only those")
 	})
 
 	// The compact origin/master golden table is regenerated when BASELINE_BIN
