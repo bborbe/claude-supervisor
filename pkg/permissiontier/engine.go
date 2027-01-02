@@ -357,6 +357,14 @@ func segmentForm(
 		return form, nil
 	}
 	base := path.Base(head)
+	if unquotedGlob(seg) {
+		if form := ProdForm(env, argv); form != "" && prodReadOnlyAllowed(env, argv, cleanArgv) {
+			// A shell glob in the command's own arguments expands after this check: a matching
+			// filename can turn into a flag (`-o` `yaml`) or an extra argument, defeating the
+			// closed flag list and the secret-operand check.
+			return "prod", nil
+		}
+	}
 	if shells[base] {
 		index := inlineProgramIndex(argv, "c", nil)
 		if index >= 0 {
@@ -653,6 +661,20 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 		if isEnvExport(head, argv[1:]) {
 			return "", unverifiable("an export sets an environment variable this check cannot track")
 		}
+		if head == "trap" {
+			// A trap runs its command string before a later command (`trap 'export GIT_…' DEBUG`),
+			// so the string is classified like a command of its own.
+			for _, arg := range argv[1:] {
+				if form, err := ClassifyBash(arg, depth+1); err != nil || form != "" {
+					return form, err
+				}
+				for _, word := range strings.Fields(arg) {
+					if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
+						return "", unverifiable("a trap runs an environment assignment this check cannot track")
+					}
+				}
+			}
+		}
 		if noopHeads[head] {
 			form := ProdForm(env, argv[1:])
 			if form == "" {
@@ -665,6 +687,11 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			}
 			if form != "" {
 				return form, nil
+			}
+			if functionBodyExport(argv[1:]) {
+				// `function f { export GIT_CONFIG_PARAMETERS=…; }; f; git …` — the keyword is the
+				// head, so isEnvExport never sees the `export` word inside the body.
+				return "", unverifiable("a function body exports an environment variable this check cannot track")
 			}
 			if head == "for" {
 				if binding := forBinding(argv); binding != nil {

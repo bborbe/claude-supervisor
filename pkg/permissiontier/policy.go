@@ -139,7 +139,7 @@ func ProdForm(env map[string]string, argv []string) string {
 			if (argv[i-1] == "-n" || argv[i-1] == "--namespace") &&
 				i+1 < len(argv) && kubectlVerb(argv[i+1]) &&
 				(argv[0] == "-n" || argv[0] == "--namespace" ||
-					strings.HasPrefix(path.Base(argv[0]), "kubectl") ||
+					(!strings.HasPrefix(argv[0], "-") && strings.HasPrefix(path.Base(argv[0]), "kubectl")) ||
 					durationPattern.MatchString(argv[0])) {
 				continue
 			}

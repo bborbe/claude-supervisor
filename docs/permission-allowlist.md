@@ -174,8 +174,13 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   /`PAGER`/proxy/TLS/`PATH`/`DYLD_*`/`LD_PRELOAD`/`BASH_ENV` variable (an expansion-named
   `export $X` included), or a
   `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s allexport` that exports a later assignment,
-  in an earlier segment or a loop bound word — stays `operator`, and an expansion stays
-  `operator`.
+  in an earlier segment or a loop bound word, inside a function body (`function f { export
+  GIT_CONFIG_PARAMETERS=…; }; f`), or in a `trap` string (`trap 'export GIT_…' DEBUG` — the trap
+  string is classified like a command of its own) — stays `operator`, and an expansion stays
+  `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
+  (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
+  is refused too: it expands after this check into flag-like or extra words; a quoted glob
+  (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.
 
 A redirect target is a write (`>` and bash's clobber `>|` alike, a backslash-newline line
 continuation between `>` and `|` included; an escaped `\>` is a literal word, so a `|` after it

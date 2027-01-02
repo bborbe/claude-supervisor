@@ -581,6 +581,65 @@ func envVarInjects(name string) bool {
 	return false
 }
 
+// functionBodyExport reports an environment assignment to an injecting variable anywhere in the
+// operands of a keyword-headed segment (`function f { export GIT_CONFIG_PARAMETERS=… }`), where
+// the keyword is the head so isEnvExport never reads the `export` word.
+func functionBodyExport(args []string) bool {
+	for _, arg := range args {
+		if envPattern.MatchString(arg) && envVarInjects(strings.SplitN(arg, "=", 2)[0]) {
+			return true
+		}
+	}
+	return false
+}
+
+// unquotedGlob reports a `*`, `?` or `[` that bash would treat as a glob — one outside quotes and
+// not backslash-escaped. A quoted glob (`branch --list 'fix/*'`, a `--raw` query string with `?`)
+// is literal and is not reported. Fail closed: an unterminated quote or trailing backslash cannot
+// be masked reliably, so it reports true.
+func unquotedGlob(segment string) bool {
+	var out strings.Builder
+	i := 0
+	for i < len(segment) {
+		c := segment[i]
+		switch {
+		case c == '\\':
+			if i+1 >= len(segment) {
+				return true
+			}
+			out.WriteString("xx")
+			i += 2
+		case c == '\'':
+			k := indexByteFrom(segment, '\'', i+1)
+			if k < 0 {
+				return true
+			}
+			out.WriteString(strings.Repeat("x", k+1-i))
+			i = k + 1
+		case c == '"':
+			k, err := skipDouble(segment, i+1)
+			if err != nil {
+				return true
+			}
+			out.WriteString(strings.Repeat("x", k-i))
+			i = k
+		case hasPrefixAt(segment, i, "${"):
+			_, k, err := readBalanced(segment, i+2, '{', '}')
+			if err != nil {
+				return true
+			}
+			out.WriteString(strings.Repeat("x", k-i))
+			i = k
+		case c == '*' || c == '?' || c == '[':
+			return true
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return false
+}
+
 func isEnvExport(head string, args []string) bool {
 	if head == "set" || head == "shopt" {
 		// `set -a` / `set -ea` / `set -o allexport` / `shopt -o -s allexport` exports every
