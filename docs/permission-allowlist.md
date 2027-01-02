@@ -128,7 +128,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `--certificate-authority`, `--client-certificate`, `--client-key`, `--tls-server-name` and
   the write flag `--cache-dir` are refused), no operand naming a secret (`secret`, `secrets`,
   `secret/x`, `secrets/x`, comma lists like `pods,secrets`), `describe` of a ConfigMap (`cm`) or
-  Secret refused because `describe` prints the data values, `-o` only `wide` or `name`, and one
+  Secret refused because `describe` prints the data values (`describe -f`/`--filename` refused
+  too — it describes the objects in the file), `-o` only `wide` or `name`, and one
   `get --raw` only for a GET of the Prometheus query or rules API through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
   only in the query string). Every other verb (`delete`, `apply`, `patch`, `edit`, `scale`,
@@ -141,10 +142,12 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   (`git -C /srv/nuke-prod …`). `show`, `diff` and `blame` print file contents (a committed
   secret included) and stay `operator`, as does `log` carrying a content flag (`-p`,
   `--patch`, `-u`, `-S`, `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`,
-  `--ext-diff`, `--textconv`). `branch` is allowed in listing mode only (no create, delete,
-  rename, copy or upstream), `--output`/`--ext-diff`/`--textconv` and any `-c`, `--config-env`
-  or `--exec-path` option are refused, a credential path is refused directly and behind a
-  `<rev>:` object prefix (`HEAD:.env`, `:.env`), and an expansion stays `operator`.
+  `--ext-diff`, `--textconv`, including bundled short flags like `-up` and `-U0`). `branch` is
+  allowed in listing mode only (no create, delete, rename, copy or upstream),
+  `--output`/`--ext-diff`/`--textconv` and any `-c`, `--config-env` or `--exec-path` option are
+  refused, a credential path is refused directly and behind a `<rev>:` object prefix
+  (`HEAD:.env`, `:.env`), a `GIT_*` environment variable (config or program injection) stays
+  `operator`, and an expansion stays `operator`.
 
 A redirect target is a write: a target that names a prod path (including one equal to another
 argument), carries an expansion or a glob stays `operator`. Anything else that names a prod

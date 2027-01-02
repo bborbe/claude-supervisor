@@ -142,6 +142,13 @@ func ProdReadOnly(env map[string]string, argv []string) bool {
 	case nukeProdWrapper:
 		return nukeProdReadOnlyKubectl(argv)
 	case "git":
+		for key := range env {
+			// GIT_* environment variables inject config or run programs (`GIT_CONFIG_PARAMETERS`,
+			// `GIT_CONFIG_COUNT`, `GIT_EXTERNAL_DIFF`, `GIT_PAGER`, …).
+			if strings.HasPrefix(key, "GIT_") {
+				return false
+			}
+		}
 		for _, arg := range argv {
 			if arg == "BRANCH=prod" || strings.HasSuffix(arg, "=prod") ||
 				strings.HasSuffix(arg, "=production") {
@@ -168,6 +175,7 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 	positional := make([]string, 0, len(args))
 	outputs := make([]string, 0, 2)
 	rawValue, rawSeen, rawIndex := "", false, -1
+	filename := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
@@ -208,6 +216,9 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 			value = args[i+1]
 			i++
 		}
+		if name == "-f" || name == "--filename" {
+			filename = true
+		}
 		if name == "-o" || name == "--output" {
 			outputs = append(outputs, value)
 		}
@@ -216,6 +227,11 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 		return false
 	}
 	verb := positional[0]
+	if verb == "describe" && filename {
+		// `describe -f manifest.yaml` describes the objects in the file — a ConfigMap manifest
+		// prints its data values without the operand check seeing a ConfigMap operand.
+		return false
+	}
 	if strings.Contains(verb, "$") || strings.Contains(verb, "__SUBST__") {
 		return false
 	}
@@ -387,13 +403,21 @@ func gitReadOnlyInvocation(argv []string) bool {
 }
 
 // logMetadataOnly reports whether `git log` args print no file contents: a patch, pickaxe or
-// word-diff flag would show a committed secret.
+// word-diff flag would show a committed secret. Short flags are checked as clusters, so `-up`
+// (`-u -p`) and `-U0` are refused too.
 func logMetadataOnly(args []string) bool {
 	for _, arg := range args {
-		for _, flag := range gitLogContentFlags {
-			if arg == flag || strings.HasPrefix(arg, flag+"=") ||
-				(strings.HasPrefix(flag, "--") && strings.HasPrefix(arg, flag)) ||
-				((flag == "-S" || flag == "-G" || flag == "-L") && strings.HasPrefix(arg, flag)) {
+		if strings.HasPrefix(arg, "--") {
+			for _, flag := range gitLogContentFlags {
+				if strings.HasPrefix(flag, "--") &&
+					(arg == flag || strings.HasPrefix(arg, flag+"=") || strings.HasPrefix(arg, flag)) {
+					return false
+				}
+			}
+			continue
+		}
+		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
+			if strings.ContainsAny(arg[1:], "puUSGL") {
 				return false
 			}
 		}

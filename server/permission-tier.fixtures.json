@@ -427,6 +427,13 @@
     {"id": "prod-readonly-git-redirect-glob", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod status > /srv/nuke-*/out"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-git-log-stat", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log --stat -3"}, "tier": "manager"},
     {"id": "prod-readonly-git-log-output", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log --output=/srv/nuke-prod/x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-log-bundled-patch", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log -up"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-log-unified", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log -U0"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-describe-file", "tool": "Bash", "input": {"command": "kubectlnukeprod -n prod describe -f configmap.yaml"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-describe-file-long", "tool": "Bash", "input": {"command": "kubectlnukeprod -n prod describe --filename app.yaml"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-config-params-env", "tool": "Bash", "input": {"command": "GIT_CONFIG_PARAMETERS='core.fsmonitor=x' git -C /srv/nuke-prod status"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-config-count-env", "tool": "Bash", "input": {"command": "GIT_CONFIG_COUNT=1 git -C /srv/nuke-prod status"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-external-diff-env", "tool": "Bash", "input": {"command": "GIT_EXTERNAL_DIFF=/tmp/x git -C /srv/nuke-prod log --oneline -1"}, "tier": "operator", "form": "prod"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
