@@ -104,6 +104,15 @@ var _ = ginkgo.Describe("row state", func() {
 		// The open endpoint's refusals reach the tick as `<reason>: <message>`
 		// (recordOpenVerdict), never bare — so these entries use that real shape. A
 		// bare-string entry would pass while the live path misclassified the row.
+		ginkgo.Entry("a cluster job still on the row → waiting",
+			RowStateInput{Reason: "job-running: cluster job j1 is still working on \"T\""},
+			RowStateWaiting, "job-running: cluster job j1 is still working on \"T\""),
+		ginkgo.Entry("an owner that could not be read → broken, so it is seen",
+			RowStateInput{Reason: "owner-unreadable: reading failed"},
+			RowStateBroken, "owner-unreadable: reading failed"),
+		ginkgo.Entry("a row assigned to someone else → broken, the operator must act",
+			RowStateInput{Reason: "foreign-assignee: \"T\" is assigned to alice"},
+			RowStateBroken, "foreign-assignee: \"T\" is assigned to alice"),
 		ginkgo.Entry("an open in flight is waiting",
 			RowStateInput{Reason: "in-flight: another open of this row is running"},
 			RowStateWaiting, "in-flight: another open of this row is running"),

@@ -350,9 +350,9 @@ func sessionStoreGoneOpenable(reason string) bool {
 // reason string never fires for them. It reports ok=false for any reason it does
 // not own, leaving the caller's default to decide.
 //
-// Only two open refusals are a wait: an open already in flight for this row, and
-// a `parked` refusal whose marker is a `.sleeping` window or a future
-// `defer_date` — both clear on their own. A `parked` refusal from a `.stopped`
+// Three open refusals are a wait, because each clears on its own: an open
+// already in flight for this row, a cluster job still working on it, and a
+// `parked` refusal whose marker is a `.sleeping` window or a future `defer_date`. A `parked` refusal from a `.stopped`
 // marker, or from a marker read that failed, is broken: nothing clears it
 // without an operator. The marker is read from the message the open decision
 // writes (`open_decision.go`, `decideOpenPark`): `"<name>" is parked: <marker>
@@ -360,7 +360,7 @@ func sessionStoreGoneOpenable(reason string) bool {
 func classifyOpenRefusal(reason string) (RowState, bool) {
 	class, message, _ := strings.Cut(reason, ": ")
 	switch class {
-	case OpenReasonInFlight:
+	case OpenReasonInFlight, OpenReasonJobRunning:
 		return RowStateWaiting, true
 	case OpenReasonParked:
 		_, marker, found := strings.Cut(message, " is parked: ")

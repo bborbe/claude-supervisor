@@ -36,7 +36,7 @@ type OpenPageBinder interface {
 	) (*OpenBind, error)
 }
 
-// vaultCLIPageBinder binds a goal page through `vault-cli goal get/set`, so the
+// vaultCLIPageBinder binds a page through `vault-cli <kind> get/set`, so the
 // ownership rule stays in one implementation — vault-cli owns it, and a second
 // frontmatter writer here would fork it into two that can drift.
 type vaultCLIPageBinder struct {
@@ -51,10 +51,9 @@ func NewVaultCLIPageBinder(runner CommandRunner) OpenPageBinder {
 // BindOpenedPage stamps the row page's `claude_session_id` when it is empty and
 // reports the action, mirroring bindSpawnedTask's ownership rule.
 //
-// It writes nothing — returning a nil bind — for a topic row (a topic manager
-// opens through a different start command and is a separate defect), for an
-// empty session id (a create whose registration timed out must not stamp an
-// empty string), or when the row names no page.
+// It writes nothing — returning a nil bind — for an unknown kind, for an empty
+// session id (a create whose registration timed out must not stamp an empty
+// string), or when the row names no page.
 //
 // ⚠️ No metrics row is recorded here. `vault-cli goal` has no
 // `append-metrics-session` subcommand at all, and on the task arm the metrics
@@ -104,14 +103,15 @@ func (b *vaultCLIPageBinder) BindOpenedPage(
 }
 
 // bindVerb maps an open kind to the vault-cli verb whose page carries the
-// session id. A topic row has no verb: its manager opens through its own start
-// command and stays unbound — a separate defect.
+// session id.
 func bindVerb(kind string) (string, bool) {
 	switch kind {
 	case OpenKindGoal:
 		return "goal", true
 	case OpenKindTask:
 		return "task", true
+	case OpenKindTopic:
+		return "topic", true
 	default:
 		return "", false
 	}
