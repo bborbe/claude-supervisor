@@ -12,6 +12,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 
 - feat: **a read-only check on nuke prod is manager tier under the operator's limit of 2027-01-02.** `kubectlnukeprod` with a read-only verb (`get`, `describe`, `logs`, `top`, `api-resources`, `version`), a closed set of read-only flags (an unknown flag is refused — `--context get delete pod x` runs `delete`), no secret operand (`secret`, `secrets`, `secrets/x`, comma lists like `pods,secrets`), `-o` only `wide` or `name`, and one `get --raw` only for a GET of the Prometheus query or rules API through the service or pod proxy — and a read-only `git` (`status`, `log`, `diff`, `show`, `branch` in listing mode only, `rev-parse`, `describe`, `ls-files`, `blame`) whose own arguments name a `*-prod` checkout, with no credential path behind a `<rev>:` object prefix (`HEAD:.env`) — grade `manager` instead of `operator` / `prod`. Every changing verb, secret read, full dump (`-o yaml`/`-o json`/`jsonpath`/`--template`), unknown verb or flag, duplicate `--raw`, mixed compound, command substitution, an expansion, a redirect target naming a prod path or carrying an expansion stays `operator`, as do `BRANCH=production`, `kubectlprod`, `kubectlsmallprod` and any other command naming a prod path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`). `pkg/permissiontier/prodreadonly.go`, `pkg/permissiontier/prodreadonly_test.go`, `server/permission-tier.fixtures.json`, `docs/permission-allowlist.md`. Task: 77c6ad7c-522f-4f73-9d39-9cdc4437c91f
 
+## v0.619.11
+
+- **fix** — 59e31a5 stop reading a quoted bracket in a jq argument as a secret glob, f0780b1 keep a bracket inside a command substitution a glob, f5969b8 keep the loop-resolved glob view unmasked
+
 ## v0.619.10
 
 - **fix** — 9ee5439 install missing server dependencies in check-server-deps, 33e85fc repair incomplete server installs and guard their config, 4033ac2 refuse test runs when git ignores a runner config file, b699da9 compare runner config contents with HEAD
