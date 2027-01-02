@@ -144,18 +144,15 @@ func ProdReadOnly(env map[string]string, argv []string) bool {
 	if len(argv) == 0 || env["BRANCH"] == "prod" || env["BRANCH"] == "production" {
 		return false
 	}
+	for key := range env {
+		if envVarInjects(key) {
+			return false
+		}
+	}
 	switch path.Base(argv[0]) {
 	case nukeProdWrapper:
 		return nukeProdReadOnlyKubectl(argv)
 	case "git":
-		for key := range env {
-			// GIT_* environment variables inject config or run programs (`GIT_CONFIG_PARAMETERS`,
-			// `GIT_CONFIG_COUNT`, `GIT_EXTERNAL_DIFF`, `GIT_PAGER`, …), and HOME/XDG_CONFIG_HOME
-			// point git at a config the check never sees.
-			if strings.HasPrefix(key, "GIT_") || key == "HOME" || key == "XDG_CONFIG_HOME" {
-				return false
-			}
-		}
 		for _, arg := range argv {
 			if arg == "BRANCH=prod" || strings.HasSuffix(arg, "=prod") ||
 				strings.HasSuffix(arg, "=production") {
@@ -455,6 +452,23 @@ func containsKubectlWrapper(argv []string) bool {
 // a later segment runs (git config or home directory). The classifier reads the environment of
 // one segment at a time, so an exported GIT_*/HOME/XDG_CONFIG_HOME set in an earlier segment is
 // invisible to the next.
+// envVarInjects reports whether an environment variable can change what a read-only prod
+// command does: git config or a program (`GIT_*`, `HOME`, `XDG_CONFIG_HOME`, `PAGER`,
+// `LESSOPEN`), kubectl's cluster, credential or proxy (`KUBE*`, proxy and TLS variables).
+func envVarInjects(name string) bool {
+	if strings.HasPrefix(name, "GIT_") || strings.HasPrefix(name, "KUBE") {
+		return true
+	}
+	switch name {
+	case "HOME", "XDG_CONFIG_HOME", "PAGER", "LESSOPEN", "LESSCLOSE",
+		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+		"http_proxy", "https_proxy", "all_proxy", "no_proxy",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE":
+		return true
+	}
+	return false
+}
+
 func isEnvExport(head string, args []string) bool {
 	if head == "set" || head == "shopt" {
 		// `set -a` / `set -ea` / `set -o allexport` / `shopt -o -s allexport` exports every
@@ -482,8 +496,7 @@ func isEnvExport(head string, args []string) bool {
 			// cannot see.
 			return true
 		}
-		if strings.HasPrefix(name, "GIT_") || name == "HOME" || strings.HasPrefix(name, "HOME=") ||
-			strings.HasPrefix(name, "XDG_CONFIG_HOME") {
+		if envVarInjects(strings.SplitN(name, "=", 2)[0]) {
 			return true
 		}
 	}

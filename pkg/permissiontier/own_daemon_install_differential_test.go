@@ -226,21 +226,6 @@ func ownDaemonInstallShape(cmd string) bool {
 	return hasExpansion && (hasVerb || hasOwnCask)
 }
 
-// readOnlyProdShape reports whether a command names the one prod wrapper or a `*-prod` path, so
-// a downward move (operator -> manager) is attributable to the read-only prod rule of
-// 2027-01-02 and not to some other change.
-func readOnlyProdShape(cmd string) bool {
-	if strings.Contains(cmd, "kubectlnukeprod") {
-		return true
-	}
-	for _, field := range strings.Fields(cmd) {
-		if prodPath.MatchString(strings.Trim(field, `"'`)) {
-			return true
-		}
-	}
-	return false
-}
-
 // quotedBracketLowered are the fixture commands whose origin/master verdict was a false
 // `operator` / `secret`: a quoted `[` … `]` was read as a shell glob (a jq array filter, or a
 // bracketed file name). The quoted-bracket fix deliberately lowers exactly these to `manager`.
@@ -259,6 +244,7 @@ var quotedBracketLowered = map[string]bool{
 // metadata-only `git` in a `*-prod` checkout. Listed here rather than derived from the
 // fixture, so a fixture mistake cannot widen the differential guard.
 var readOnlyProdLowered = map[string]bool{
+	"for c in kubectlnukeprod; do $c -n monitoring get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=$Q\"; done": true,
 	"kubectlnukeprod -n prod get pods": true,
 	"for w in kubectlquant kubectlnukedev kubectlnukeprod; do printf '%s: ' \"$w\"; timeout 8 $w -n default get ns --request-timeout=5s >/dev/null 2>&1 && echo UP || echo DOWN; done": true,
 	"for c in \"kubectlnukeprod -n prod get pods\"; do $c; done":           true,

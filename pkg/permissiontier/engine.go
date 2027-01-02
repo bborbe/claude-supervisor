@@ -576,6 +576,11 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 	}
 	loops := make([]loopBinding, 0, 2)
 	for _, seg := range lexed.Segments {
+		if rawExpansionUnquoted(seg) {
+			// Checked on the original segment: a `$var` loop body is re-quoted by shlexJoin
+			// during loop resolution, where a `$Q` would read as quoted.
+			return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
+		}
 		env, argv, writes, err := SegmentWords(seg)
 		if err != nil {
 			return "", err

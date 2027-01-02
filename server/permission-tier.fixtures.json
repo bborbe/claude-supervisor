@@ -462,6 +462,12 @@
     {"id": "prod-readonly-export-expansion-name", "tool": "Bash", "input": {"command": "X=HOME=/tmp/x; export $X; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
     {"id": "prod-readonly-set-ea-allexport", "tool": "Bash", "input": {"command": "set -ea; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
     {"id": "prod-readonly-shopt-allexport", "tool": "Bash", "input": {"command": "shopt -o -s allexport; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-loop-body-raw-unquoted-expansion", "tool": "Bash", "input": {"command": "for c in kubectlnukeprod; do $c -n monitoring get --raw /api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=$Q; done"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-loop-body-raw-quoted-expansion", "tool": "Bash", "input": {"command": "for c in kubectlnukeprod; do $c -n monitoring get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=$Q\"; done"}, "tier": "manager"},
+    {"id": "prod-readonly-kubectl-kubeconfig-env", "tool": "Bash", "input": {"command": "KUBECONFIG=/tmp/x kubectlnukeprod -n agent get pods"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-proxy-env", "tool": "Bash", "input": {"command": "HTTPS_PROXY=http://x kubectlnukeprod -n agent get pods"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-pager-env", "tool": "Bash", "input": {"command": "PAGER=/tmp/x git -C /srv/nuke-prod log --oneline -1"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-git-lessopen-env", "tool": "Bash", "input": {"command": "LESSOPEN=|/tmp/x git -C /srv/nuke-prod status"}, "tier": "operator", "form": "prod"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
