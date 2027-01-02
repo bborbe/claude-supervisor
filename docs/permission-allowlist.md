@@ -139,8 +139,9 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `series`, `labels`, `label/<x>/values`, `rules`, `alerts`) through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
   only in the query string and only quoted — an unquoted `$Q`, including in a loop body, can
-  word-split into extra arguments like a second `--raw`, and so do the double-quoted `"$@"` and
-  `"${a[@]}"` forms). Every other verb (`delete`, `apply`,
+  word-split into extra arguments like a second `--raw`, and so do the double-quoted `"$@"`,
+  `"${@}"`, `"${@:1}"` and `"${a[@]}"` forms — the check is scoped to segments carrying
+  `--raw`). Every other verb (`delete`, `apply`,
   `patch`, `edit`, `scale`,
   `rollout`, `exec`, `cp`, `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/
   `go-template`/`--template`, any secret read, `get --raw` of any other path or through another
@@ -152,7 +153,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   secret included) and stay `operator`, as does `log` carrying a content flag (`-p`,
   `--patch`, `-u`, `-S`, `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`,
   `--ext-diff`, `--textconv`, `-c`/`--combined`, `--remerge-diff`, `--diff-merges`, `-m`,
-  `--full-diff`, `--unified`, `--binary`, including bundled short flags like `-up` and `-U0`).
+  `--full-diff`, `--unified`, `--binary`, `--check`, including bundled short flags like `-up`
+  and `-U0`).
   `branch` is allowed in listing mode only (no create, delete, rename, copy or upstream — the
   decorating flags `--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty` do not
   force a listing, so `git branch --omit-empty foo` creates a branch and stays `operator`),
@@ -172,8 +174,8 @@ A redirect target is a write (`>` and bash's clobber `>|` alike, a backslash-new
 continuation between `>` and `|` included; an escaped `\>` is a literal word, so a `|` after it
 is still a pipe): a target that names a prod path (including one equal to another argument),
 carries an expansion or a glob stays `operator`. A read-only prod command under a wrapper that
-appends arguments at run time (`xargs`, `parallel`, `find -exec … {}`) gets no exemption and
-stays `operator`. Anything else that names a prod
+appends arguments at run time (`xargs`, `parallel` — also behind another wrapper such as
+`stdbuf -oL xargs …` — or `find -exec … {}`) gets no exemption and stays `operator`. Anything else that names a prod
 path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), `BRANCH=prod`/`BRANCH=production`,
 and a compound that mixes a read with a change stay `operator` / `prod`. The rule is exercised
 by `server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test

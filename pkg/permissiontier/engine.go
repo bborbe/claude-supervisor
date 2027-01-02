@@ -503,10 +503,11 @@ func segmentForm(
 					}
 				}
 			}
-			if form == "" && (base == "xargs" || base == "parallel" ||
+			if form == "" && (containsAppendingWrapper(raw[:i]) ||
 				(base == "find" && strings.Contains(seg, "{}"))) && ProdReadOnly(env, raw[i:]) {
-				// xargs, parallel and `find -exec … {}` append arguments at run time, so a
-				// read-only prod command under them can pick up extra flags.
+				// xargs, parallel and `find -exec … {}` append arguments at run time (a wrapped
+				// `stdbuf -oL xargs …` too), so a read-only prod command under them can pick up
+				// extra flags.
 				return "prod", nil
 			}
 			if form != "" {

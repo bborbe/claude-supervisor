@@ -89,7 +89,7 @@ var (
 	gitLogContentFlags = []string{
 		"-p", "-u", "--patch", "--patch-with-raw", "--patch-with-stat", "--cc", "--raw",
 		"--combined", "--remerge-diff", "--diff-merges", "--full-diff",
-		"--unified", "--binary",
+		"--unified", "--binary", "--check",
 		"--word-diff", "--color-words", "--ext-diff", "--textconv", "-S", "-G", "-L",
 	}
 
@@ -459,6 +459,18 @@ func logMetadataOnly(args []string) bool {
 	return true
 }
 
+// containsAppendingWrapper reports whether tokens name a wrapper that appends arguments at run
+// time (`xargs`, `parallel`), at any position.
+func containsAppendingWrapper(tokens []string) bool {
+	for _, tok := range tokens {
+		switch path.Base(tok) {
+		case "xargs", "parallel":
+			return true
+		}
+	}
+	return false
+}
+
 // kubectlVerb reports whether word is a kubectl verb — a mutation, apply, or a read-only verb.
 func kubectlVerb(word string) bool {
 	return kubectlMutations[word] || word == "apply" || kubectlReadOnlyVerbs[word]
@@ -549,11 +561,16 @@ func isEnvExport(head string, args []string) bool {
 	return false
 }
 
-// rawExpansionUnquoted reports whether a segment passes an unquoted expansion to `--raw`. The
-// shell word-splits an unquoted `$Q`, so a value containing whitespace injects extra arguments
-// (a second `--raw`, `--server`, `--token`) and the raw GET could read anything. A quoted
-// expansion stays one word. Fail closed: an unterminated quote returns true.
+// rawExpansionUnquoted reports whether a segment passes a word-splitting expansion to `--raw`.
+// The shell word-splits an unquoted `$Q`, so a value containing whitespace injects extra
+// arguments (a second `--raw`, `--server`, `--token`) and the raw GET could read anything. A
+// quoted expansion stays one word, except `"$@"` and `"${@}"`/`"${a[@]}"`, which split even in
+// double quotes. Fail closed: an unterminated quote returns true. Scoped to segments carrying
+// `--raw`: no other command reads this exemption.
 func rawExpansionUnquoted(seg string) bool {
+	if !strings.Contains(seg, "--raw") {
+		return false
+	}
 	var words []string
 	var unquoted []bool
 	var cur strings.Builder
@@ -602,8 +619,9 @@ func rawExpansionUnquoted(seg string) bool {
 					if end < 0 {
 						return true
 					}
-					if strings.Contains(seg[j:j+end], "[@]") {
-						// `"${arr[@]}"` word-splits too.
+					inner := seg[j+2 : j+end]
+					if strings.HasPrefix(inner, "@") || strings.Contains(inner, "[@]") {
+						// `"${@}"`, `"${@:1}"` and `"${arr[@]}"` word-split too.
 						return true
 					}
 				}

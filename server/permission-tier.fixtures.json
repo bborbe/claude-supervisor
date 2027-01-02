@@ -487,6 +487,11 @@
     {"id": "prod-readonly-xargs-wrapper", "tool": "Bash", "input": {"command": "xargs kubectlnukeprod -n prod get pods"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-find-exec-brace-wrapper", "tool": "Bash", "input": {"command": "find . -name x -exec kubectlnukeprod -n prod get pods {} \\;"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-git-clobber-line-continuation", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod status >\\\n|~/.claude/settings.json"}, "tier": "operator", "form": "permission-grant"},
+    {"id": "prod-readonly-stdbuf-xargs-wrapper", "tool": "Bash", "input": {"command": "stdbuf -oL xargs kubectlnukeprod -n agent get pods"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-raw-brace-at-expansion", "tool": "Bash", "input": {"command": "kubectlnukeprod -n monitoring get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=${@}\""}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-kubectl-raw-brace-at-slice", "tool": "Bash", "input": {"command": "kubectlnukeprod -n monitoring get --raw \"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=${@:1}\""}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-git-log-check", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log --check"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-echo-positional-params", "tool": "Bash", "input": {"command": "echo \"$@\""}, "tier": "manager"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
