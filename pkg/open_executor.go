@@ -89,6 +89,10 @@ type OpenExecutorDeps struct {
 	// resumes any recorded id; a test's recorded ids have no transcript, so a
 	// test leaves it nil, and the daemon wires TranscriptExists.
 	TranscriptExists func(sessionID string) bool
+	// ForeignWork reads a page's owner and running cluster job before its
+	// recorded session id is abandoned. Nil leaves that guard off, which is only
+	// correct in a test that does not exercise it; the daemon always wires one.
+	ForeignWork OpenForeignWorkReader
 }
 
 // NewOpenExecutor creates the open executor.
@@ -351,6 +355,24 @@ func (e *openExecutor) openRowFacts(
 		// Nil stays nil — a test's recorded ids have no transcript, and the
 		// daemon wires TranscriptExists.
 		TranscriptExists: e.deps.TranscriptExists,
+		ForeignWork:      e.foreignWork(ctx, row),
+		TakeoverApproved: func() bool {
+			return e.operatorCardAnswered(ctx, row, mode, callerSessionID)
+		},
+	}
+}
+
+// foreignWork binds the owner read to the row, or returns nil when no reader is
+// wired.
+func (e *openExecutor) foreignWork(
+	ctx context.Context,
+	row OpenRow,
+) func() (OpenForeignWork, error) {
+	if e.deps.ForeignWork == nil {
+		return nil
+	}
+	return func() (OpenForeignWork, error) {
+		return e.deps.ForeignWork.Read(ctx, row.Vault, row.Kind, row.Name)
 	}
 }
 

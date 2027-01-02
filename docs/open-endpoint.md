@@ -90,7 +90,8 @@ and is not new — `spawn_agent`'s resume path already produced it.
 `manager-mode-headless`, `bg-session`, `override-conflict`, `override-unsupported-kind`, `truncated-id`,
 `liveness-unreadable`, `answer-path`,
 `role-map-key-missing`, `hold-window`, `goal-loop-unsupported`, `target-unsupported`, `in-flight`,
-`spawn-refused`, `vault-mismatch`, `start-failed`, `page-finished`, `parked`, `no-caller-session`.
+`spawn-refused`, `vault-mismatch`, `start-failed`, `page-finished`, `parked`, `no-caller-session`,
+`foreign-assignee`, `job-running`, `owner-unreadable`.
 
 `daemon-unreadable` is the one token that is **not** a property of the row it answers: the daemon
 could not read its own vault (typically macOS Full-Disk-Access was revoked by a binary upgrade), so
@@ -161,11 +162,12 @@ The first match wins. Every refusal is decided before the first side effect.
 6. Branch:
    - live with a pane, on a human or manager row → `jump`;
    - live otherwise, including any live agent row → `live`;
-   - recorded but not live → `resume`;
+   - recorded, not live, with a transcript on this machine → `resume`;
+   - recorded, not live, without one → `create`, after the foreign-work guard below;
    - nothing recorded → `create`.
 
-   A goal or topic with no recorded id but a live registry entry named `<name> Manager` →
-   `jump`. The tick path never jumps; it records `jump` and `live` as skipped.
+   A goal or topic whose recorded id is absent or has no transcript, but with a live registry entry
+   under its manager name → `jump`. The tick path never jumps; it records `jump` and `live` as skipped.
 7. Headless rows (agent `resume` or `create`) run the answer-path probe first, except on the tick
    path. Tab rows resolve their window:
    - `Direct` for human, `Managers` for manager;
@@ -174,6 +176,20 @@ The first match wins. Every refusal is decided before the first side effect.
 8. Write back a defaulted `role` or an absent/normalised `mode` on task rows, then spawn. Spawn
    caps, start-rate, the terminal-task guard and any launcher/ceiling script refusal →
    `spawn-refused`, with the refusing component's own message.
+
+**A recorded id with no transcript ran on another machine.** `claude --resume` cannot continue it, so
+the open creates a fresh session and the page bind replaces the old id, for a task, a goal and a topic
+alike. Because the work may still be someone else's, three cases are refused first, and a refused open
+leaves the page's id unchanged:
+
+- `job-running` — the page's `current_job` is set, so a cluster job is still on it. No override.
+- `foreign-assignee` — `assignee` is set and differs from `vault-cli config current-user`. Only
+  `force: true` with an attention card the operator answered for this row takes it over
+  (the card rules are listed under the park gate below); the operator's flag alone does not.
+- `owner-unreadable` — one of those values could not be read. The guard fails closed.
+
+The values are read fresh through `vault-cli`, never from the row's page projection, which does not
+carry them. A transcript lookup that fails counts as "present", so the open resumes.
 
 **The daemon never starts a session for a finished page.** In tick mode a `resume` or `create`
 decision on a page whose `status` is `completed` or `aborted` is `refused` with reason

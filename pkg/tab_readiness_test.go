@@ -373,19 +373,6 @@ func (f *deadWithComposerTabClient) Text(context.Context, string) (string, error
 	return deadResumeScreen + promptGlyph + " \n", nil
 }
 
-var _ = ginkgo.Describe("a topic row keeps resume when its recorded session has no transcript", func() {
-	ginkgo.It("does not take the create fallback, which would loop without a page bind", func() {
-		facts := factsFor(OpenKindTopic, "T", map[string]string{"claude_session_id": openTestUUID})
-		facts.TranscriptExists = func(string) bool { return false }
-
-		decision := DecideOpen(facts)
-
-		gomega.Expect(decision.Verdict.Branch).To(gomega.Equal(OpenBranchResume))
-		gomega.Expect(decision.Resume).To(gomega.Equal(openTestUUID))
-		gomega.Expect(decision.StaleSessionID).To(gomega.BeEmpty())
-	})
-})
-
 var _ = ginkgo.Describe("stale recorded session with a live goal manager", func() {
 	ginkgo.It("jumps to the live manager instead of creating a duplicate", func() {
 		const liveManager = "11111111-2222-4333-8444-555555555555"

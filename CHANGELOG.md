@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- fix: **opening a page whose session ran on another machine no longer takes over work that is still someone else's, and a topic no longer stays stuck on a dead session id.** A recorded `claude_session_id` with no local transcript already opened a fresh session for a task or goal; a topic kept resuming the dead id because the page bind had no topic verb. Topics now create fresh, replace the id and jump to a live manager if one exists. Before any id is replaced, the open reads `assignee` and `current_job`: a page assigned to another user is refused `foreign-assignee` unless the operator answered its card, a page with a running cluster job is refused `job-running`, and a failed read is refused `owner-unreadable`.
+
 ## v0.619.13
 
 - chore: update github.com/bborbe/attention-controller to v0.189.5, github.com/bborbe/collection to v1.21.13, github.com/bborbe/errors to v1.7.5, github.com/bborbe/run to v1.13.4, github.com/bborbe/time to v1.27.34, github.com/bborbe/validation to v1.5.16, github.com/onsi/ginkgo/v2 to v2.35.0, github.com/onsi/gomega to v1.47.7, golang.org/x/sys to v0.51.0, golang.org/x/text to v0.45.0, mvdan.cc/sh/v3 to v3.15.0

@@ -1892,6 +1892,7 @@ func mountOpenSurface(
 		// A recorded session id whose transcript is gone is created fresh, not
 		// resumed — `claude --resume` exits at once with "No conversation found".
 		TranscriptExists: pkg.TranscriptExists,
+		ForeignWork:      pkg.NewVaultCLIForeignWorkReader(pkg.ExecCommandRunner{}),
 	})
 	surface := &pkg.OpenSurface{
 		Executor: executor,

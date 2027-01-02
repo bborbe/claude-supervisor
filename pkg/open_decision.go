@@ -85,6 +85,13 @@ const (
 	OpenReasonNoCallerSession     = "no-caller-session"
 	OpenReasonParked              = "parked"
 	OpenReasonStartFailed         = "start-failed"
+	// OpenReasonForeignAssignee refuses a page whose recorded session ran on
+	// another machine and whose assignee is not the current user.
+	OpenReasonForeignAssignee = "foreign-assignee"
+	// OpenReasonJobRunning refuses a page a cluster job is still working on.
+	OpenReasonJobRunning = "job-running"
+	// OpenReasonOwnerUnreadable refuses a page whose owner could not be read.
+	OpenReasonOwnerUnreadable = "owner-unreadable"
 	// OpenReasonPageFinished is the tick's refusal of a `completed` or `aborted`
 	// page. Only the daemon's own open is refused with it, never a caller's.
 	OpenReasonPageFinished = "page-finished"
@@ -125,7 +132,11 @@ var openRemedies = map[string]string{
 	OpenReasonNoCallerSession:     "pass this session's id in the X-Claude-Code-Session-Id header, then re-run",
 	OpenReasonParked:              "wait for the park to clear, or post an attention card for the operator to answer (attention-ask post), then re-run",
 	OpenReasonStartFailed:         "the tab is open but its first turn never ran — re-send the start command into that pane, or open the row again",
-	OpenReasonPageFinished:        "nothing to do: the page is finished; open it by hand with /supervisor:open, or set its status back to in_progress",
+	OpenReasonForeignAssignee: "ask the assignee, or post an attention card for the operator to answer this row " +
+		"(attention-ask post) and re-run with force and that card",
+	OpenReasonJobRunning:      "wait for the cluster job to end (it clears current_job), then re-run",
+	OpenReasonOwnerUnreadable: "make `vault-cli <kind> get` work for this page, then re-run",
+	OpenReasonPageFinished:    "nothing to do: the page is finished; open it by hand with /supervisor:open, or set its status back to in_progress",
 }
 
 // openFlagTruthy is the supervisor's strict YAML-boolean predicate, mirrored
@@ -265,6 +276,14 @@ type OpenRowFacts struct {
 	// disk. Nil means "assume it exists" — the historical behaviour: a recorded
 	// id with no live entry is always resumed.
 	TranscriptExists func(sessionID string) bool
+	// ForeignWork reads who the page belongs to and whether a cluster job is on
+	// it. It is asked only before a recorded id is abandoned; nil leaves the
+	// guard off, which is only correct in a test that does not exercise it.
+	ForeignWork func() (OpenForeignWork, error)
+	// TakeoverApproved reports whether the operator answered the attention card
+	// named on the row for this exact row. It is asked only for a forced open of
+	// a page assigned to someone else; nil means no.
+	TakeoverApproved func() bool
 }
 
 // OpenDecision is DecideOpen's answer: the verdict so far plus what the
@@ -647,13 +666,6 @@ func decideOpenBranch(decision *OpenDecision, facts OpenRowFacts) {
 	verdict.Path = openPathFor(routingRole, verdict.Branch)
 }
 
-// rebindableOpenKind reports whether the page bind can replace a stale session
-// id on this kind of row. Topics carry no bind verb, so a stale-id create there
-// would loop.
-func rebindableOpenKind(kind string) bool {
-	return kind == OpenKindGoal || kind == OpenKindTask
-}
-
 // decideRecordedBranch picks jump, live or resume from the recorded id.
 //
 // PaneFor is consulted only for a human or manager row: an agent never gets a
@@ -662,30 +674,8 @@ func decideRecordedBranch(decision *OpenDecision, facts OpenRowFacts, recorded s
 	verdict := &decision.Verdict
 	entry, found := liveEntryBySession(facts.Live, recorded)
 	if !found {
-		if facts.TranscriptExists != nil && !facts.TranscriptExists(recorded) &&
-			rebindableOpenKind(verdict.Kind) {
-			// A goal may already have a live manager answering to its manager
-			// name while its page still carries a stale recorded id (the page
-			// bind failed or was skipped when that manager opened): jump to it
-			// rather than creating a duplicate.
-			if verdict.Kind == OpenKindGoal {
-				if _, found := liveEntryByManagerName(facts.Live, verdict.Name, verdict.Kind); found {
-					decideManagerBranch(decision, facts)
-					return
-				}
-			}
-			// A recorded id with no transcript can never resume: `claude --resume`
-			// exits at once with "No conversation found with session ID"
-			// (measured 2026-12-31: goal 51fda443 stayed manager-less through five
-			// opens). Treat it as never-opened and create fresh; the page bind
-			// replaces the stale id with the new session's.
-			//
-			// Only a kind the bind can rebind takes this branch: a topic page is
-			// never stamped (its manager opens through its own start command), so
-			// creating fresh there would spawn a manager on every tick and never
-			// replace the dead id.
-			verdict.Branch = OpenBranchCreate
-			decision.StaleSessionID = recorded
+		if facts.TranscriptExists != nil && !facts.TranscriptExists(recorded) {
+			decideStaleBranch(decision, facts, recorded)
 			return
 		}
 		verdict.Branch = OpenBranchResume
@@ -714,6 +704,68 @@ func decideRecordedBranch(decision *OpenDecision, facts OpenRowFacts, recorded s
 		return
 	}
 	verdict.Branch = OpenBranchLive
+}
+
+// decideStaleBranch handles a recorded id that is not live and has no transcript
+// on this machine.
+//
+// Such an id can never resume here: `claude --resume` exits at once with "No
+// conversation found with session ID" (measured 2026-12-31: goal 51fda443 stayed
+// manager-less through five opens). The row is treated as never-opened and
+// created fresh; the page bind replaces the stale id with the new session's, so
+// the next open sees the live one.
+//
+// A missing transcript also means the session ran somewhere else, so the guard
+// runs first: a colleague's page or a running cluster job is refused.
+func decideStaleBranch(decision *OpenDecision, facts OpenRowFacts, recorded string) {
+	verdict := &decision.Verdict
+	// A goal or topic may already have a live manager answering to its manager
+	// name while its page still carries a stale recorded id (the page bind failed
+	// or was skipped when that manager opened): jump to it rather than creating a
+	// duplicate.
+	if verdict.Kind == OpenKindGoal || verdict.Kind == OpenKindTopic {
+		if _, found := liveEntryByManagerName(facts.Live, verdict.Name, verdict.Kind); found {
+			decideManagerBranch(decision, facts)
+			return
+		}
+	}
+	if !allowForeignWork(decision, facts) {
+		return
+	}
+	verdict.Branch = OpenBranchCreate
+	decision.StaleSessionID = recorded
+}
+
+// allowForeignWork refuses a row whose recorded session belongs to someone else
+// or to a cluster job that still runs, and reports whether the open may go on.
+//
+// A running job is refused without an override: two sessions on one task is never
+// what a takeover means, and the job ends on its own. A foreign assignee can be
+// taken over only by a forced open whose card the operator answered. A failed
+// read refuses too: the guard fails closed.
+func allowForeignWork(decision *OpenDecision, facts OpenRowFacts) bool {
+	if facts.ForeignWork == nil {
+		return true
+	}
+	name := facts.Row.Name
+	work, err := facts.ForeignWork()
+	if err != nil {
+		return refuseOpen(decision, OpenReasonOwnerUnreadable, fmt.Sprintf(
+			"its session ran on another machine, and reading who %q belongs to failed: %v", name, err))
+	}
+	if work.CurrentJob != "" {
+		return refuseOpen(decision, OpenReasonJobRunning, fmt.Sprintf(
+			"cluster job %s is still working on %q", work.CurrentJob, name))
+	}
+	if !work.assignedElsewhere() {
+		return true
+	}
+	if facts.Row.Force && facts.TakeoverApproved != nil && facts.TakeoverApproved() {
+		return true
+	}
+	return refuseOpen(decision, OpenReasonForeignAssignee, fmt.Sprintf(
+		"%q is assigned to %s and its session ran on another machine — taking it over "+
+			"needs the operator's answer on an attention card", name, work.Assignee))
 }
 
 // decideManagerBranch handles a goal or topic with no recorded id: a live

@@ -644,6 +644,7 @@ var _ = ginkgo.Describe("open verdict shape", func() {
 				OpenReasonRoleMapKeyMissing, OpenReasonHoldWindow,
 				OpenReasonGoalLoopUnsupported, OpenReasonTargetUnsupported,
 				OpenReasonInFlight, OpenReasonSpawnRefused, OpenReasonStartFailed,
+				OpenReasonForeignAssignee, OpenReasonJobRunning, OpenReasonOwnerUnreadable,
 				OpenReasonPageFinished,
 			},
 		}
