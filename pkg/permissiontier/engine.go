@@ -94,6 +94,26 @@ var textForms = []textForm{
 func checkArgv(
 	env map[string]string, argv []string, cleanArgv []string, globArgv []string,
 ) (string, error) {
+	if len(argv) > 0 && (argv[0] == "alias" || argv[0] == "trap") {
+		// A command string carried by alias or trap is classified like a command of its own,
+		// at depth 1 so the read-only prod manager grade never applies to it: a prod command
+		// inside an alias or trap stays operator.
+		for _, arg := range argv[1:] {
+			value := arg
+			if argv[0] == "alias" {
+				if idx := strings.IndexByte(arg, '='); idx >= 0 {
+					value = arg[idx+1:]
+				}
+			}
+			if words := strings.Fields(value); len(words) > 0 &&
+				(words[0] == "alias" || words[0] == "trap") {
+				return "", unverifiable("an alias or trap carries another alias or trap")
+			}
+			if form, err := ClassifyBash(value, 1); err != nil || form != "" {
+				return form, err
+			}
+		}
+	}
 	if form := ProdForm(env, argv); form != "" {
 		return form, nil
 	}
@@ -632,21 +652,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			// command string carried by another command (alias, trap, bash -c, env -S, …)
 			// keeps its master grade.
 			continue
-		}
-		if head := argv[0]; head == "alias" || head == "trap" {
-			// A command string carried by alias or trap is classified like a command of its
-			// own (a prod command inside it stays operator).
-			for _, arg := range argv[1:] {
-				value := arg
-				if head == "alias" {
-					if idx := strings.IndexByte(arg, '='); idx >= 0 {
-						value = arg[idx+1:]
-					}
-				}
-				if form, err := ClassifyBash(value, depth+1); err != nil || form != "" {
-					return form, err
-				}
-			}
 		}
 		if unquotedBraceExpansion(seg) {
 			return "", unverifiable("brace expansion hides the real argument")
