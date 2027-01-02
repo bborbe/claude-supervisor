@@ -89,14 +89,18 @@ var (
 	gitLogContentFlags = []string{
 		"-p", "-u", "--patch", "--patch-with-raw", "--patch-with-stat", "--cc", "--raw",
 		"--combined", "--remerge-diff", "--diff-merges", "--full-diff",
+		"--unified", "--binary",
 		"--word-diff", "--color-words", "--ext-diff", "--textconv", "-S", "-G", "-L",
 	}
 
 	// gitReadOnlyForcingFlags put `git branch` in listing mode, so an operand is a pattern or a
-	// commit rather than a name to create — the same shape as `tagReadForcing`.
+	// commit rather than a name to create — the same shape as `tagReadForcing`. Decorating
+	// flags (`--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty`) do NOT force a
+	// listing: `git branch --omit-empty foo` creates branch foo, as `git tag --omit-empty v5`
+	// creates the tag (measured against git 2026-12-06).
 	gitReadOnlyForcingFlags = []string{
 		"--list", "-l", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at",
-		"--show-current", "--sort", "--format", "--column", "--ignore-case", "--omit-empty",
+		"--show-current",
 	}
 
 	// gitBranchListingFlags are the `git branch` flags that only decorate a listing. A flag
@@ -309,7 +313,7 @@ func kubectlOperandNamesConfigMap(operand string) bool {
 		if lower == "configmap" || lower == "configmaps" || lower == "cm" ||
 			strings.HasPrefix(lower, "configmap/") || strings.HasPrefix(lower, "configmaps/") ||
 			strings.HasPrefix(lower, "cm/") || strings.HasPrefix(lower, "configmap.") ||
-			strings.HasPrefix(lower, "configmaps.") {
+			strings.HasPrefix(lower, "configmaps.") || strings.HasPrefix(lower, "cm.") {
 			return true
 		}
 	}
@@ -434,11 +438,32 @@ func kubectlVerb(word string) bool {
 	return kubectlMutations[word] || word == "apply" || kubectlReadOnlyVerbs[word]
 }
 
+// containsKubectlWrapper reports whether argv names a kubectl wrapper (any `kubectl*` program).
+func containsKubectlWrapper(argv []string) bool {
+	for _, arg := range argv {
+		if strings.HasPrefix(path.Base(arg), "kubectl") {
+			return true
+		}
+	}
+	return false
+}
+
 // isEnvExport reports whether a segment exports an environment variable that could change what
 // a later segment runs (git config or home directory). The classifier reads the environment of
 // one segment at a time, so an exported GIT_*/HOME/XDG_CONFIG_HOME set in an earlier segment is
 // invisible to the next.
 func isEnvExport(head string, args []string) bool {
+	if head == "set" {
+		// `set -a` / `set -o allexport` exports every later assignment, including a GIT_* or
+		// HOME set in a later segment.
+		for i, arg := range args {
+			if arg == "-a" || arg == "allexport" || (arg == "-o" && i+1 < len(args) && args[i+1] == "allexport") ||
+				arg == "+a" || arg == "-oallexport" {
+				return true
+			}
+		}
+		return false
+	}
 	if head != "export" && head != "declare" && head != "typeset" {
 		return false
 	}

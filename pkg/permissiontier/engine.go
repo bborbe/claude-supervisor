@@ -667,6 +667,11 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					if len(fields) == 0 {
 						continue
 					}
+					// The bound word is the original command text: check it before shlexJoin
+					// re-quotes it (a re-quoted `$Q` would read as quoted and pass).
+					if rawExpansionUnquoted(candidate) {
+						return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
+					}
 					// The resolved fields go back through SegmentWords, or a wrapper or env prefix
 					// hides the real program.
 					resolvedSeg := shlexJoin(append(append([]string{}, fields...), argv[1:]...))
@@ -676,6 +681,9 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					}
 					if len(argv2) == 0 {
 						continue
+					}
+					if isEnvExport(argv2[0], argv2[1:]) {
+						return "", unverifiable("an export sets an environment variable this check cannot track")
 					}
 					cleanBase := []string{}
 					if len(cleanArgv) > 1 {

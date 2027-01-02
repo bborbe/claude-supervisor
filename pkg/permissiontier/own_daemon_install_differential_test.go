@@ -274,6 +274,13 @@ func readOnlyProdLowered() map[string]bool {
 	return lowered
 }
 
+// guardTightened are the corpus commands the 2027-01-02 hardening moves UP to operator /
+// unverifiable: an export of a GIT_*/HOME/XDG_CONFIG_HOME variable inside a loop bound word (a
+// cross-segment environment the classifier cannot track), which used to grade manager.
+var guardTightened = map[string]bool{
+	`for c in "export GIT_CONFIG_PARAMETERS=x"; do $c; done`: true,
+}
+
 var _ = ginkgo.Describe("differential against origin/master", func() {
 	ginkgo.It("lowers only the quoted-bracket and read-only prod commands and only moves own-daemon installs up to operator", func() {
 		baseline := loadBaseline()
@@ -281,6 +288,7 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 		corpus := differentialCorpus()
 		prodLowered := readOnlyProdLowered()
 		movedDown := map[string]bool{}
+		movedUp := map[string]bool{}
 		for _, cmd := range corpus {
 			base := baseline[cmd]
 			verdict := TierFor("Bash", map[string]any{"command": cmd}, entries, Context{})
@@ -299,6 +307,12 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				movedDown[cmd] = true
 				continue
 			}
+			if base == "manager" && verdict.Tier == "operator" && guardTightened[cmd] {
+				gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
+				gomega.Expect(*verdict.Form).To(gomega.Equal("unverifiable"), "command %q", cmd)
+				movedUp[cmd] = true
+				continue
+			}
 			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),
 				"command %q moved from %s to %s", cmd, base, verdict.Tier)
 			gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
@@ -314,6 +328,10 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 		for cmd := range prodLowered {
 			gomega.Expect(movedDown[cmd]).To(gomega.BeTrue(),
 				"read-only prod fixture command %q must move down", cmd)
+		}
+		for cmd := range guardTightened {
+			gomega.Expect(movedUp[cmd]).To(gomega.BeTrue(),
+				"guard-tightened command %q must move up", cmd)
 		}
 		for cmd := range movedDown {
 			gomega.Expect(quotedBracketLowered[cmd] || prodLowered[cmd]).To(gomega.BeTrue(),

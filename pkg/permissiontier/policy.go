@@ -128,12 +128,15 @@ func ProdForm(env map[string]string, argv []string) string {
 	// `-chdir=prod` / `--context=prod`, and the space-separated spelling.
 	for i := 1; i < len(argv); i++ {
 		if argv[i] == "prod" && strings.HasPrefix(argv[i-1], "-") {
-			// `-n prod <kubectl verb>` is the kubectl namespace, not a prod directory: the prod
-			// wrapper (`kubectlnukeprod`) or the dev wrapper's namespace check decides the form.
-			// A wrapper suffix checked at its option value (`timeout 8 kubectlnukeprod -n prod
-			// get pods` is checked at the `-n` suffix too) must not turn it prod on its own.
+			// `-n prod <kubectl verb>` is the kubectl namespace, not a prod directory — a wrapper
+			// suffix checked at its option value (`timeout 8 kubectlnukeprod -n prod get pods` is
+			// checked at the `8` and `-n` suffixes too) must not turn it prod on its own; the
+			// kubectl wrapper or the dev wrapper's namespace check decides the form. A command
+			// that starts with another program (`helm -n prod get values`, `ssh -n prod get x`)
+			// keeps the prod grade.
 			if (argv[i-1] == "-n" || argv[i-1] == "--namespace") &&
-				i+1 < len(argv) && kubectlVerb(argv[i+1]) {
+				i+1 < len(argv) && kubectlVerb(argv[i+1]) &&
+				(argv[0] == "-n" || argv[0] == "--namespace" || containsKubectlWrapper(argv)) {
 				continue
 			}
 			return "prod"
