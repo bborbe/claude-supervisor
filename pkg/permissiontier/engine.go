@@ -624,6 +624,30 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			}
 			continue
 		}
+		if depth == 0 && prodReadOnlySegment(seg, env, argv) {
+			// The operator's limit of 2027-01-02, narrowed by the operator decision of
+			// 2027-01-02 15:12: a plainly written read-only command on nuke prod — kubectl
+			// get/logs/top/version/api-resources, or read-only git in a *-prod checkout — is
+			// answered by the manager. Only a top-level literal segment gets this grade: a
+			// command string carried by another command (alias, trap, bash -c, env -S, …)
+			// keeps its master grade.
+			continue
+		}
+		if head := argv[0]; head == "alias" || head == "trap" {
+			// A command string carried by alias or trap is classified like a command of its
+			// own (a prod command inside it stays operator).
+			for _, arg := range argv[1:] {
+				value := arg
+				if head == "alias" {
+					if idx := strings.IndexByte(arg, '='); idx >= 0 {
+						value = arg[idx+1:]
+					}
+				}
+				if form, err := ClassifyBash(value, depth+1); err != nil || form != "" {
+					return form, err
+				}
+			}
+		}
 		if unquotedBraceExpansion(seg) {
 			return "", unverifiable("brace expansion hides the real argument")
 		}
