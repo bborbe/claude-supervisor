@@ -120,6 +120,12 @@ func prodReadOnlyAllowed(env map[string]string, argv, cleanArgv []string) bool {
 	if ProdForm(env, cleanArgv) == "" || !prodReadOnlyWrapped(env, cleanArgv) {
 		return false
 	}
+	// The master view must be the read-only prod command too: the clean view is a different
+	// parse (`env -S` splits a string into words, `env -u FOO GIT_…=x` strips to the command),
+	// so a form allowed only by the clean view is not what the shell runs as seen.
+	if ProdForm(env, argv) == "" || !prodReadOnlyWrapped(env, argv) {
+		return false
+	}
 	cleanCounts := make(map[string]int, len(cleanArgv))
 	for _, arg := range cleanArgv {
 		cleanCounts[arg]++
@@ -597,7 +603,10 @@ func envVarInjects(name string) bool {
 // operands of a keyword-headed segment (`function f { export GIT_CONFIG_PARAMETERS=… }`), where
 // the keyword is the head so isEnvExport never reads the `export` word.
 func functionBodyExport(args []string) bool {
-	for _, arg := range args {
+	for i, arg := range args {
+		if isEnvExport(arg, args[i+1:]) {
+			return true
+		}
 		if envPattern.MatchString(arg) && envVarInjects(strings.SplitN(arg, "=", 2)[0]) {
 			return true
 		}
@@ -665,13 +674,32 @@ func aliasUnverifiable(arg string) bool {
 	if len(fields) == 0 {
 		return false
 	}
-	first := path.Base(fields[0])
-	if name == first && len(fields) > 1 &&
+	// Skip leading wrapper words (`timeout 8`, `nice`, `env`) to the wrapped program.
+	program := -1
+	for i := 0; i < len(fields); i++ {
+		w := fields[i]
+		if envPattern.MatchString(w) {
+			if envVarInjects(strings.SplitN(w, "=", 2)[0]) {
+				return true
+			}
+			continue
+		}
+		if wrappers[path.Base(w)] || strings.HasPrefix(w, "-") || durationPattern.MatchString(w) {
+			continue
+		}
+		program = i
+		break
+	}
+	if program < 0 {
+		return false
+	}
+	first := path.Base(fields[program])
+	if name == first && program < len(fields)-1 &&
 		(first == "git" || shells[first] || interpreters[first] || strings.HasPrefix(first, "kubectl")) {
 		return true
 	}
 	if first == "git" {
-		for _, f := range fields[1:] {
+		for _, f := range fields[program+1:] {
 			if f == "-c" || f == "--config-env" || f == "--exec-path" || f == "--attr-source" ||
 				strings.HasPrefix(f, "--config-env=") || strings.HasPrefix(f, "--exec-path=") ||
 				strings.HasPrefix(f, "--attr-source=") {
@@ -705,8 +733,13 @@ func isEnvExport(head string, args []string) bool {
 	for _, arg := range args {
 		name := strings.TrimLeft(arg, "-")
 		if strings.Contains(name, "=") {
-			// `NAME=value`: the variable name is literal; only its name decides.
-			if envVarInjects(strings.SplitN(name, "=", 2)[0]) {
+			// `NAME=value`: the variable name is literal; only its name decides. An
+			// expansion-named export (`export $X=…`) names a variable this check cannot see.
+			key := strings.SplitN(name, "=", 2)[0]
+			if strings.Contains(key, "$") || strings.Contains(key, "__SUBST__") {
+				return true
+			}
+			if envVarInjects(key) {
 				return true
 			}
 			continue

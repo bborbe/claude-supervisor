@@ -294,6 +294,16 @@ var readOnlyProdLowered = map[string]bool{
 // cross-segment environment the classifier cannot track), which used to grade manager.
 var guardTightened = map[string]bool{
 	`for c in "export GIT_CONFIG_PARAMETERS=x"; do $c; done`: true,
+	`env -S 'trap "export GIT_CONFIG_PARAMETERS=x" DEBUG; git -C /srv/nuke-prod status'`:            true,
+	`env -S 'alias git="GIT_CONFIG_PARAMETERS=x git"; git -C /srv/nuke-prod status'`:                true,
+}
+
+// guardTightenedProd are the corpus commands the 2027-01-02 hardening moves UP to operator /
+// prod: a read-only prod command hidden inside an `env -S` split string or under xargs, which
+// used to grade manager because the master argv kept the split string as one word.
+var guardTightenedProd = map[string]bool{
+	`env -S 'git -C /srv/nuke-prod status --porcelain=v*'`:    true,
+	`xargs -I{} env -S 'git -C /srv/nuke-prod status' {}`:     true,
 }
 
 var _ = ginkgo.Describe("differential against origin/master", func() {
@@ -327,6 +337,12 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				movedUp[cmd] = true
 				continue
 			}
+			if base == "manager" && verdict.Tier == "operator" && guardTightenedProd[cmd] {
+				gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
+				gomega.Expect(*verdict.Form).To(gomega.Equal("prod"), "command %q", cmd)
+				movedUp[cmd] = true
+				continue
+			}
 			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),
 				"command %q moved from %s to %s", cmd, base, verdict.Tier)
 			gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "command %q", cmd)
@@ -346,6 +362,10 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 		for cmd := range guardTightened {
 			gomega.Expect(movedUp[cmd]).To(gomega.BeTrue(),
 				"guard-tightened command %q must move up", cmd)
+		}
+		for cmd := range guardTightenedProd {
+			gomega.Expect(movedUp[cmd]).To(gomega.BeTrue(),
+				"guard-tightened prod command %q must move up", cmd)
 		}
 		for cmd := range movedDown {
 			gomega.Expect(quotedBracketLowered[cmd] || readOnlyProdLowered[cmd]).To(gomega.BeTrue(),

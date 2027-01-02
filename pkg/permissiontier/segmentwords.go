@@ -296,6 +296,56 @@ func allDigits(s string) bool {
 	return true
 }
 
+// envSplitString returns the `-S` / `--split-string` string of an `env` invocation in the
+// segment, if any. env splits that string into words and runs them, so the classifier reads it
+// as a command of its own (the master argv keeps it as one word and would miss the globs,
+// exports and aliases inside it).
+func envSplitString(seg string) (string, bool) {
+	toks, err := splitWords(seg)
+	if err != nil {
+		return "", false
+	}
+	for i := 0; i < len(toks); i++ {
+		if path.Base(toks[i]) != "env" {
+			continue
+		}
+		args := toks[i+1:]
+		for j := 0; j < len(args); j++ {
+			arg := args[j]
+			switch {
+			case arg == "-S" || arg == "--split-string":
+				if j+1 < len(args) {
+					return args[j+1], true
+				}
+				return "", false
+			case strings.HasPrefix(arg, "--split-string="):
+				return strings.TrimPrefix(arg, "--split-string="), true
+			case strings.HasPrefix(arg, "--"):
+				if arg == "--unset" || arg == "--chdir" {
+					j++
+				}
+			case strings.HasPrefix(arg, "-") && len(arg) > 1:
+				if idx := strings.IndexByte(arg[1:], 'S'); idx >= 0 {
+					if val := arg[1+idx+1:]; val != "" {
+						return val, true
+					}
+					if j+1 < len(args) {
+						return args[j+1], true
+					}
+					return "", false
+				}
+				if strings.ContainsAny(arg[1:], "uCP") && j+1 < len(args) {
+					j++
+				}
+			default:
+				return "", false
+			}
+		}
+		return "", false
+	}
+	return "", false
+}
+
 // expandEnvArgv expands an `env` invocation — its assignments, flags and the
 // `-S` / `--split-string` string that env splits into words — to the command
 // argv it runs. A non-env argv is returned unchanged.

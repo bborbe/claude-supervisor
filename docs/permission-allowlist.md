@@ -179,18 +179,24 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `export $X` included), or a
   `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s allexport` that exports a later assignment,
   in an earlier segment or a loop bound word, inside a function body (`function f { export
-  GIT_CONFIG_PARAMETERS=…; }; f`), in a `trap` string (`trap 'export GIT_…' DEBUG` — the trap
-  string is classified like a command of its own), or in an `alias` definition (`alias
-  git='GIT_CONFIG_PARAMETERS=x git'`; an alias that redefines git, a shell, an interpreter or a
-  `kubectl*` wrapper with extra arguments, or a git alias carrying `-c`/`--config-env`/
-  `--exec-path`/`--attr-source` — the alias value is classified like a command of its own) —
-  stays `operator`, and an expansion stays `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
+  GIT_CONFIG_PARAMETERS=…; }; f`, and `set -a`/`shopt -s allexport` inside one), in a `trap`
+  string (`trap 'export GIT_…' DEBUG` — the trap string is classified like a command of its
+  own), in an `alias` definition (`alias git='GIT_CONFIG_PARAMETERS=x git'`; an alias that
+  redefines git, a shell, an interpreter or a `kubectl*` wrapper with extra arguments — also
+  behind a wrapper like `timeout 8` — or a git alias carrying `-c`/`--config-env`/
+  `--exec-path`/`--attr-source` — the alias value is classified like a command of its own), or
+  in an `env -S` / `--split-string` string (classified like a command of its own; an
+  expansion-named export with a value like `export $X=x` is refused too) — stays `operator`,
+  and an expansion stays `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
   (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
   is refused too: it expands after this check into flag-like or extra words; a quoted glob
   (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.
   A `for` loop body resolved from literal words keeps the same guards: a glob in the body segment
   or the bound word refuses, and a trap/alias/function export in the bound word stays
-  `operator`/`unverifiable`.
+  `operator`/`unverifiable`. The read-only prod form must hold on the master argv as well as on
+  the clean view — an `env -S` split string or an `env -u FOO` flag prefix that only the clean
+  view expands is not allowed — and a read-only prod command inside an `env -S` string under
+  `xargs`/`parallel` stays `operator`.
 
 A redirect target is a write (`>` and bash's clobber `>|` alike, a backslash-newline line
 continuation between `>` and `|` included; an escaped `\>` is a literal word, so a `|` after it

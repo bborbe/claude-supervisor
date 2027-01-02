@@ -653,6 +653,21 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if split, ok := envSplitString(seg); ok {
+			// `env -S '…'` splits the string into words and runs them: classify it like a
+			// command of its own, or a glob/export/alias inside it would be missed.
+			if form, err := ClassifyBash(split, depth+1); err != nil || form != "" {
+				return form, err
+			}
+			if segToks, err := splitWords(seg); err == nil && containsAppendingWrapper(segToks) {
+				if splitEnv, splitArgv, _, err := SegmentWords(split); err == nil &&
+					ProdForm(splitEnv, splitArgv) != "" {
+					// xargs/parallel append words from stdin to the split-string command: a
+					// read-only prod command under them can pick up flags.
+					return "prod", nil
+				}
+			}
+		}
 		rawGlob, err := splitWords(maskQuotedBrackets(seg))
 		if err != nil {
 			return "", err
