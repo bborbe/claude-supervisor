@@ -6,6 +6,72 @@ package permissiontier
 
 import "strings"
 
+// maskedBracket and maskedCloseBracket replace a quoted or escaped `[` / `]` in the glob view
+// of a segment. The shell passes a quoted bracket literally, so it can start no glob — but
+// splitWords strips the quotes, leaving the bracket indistinguishable from an unquoted one.
+const (
+	maskedBracket      = '\x1d'
+	maskedCloseBracket = '\x1e'
+)
+
+// maskQuotedBrackets returns segment with every `[` and `]` inside quotes or after a backslash
+// replaced by a placeholder byte, so the glob checks do not read it as a shell glob.
+//
+// Quotes are left in place and the byte length is unchanged, so splitting the masked segment
+// yields the same tokens as the original — the glob view is parallel to argv, token for token.
+// An unterminated quote or trailing backslash returns the segment unchanged: fail closed, the
+// brackets stay globs.
+func maskQuotedBrackets(segment string) string {
+	var out strings.Builder
+	out.Grow(len(segment))
+	i := 0
+	for i < len(segment) {
+		c := segment[i]
+		switch {
+		case c == '\\':
+			if i+1 >= len(segment) {
+				return segment
+			}
+			out.WriteByte(c)
+			out.WriteByte(maskBracket(segment[i+1]))
+			i += 2
+		case c == '\'':
+			end := indexByteFrom(segment, '\'', i+1)
+			if end < 0 {
+				return segment
+			}
+			for k := i; k <= end; k++ {
+				out.WriteByte(maskBracket(segment[k]))
+			}
+			i = end + 1
+		case c == '"':
+			end, err := skipDouble(segment, i+1)
+			if err != nil {
+				return segment
+			}
+			for k := i; k < end; k++ {
+				out.WriteByte(maskBracket(segment[k]))
+			}
+			i = end
+		default:
+			out.WriteByte(c)
+			i++
+		}
+	}
+	return out.String()
+}
+
+// maskBracket replaces a bracket metacharacter with its glob-view placeholder.
+func maskBracket(c byte) byte {
+	switch c {
+	case '[':
+		return maskedBracket
+	case ']':
+		return maskedCloseBracket
+	}
+	return c
+}
+
 // splitWords is `shlex.split(s, comments=False, posix=True)`.
 //
 // Go has no stdlib equivalent, so this is written rather than imported. It is deliberately

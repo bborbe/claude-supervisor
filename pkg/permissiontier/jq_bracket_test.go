@@ -1,0 +1,63 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package permissiontier
+
+import (
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// A quoted `[` … `]` is literal to the shell, so a bracketed jq filter is not a shell glob.
+// Regression for the false `operator` / `secret` verdict on every jq array query.
+var _ = ginkgo.Describe("jq bracket arguments", func() {
+	classify := func(cmd string) Verdict {
+		return TierFor("Bash", map[string]any{"command": cmd}, loadAllowlist(), Context{})
+	}
+
+	ginkgo.It("grades a quoted bracketed jq filter below operator", func() {
+		for _, cmd := range []string{
+			`jq -c '.a[]' f.json`,
+			`jq -c '.a[0]' f.json`,
+			`jq -r '.items | .[]' f.json`,
+			`cat f.json | jq '.[]'`,
+			`jq '.a' 'b[1].json'`,
+			`jq '.["a"]' f.json`,
+			`jq '.x | map(.)[]' f.json`,
+		} {
+			got := classify(cmd)
+			gomega.Expect(got.Tier).NotTo(gomega.Equal("operator"), cmd)
+		}
+	})
+
+	ginkgo.It("keeps a bracketed jq filter on a secret path operator / secret", func() {
+		for _, cmd := range []string{
+			`jq '.a[]' ~/.netrc`,
+			`jq '.a' ~/.netrc`,
+		} {
+			got := classify(cmd)
+			gomega.Expect(got.Tier).To(gomega.Equal("operator"), cmd)
+			gomega.Expect(got.Form).NotTo(gomega.BeNil(), cmd)
+			gomega.Expect(*got.Form).To(gomega.Equal("secret"), cmd)
+		}
+	})
+
+	ginkgo.It("keeps an unquoted bracket filter a glob", func() {
+		// Unquoted, the shell expands `.a[]` in the cwd — fail closed.
+		got := classify(`jq .a[] f.json`)
+		gomega.Expect(got.Tier).To(gomega.Equal("operator"))
+		gomega.Expect(got.Form).NotTo(gomega.BeNil())
+		gomega.Expect(*got.Form).To(gomega.Equal("secret"))
+	})
+
+	ginkgo.It("leaves the shell test and the secret globs unchanged", func() {
+		gomega.Expect(classify(`[ -f x ]`).Tier).To(gomega.Equal("manager"))
+		for _, cmd := range []string{`cat ~/.netr?`, `echo x > ~/.netr?`, `grep "*" file`} {
+			got := classify(cmd)
+			gomega.Expect(got.Tier).To(gomega.Equal("operator"), cmd)
+			gomega.Expect(got.Form).NotTo(gomega.BeNil(), cmd)
+			gomega.Expect(*got.Form).To(gomega.Equal("secret"), cmd)
+		}
+	})
+})
