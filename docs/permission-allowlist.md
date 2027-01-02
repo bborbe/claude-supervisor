@@ -143,11 +143,14 @@ checkouts — also joined by plain pipes, `&&` or `;`. It loosens two shapes and
   `--output`, `-c`/`--config-env`/`--exec-path`/`--attr-source`, a credential path (also behind
   a `<rev>:` object prefix, `HEAD:.env`), and an expansion.
 
-A segment counts only when it is a **literal** command: no variable (`$X`, `"$X"`),
-substitution (`$(…)`, backticks), loop, function, alias, env or wrapper prefix
-(`env …`, `timeout …`, `nice …`, `xargs …`, `watch …`, `bash -c …`), no unquoted glob
-(`get *`, `-l app=*`), and no redirect except `2>&1` and `2>/dev/null` (any `> file`, `>| file`,
-`2>file`, `< file` stays `operator`). Every other form keeps the grade it has on master. A
+A segment counts only when it is a **literal** command: outside quotes the segment may carry
+only letters, digits, spaces and the few characters the allowed commands need (`- _ . / : = ,
+@ % +` and the two allowed redirects `2>&1`, `2>/dev/null`); everything else — `{ } ~ ! # ( ) *
+? [ ]`, a backslash — refuses it. No variable (`$X`, `"$X"`), substitution (`$(…)`, backticks),
+loop, function, alias, env or wrapper prefix (`env …`, `timeout …`, `nice …`, `xargs …`,
+`watch …`, `bash -c …`), no unquoted glob (`get *`, `-l app=*`), and no redirect except `2>&1`
+and `2>/dev/null` (any `> file`, `>| file`, `2>file`, `< file` stays `operator`). Every other
+form keeps the grade it has on master. A
 command joined by plain pipes, `&&` or `;` grades `manager` only when every segment is such a
 literal allow-listed command (or an ordinary manager command such as `head`); if any segment is
 not allowed — a change, a `describe`, a variable, a loop — the whole command stays `operator`.

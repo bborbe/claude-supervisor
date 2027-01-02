@@ -102,6 +102,11 @@ var _ = ginkgo.Describe("the read-only prod rule", func() {
 		ginkgo.Entry("env -S string", "env -S 'kubectlnukeprod -n prod get pods'", "operator", "cluster-unknown-env"),
 		ginkgo.Entry("xargs", "xargs kubectlnukeprod -n prod get pods", "operator", "prod"),
 		// unquoted globs and redirects other than 2>&1 and 2>/dev/null stay operator.
+		ginkgo.Entry("brace expansion content flag", "git -C /srv/nuke-prod log {-p,--}", "operator", "unverifiable"),
+		ginkgo.Entry("brace expansion output flag", "git -C /srv/nuke-prod log {--output=/tmp/x,--}", "operator", "unverifiable"),
+		ginkgo.Entry("brace expansion secret operand", "kubectlnukeprod -n prod get {pods,secrets}", "operator", "unverifiable"),
+		ginkgo.Entry("tilde", "git -C /srv/nuke-prod log ~", "operator", "prod"),
+		ginkgo.Entry("backslash", "git -C /srv/nuke-prod log --oneline \\--stat", "operator", "prod"),
 		ginkgo.Entry("unquoted glob", "kubectlnukeprod -n prod get *", "operator", "prod"),
 		ginkgo.Entry("unquoted glob selector", "kubectlnukeprod -n prod get pods -l app=*", "operator", "prod"),
 		ginkgo.Entry("redirect to file", "kubectlnukeprod -n prod get pods > /tmp/out", "operator", "prod"),

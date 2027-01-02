@@ -110,7 +110,7 @@ func prodReadOnlySegment(seg string, env map[string]string, argv []string) bool 
 		// No variable and no substitution.
 		return false
 	}
-	if unquotedGlob(seg) {
+	if !plainReadOnlyText(seg) {
 		return false
 	}
 	toks, err := splitWords(seg)
@@ -118,7 +118,7 @@ func prodReadOnlySegment(seg string, env map[string]string, argv []string) bool 
 		return false
 	}
 	for _, tok := range toks {
-		if !strings.ContainsAny(tok, "<>") {
+		if !strings.ContainsAny(tok, "<>&") {
 			continue
 		}
 		if tok != "2>&1" && tok != "2>/dev/null" {
@@ -136,32 +136,31 @@ func prodReadOnlySegment(seg string, env map[string]string, argv []string) bool 
 	return false
 }
 
-// unquotedGlob reports a `*`, `?` or `[` that bash would treat as a glob — one outside quotes
-// and not backslash-escaped. Fail closed: an unterminated quote reports true.
-func unquotedGlob(seg string) bool {
+// plainReadOnlyText reports whether the segment is a plainly written command: outside quotes
+// only letters, digits, spaces and the few characters the allowed commands need (`- _ . / :
+// = , @ % +` and `>`/`&` for the two allowed redirects). Everything else — `{ } ~ ! # ( ) *
+// ? [ ]`, a backslash, a semicolon — refuses it. Inside quotes any character is literal.
+func plainReadOnlyText(seg string) bool {
 	var quote byte
 	for i := 0; i < len(seg); i++ {
 		c := seg[i]
 		if quote != 0 {
-			if c == '\\' && quote == '"' && i+1 < len(seg) {
-				i++
-				continue
-			}
 			if c == quote {
 				quote = 0
 			}
 			continue
 		}
-		switch c {
-		case '\'', '"':
+		switch {
+		case c == '\'' || c == '"':
 			quote = c
-		case '\\':
-			i++
-		case '*', '?', '[':
-			return true
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9',
+			c == ' ', c == '\t', c == '-', c == '_', c == '.', c == '/', c == ':', c == '=',
+			c == ',', c == '@', c == '%', c == '+', c == '>', c == '&':
+		default:
+			return false
 		}
 	}
-	return quote != 0
+	return quote == 0
 }
 
 // nukeProdReadOnlyKubectl reports whether a `kubectlnukeprod` invocation only reads.
@@ -173,7 +172,7 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 	}
 	positional := make([]string, 0, len(args))
 	outputs := make([]string, 0, 2)
-	rawValue, rawSeen, rawIndex := "", false, -1
+	rawValue, rawSeen := "", false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if !strings.HasPrefix(arg, "-") || arg == "-" {
@@ -198,13 +197,13 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 			}
 			rawSeen = true
 			if attached {
-				rawValue, rawIndex = value, i
+				rawValue = value
 				continue
 			}
 			if i+1 >= len(args) {
 				return false
 			}
-			rawValue, rawIndex = args[i+1], i+1
+			rawValue = args[i+1]
 			i++
 			continue
 		}
@@ -228,7 +227,6 @@ func nukeProdReadOnlyKubectl(argv []string) bool {
 	if len(positional) == 0 || positional[0] != verb {
 		return false
 	}
-	_ = rawIndex
 	if rawSeen && (verb != "get" || !prometheusRawAllowed(rawValue)) {
 		return false
 	}
