@@ -675,6 +675,27 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 				}
 			}
 		}
+		if head == "alias" {
+			// An alias is a command text that runs later (`alias git='GIT_CONFIG_PARAMETERS=x git'`),
+			// so each definition is classified like a command of its own.
+			for _, arg := range argv[1:] {
+				if aliasUnverifiable(arg) {
+					return "", unverifiable("an alias redefines a program with injected arguments")
+				}
+				value := arg
+				if idx := strings.IndexByte(arg, '='); idx >= 0 {
+					value = arg[idx+1:]
+				}
+				if form, err := ClassifyBash(value, depth+1); err != nil || form != "" {
+					return form, err
+				}
+				for _, word := range strings.Fields(value) {
+					if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
+						return "", unverifiable("an alias runs an environment assignment this check cannot track")
+					}
+				}
+			}
+		}
 		if noopHeads[head] {
 			form := ProdForm(env, argv[1:])
 			if form == "" {

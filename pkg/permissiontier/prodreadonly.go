@@ -521,6 +521,11 @@ func hasAnyPrefix(s string, prefixes []string) bool {
 // (`-u -p`) and `-U0` are refused too.
 func logMetadataOnly(args []string) bool {
 	for _, arg := range args {
+		if arg == "--show-signature" || strings.HasPrefix(arg, "--show-signature=") ||
+			strings.Contains(arg, "%G") {
+			// Signature verification runs `gpg.program` from config (worker-writable).
+			return false
+		}
 		if strings.HasPrefix(arg, "--") {
 			for _, flag := range gitLogContentFlags {
 				if strings.HasPrefix(flag, "--") &&
@@ -635,6 +640,36 @@ func unquotedGlob(segment string) bool {
 		default:
 			out.WriteByte(c)
 			i++
+		}
+	}
+	return false
+}
+
+// aliasUnverifiable reports an alias definition that redefines a program the classifier reasons
+// about with extra arguments (`alias git='git -c core.fsmonitor=/tmp/x'`, `alias bash='bash
+// --rcfile /tmp/x'`), or whose value is a git invocation carrying a config/program-injecting
+// global option. Such an alias changes what the bare command runs.
+func aliasUnverifiable(arg string) bool {
+	name, value := arg, ""
+	if idx := strings.IndexByte(arg, '='); idx >= 0 {
+		name, value = arg[:idx], arg[idx+1:]
+	}
+	fields := strings.Fields(value)
+	if len(fields) == 0 {
+		return false
+	}
+	first := path.Base(fields[0])
+	if name == first && len(fields) > 1 &&
+		(first == "git" || shells[first] || interpreters[first] || strings.HasPrefix(first, "kubectl")) {
+		return true
+	}
+	if first == "git" {
+		for _, f := range fields[1:] {
+			if f == "-c" || f == "--config-env" || f == "--exec-path" || f == "--attr-source" ||
+				strings.HasPrefix(f, "--config-env=") || strings.HasPrefix(f, "--exec-path=") ||
+				strings.HasPrefix(f, "--attr-source=") {
+				return true
+			}
 		}
 	}
 	return false

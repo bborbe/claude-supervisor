@@ -161,7 +161,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `-uall`/`--untracked-files=…`, `--ignored`, `--ignore-submodules`, `--color`/`--column`,
   `--no-renames`/`--renames`, `--find-renames`/`--find-copies`, `--ahead-behind`,
   `--show-stash`, `--short`, `--branch`, `--long`); `-v`/`--verbose` prints the diff of the
-  changes and any unknown flag stays `operator`.
+  changes and any unknown flag stays `operator`. `log --show-signature` and a `%G` format
+  placeholder run `gpg.program` from config and stay `operator`.
   `branch` is allowed in listing mode only (no create, delete, rename, copy or upstream — the
   decorating flags `--sort`, `--format`, `--column`, `--ignore-case`, `--omit-empty` do not
   force a listing, so `git branch --omit-empty foo` creates a branch and stays `operator`),
@@ -175,9 +176,12 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   `export $X` included), or a
   `set -a`/`set -ea`/`set -o allexport`/`shopt -o -s allexport` that exports a later assignment,
   in an earlier segment or a loop bound word, inside a function body (`function f { export
-  GIT_CONFIG_PARAMETERS=…; }; f`), or in a `trap` string (`trap 'export GIT_…' DEBUG` — the trap
-  string is classified like a command of its own) — stays `operator`, and an expansion stays
-  `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
+  GIT_CONFIG_PARAMETERS=…; }; f`), in a `trap` string (`trap 'export GIT_…' DEBUG` — the trap
+  string is classified like a command of its own), or in an `alias` definition (`alias
+  git='GIT_CONFIG_PARAMETERS=x git'`; an alias that redefines git, a shell, an interpreter or a
+  `kubectl*` wrapper with extra arguments, or a git alias carrying `-c`/`--config-env`/
+  `--exec-path`/`--attr-source` — the alias value is classified like a command of its own) —
+  stays `operator`, and an expansion stays `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
   (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
   is refused too: it expands after this check into flag-like or extra words; a quoted glob
   (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.

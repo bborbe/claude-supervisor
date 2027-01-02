@@ -284,6 +284,7 @@ var readOnlyProdLowered = map[string]bool{
 	"ionice kubectlnukeprod -n prod get pods":                           true,
 	"git -C /srv/nuke-prod status -uall":                                true,
 	"git -C /srv/nuke-prod status --porcelain=v1":                       true,
+	"git -C /srv/nuke-prod log --format=%H -1":                          true,
 }
 
 // guardTightened are the corpus commands the 2027-01-02 hardening moves UP to operator /

@@ -99,13 +99,6 @@ func runsScriptFileDepth(cmd string, entries []permissiontier.AllowlistEntry, de
 		if segmentNeedsNextTarget(segment) {
 			pendingRedirect = true
 		}
-		if strings.Contains(segment, ">|") &&
-			runsScriptFileDepth(strings.ReplaceAll(segment, ">|", "> |"), entries, depth+1) {
-			// The lexer keeps bash's clobber `>|` as one redirect token (the prod redirect
-			// check needs its target). Re-read the segment split at the `|`, so a command
-			// after the redirect target is still checked the way a pipe's right side is.
-			return true
-		}
 		argv, force := rawSegmentArgv(segment)
 		if force {
 			return true
