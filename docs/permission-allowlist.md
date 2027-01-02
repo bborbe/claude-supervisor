@@ -70,7 +70,7 @@ fails when it disagrees with the forms the fixture exercises.
 
 | Form | What it covers |
 |---|---|
-| `prod` | `BRANCH=prod`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations |
+| `prod` | `BRANCH=prod`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations — except a plainly written read-only check on nuke prod (`kubectlnukeprod` get/logs/top/version/api-resources, or read-only git in a `*-prod` checkout), which the operator's limit of 2027-01-02 (narrowed 15:12) makes `manager` — see [Read-only on nuke prod](#read-only-on-nuke-prod--the-operators-limit-of-2027-01-02) |
 | `merge-to-protected` | `gh pr merge`, a push whose refspec targets `master`/`main` or `HEAD` |
 | `push-unverifiable-target` | a `git push` with no refspec — its target is whatever upstream is set |
 | `force-push/ref-delete` | `--force*`, `-f`, `--delete`, `--mirror`, a `+` or `:` refspec |
@@ -111,6 +111,67 @@ The outcome is whatever the concrete programs decide — the row's own example,
 `kubectlnukeprod` is a prod-cluster wrapper and that is operator-only by policy, not because the
 command word was a variable. Measured 2026-12-06: the same shape previously parked as
 `unverifiable`, which named only the variable and never a reason.
+
+## Read-only on nuke prod — the operator's limit of 2027-01-02
+
+The operator's limit of 2027-01-02, narrowed by the operator decision of 2027-01-02 15:12
+("Narrow it"): *managers may answer only plainly written read commands on nuke prod* — kubectl
+`get`, `logs`, `top`, `version` and `api-resources`, and read-only git in the `*-prod`
+checkouts — also joined by plain pipes, `&&` or `;`. It loosens two shapes and nothing else
+(`prodReadOnlySegment` in `pkg/permissiontier/prodreadonly.go`):
+
+- **`kubectlnukeprod`** — a read-only verb (`get`, `logs`, `top`, `version`, `api-resources`;
+  `describe` is NOT here — it can print literal env values and the last-applied-configuration
+  annotation), a closed set of read-only flags (connection and credential overrides such as
+  `--server`, `--kubeconfig`, `--context`, `--token`, `--as` are refused; an unknown flag is
+  refused; a flag before the verb other than a known value flag is refused), no operand naming a
+  secret (`secret`, `secrets`, `secret/x`, `secrets/x`, comma lists like `pods,secrets`),
+  `-o` only `wide` or `name`, and one `get --raw` only for a GET of the Prometheus query or
+  rules API (`query`, `query_range`, `series`, `labels`, `label/<x>/values`, `rules`, `alerts`)
+  through a Prometheus or VictoriaMetrics service or pod proxy, with a literal path. Every other
+  verb (`describe`, `delete`, `apply`, `patch`, `edit`, `scale`, `rollout`, `exec`, `cp`,
+  `port-forward`, `annotate`, …), `-o yaml`/`-o json`, any secret read, and
+  `kubectlprod`/`kubectlsmallprod` stay `operator`.
+- **`git` in a `*-prod` checkout** — a metadata-only subcommand (`status`, `log`, `branch`,
+  `rev-parse`, `describe`, `ls-files`) whose `-C` value names the prod path
+  (`git -C /srv/nuke-prod …`; a prod path in any other argument does not name the checkout).
+  `show`, `diff` and `blame` print file contents and stay
+  `operator`, as does `log` carrying a content or signature flag (`-p`, `--patch`, `-u`, `-S`,
+  `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`, `--ext-diff`, `--textconv`,
+  `-c`/`--combined`, `--remerge-diff`, `--diff-merges`, `-m`, `--full-diff`, `--unified`,
+  `--binary`, `--check`, `--show-signature`, a `%G` format, including bundled short flags like
+  `-up`), `status -v`/`--verbose` (prints the diff), `branch` in anything but listing mode,
+  `--output`, `-c`/`--config-env`/`--exec-path`/`--attr-source` (both `--attr-source=x` and
+  `--attr-source x`), a credential path (also behind a `<rev>:` object prefix, `HEAD:.env`),
+  and an expansion. A credential path word in a kubectl or git argument (`.env`, `id_rsa`,
+  `.claude.json`) grades `operator`/`secret`, not `prod`.
+
+A segment counts only when it is a **literal** command: outside quotes the segment may carry
+only letters, digits, spaces and the few characters the allowed commands need (`- _ . / : = ,
+@ % +` and the two allowed redirects `2>&1`, `2>/dev/null`); everything else — `{ } ~ ! # ( ) *
+? [ ]`, a backslash — refuses it. No variable (`$X`, `"$X"`), substitution (`$(…)`, backticks),
+loop, function, alias, env or wrapper prefix (`env …`, `timeout …`, `nice …`, `xargs …`,
+`watch …`, `bash -c …`), no unquoted glob (`get *`, `-l app=*`; a glob after an escaped quote
+such as `"a\"b"*` is unquoted and refused), and no redirect except `2>&1` and `2>/dev/null`
+spelled unquoted (any `> file`, `>| file`, `2>file`, `< file`, a quoted `2>"&1"` stays
+`operator`). Every other form keeps the grade it has on master. The manager grade is decided for
+the **whole command**, not per segment: it applies only when every segment of a plain pipe, `&&`
+or `;` chain is a literal allow-listed prod command or a plain filter from the closed list
+(`head`, `tail`, `grep`, `wc`, `cut`, `tr`, `echo`) that master grades `manager` — none of them
+can write a file or start a program; `sort`, `uniq` and `date` are not plain filters and keep
+the command at its master grade (as does `sort -o`/`--outp=`, `uniq` with an output file) — any
+other segment — an alias, a trap, an `export`, a function, a `cd`, a `tee`, a filter naming a
+prod path — keeps the command at its master grade. The rule lifts only the `prod` form of an allowed prod read;
+master's other checks — the settings and hook write targets, secret, unverifiable — stay in
+force for every segment. In git only `-C` names the
+checkout (`--git-dir` and `--work-tree` stay `operator`); a version-qualified secret operand in
+a comma list (`pods,secrets.v1`) is refused. A command string carried by another command
+(`alias`, `trap`, `bash -c`, `eval`, `env -S`, `xargs`, `watch`, a function body) is never given
+the new manager grade: a prod command inside it stays `operator`, and an alias or trap carrying
+one is `operator`/`prod` (tightened from master's `manager`, which does not look inside an
+alias or trap value); every other carried string keeps its master grade. The measured Prometheus `for` loop
+stays with the operator. The rule is exercised by `server/permission-tier.fixtures.json`
+(`prod-readonly-*`, `measured-*`) and the table test in `pkg/permissiontier/prodreadonly_test.go`.
 
 ## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
 

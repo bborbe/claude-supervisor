@@ -240,6 +240,36 @@ var quotedBracketLowered = map[string]bool{
 	`jq '.x | map(.)[]' f.json`:   true,
 }
 
+// readOnlyProdLowered are the fixture commands the read-only nuke prod rule of 2027-01-02
+// lowers from operator to manager: a plainly written read-only kubectl command on nuke prod
+// (get, logs, top, version, api-resources) or a metadata-only git command in a *-prod
+// checkout. Listed explicitly, so a fixture mistake cannot widen the differential guard.
+var readOnlyProdLowered = map[string]bool{
+	"kubectlnukeprod -n prod get pods":                true,
+	"kubectlnukeprod -n agent get pods":               true,
+	"kubectlnukeprod -n agent get pods -o wide":       true,
+	"kubectlnukeprod -n agent logs deploy/x --tail=10": true,
+	"kubectlnukeprod -n agent top pods":               true,
+	"kubectlnukeprod version":                         true,
+	"kubectlnukeprod api-resources":                   true,
+	`kubectlnukeprod -n monitoring get --raw "/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=up"`: true,
+	"kubectlnukeprod -n prod get pods 2>&1":           true,
+	"kubectlnukeprod -n prod get pods 2>/dev/null":    true,
+	"kubectlnukeprod -n prod get pods | head -3":      true,
+	"kubectlnukeprod -n prod get pods && kubectlnukeprod -n prod logs deploy/x --tail=5": true,
+	"kubectlnukeprod -n prod get pods; kubectlnukeprod -n prod get pods":                 true,
+	"git -C /srv/nuke-prod status -sb":                true,
+	"git -C /srv/nuke-prod log --oneline -1":          true,
+	"git -C /srv/nuke-prod log --stat -3":             true,
+	"git -C /srv/nuke-prod branch --show-current":     true,
+	"git -C /srv/nuke-prod branch --list 'fix/*'":     true,
+	"git -C /srv/nuke-prod rev-parse HEAD":            true,
+	"git -C /srv/nuke-prod describe --tags":           true,
+	"git -C /srv/nuke-prod ls-files":                  true,
+	"git -C /srv/nuke-prod status -sb | head -3":      true,
+	"git -C /srv/nuke-prod status -sb; git -C /srv/nuke-prod log --oneline -1": true,
+}
+
 var _ = ginkgo.Describe("differential against origin/master", func() {
 	ginkgo.It("lowers only the quoted-bracket commands and only moves own-daemon installs up to operator", func() {
 		baseline := loadBaseline()
@@ -252,9 +282,9 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 			if verdict.Tier == base {
 				continue
 			}
-			if quotedBracketLowered[cmd] {
+			if quotedBracketLowered[cmd] || readOnlyProdLowered[cmd] {
 				gomega.Expect(verdict.Tier).To(gomega.Equal("manager"),
-					"quoted-bracket command %q moved from %s to %s", cmd, base, verdict.Tier)
+					"lowered command %q moved from %s to %s", cmd, base, verdict.Tier)
 				gomega.Expect(verdict.Form).To(gomega.BeNil(), "command %q", cmd)
 				movedDown[cmd] = true
 				continue
@@ -267,8 +297,18 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 				To(gomega.BeTrue(),
 					"non own-daemon command %q moved from %s to %s", cmd, base, verdict.Tier)
 		}
-		gomega.Expect(movedDown).To(gomega.Equal(quotedBracketLowered),
-			"every quoted-bracket command must move down, and only those")
+		for cmd := range quotedBracketLowered {
+			gomega.Expect(movedDown[cmd]).To(gomega.BeTrue(),
+				"quoted-bracket command %q must move down", cmd)
+		}
+		for cmd := range readOnlyProdLowered {
+			gomega.Expect(movedDown[cmd]).To(gomega.BeTrue(),
+				"read-only prod command %q must move down", cmd)
+		}
+		for cmd := range movedDown {
+			gomega.Expect(quotedBracketLowered[cmd] || readOnlyProdLowered[cmd]).To(gomega.BeTrue(),
+				"unexpected downward move %q", cmd)
+		}
 	})
 
 	// The compact origin/master golden table is regenerated when BASELINE_BIN
