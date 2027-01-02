@@ -188,12 +188,19 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   redefines git, a shell, an interpreter or a `kubectl*` wrapper with extra arguments — also
   behind a wrapper with value flags like `timeout -s KILL 8` or `env -u FOO`, or a quoted
   program word `"git"` — or a git alias carrying `-c`/`--config-env`/`--exec-path`/
-  `--attr-source` — the alias value is classified like a command of its own), or
-  in an `env -S` / `--split-string` string (classified like a command of its own, also behind an
+  `--attr-source`, in any segment of a compound or keyword-prefixed value (`alias g='echo x; git
+  -c core.fsmonitor=…'`, `alias g='then git -c …'`) — the alias value is classified like a
+  command of its own), or
+  in an `env -S` / `--split-string` string (classified like a command of its own together with
+  the arguments that follow it — `env -S 'git -C /srv/nuke-prod log' -p`; also behind an
   attached-value flag like `env -uFOO -S '…'`, a nested `env -i env -S '…'`, a GNU long-option
-  abbreviation (`env --split`, `env --spl`) or a value option (`--unset`, `--chdir`, `--argv0`);
-  an expansion-named export with a value like `export $X=x` is refused too) — stays `operator`,
-  and an expansion stays `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
+  abbreviation (`env --split`, `env --spl`, `--uns`, `--chd`, `--a`) or a value option
+  (`--unset`, `--chdir`, `--argv0`), and an option-only split string (`env -S '-i' '…'`,
+  `env -S '--' '…'`) with the command in the following arguments; an expansion-named export with
+  a value like `export $X=x` is refused too) — stays `operator`; a `watch` command string is
+  classified like a command of its own (`watch 'git …; git push --force …'` is `operator`; a
+  read-only prod `watch` stays `manager`); and an expansion stays `operator`.
+  An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
   (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
   is refused too: it expands after this check into flag-like or extra words; a quoted glob
   (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.

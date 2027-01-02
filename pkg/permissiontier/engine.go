@@ -403,6 +403,17 @@ func segmentForm(
 			return "prod", nil
 		}
 	}
+	if base == "watch" {
+		if cmd, ok := watchCommand(argv[1:]); ok {
+			// watch runs its command string through `sh -c`, so a quoted `;` or backtick starts
+			// another command: classify the string like a command of its own.
+			form, err := ClassifyBash(cmd, depth+1)
+			if err != nil || form != "" {
+				return form, err
+			}
+			return "", nil
+		}
+	}
 	if shells[base] {
 		index := inlineProgramIndex(argv, "c", nil)
 		if index >= 0 {
@@ -662,13 +673,21 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			return "", err
 		}
 		if split, ok := envSplitString(seg); ok {
-			// `env -S '…'` splits the string into words and runs them: classify it like a
-			// command of its own, or a glob/export/alias inside it would be missed.
-			if form, err := ClassifyBash(split, depth+1); err != nil || form != "" {
+			// `env -S '…'` splits the string into words and runs them (with any arguments that
+			// follow it): classify it like a command of its own, or a glob/export/alias/trailing
+			// flag inside it would be missed. The `env ` prefix lets the env options the split
+			// string starts with (`-i`, `--`) be stripped like any other env invocation.
+			splitCmd := split
+			if strings.HasPrefix(split, "-") {
+				// The split string starts with env options (`-i`, `--`): let the env parser
+				// strip them before the command word.
+				splitCmd = "env " + split
+			}
+			if form, err := ClassifyBash(splitCmd, depth+1); err != nil || form != "" {
 				return form, err
 			}
 			if segToks, err := splitWords(seg); err == nil && containsAppendingWrapper(segToks) {
-				if splitEnv, splitArgv, _, err := SegmentWords(split); err == nil &&
+				if splitEnv, splitArgv, _, err := SegmentWords(splitCmd); err == nil &&
 					ProdForm(splitEnv, splitArgv) != "" {
 					// xargs/parallel append words from stdin to the split-string command: a
 					// read-only prod command under them can pick up flags.

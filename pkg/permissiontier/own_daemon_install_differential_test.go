@@ -288,6 +288,7 @@ var readOnlyProdLowered = map[string]bool{
 	"for c in kubectlnukeprod; do $c -n prod get pods -l 'app=*'; done": true,
 	"for c in kubectlnukeprod; do $c -n prod get pods; done":            true,
 	"8 kubectlnukeprod -n prod get pods":                                true,
+	"watch 'kubectlnukeprod -n prod get pods'":                          true,
 }
 
 // guardTightened are the corpus commands the 2027-01-02 hardening moves UP to operator /
@@ -297,6 +298,8 @@ var guardTightened = map[string]bool{
 	`for c in "export GIT_CONFIG_PARAMETERS=x"; do $c; done`: true,
 	`env -S 'trap "export GIT_CONFIG_PARAMETERS=x" DEBUG; git -C /srv/nuke-prod status'`:            true,
 	`env -S 'alias git="GIT_CONFIG_PARAMETERS=x git"; git -C /srv/nuke-prod status'`:                true,
+	`shopt -s expand_aliases; alias g='echo x; git -c core.fsmonitor=/tmp/x'; g status`:            true,
+	`shopt -s expand_aliases; alias g='then git -c core.fsmonitor=/tmp/x'; g status`:                true,
 }
 
 // guardTightenedProd are the corpus commands the 2027-01-02 hardening moves UP to operator /
@@ -305,6 +308,9 @@ var guardTightened = map[string]bool{
 var guardTightenedProd = map[string]bool{
 	`env -S 'git -C /srv/nuke-prod status --porcelain=v*'`:    true,
 	`xargs -I{} env -S 'git -C /srv/nuke-prod status' {}`:     true,
+	`env -S 'git -C /srv/nuke-prod log' -p`:                   true,
+	`env -S 'git -C /srv/nuke-prod log' --show-signature`:     true,
+	`env -S 'git -C /srv/nuke-prod status' --porcelain=v*`:    true,
 }
 
 // guardTightenedForcePush are the corpus commands the hardening moves UP to operator /
@@ -316,6 +322,12 @@ var guardTightenedForcePush = map[string]bool{
 	`env --split 'git push --force origin x'`:      true,
 	`env --spl 'git push --force origin x'`:        true,
 	`env --argv0 x -S 'git push --force origin x'`: true,
+	`env --uns FOO -S 'git push --force origin x'`: true,
+	`env --chd /tmp -S 'git push --force origin x'`: true,
+	`env --a x -S 'git push --force origin x'`:     true,
+	`env -S '-i' 'git push --force origin x'`:      true,
+	`env -S '--' 'git push --force origin x'`:      true,
+	`watch 'git -C /srv/nuke-prod status; git push --force origin x'`: true,
 }
 
 // guardTightenedMerge are the corpus commands the hardening moves UP to operator /

@@ -161,7 +161,9 @@ func prodReadOnlyWrapped(env map[string]string, argv []string) bool {
 		// checked at the `8` suffix).
 		return prodReadOnlyWrapped(env, argv[1:])
 	}
-	if !wrappers[path.Base(argv[0])] {
+	if !wrappers[path.Base(argv[0])] || path.Base(argv[0]) == "watch" {
+		// watch re-parses its command through `sh -c` (`watch 'git …; …'`); the segmentForm
+		// watch handler classifies that string, and this unwrap must not vouch for it.
 		return false
 	}
 	for i := 1; i < len(argv); i++ {
@@ -701,14 +703,37 @@ func aliasUnverifiable(arg string) bool {
 	if idx := strings.IndexByte(arg, '='); idx >= 0 {
 		name, value = arg[:idx], arg[idx+1:]
 	}
-	fields, err := splitWords(value)
-	if err != nil {
-		// An unparseable alias value cannot be shown harmless.
-		return true
-	}
-	if len(fields) == 0 {
+	if strings.TrimSpace(value) == "" {
 		return false
 	}
+	// The value may be compound (`echo x; git -c core.fsmonitor=…`, `then git -c …`): every
+	// segment is checked, not only the first word.
+	lex, err := Lex(value)
+	if err != nil {
+		return true
+	}
+	for _, seg := range lex.Segments {
+		words, err := splitWords(seg)
+		if err != nil {
+			return true
+		}
+		for len(words) > 0 && keywordWords[words[0]] {
+			words = words[1:]
+		}
+		if len(words) == 0 {
+			continue
+		}
+		if aliasSegmentUnverifiable(name, words) {
+			return true
+		}
+	}
+	return false
+}
+
+// aliasSegmentUnverifiable reports one command of an alias value that redefines a program the
+// classifier reasons about with extra arguments, or is a git invocation carrying a
+// config/program-injecting global option.
+func aliasSegmentUnverifiable(name string, fields []string) bool {
 	// Skip leading wrapper words (`timeout -s KILL 8`, `nice -n 5`, `env -u FOO`) and their
 	// option values to the wrapped program.
 	program := -1
@@ -774,7 +799,40 @@ func aliasUnverifiable(arg string) bool {
 			}
 		}
 	}
+	if (shells[first] || interpreters[first]) && program < len(fields)-1 {
+		// `alias g='bash --rcfile /tmp/x'`: a shell or interpreter with arguments runs them.
+		return true
+	}
 	return false
+}
+
+// watchCommand returns the command string watch runs through `sh -c`: its non-option arguments
+// joined with spaces. watch re-parses that string as shell, so a quoted `;` or backtick starts
+// another command.
+func watchCommand(args []string) (string, bool) {
+	valueFlags := map[string]bool{"-n": true, "--interval": true, "-q": true, "--equexit": true}
+	words := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if len(words) == 0 {
+			if arg == "--" {
+				words = append(words, args[i+1:]...)
+				break
+			}
+			if valueFlags[arg] {
+				i++
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				continue
+			}
+		}
+		words = append(words, arg)
+	}
+	if len(words) == 0 {
+		return "", false
+	}
+	return strings.Join(words, " "), true
 }
 
 func isEnvExport(head string, args []string) bool {
