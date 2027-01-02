@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## v0.619.11
+
+- **fix** — 59e31a5 stop reading a quoted bracket in a jq argument as a secret glob, f0780b1 keep a bracket inside a command substitution a glob, f5969b8 keep the loop-resolved glob view unmasked
+
 ## v0.619.10
 
 - **fix** — 9ee5439 install missing server dependencies in check-server-deps, 33e85fc repair incomplete server installs and guard their config, 4033ac2 refuse test runs when git ignores a runner config file, b699da9 compare runner config contents with HEAD
