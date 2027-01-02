@@ -126,15 +126,17 @@ func ProdForm(env map[string]string, argv []string) string {
 		}
 	}
 	// `-chdir=prod` / `--context=prod`, and the space-separated spelling.
-	//
-	// ⚠️ Only a command word carries options. A wrapper suffix whose first token is an option
-	// value (`timeout 8 kubectlnukeprod -n prod get pods` is checked at the `8` suffix too) is
-	// not a command, and its `-n prod` belongs to the real program, which the next suffix checks.
-	if len(argv) > 0 && !strings.HasPrefix(argv[0], "-") && !durationPattern.MatchString(argv[0]) {
-		for i := 1; i < len(argv); i++ {
-			if argv[i] == "prod" && strings.HasPrefix(argv[i-1], "-") {
-				return "prod"
+	for i := 1; i < len(argv); i++ {
+		if argv[i] == "prod" && strings.HasPrefix(argv[i-1], "-") {
+			// `-n prod <kubectl verb>` is the kubectl namespace, not a prod directory: the prod
+			// wrapper (`kubectlnukeprod`) or the dev wrapper's namespace check decides the form.
+			// A wrapper suffix checked at its option value (`timeout 8 kubectlnukeprod -n prod
+			// get pods` is checked at the `-n` suffix too) must not turn it prod on its own.
+			if (argv[i-1] == "-n" || argv[i-1] == "--namespace") &&
+				i+1 < len(argv) && kubectlVerb(argv[i+1]) {
+				continue
 			}
+			return "prod"
 		}
 	}
 	for _, arg := range argv {

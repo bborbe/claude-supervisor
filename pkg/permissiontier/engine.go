@@ -343,6 +343,9 @@ func segmentForm(
 	depth int,
 ) (string, error) {
 	head := argv[0]
+	if rawExpansionUnquoted(seg) {
+		return "", unverifiable("an unquoted expansion follows --raw: the shell can split it into more arguments")
+	}
 	if strings.Contains(head, "$") || strings.Contains(head, "__SUBST__") {
 		// `git${IFS}push` hides the program mid-word.
 		return "", unverifiable("command word is an expansion: %s", pyRepr(head))
@@ -628,6 +631,9 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 			return "", unverifiable("brace expansion hides the real argument")
 		}
 		head := argv[0]
+		if isEnvExport(head, argv[1:]) {
+			return "", unverifiable("an export sets an environment variable this check cannot track")
+		}
 		if noopHeads[head] {
 			form := ProdForm(env, argv[1:])
 			if form == "" {

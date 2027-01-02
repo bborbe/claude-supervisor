@@ -84,9 +84,11 @@ var (
 	}
 
 	// gitLogContentFlags are the `git log` flags that print file contents (patches, pickaxe
-	// output, word diffs), so a committed secret would show. `log` carrying one stays operator.
+	// output, word diffs, merge diffs), so a committed secret would show. `log` carrying one
+	// stays operator.
 	gitLogContentFlags = []string{
 		"-p", "-u", "--patch", "--patch-with-raw", "--patch-with-stat", "--cc", "--raw",
+		"--combined", "--remerge-diff", "--diff-merges", "--full-diff",
 		"--word-diff", "--color-words", "--ext-diff", "--textconv", "-S", "-G", "-L",
 	}
 
@@ -144,8 +146,9 @@ func ProdReadOnly(env map[string]string, argv []string) bool {
 	case "git":
 		for key := range env {
 			// GIT_* environment variables inject config or run programs (`GIT_CONFIG_PARAMETERS`,
-			// `GIT_CONFIG_COUNT`, `GIT_EXTERNAL_DIFF`, `GIT_PAGER`, …).
-			if strings.HasPrefix(key, "GIT_") {
+			// `GIT_CONFIG_COUNT`, `GIT_EXTERNAL_DIFF`, `GIT_PAGER`, …), and HOME/XDG_CONFIG_HOME
+			// point git at a config the check never sees.
+			if strings.HasPrefix(key, "GIT_") || key == "HOME" || key == "XDG_CONFIG_HOME" {
 				return false
 			}
 		}
@@ -417,12 +420,124 @@ func logMetadataOnly(args []string) bool {
 			continue
 		}
 		if strings.HasPrefix(arg, "-") && len(arg) > 1 {
-			if strings.ContainsAny(arg[1:], "puUSGL") {
+			// short clusters: -p, -u, -U0, -up, -m, -c, -S…, -G…, -L…
+			if strings.ContainsAny(arg[1:], "puUSGLmc") {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// kubectlVerb reports whether word is a kubectl verb — a mutation, apply, or a read-only verb.
+func kubectlVerb(word string) bool {
+	return kubectlMutations[word] || word == "apply" || kubectlReadOnlyVerbs[word]
+}
+
+// isEnvExport reports whether a segment exports an environment variable that could change what
+// a later segment runs (git config or home directory). The classifier reads the environment of
+// one segment at a time, so an exported GIT_*/HOME/XDG_CONFIG_HOME set in an earlier segment is
+// invisible to the next.
+func isEnvExport(head string, args []string) bool {
+	if head != "export" && head != "declare" && head != "typeset" {
+		return false
+	}
+	for _, arg := range args {
+		name := strings.TrimLeft(arg, "-")
+		if strings.HasPrefix(name, "GIT_") || name == "HOME" || strings.HasPrefix(name, "HOME=") ||
+			strings.HasPrefix(name, "XDG_CONFIG_HOME") {
+			return true
+		}
+	}
+	return false
+}
+
+// rawExpansionUnquoted reports whether a segment passes an unquoted expansion to `--raw`. The
+// shell word-splits an unquoted `$Q`, so a value containing whitespace injects extra arguments
+// (a second `--raw`, `--server`, `--token`) and the raw GET could read anything. A quoted
+// expansion stays one word. Fail closed: an unterminated quote returns true.
+func rawExpansionUnquoted(seg string) bool {
+	var words []string
+	var unquoted []bool
+	var cur strings.Builder
+	curDollar := false
+	started := false
+	flush := func() {
+		words = append(words, cur.String())
+		unquoted = append(unquoted, curDollar)
+		cur.Reset()
+		curDollar = false
+	}
+	i := 0
+	for i < len(seg) {
+		c := seg[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n':
+			if started {
+				flush()
+				started = false
+			}
+			i++
+		case c == '\'':
+			started = true
+			end := indexByteFrom(seg, '\'', i+1)
+			if end < 0 {
+				return true
+			}
+			cur.WriteString(seg[i+1 : end])
+			i = end + 1
+		case c == '"':
+			started = true
+			j := i + 1
+			closed := false
+			for j < len(seg) {
+				if seg[j] == '\\' && j+1 < len(seg) {
+					cur.WriteByte(seg[j+1])
+					j += 2
+					continue
+				}
+				if seg[j] == '"' {
+					closed = true
+					j++
+					break
+				}
+				cur.WriteByte(seg[j])
+				j++
+			}
+			if !closed {
+				return true
+			}
+			i = j
+		case c == '\\':
+			started = true
+			if i+1 >= len(seg) {
+				return true
+			}
+			cur.WriteByte(seg[i+1])
+			i += 2
+		default:
+			started = true
+			if c == '$' {
+				curDollar = true
+			}
+			cur.WriteByte(c)
+			i++
+		}
+	}
+	if started {
+		flush()
+	}
+	for i := 0; i+1 < len(words); i++ {
+		if words[i] == "--raw" && unquoted[i+1] {
+			return true
+		}
+	}
+	for i := 0; i < len(words); i++ {
+		if strings.HasPrefix(words[i], "--raw=") && unquoted[i] {
+			return true
+		}
+	}
+	return false
 }
 
 // gitArgSecretHits reports whether a git argument names a credential path, directly or behind a

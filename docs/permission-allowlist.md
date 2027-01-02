@@ -132,7 +132,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   too — it describes the objects in the file), `-o` only `wide` or `name`, and one
   `get --raw` only for a GET of the Prometheus query or rules API through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
-  only in the query string). Every other verb (`delete`, `apply`, `patch`, `edit`, `scale`,
+  only in the query string and only quoted — an unquoted `$Q` can word-split into extra
+  arguments like a second `--raw`). Every other verb (`delete`, `apply`, `patch`, `edit`, `scale`,
   `rollout`, `exec`, `cp`, `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/
   `go-template`/`--template`, any secret read, `get --raw` of any other path or through another
   service, an expansion the check cannot resolve, and `kubectlprod`/`kubectlsmallprod` stay
@@ -142,12 +143,14 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   (`git -C /srv/nuke-prod …`). `show`, `diff` and `blame` print file contents (a committed
   secret included) and stay `operator`, as does `log` carrying a content flag (`-p`,
   `--patch`, `-u`, `-S`, `-G`, `-L`, `--word-diff`, `--color-words`, `--raw`, `--cc`,
-  `--ext-diff`, `--textconv`, including bundled short flags like `-up` and `-U0`). `branch` is
+  `--ext-diff`, `--textconv`, `-c`/`--combined`, `--remerge-diff`, `--diff-merges`, `-m`,
+  `--full-diff`, including bundled short flags like `-up` and `-U0`). `branch` is
   allowed in listing mode only (no create, delete, rename, copy or upstream),
   `--output`/`--ext-diff`/`--textconv` and any `-c`, `--config-env` or `--exec-path` option are
   refused, a credential path is refused directly and behind a `<rev>:` object prefix
-  (`HEAD:.env`, `:.env`), a `GIT_*` environment variable (config or program injection) stays
-  `operator`, and an expansion stays `operator`.
+  (`HEAD:.env`, `:.env`), a `GIT_*`, `HOME` or `XDG_CONFIG_HOME` environment variable (config or
+  program injection) — or an `export`/`declare` of one in an earlier segment — stays `operator`,
+  and an expansion stays `operator`.
 
 A redirect target is a write: a target that names a prod path (including one equal to another
 argument), carries an expansion or a glob stays `operator`. Anything else that names a prod
