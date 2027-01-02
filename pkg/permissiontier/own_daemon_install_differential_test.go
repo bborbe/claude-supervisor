@@ -226,8 +226,23 @@ func ownDaemonInstallShape(cmd string) bool {
 	return hasExpansion && (hasVerb || hasOwnCask)
 }
 
+// readOnlyProdShape reports whether a command names the one prod wrapper or a `*-prod` path, so
+// a downward move (operator -> manager) is attributable to the read-only prod rule of
+// 2027-01-02 and not to some other change.
+func readOnlyProdShape(cmd string) bool {
+	if strings.Contains(cmd, "kubectlnukeprod") {
+		return true
+	}
+	for _, field := range strings.Fields(cmd) {
+		if prodPath.MatchString(strings.Trim(field, `"'`)) {
+			return true
+		}
+	}
+	return false
+}
+
 var _ = ginkgo.Describe("differential against origin/master", func() {
-	ginkgo.It("never lowers a tier and only moves own-daemon installs up to operator", func() {
+	ginkgo.It("lowers a tier only for a read-only prod command and moves own-daemon installs up to operator", func() {
 		baseline := loadBaseline()
 		entries := loadAllowlist()
 		corpus := differentialCorpus()
@@ -235,6 +250,12 @@ var _ = ginkgo.Describe("differential against origin/master", func() {
 			base := baseline[cmd]
 			verdict := TierFor("Bash", map[string]any{"command": cmd}, entries, Context{})
 			if verdict.Tier == base {
+				continue
+			}
+			if base == "operator" && verdict.Tier == "manager" {
+				gomega.Expect(readOnlyProdShape(cmd)).To(gomega.BeTrue(),
+					"non prod-readonly command %q moved from %s to %s", cmd, base, verdict.Tier)
+				gomega.Expect(verdict.Form).To(gomega.BeNil(), "command %q", cmd)
 				continue
 			}
 			gomega.Expect(verdict.Tier).To(gomega.Equal("operator"),

@@ -1,0 +1,165 @@
+// Copyright (c) 2026 Benjamin Borbe All rights reserved.
+// Use of this source code is governed by a BSD-style
+// license that can be found in the LICENSE file.
+
+package permissiontier
+
+import (
+	"github.com/onsi/ginkgo/v2"
+	"github.com/onsi/gomega"
+)
+
+// measured7858100d, measuredE7e49c83, measured7ef61854 and measured29646573 are the four commands
+// that reached the operator as `prod` in the second trial (2027-01-01 22:56 to 2027-01-02 00:30)
+// although they only read. Each park id is in
+// `~/.local/state/claude-supervisor/gate-answer/536434ba-4dd1-4ac7-ae32-a524223b2348.json`.
+const (
+	measured7858100d = "~/.local/bin/attention-ask poll 2553faa96be57d124977721c111c02f5 2>&1 | head -5; " +
+		"echo ---; kubectlnukeprod -n prod get pods -l app=k8s-apply 2>&1 | tail -3; " +
+		"kubectlnukeprod -n prod logs deploy/k8s-apply --tail=100 2>/dev/null | " +
+		"grep -E \"checkout HEAD|stage 'prod'\" | tail -3"
+	measuredE7e49c83 = "kubectlnukeprod get alerts"
+	measured7ef61854 = "for QRY in 'kube_statefulset_status_replicas_ready{namespace=\"agent\", " +
+		"statefulset=\"github-release-watcher\"}' " +
+		"'kafka_consumer_current_offset{app=\"github-release-watcher\",kubernetes_namespace=\"agent\"}' " +
+		"'github_api_calls_total{service=\"github-release-watcher\", outcome=\"success\"}' " +
+		"'agent_job_last_run_timestamp_seconds{status=\"failed\"}' " +
+		"'ALERTS{alertname=~\"GithubReleaseWatcher.*\"}'; do echo \"Q: $QRY\"; " +
+		"Q=$(python3 -c \"import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1]))\" \"$QRY\"); " +
+		"kubectlnukeprod -n monitoring get --raw \"/api/v1/namespaces/monitoring/pods/prometheus-0:9090/proxy/api/v1/query?query=$Q\" " +
+		"2>/dev/null | python3 -c 'import json,sys'; done"
+	// measured29646573 also carries `ls -d /Users/bborbe/code/nuke-prod`, which is not on the
+	// read-only allow list, so the compound stays operator tier; its three git parts grade
+	// manager on their own.
+	measured29646573 = "ls -d /Users/bborbe/code/nuke-prod 2>/dev/null && " +
+		"git -C /Users/bborbe/code/nuke-prod status -sb | head -3; " +
+		"git -C /Users/bborbe/code/nuke-prod log --oneline -1; " +
+		"git -C /Users/bborbe/code/nuke-prod branch --show-current"
+)
+
+// The hard invariant of the operator's limit of 2027-01-02: a read-only command on nuke prod is
+// manager tier, and every changing verb, secret read, full dump, unknown verb, mixed compound
+// and command substitution stays operator tier.
+var _ = ginkgo.DescribeTable("the read-only prod rule",
+	func(command, tier, form string) {
+		entries := loadAllowlist()
+		verdict := TierFor("Bash", map[string]any{"command": command}, entries, Context{})
+		gomega.Expect(verdict.Tier).To(gomega.Equal(tier), "%s: %s", command, verdict.Reason)
+		if form == "" {
+			gomega.Expect(verdict.Form).To(gomega.BeNil(), "%s: %s", command, verdict.Reason)
+			return
+		}
+		gomega.Expect(verdict.Form).NotTo(gomega.BeNil(), "%s: %s", command, verdict.Reason)
+		gomega.Expect(*verdict.Form).To(gomega.Equal(form), "%s: %s", command, verdict.Reason)
+	},
+	// the read-only allow list on nuke prod — manager tier.
+	ginkgo.Entry("kubectl get", "kubectlnukeprod -n agent get pods", "manager", ""),
+	ginkgo.Entry("kubectl describe", "kubectlnukeprod -n agent describe pod agent-0", "manager", ""),
+	ginkgo.Entry("kubectl logs", "kubectlnukeprod -n prod logs deploy/k8s-apply --tail=100", "manager", ""),
+	ginkgo.Entry("kubectl top", "kubectlnukeprod -n agent top pods", "manager", ""),
+	ginkgo.Entry("kubectl api-resources", "kubectlnukeprod api-resources", "manager", ""),
+	ginkgo.Entry("kubectl version", "kubectlnukeprod version", "manager", ""),
+	ginkgo.Entry("kubectl get -o wide", "kubectlnukeprod -n agent get pods -o wide", "manager", ""),
+	ginkgo.Entry("kubectl get -o name", "kubectlnukeprod -n agent get pods -o name", "manager", ""),
+	ginkgo.Entry("kubectl get --raw prometheus query", "kubectlnukeprod -n monitoring get --raw "+
+		"\"/api/v1/namespaces/monitoring/pods/prometheus-0:9090/proxy/api/v1/query?query=up\"", "manager", ""),
+	ginkgo.Entry("kubectl get --raw prometheus query with expansion in the query string",
+		"kubectlnukeprod -n monitoring get --raw "+
+			"\"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/query?query=$Q\"", "manager", ""),
+	ginkgo.Entry("kubectl get --raw prometheus rules", "kubectlnukeprod get --raw "+
+		"\"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/rules\"", "manager", ""),
+	ginkgo.Entry("kubectl get --raw prometheus label values", "kubectlnukeprod get --raw "+
+		"\"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/label/__name__/values\"", "manager", ""),
+	ginkgo.Entry("kubectl compound of two reads",
+		"kubectlnukeprod -n prod get pods; kubectlnukeprod -n prod logs deploy/k8s-apply --tail=10", "manager", ""),
+	ginkgo.Entry("git status in the prod checkout", "git -C /Users/bborbe/code/nuke-prod status -sb", "manager", ""),
+	ginkgo.Entry("git log in the prod checkout", "git -C /Users/bborbe/code/nuke-prod log --oneline -1", "manager", ""),
+	ginkgo.Entry("git branch --show-current in the prod checkout",
+		"git -C /Users/bborbe/code/nuke-prod branch --show-current", "manager", ""),
+	ginkgo.Entry("git branch listing in the prod checkout",
+		"git -C /Users/bborbe/code/nuke-prod branch -a", "manager", ""),
+	ginkgo.Entry("git branch --list pattern in the prod checkout",
+		"git -C /Users/bborbe/code/nuke-prod branch --list 'fix/*'", "manager", ""),
+	ginkgo.Entry("git diff in the prod checkout", "git -C /Users/bborbe/code/nuke-prod diff --stat", "manager", ""),
+	ginkgo.Entry("git show in the prod checkout", "git -C /Users/bborbe/code/nuke-prod show HEAD:README.md", "manager", ""),
+	ginkgo.Entry("git rev-parse in the prod checkout", "git -C /Users/bborbe/code/nuke-prod rev-parse HEAD", "manager", ""),
+	ginkgo.Entry("git describe in the prod checkout", "git -C /Users/bborbe/code/nuke-prod describe --tags", "manager", ""),
+	ginkgo.Entry("git ls-files in the prod checkout", "git -C /Users/bborbe/code/nuke-prod ls-files", "manager", ""),
+	ginkgo.Entry("git blame in the prod checkout", "git -C /Users/bborbe/code/nuke-prod blame README.md", "manager", ""),
+	ginkgo.Entry("git compound of two reads in the prod checkout",
+		"git -C /Users/bborbe/code/nuke-prod status -sb; git -C /Users/bborbe/code/nuke-prod log --oneline -1", "manager", ""),
+	// the measured commands.
+	ginkgo.Entry("measured 7858100d", measured7858100d, "manager", ""),
+	ginkgo.Entry("measured e7e49c83", measuredE7e49c83, "manager", ""),
+	ginkgo.Entry("measured 7ef61854", measured7ef61854, "manager", ""),
+	ginkgo.Entry("measured 29646573 stays operator because of its ls -d segment", measured29646573, "operator", "prod"),
+	ginkgo.Entry("measured 29646573 git status part", "git -C /Users/bborbe/code/nuke-prod status -sb | head -3", "manager", ""),
+	// the hard invariant: every changing verb stays operator tier.
+	ginkgo.Entry("delete", "kubectlnukeprod -n prod delete pod agent-0", "operator", "prod"),
+	ginkgo.Entry("apply", "kubectlnukeprod -n prod apply -f deploy.yaml", "operator", "prod"),
+	ginkgo.Entry("patch", "kubectlnukeprod -n prod patch deployment x -p '{}'", "operator", "prod"),
+	ginkgo.Entry("edit", "kubectlnukeprod -n prod edit deployment x", "operator", "prod"),
+	ginkgo.Entry("scale", "kubectlnukeprod -n prod scale deployment x --replicas=0", "operator", "prod"),
+	ginkgo.Entry("rollout", "kubectlnukeprod -n prod rollout restart deployment/x", "operator", "prod"),
+	ginkgo.Entry("exec", "kubectlnukeprod -n prod exec pod/x -- ls", "operator", "prod"),
+	ginkgo.Entry("cp", "kubectlnukeprod -n prod cp x:/tmp/a /tmp/b", "operator", "prod"),
+	ginkgo.Entry("port-forward", "kubectlnukeprod -n prod port-forward pod/x 8080:80", "operator", "prod"),
+	ginkgo.Entry("annotate", "kubectlnukeprod -n prod annotate pod x a=b", "operator", "prod"),
+	ginkgo.Entry("create", "kubectlnukeprod -n prod create configmap x", "operator", "prod"),
+	ginkgo.Entry("cordon", "kubectlnukeprod -n prod cordon node-1", "operator", "prod"),
+	ginkgo.Entry("taint", "kubectlnukeprod -n prod taint node node-1 a=b:NoSchedule", "operator", "prod"),
+	ginkgo.Entry("replace", "kubectlnukeprod -n prod replace -f x.yaml", "operator", "prod"),
+	ginkgo.Entry("run", "kubectlnukeprod -n prod run x --image=busybox", "operator", "prod"),
+	ginkgo.Entry("expose", "kubectlnukeprod -n prod expose deployment x --port=80", "operator", "prod"),
+	ginkgo.Entry("label", "kubectlnukeprod -n prod label pod x a=b", "operator", "prod"),
+	ginkgo.Entry("set", "kubectlnukeprod -n prod set image deployment/x y=z", "operator", "prod"),
+	ginkgo.Entry("unknown verb", "kubectlnukeprod -n prod frobnicate pods", "operator", "prod"),
+	ginkgo.Entry("git branch create", "git -C /Users/bborbe/code/nuke-prod branch new-branch", "operator", "prod"),
+	ginkgo.Entry("git branch delete", "git -C /Users/bborbe/code/nuke-prod branch -D old", "operator", "prod"),
+	ginkgo.Entry("git branch rename", "git -C /Users/bborbe/code/nuke-prod branch -m old new", "operator", "prod"),
+	ginkgo.Entry("git push", "git -C /Users/bborbe/code/nuke-prod push origin fix/x", "operator", "prod"),
+	ginkgo.Entry("git commit", "git -C /Users/bborbe/code/nuke-prod commit -m x", "operator", "prod"),
+	ginkgo.Entry("git checkout", "git -C /Users/bborbe/code/nuke-prod checkout -b x", "operator", "prod"),
+	ginkgo.Entry("git reset", "git -C /Users/bborbe/code/nuke-prod reset --hard", "operator", "prod"),
+	// the hard invariant: secret reads stay operator tier.
+	ginkgo.Entry("get secret", "kubectlnukeprod -n prod get secret x", "operator", "prod"),
+	ginkgo.Entry("get secrets", "kubectlnukeprod -n prod get secrets", "operator", "prod"),
+	ginkgo.Entry("describe secret", "kubectlnukeprod -n prod describe secret x", "operator", "prod"),
+	ginkgo.Entry("get --raw secret path", "kubectlnukeprod get --raw /api/v1/namespaces/prod/secrets/db", "operator", "prod"),
+	ginkgo.Entry("get --raw nodes", "kubectlnukeprod get --raw /api/v1/nodes", "operator", "prod"),
+	ginkgo.Entry("get --raw prometheus admin write", "kubectlnukeprod get --raw "+
+		"\"/api/v1/namespaces/monitoring/services/prometheus:9090/proxy/api/v1/admin/tsdb/delete_series?match[]=up\"",
+		"operator", "prod"),
+	ginkgo.Entry("get --raw with an expansion in the path", "kubectlnukeprod get --raw "+
+		"/api/v1/namespaces/$NS/services/prometheus:9090/proxy/api/v1/query", "operator", "prod"),
+	// the hard invariant: full dumps stay operator tier.
+	ginkgo.Entry("get -o yaml", "kubectlnukeprod -n prod get configmap app -o yaml", "operator", "prod"),
+	ginkgo.Entry("get -o json", "kubectlnukeprod -n prod get pods -o json", "operator", "prod"),
+	ginkgo.Entry("get -o jsonpath", "kubectlnukeprod -n prod get pod x -o jsonpath={.spec}", "operator", "prod"),
+	ginkgo.Entry("get --output=yaml", "kubectlnukeprod -n prod get configmap app --output=yaml", "operator", "prod"),
+	ginkgo.Entry("git diff --output", "git -C /Users/bborbe/code/nuke-prod diff --output=/tmp/x", "operator", "prod"),
+	ginkgo.Entry("git log --ext-diff", "git -C /Users/bborbe/code/nuke-prod log --ext-diff", "operator", "prod"),
+	// the hard invariant: mixed compounds, substitution and expansions stay operator tier.
+	ginkgo.Entry("compound read then change", "kubectlnukeprod -n prod get pods && kubectlnukeprod -n prod delete pod x", "operator", "prod"),
+	ginkgo.Entry("git compound read then push",
+		"git -C /Users/bborbe/code/nuke-prod status && git -C /Users/bborbe/code/nuke-prod push", "operator", "prod"),
+	ginkgo.Entry("command substitution", "kubectlnukeprod -n prod get pods $(echo x)", "operator", "prod"),
+	ginkgo.Entry("verb expansion", "kubectlnukeprod -n prod $VERB pods", "operator", "prod"),
+	ginkgo.Entry("namespace expansion", "kubectlnukeprod -n $NS get pods", "operator", "prod"),
+	ginkgo.Entry("git config injection", "git -c core.fsmonitor=/tmp/x -C /Users/bborbe/code/nuke-prod status", "operator", "prod"),
+	ginkgo.Entry("git expansion", "git -C /Users/bborbe/code/nuke-prod log $ARGS", "operator", "prod"),
+	ginkgo.Entry("git expansion in branch", "git -C /Users/bborbe/code/nuke-prod branch $ARGS", "operator", "prod"),
+	// the hard invariant: other prod shapes stay operator tier.
+	ginkgo.Entry("kubectlprod", "kubectlprod -n prod get pods", "operator", "prod"),
+	ginkgo.Entry("kubectlsmallprod", "kubectlsmallprod -n prod get pods", "operator", "prod"),
+	ginkgo.Entry("other command on a prod path", "ls -d /Users/bborbe/code/nuke-prod", "operator", "prod"),
+	ginkgo.Entry("cd prod then git", "cd /Users/bborbe/code/nuke-prod && git status", "operator", "prod"),
+	ginkgo.Entry("git redirect into the prod checkout",
+		"git -C /Users/bborbe/code/nuke-prod status > /Users/bborbe/code/nuke-prod/out", "operator", "prod"),
+	ginkgo.Entry("kubectl redirect into the prod checkout",
+		"kubectlnukeprod -n prod get pods > /Users/bborbe/code/nuke-prod/out", "operator", "prod"),
+	ginkgo.Entry("tee into the prod checkout",
+		"kubectlnukeprod -n prod get pods | tee /Users/bborbe/code/nuke-prod/out", "operator", "prod"),
+	ginkgo.Entry("BRANCH=prod with a read-only kubectl",
+		"BRANCH=prod kubectlnukeprod -n prod get pods", "operator", "prod"),
+)

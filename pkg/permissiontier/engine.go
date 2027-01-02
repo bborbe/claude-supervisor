@@ -89,7 +89,7 @@ var textForms = []textForm{
 // targets removed by position — and ONLY ownDaemonInstallForm reads it. Every
 // other rule keeps argv exactly as on origin/master, redirect targets included.
 func checkArgv(env map[string]string, argv []string, cleanArgv []string) (string, error) {
-	if form := ProdForm(env, argv); form != "" {
+	if form := ProdForm(env, argv); form != "" && !prodReadOnlyAllowed(env, argv, cleanArgv) {
 		return form, nil
 	}
 	if form := DeployForm(env, argv); form != "" {

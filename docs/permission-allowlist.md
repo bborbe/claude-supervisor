@@ -70,7 +70,7 @@ fails when it disagrees with the forms the fixture exercises.
 
 | Form | What it covers |
 |---|---|
-| `prod` | `BRANCH=prod`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations |
+| `prod` | `BRANCH=prod`, a `*-prod` path component, a prod cluster wrapper, `/nuke-deploy prod`, `make buca`/`apply`/`deploy` with no `BRANCH=dev`, `helm`/`terraform` mutations — except a read-only check on nuke prod (`kubectlnukeprod` with a read-only verb, or a read-only `git` in a `*-prod` checkout), which the operator's limit of 2027-01-02 makes `manager` — see [Read-only on nuke prod](#read-only-on-nuke-prod--the-operators-limit-of-2027-01-02) |
 | `merge-to-protected` | `gh pr merge`, a push whose refspec targets `master`/`main` or `HEAD` |
 | `push-unverifiable-target` | a `git push` with no refspec — its target is whatever upstream is set |
 | `force-push/ref-delete` | `--force*`, `-f`, `--delete`, `--mirror`, a `+` or `:` refspec |
@@ -101,10 +101,36 @@ unquoted `$var` runs every field: `for c in "git push --force origin x"; do $c; 
 `force-push/ref-delete`, not `manager`. Reading the whole word as one program name was a fail-open
 (found in review, 2026-12-06).
 The outcome is whatever the concrete programs decide — the row's own example,
-`for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`prod`**, because
-`kubectlnukeprod` is a prod-cluster wrapper and that is operator-only by policy, not because the
-command word was a variable. Measured 2026-12-06: the same shape previously parked as
-`unverifiable`, which named only the variable and never a reason.
+`for w in kubectlquant kubectlnukedev kubectlnukeprod; do … $w get ns; done`, is **`manager`**
+since the operator's limit of 2027-01-02 (a read-only `get` on nuke prod), and a loop whose body
+changes something, `for w in kubectlnukeprod; do $w delete pod x; done`, stays **`prod`** — the
+form is read from the concrete program, not because the command word was a variable. Measured
+2026-12-06: the same shape previously parked as `unverifiable`, which named only the variable and
+never a reason.
+
+## Read-only on nuke prod — the operator's limit of 2027-01-02
+
+The operator's limit of 2027-01-02: *managers may allow commands that only read on nuke prod;
+changes, deploys and anything with secrets stay with the operator*. It loosens two prod shapes
+and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
+
+- **`kubectlnukeprod`** — a read-only verb (`get`, `describe`, `logs`, `top`, `api-resources`,
+  `version`), no operand naming a secret, `-o` only `wide` or `name`, and `get --raw` only for a
+  GET of the Prometheus query or rules API through the service or pod proxy. Every other verb
+  (`delete`, `apply`, `patch`, `edit`, `scale`, `rollout`, `exec`, `cp`, `port-forward`,
+  `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/`go-template`, any secret read, `get --raw` of
+  any other path, an expansion the check cannot resolve, and `kubectlprod`/`kubectlsmallprod`
+  stay `operator`.
+- **`git` in a `*-prod` checkout** — a read-only subcommand (`status`, `log`, `diff`, `show`,
+  `branch`, `rev-parse`, `describe`, `ls-files`, `blame`) whose own arguments name the prod
+  path (`git -C /Users/bborbe/code/nuke-prod …`). `branch` is allowed in listing mode only (no
+  create, delete, rename, copy or upstream), `--output`/`--ext-diff`/`--textconv` and any `-c`
+  config option are refused, and an expansion stays `operator`.
+
+Anything else that names a prod path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`), and
+a compound that mixes a read with a change, stays `operator` / `prod`. The rule is exercised by
+`server/permission-tier.fixtures.json` (`prod-readonly-*`, `measured-*`) and the table test in
+`pkg/permissiontier/prodreadonly_test.go`.
 
 ## Read-only git — where this classifier and `~/.claude/CLAUDE.md` § Git differ
 
@@ -150,7 +176,9 @@ applying the rubric still treats them as its own red lines for anything the form
 prod-cluster wrapper (`kubectlprod`, `kubectlnukeprod`), a `BRANCH=prod` or `*-prod`
 worktree or path, a prod hostname or prod account name, or a command whose target the
 worker's brief describes as prod. **When the environment is not stated, treat the command as
-prod.** An unrecognised environment is never assumed to be staging.
+prod.** An unrecognised environment is never assumed to be staging. The one exception is the
+operator's limit of 2027-01-02 — a read-only check on nuke prod — see
+[Read-only on nuke prod](#read-only-on-nuke-prod--the-operators-limit-of-2027-01-02).
 
 **irreversible** — anything whose effect cannot be undone by re-running the task: a merge, a
 release, a tag push, a force-push, a delete (`rm`, `kubectl delete`, `git branch -D`), a

@@ -8,6 +8,10 @@ Please choose versions by [Semantic Versioning](http://semver.org/).
 * MINOR version when you add functionality in a backwards-compatible manner, and
 * PATCH version when you make backwards-compatible bug fixes.
 
+## Unreleased
+
+- feat: **a read-only check on nuke prod is manager tier under the operator's limit of 2027-01-02.** `kubectlnukeprod` with a read-only verb (`get`, `describe`, `logs`, `top`, `api-resources`, `version`), no secret operand, `-o` only `wide` or `name`, and `get --raw` only for a GET of the Prometheus query or rules API through the service or pod proxy — and a read-only `git` (`status`, `log`, `diff`, `show`, `branch` in listing mode only, `rev-parse`, `describe`, `ls-files`, `blame`) whose own arguments name a `*-prod` checkout — grade `manager` instead of `operator` / `prod`. Every changing verb, secret read, full dump (`-o yaml`/`-o json`/`jsonpath`), unknown verb, mixed compound, command substitution and expansion stays `operator`, as do `kubectlprod`, `kubectlsmallprod` and any other command naming a prod path (`ls -d …/nuke-prod`, `cd …/nuke-prod && git status`). `pkg/permissiontier/prodreadonly.go`, `pkg/permissiontier/prodreadonly_test.go`, `server/permission-tier.fixtures.json`, `docs/permission-allowlist.md`. Task: 77c6ad7c-522f-4f73-9d39-9cdc4437c91f
+
 ## v0.619.10
 
 - **fix** — 9ee5439 install missing server dependencies in check-server-deps, 33e85fc repair incomplete server installs and guard their config, 4033ac2 refuse test runs when git ignores a runner config file, b699da9 compare runner config contents with HEAD
