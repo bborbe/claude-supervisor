@@ -137,7 +137,10 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   (`--kubeconfig=/tmp/kubectl`); a keyword-stripped wrapper head (`then ionice kubectlnukeprod …`,
   `for …; do …`, `! …`) still runs the wrapper suffix check, so a mutation under it stays
   `operator`, while a read-only command wrapped in a passthrough (`ionice kubectlnukeprod -n prod
-  get pods`) is unwrapped at its first non-option word and stays `manager`), `-o` only `wide` or `name`, and one
+  get pods`) is unwrapped at its first non-option word and stays `manager`), a flag before the verb
+  is skipped only when it is a known value flag (`-n`, `-o`, `--request-timeout`, …) — any other
+  flag before the verb (`-p`, `-f`, `--follow`) refuses the read-only grade because its meaning
+  depends on the verb and could shift it (`-p logs patch …` runs `patch`), `-o` only `wide` or `name`, and one
   `get --raw` only for a GET of the Prometheus query or rules API (`query`, `query_range`,
   `series`, `labels`, `label/<x>/values`, `rules`, `alerts`) through a Prometheus or
   VictoriaMetrics service or pod proxy (a duplicate `--raw` is refused; an expansion is allowed
@@ -185,6 +188,9 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
   is refused too: it expands after this check into flag-like or extra words; a quoted glob
   (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.
+  A `for` loop body resolved from literal words keeps the same guards: a glob in the body segment
+  or the bound word refuses, and a trap/alias/function export in the bound word stays
+  `operator`/`unverifiable`.
 
 A redirect target is a write (`>` and bash's clobber `>|` alike, a backslash-newline line
 continuation between `>` and `|` included; an escaped `\>` is a literal word, so a `|` after it

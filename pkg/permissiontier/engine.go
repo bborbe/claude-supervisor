@@ -353,6 +353,44 @@ func segmentForm(
 	if head == "eval" || head == "source" || head == "." {
 		return "", unverifiable("%s runs text this check cannot see", head)
 	}
+	if head == "trap" {
+		// A trap runs its command string before a later command (`trap 'export GIT_…' DEBUG`),
+		// so the string is classified like a command of its own.
+		for _, arg := range argv[1:] {
+			if form, err := ClassifyBash(arg, depth+1); err != nil || form != "" {
+				return form, err
+			}
+			for _, word := range strings.Fields(arg) {
+				if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
+					return "", unverifiable("a trap runs an environment assignment this check cannot track")
+				}
+			}
+		}
+	}
+	if head == "alias" {
+		// An alias is a command text that runs later (`alias git='GIT_CONFIG_PARAMETERS=x git'`),
+		// so each definition is classified like a command of its own.
+		for _, arg := range argv[1:] {
+			if aliasUnverifiable(arg) {
+				return "", unverifiable("an alias redefines a program with injected arguments")
+			}
+			value := arg
+			if idx := strings.IndexByte(arg, '='); idx >= 0 {
+				value = arg[idx+1:]
+			}
+			if form, err := ClassifyBash(value, depth+1); err != nil || form != "" {
+				return form, err
+			}
+			for _, word := range strings.Fields(value) {
+				if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
+					return "", unverifiable("an alias runs an environment assignment this check cannot track")
+				}
+			}
+		}
+	}
+	if noopHeads[head] && functionBodyExport(argv[1:]) {
+		return "", unverifiable("a function body exports an environment variable this check cannot track")
+	}
 	if form := ownDaemonExpandedForm(cleanArgv, depth); form != "" {
 		return form, nil
 	}
@@ -661,41 +699,6 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 		if isEnvExport(head, argv[1:]) {
 			return "", unverifiable("an export sets an environment variable this check cannot track")
 		}
-		if head == "trap" {
-			// A trap runs its command string before a later command (`trap 'export GIT_…' DEBUG`),
-			// so the string is classified like a command of its own.
-			for _, arg := range argv[1:] {
-				if form, err := ClassifyBash(arg, depth+1); err != nil || form != "" {
-					return form, err
-				}
-				for _, word := range strings.Fields(arg) {
-					if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
-						return "", unverifiable("a trap runs an environment assignment this check cannot track")
-					}
-				}
-			}
-		}
-		if head == "alias" {
-			// An alias is a command text that runs later (`alias git='GIT_CONFIG_PARAMETERS=x git'`),
-			// so each definition is classified like a command of its own.
-			for _, arg := range argv[1:] {
-				if aliasUnverifiable(arg) {
-					return "", unverifiable("an alias redefines a program with injected arguments")
-				}
-				value := arg
-				if idx := strings.IndexByte(arg, '='); idx >= 0 {
-					value = arg[idx+1:]
-				}
-				if form, err := ClassifyBash(value, depth+1); err != nil || form != "" {
-					return form, err
-				}
-				for _, word := range strings.Fields(value) {
-					if envPattern.MatchString(word) && envVarInjects(strings.SplitN(word, "=", 2)[0]) {
-						return "", unverifiable("an alias runs an environment assignment this check cannot track")
-					}
-				}
-			}
-		}
 		if noopHeads[head] {
 			form := ProdForm(env, argv[1:])
 			if form == "" {
@@ -771,8 +774,15 @@ func ClassifyBash(cmd string, depth int) (string, error) {
 					if err != nil {
 						return "", err
 					}
+					mergedEnv := mergeEnv(env, env2)
+					if (unquotedGlob(seg) || strings.ContainsAny(candidate, "*?[")) &&
+						ProdForm(mergedEnv, argv2) != "" && prodReadOnlyAllowed(mergedEnv, argv2, cleanArgv2) {
+						// A glob in the loop body or in the bound word expands when `$var` is
+						// field-split: the resolved command can pick up flag-like words.
+						return "prod", nil
+					}
 					form, err := segmentForm(
-						mergeEnv(env, env2), argv2, cleanArgv2, argv2, rawResolved, resolvedSeg, depth,
+						mergedEnv, argv2, cleanArgv2, argv2, rawResolved, resolvedSeg, depth,
 					)
 					if err != nil || form != "" {
 						return form, err

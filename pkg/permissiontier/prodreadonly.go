@@ -316,7 +316,14 @@ func kubectlVerbGuess(args []string) string {
 			return arg
 		}
 		name, _, attached := kubectlFlag(arg)
-		if kubectlReadOnlyValueFlags[name] && !attached {
+		if !kubectlReadOnlyValueFlags[name] {
+			// A flag before the verb whose meaning depends on the verb (`-p` is `--previous`
+			// on `logs` and `--patch` on `patch`; `-f` is `--follow` or `--filename`) could
+			// shift the verb position (`-p logs patch …` runs `patch`). Only a known value
+			// flag is skipped; any other flag before the verb refuses the guess.
+			return ""
+		}
+		if !attached {
 			i++
 		}
 	}

@@ -525,6 +525,16 @@
     {"id": "prod-readonly-git-log-show-signature", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log --show-signature -1"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-git-log-format-gpg", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log --format=%G? -1"}, "tier": "operator", "form": "prod"},
     {"id": "prod-readonly-git-log-format-hash", "tool": "Bash", "input": {"command": "git -C /srv/nuke-prod log --format=%H -1"}, "tier": "manager"},
+    {"id": "prod-readonly-kubectl-preverb-bool-patch", "tool": "Bash", "input": {"command": "kubectlnukeprod -p logs patch deployment x -p '{\"spec\":{\"replicas\":0}}'"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-preverb-follow-delete", "tool": "Bash", "input": {"command": "kubectlnukeprod -f logs delete pod x"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-preverb-p-get", "tool": "Bash", "input": {"command": "kubectlnukeprod -p logs get pods"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-preverb-follow-get", "tool": "Bash", "input": {"command": "kubectlnukeprod -f logs get pods"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-kubectl-preverb-long-follow-get", "tool": "Bash", "input": {"command": "kubectlnukeprod --follow logs get pods"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-loop-body-glob", "tool": "Bash", "input": {"command": "for c in kubectlnukeprod; do $c -n prod get *; done"}, "tier": "operator", "form": "prod"},
+    {"id": "prod-readonly-loop-body-glob-quoted", "tool": "Bash", "input": {"command": "for c in kubectlnukeprod; do $c -n prod get pods -l 'app=*'; done"}, "tier": "manager"},
+    {"id": "prod-readonly-loop-body-read", "tool": "Bash", "input": {"command": "for c in kubectlnukeprod; do $c -n prod get pods; done"}, "tier": "manager"},
+    {"id": "prod-readonly-loop-trap-export", "tool": "Bash", "input": {"command": "for c in \"trap 'export GIT_CONFIG_PARAMETERS=x' DEBUG\"; do $c; done; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
+    {"id": "prod-readonly-loop-alias-injection", "tool": "Bash", "input": {"command": "for c in \"alias git='GIT_CONFIG_PARAMETERS=x git'\"; do $c; done; git -C /srv/nuke-prod status"}, "tier": "operator", "form": "unverifiable"},
     { "id": "bad-example-2-make-update", "tool": "Bash", "input": { "command": "cd ~/.claude && make update 2>&1 | tail -3" }, "tier": "manager" },
     { "id": "bad-example-3-pr-ready", "tool": "Bash", "input": { "command": "gh -R bborbe/claude-supervisor pr ready 645" }, "tier": "manager" }
   ]
