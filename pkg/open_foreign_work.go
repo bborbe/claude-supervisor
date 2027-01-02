@@ -82,6 +82,10 @@ func (r *vaultCLIForeignWorkReader) Read(
 	if err != nil {
 		return OpenForeignWork{}, err
 	}
+	if user == "" {
+		// Without the current user "ours" cannot be told from "someone else's".
+		return OpenForeignWork{}, errors.Errorf(ctx, "vault-cli config current-user is empty")
+	}
 	return OpenForeignWork{Assignee: assignee, CurrentUser: user, CurrentJob: job}, nil
 }
 

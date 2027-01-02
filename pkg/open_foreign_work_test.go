@@ -197,6 +197,12 @@ var _ = ginkgo.Describe("vault-cli foreign-work reader", func() {
 		}))
 	})
 
+	ginkgo.It("returns an error when the current user is empty", func() {
+		_, err := NewVaultCLIForeignWorkReader(&foreignWorkRunner{}).
+			Read(context.Background(), "v1", OpenKindTask, "T")
+		gomega.Expect(err).To(gomega.MatchError(gomega.ContainSubstring("current-user is empty")))
+	})
+
 	for _, field := range []string{"assignee", "current_job", "current-user"} {
 		ginkgo.It("returns the error when reading "+field+" fails", func() {
 			_, err := NewVaultCLIForeignWorkReader(&foreignWorkRunner{fail: field}).

@@ -345,7 +345,8 @@ func (v *OpenVerdict) refuse(refusal OpenRefusal) {
 // DecideOpen turns one row's facts into its verdict and the hints the
 // executor needs.
 //
-// It is pure: no file reads, no exec, no registry or role-map reads. The first
+// It does no file, exec, registry or role-map read itself: it only calls the
+// lazy lookups in facts, and only on the branch that needs them. The first
 // match wins, in the order docs/open-endpoint.md § Decision order gives. A
 // refusal at any step clears the write-back hints, because a refused row is
 // never written (spec DB7).
