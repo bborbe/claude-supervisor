@@ -313,6 +313,9 @@ var guardTightenedProd = map[string]bool{
 var guardTightenedForcePush = map[string]bool{
 	`env -uFOO -S 'git push --force origin x'`:     true,
 	`env -i env -S 'git push --force origin x'`:    true,
+	`env --split 'git push --force origin x'`:      true,
+	`env --spl 'git push --force origin x'`:        true,
+	`env --argv0 x -S 'git push --force origin x'`: true,
 }
 
 // guardTightenedMerge are the corpus commands the hardening moves UP to operator /

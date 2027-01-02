@@ -622,6 +622,29 @@ func functionBodyExport(args []string) bool {
 	return false
 }
 
+// dequotedShellText returns s with single/double quotes and backslashes removed, so a flag
+// spelled `--ra''w` or `--ra\w` is seen as `--raw` by a cheap pre-check.
+func dequotedShellText(s string) string {
+	if !strings.ContainsAny(s, "'\"\\") {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'', '"':
+		case '\\':
+			if i+1 < len(s) {
+				i++
+				b.WriteByte(s[i])
+			}
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
 // unquotedGlob reports a `*`, `?` or `[` that bash would treat as a glob — one outside quotes and
 // not backslash-escaped. A quoted glob (`branch --list 'fix/*'`, a `--raw` query string with `?`)
 // is literal and is not reported. Fail closed: an unterminated quote or trailing backslash cannot
@@ -807,7 +830,7 @@ func isEnvExport(head string, args []string) bool {
 // double quotes. Fail closed: an unterminated quote returns true. Scoped to segments carrying
 // `--raw`: no other command reads this exemption.
 func rawExpansionUnquoted(seg string) bool {
-	if !strings.Contains(seg, "--raw") {
+	if !strings.Contains(seg, "--raw") && !strings.Contains(dequotedShellText(seg), "--raw") {
 		return false
 	}
 	var words []string

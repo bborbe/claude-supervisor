@@ -538,6 +538,14 @@ func segmentForm(
 			if len(rawGlob) == len(raw) {
 				globSuffix = rawGlob[i:]
 			}
+			if unquotedGlob(seg) {
+				if form := ProdForm(env, raw[i:]); form != "" &&
+					prodReadOnlyAllowed(env, raw[i:], stripRedirectTokens(cleanSuffix)) {
+					// A wrapper suffix that is a read-only prod command carrying an unquoted glob
+					// (`ionice kubectlnukeprod get *`) expands after this check too.
+					return "prod", nil
+				}
+			}
 			form, err := checkArgv(env, raw[i:], stripRedirectTokens(cleanSuffix), globSuffix)
 			if err != nil {
 				return "", err

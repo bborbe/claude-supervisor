@@ -321,8 +321,24 @@ func envSplitString(seg string) (string, bool) {
 			case strings.HasPrefix(arg, "--split-string="):
 				return strings.TrimPrefix(arg, "--split-string="), true
 			case strings.HasPrefix(arg, "--"):
-				if arg == "--unset" || arg == "--chdir" {
-					j++
+				name, val, hasVal := arg, "", false
+				if idx := strings.IndexByte(arg, '='); idx >= 0 {
+					name, val, hasVal = arg[:idx], arg[idx+1:], true
+				}
+				if len(name) >= 3 && strings.HasPrefix("--split-string", name) {
+					// GNU env accepts an unambiguous abbreviation (`--split`, `--spl`, …).
+					if hasVal {
+						return val, true
+					}
+					if j+1 < len(args) {
+						return args[j+1], true
+					}
+					return "", false
+				}
+				if name == "--unset" || name == "--chdir" || name == "--argv0" {
+					if !hasVal {
+						j++
+					}
 				}
 			case strings.HasPrefix(arg, "-") && len(arg) > 1:
 				// Short flag cluster: -i, -u NAME, -uNAME, -C DIR, -S STRING, -iS STRING.

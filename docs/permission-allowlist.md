@@ -149,7 +149,8 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   only in the query string and only quoted — an unquoted `$Q`, including in a loop body, can
   word-split into extra arguments like a second `--raw`, and so do the double-quoted `"$@"`,
   `"${@}"`, `"${@:1}"` and `"${a[@]}"` forms — the check is scoped to segments carrying
-  `--raw`). Every other verb (`delete`, `apply`,
+  `--raw`; the flag is recognised however it is spelled — `--ra''w`, `--ra\w`, `"--raw"` — so
+  an unquoted expansion after it is still refused). Every other verb (`delete`, `apply`,
   `patch`, `edit`, `scale`,
   `rollout`, `exec`, `cp`, `port-forward`, `annotate`, …), `-o yaml`/`-o json`/`jsonpath`/
   `go-template`/`--template`, any secret read, `get --raw` of any other path or through another
@@ -189,13 +190,15 @@ and nothing else (`ProdReadOnly` in `pkg/permissiontier/prodreadonly.go`):
   program word `"git"` — or a git alias carrying `-c`/`--config-env`/`--exec-path`/
   `--attr-source` — the alias value is classified like a command of its own), or
   in an `env -S` / `--split-string` string (classified like a command of its own, also behind an
-  attached-value flag like `env -uFOO -S '…'` or a nested `env -i env -S '…'`; an
-  expansion-named export with a value like `export $X=x` is refused too) — stays `operator`,
+  attached-value flag like `env -uFOO -S '…'`, a nested `env -i env -S '…'`, a GNU long-option
+  abbreviation (`env --split`, `env --spl`) or a value option (`--unset`, `--chdir`, `--argv0`);
+  an expansion-named export with a value like `export $X=x` is refused too) — stays `operator`,
   and an expansion stays `operator`. An unquoted glob (`*`, `?`, `[`) in the read-only prod command's own arguments
   (`get *`, `-l app=*`, `logs deploy/*`, `status --porcelain=v*`, an unquoted `--raw=…?query=up`)
   is refused too: it expands after this check into flag-like or extra words; a quoted glob
   (`-l 'app=*'`, `branch --list 'fix/*'`, a quoted `--raw` URL) is literal and stays `manager`.
-  A `for` loop body resolved from literal words keeps the same guards: a glob in the body segment
+  The glob check covers a read-only prod command behind a wrapper too (`ionice kubectlnukeprod get
+  *`). A `for` loop body resolved from literal words keeps the same guards: a glob in the body segment
   or the bound word refuses, and a trap/alias/function export in the bound word stays
   `operator`/`unverifiable`. The read-only prod form must hold on the master argv as well as on
   the clean view — an `env -S` split string or an `env -u FOO` flag prefix that only the clean
